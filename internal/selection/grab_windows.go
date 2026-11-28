@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 
 	"golang.org/x/sys/windows"
 )
@@ -24,8 +23,8 @@ import (
 func Prepare(_ string) func(context.Context) (Selection, error) {
 	hwnd, pid, class := foregroundWindow()
 	self := pid != 0 && pid == windows.GetCurrentProcessId()
-	log.Printf("selection: source hwnd=%x pid=%d class=%q self=%t", hwnd, pid, class, self)
 	return func(ctx context.Context) (Selection, error) {
+		logSelection(ctx, "event=source pid=%d self=%t hwnd=%x class=%q", pid, self, hwnd, class)
 		if self {
 			return Selection{}, ErrSelfWindow
 		}
@@ -45,7 +44,7 @@ func Prepare(_ string) func(context.Context) (Selection, error) {
 		if errors.Is(err, errProtectedSelection) {
 			return Selection{}, err
 		}
-		log.Printf("selection: clipboard fallback hwnd=%x pid=%d class=%q uia_error=%v", hwnd, pid, class, err)
+		logSelection(ctx, "fallback=clipboard")
 		return grabClipboardFrom(ctx, hwnd, pid, class)
 	}
 }

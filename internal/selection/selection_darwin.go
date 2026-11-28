@@ -88,6 +88,7 @@ func Prepare(shortcut string) func(context.Context) (Selection, error) {
 	s := prepareMacSource()
 	mainKey := hotkey.MacMainKeyCode(shortcut)
 	return func(ctx context.Context) (Selection, error) {
+		logSelection(ctx, "event=source pid=%d self=%t", s.pid, s.self)
 		return readMacSelection(ctx, s.check, macnative.RequireAccessibility, func(ctx context.Context) (Selection, error) { return readAX(ctx, s) }, func(ctx context.Context) (Selection, error) { return copyMacSelection(ctx, s, mainKey) })
 	}
 }
@@ -112,6 +113,7 @@ func readMacSelection(ctx context.Context, check func(context.Context) error, pe
 	if err := check(ctx); err != nil {
 		return Selection{}, err
 	}
+	logSelection(ctx, "fallback=clipboard")
 	return copy(ctx)
 }
 
@@ -140,6 +142,17 @@ const (
 var axAdmission = make(chan struct{}, 1)
 
 func readAX(ctx context.Context, s macSource) (sel Selection, err error) {
+	started, outcome, hit := time.Now(), "miss", "focus"
+	defer func() {
+		switch {
+		case err == nil:
+			logSelection(ctx, "ax hit=%s elapsed=%s", hit, time.Since(started).Round(time.Millisecond))
+		case errors.Is(err, ErrNoSelection):
+			logSelection(ctx, "ax outcome=%s elapsed=%s", outcome, time.Since(started).Round(time.Millisecond))
+		default:
+			logSelection(ctx, "ax err=%v elapsed=%s", err, time.Since(started).Round(time.Millisecond))
+		}
+	}()
 	if err := loadAX(); err != nil {
 		return sel, err
 	}
@@ -178,17 +191,23 @@ func readAX(ctx context.Context, s macSource) (sel Selection, err error) {
 		if err = setAXSelectionTimeout(ctx, focus); err != nil {
 			return
 		}
-		sel, err = readAXElementSelection(ctx, focus)
+		read := func(ctx context.Context, node uintptr) (Selection, error) {
+			return readAXElementSelection(ctx, node, &outcome)
+		}
+		sel, err = read(ctx, focus)
 		if err != errTrySelectionParent {
 			return
 		}
 		// Give the added traversal its own budget before falling back to copy.
 		walkCtx, cancel := context.WithTimeout(ctx, axSelectionTimeout)
 		defer cancel()
-		sel, err = readSelectionParents(walkCtx, focus, 16, readAXElementSelection, func(node uintptr) uintptr {
+		hit = "ancestor"
+		sel, err = readSelectionParents(walkCtx, focus, 16, read, func(node uintptr) uintptr {
 			return axSelectionParent(walkCtx, node, s.pid)
 		}, cfRelease)
-		if err == errTrySelectionParent || err == context.DeadlineExceeded {
+		if err == context.DeadlineExceeded || walkCtx.Err() == context.DeadlineExceeded && err == errTrySelectionParent {
+			outcome, err = "timeout", ErrNoSelection
+		} else if err == errTrySelectionParent {
 			err = ErrNoSelection
 		}
 	})
@@ -247,7 +266,7 @@ func axStringAttribute(node uintptr, attribute string) (string, int32) {
 	return macnative.GoString(objc.ID(value)), code
 }
 
-func readAXElementSelection(ctx context.Context, node uintptr) (Selection, error) {
+func readAXElementSelection(ctx context.Context, node uintptr, outcome *string) (Selection, error) {
 	if err := ctx.Err(); err != nil {
 		return Selection{}, err
 	}
@@ -263,6 +282,7 @@ func readAXElementSelection(ctx context.Context, node uintptr) (Selection, error
 	}
 	switch code {
 	case axAttributeUnsupported, axNoValue:
+		*outcome = "attribute_missing"
 		return Selection{}, errTrySelectionParent
 	case 0:
 		// An explicit empty selection can be an insertion point. An enclosing
@@ -272,6 +292,9 @@ func readAXElementSelection(ctx context.Context, node uintptr) (Selection, error
 			sel.Rect, sel.HasRect = axSelectionBounds(node)
 			return sel, nil
 		}
+		*outcome = "empty"
+	default:
+		*outcome = "miss"
 	}
 	return Selection{}, ErrNoSelection
 }

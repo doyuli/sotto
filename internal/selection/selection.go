@@ -6,6 +6,7 @@ package selection
 import (
 	"context"
 	"errors"
+	"log"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -89,6 +90,27 @@ func readSelectionParents[T comparable](ctx context.Context, node T, maxParents 
 		}
 	}
 	return Selection{}, errTrySelectionParent
+}
+
+type selectionEntryKey struct{}
+
+// WithEntry associates native selection diagnostics with an application entry.
+func WithEntry(ctx context.Context, id int64) context.Context {
+	return context.WithValue(ctx, selectionEntryKey{}, id)
+}
+
+func logSelection(ctx context.Context, format string, args ...any) {
+	entry, _ := ctx.Value(selectionEntryKey{}).(int64)
+	log.Printf("selection: entry=%d "+format, append([]any{entry}, args...)...)
+}
+
+// Successful restores are covered by the final selection result.
+func logCopyResult(ctx context.Context, stage string, err error) {
+	if err != nil {
+		logSelection(ctx, "clipboard stage=%s err=%v", stage, err)
+	} else if stage == "read_without_restore" {
+		logSelection(ctx, "clipboard stage=%s", stage)
+	}
 }
 
 // Grab returns the selection of the foreground app: through UI

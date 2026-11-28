@@ -115,8 +115,8 @@ func TestUIAKeepsTextWhenBoundsStall(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
 		defer close(release)
-		sel, err := grabUIAWith(t.Context(), func(selected func(string)) (Selection, error) {
-			selected("selected text")
+		sel, err := grabUIAWith(t.Context(), func(selected func(string, string)) (Selection, error) {
+			selected("selected text", "ancestor")
 			<-release
 			return Selection{Text: "selected text", Via: "uia", HasRect: true}, nil
 		})
