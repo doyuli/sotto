@@ -2,6 +2,7 @@ package selection
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync/atomic"
 	"time"
@@ -112,8 +113,8 @@ func waitForStableCopy(ctx context.Context, before uint32, sample func() (uint32
 	last, changedAt := before, started
 	changes := 0
 	defer func() {
-		if changes > 0 && err != nil {
-			logSelection(ctx, "clipboard stage=wait_copy changes=%d elapsed=%s err=%v", changes, time.Since(started).Round(time.Millisecond), err)
+		if err != nil && (changes > 0 || errors.Is(err, context.DeadlineExceeded)) {
+			err = fmt.Errorf("changes=%d elapsed=%s: %w", changes, time.Since(started).Round(time.Millisecond), err)
 		}
 	}()
 	for {

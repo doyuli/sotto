@@ -217,7 +217,7 @@ func grabUIAWith(ctx context.Context, read func(func(string, string)) (Selection
 		case a.err != nil:
 			outcome = "error"
 		case a.sel.Text == "":
-			outcome = "empty"
+			outcome = "no_text"
 		default:
 			outcome = "selected"
 			if result := selected.Load(); result != nil {
