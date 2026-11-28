@@ -4,6 +4,7 @@ package selection
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 
@@ -31,7 +32,7 @@ func Prepare(_ string) func(context.Context) (Selection, error) {
 		if !sameForeground(hwnd, pid) {
 			return Selection{}, fmt.Errorf("foreground before UIA: %w", ErrSourceChanged)
 		}
-		sel, err := grabUIA(ctx)
+		sel, err := grabUIAFrom(ctx, pid)
 		if ctx.Err() != nil {
 			return Selection{}, ctx.Err()
 		}
@@ -40,6 +41,9 @@ func Prepare(_ string) func(context.Context) (Selection, error) {
 		}
 		if err == nil && sel.Text != "" {
 			return sel, nil
+		}
+		if errors.Is(err, errProtectedSelection) {
+			return Selection{}, err
 		}
 		log.Printf("selection: clipboard fallback hwnd=%x pid=%d class=%q uia_error=%v", hwnd, pid, class, err)
 		return grabClipboardFrom(ctx, hwnd, pid, class)

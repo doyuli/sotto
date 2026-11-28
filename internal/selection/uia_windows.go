@@ -18,8 +18,8 @@ import (
 	"github.com/go-ole/go-ole"
 )
 
-// The UI Automation path: ask the focused element for its TextPattern
-// selection. Zero side effects — nothing touches the clipboard — and it
+// The UI Automation path: read the focused element or a containing
+// element that exposes its TextPattern selection. Zero side effects — nothing touches the clipboard — and it
 // names the selection's rectangle, which the clipboard path cannot.
 //
 // A frozen target app blocks the COM call, so every grab runs on a fresh
@@ -55,7 +55,12 @@ var (
 const (
 	vtblRelease                    = 2
 	vtblUiaGetFocusedElement       = 8
+	vtblUiaGetRawViewWalker        = 16
+	vtblWalkerGetParentElement     = 3
 	vtblElementGetCurrentPatternAs = 14
+	vtblElementGetProcessID        = 20
+	vtblElementGetControlType      = 21
+	vtblElementGetIsPassword       = 35
 	vtblTextPatternGetSelection    = 5
 	vtblRangeArrayGetLength        = 3
 	vtblRangeArrayGetElement       = 4
@@ -63,7 +68,10 @@ const (
 	vtblRangeGetText               = 12
 )
 
-const uiaTextPatternID = 10014
+const (
+	uiaTextPatternID       = 10014
+	uiaWindowControlTypeID = 50032
+)
 
 var (
 	clsidCUIAutomation = ole.NewGUID("{ff48dba4-60ef-4201-aa87-54103eef594e}")
@@ -117,10 +125,21 @@ func (b *uiaBreaker) noteAnswer() {
 	b.timeouts = 0
 }
 
-// grabUIA asks the focused element for its selection, through the
-// single-slot, timeout-and-breaker wrapper.
 func grabUIA(ctx context.Context) (Selection, error) {
-	return grabUIAWith(ctx, uiaGrabThread)
+	hwnd, pid, _ := foregroundWindow()
+	sel, err := grabUIAFrom(ctx, pid)
+	if !sameForeground(hwnd, pid) {
+		return Selection{}, fmt.Errorf("foreground after UIA: %w", ErrSourceChanged)
+	}
+	return sel, err
+}
+
+func grabUIAFrom(ctx context.Context, pid uint32) (Selection, error) {
+	workerCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	return grabUIAWith(ctx, func(selected func(string)) (Selection, error) {
+		return uiaGrabThread(workerCtx, pid, selected)
+	})
 }
 
 func grabUIAWith(ctx context.Context, read func(func(string)) (Selection, error)) (sel Selection, err error) {
@@ -201,7 +220,7 @@ func grabUIAWith(ctx context.Context, read func(func(string)) (Selection, error)
 
 // uiaGrabThread runs on its own thread: a UIA client must join the MTA,
 // and a fresh thread per grab keeps a hung call from blocking the next.
-func uiaGrabThread(selected func(string)) (Selection, error) {
+func uiaGrabThread(ctx context.Context, pid uint32, selected func(string)) (Selection, error) {
 	// COINIT_MULTITHREADED = 0: the apartment UIA clients want, which
 	// needs no message pump.
 	if err := ole.CoInitializeEx(0, 0); err != nil {
@@ -224,12 +243,71 @@ func uiaGrabThread(selected func(string)) (Selection, error) {
 		return Selection{}, errUIAMiss
 	}
 	defer comCall(elem, vtblRelease)
+	read := func(ctx context.Context, node unsafe.Pointer) (Selection, error) {
+		if err := ctx.Err(); err != nil {
+			return Selection{}, err
+		}
+		return uiaElementSelection(node, selected)
+	}
+	sel, err := read(ctx, elem)
+	if err != errTrySelectionParent {
+		return sel, err
+	}
+	if ctx.Err() != nil || !uiaOwnedBy(elem, pid) {
+		return Selection{}, errUIAMiss
+	}
+
+	// Chromium can focus a leaf while its containing document exposes the
+	// selection. The raw walker follows that branch, including non-controls.
+	var walker unsafe.Pointer
+	if err := comCall(auto, vtblUiaGetRawViewWalker, uintptr(unsafe.Pointer(&walker))); err != nil || walker == nil {
+		return Selection{}, errUIAMiss
+	}
+	defer comCall(walker, vtblRelease)
+	sel, err = readSelectionParents(ctx, elem, 48, read, func(node unsafe.Pointer) unsafe.Pointer {
+		return uiaSelectionParent(walker, node, pid)
+	}, func(node unsafe.Pointer) {
+		comCall(node, vtblRelease)
+	})
+	if err == errTrySelectionParent {
+		err = errUIAMiss
+	}
+	return sel, err
+}
+
+func uiaOwnedBy(elem unsafe.Pointer, pid uint32) bool {
+	var owner int32
+	return pid != 0 && comCall(elem, vtblElementGetProcessID, uintptr(unsafe.Pointer(&owner))) == nil && uint32(owner) == pid
+}
+
+func uiaSelectionParent(walker, node unsafe.Pointer, pid uint32) unsafe.Pointer {
+	var parent unsafe.Pointer
+	if err := comCall(walker, vtblWalkerGetParentElement, uintptr(node), uintptr(unsafe.Pointer(&parent))); err != nil || parent == nil {
+		return nil
+	}
+	var role int32
+	if uiaOwnedBy(parent, pid) &&
+		comCall(parent, vtblElementGetControlType, uintptr(unsafe.Pointer(&role))) == nil && role != uiaWindowControlTypeID {
+		return parent
+	}
+	comCall(parent, vtblRelease)
+	return nil
+}
+
+func uiaElementSelection(elem unsafe.Pointer, selected func(string)) (Selection, error) {
+	var password int32
+	if err := comCall(elem, vtblElementGetIsPassword, uintptr(unsafe.Pointer(&password))); err != nil {
+		return Selection{}, errUIAMiss
+	}
+	if password != 0 {
+		return Selection{}, errProtectedSelection
+	}
 
 	var pattern unsafe.Pointer
 	if err := comCall(elem, vtblElementGetCurrentPatternAs,
 		uintptr(uiaTextPatternID), uintptr(unsafe.Pointer(iidITextPattern)),
 		uintptr(unsafe.Pointer(&pattern))); err != nil || pattern == nil {
-		return Selection{}, errUIAMiss // most apps simply have no text
+		return Selection{}, errTrySelectionParent
 	}
 	defer comCall(pattern, vtblRelease)
 
@@ -323,8 +401,10 @@ func native(addr uintptr) unsafe.Pointer {
 	return *(*unsafe.Pointer)(unsafe.Pointer(&addr))
 }
 
-// comCall calls slot slot of the COM interface at obj, obj being the
-// interface pointer itself. Errors carry the HRESULT.
+// COM reads and writes through pointers passed as uintptr. Keep their Go
+// storage alive and at a stable address through the indirect SyscallN.
+//
+//go:uintptrescapes
 func comCall(obj unsafe.Pointer, slot int, args ...uintptr) error {
 	vtbl := *(*unsafe.Pointer)(obj)
 	fn := *(*uintptr)(unsafe.Add(vtbl, slot*8))
