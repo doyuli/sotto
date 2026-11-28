@@ -199,18 +199,30 @@ func copyControlsHeld(mainKey int) bool {
 	return false
 }
 
+const (
+	macCopyMarkerBase  = uint64(0x5354544f00000000)
+	macCopyMarkerMask  = uint64(0xffffffff00000000)
+	macCGEventUserData = 42
+)
+
+func macCopyEventMarker(event objc.ID) uint64 {
+	if cg := event.Send(macnative.Sel("CGEvent")); cg != 0 {
+		return uint64(getField(uintptr(cg), macCGEventUserData))
+	}
+	return 0
+}
+
 // Monitor key, modifier, and mouse button events. Scrolling can continue during capture.
 const macCopyInputMask uint64 = 1<<1 | 1<<2 | 1<<3 | 1<<4 | 1<<10 | 1<<11 | 1<<12 | 1<<25 | 1<<26
 
 func watchMacCopyInput() (*copyInputState, func(), error) {
-	state := &copyInputState{marker: uintptr(0x5354544f00000000 | copyMarker.Add(1))}
+	state := &copyInputState{marker: uintptr(macCopyMarkerBase | copyMarker.Add(1))}
 	var stops []func()
 	var err error
 	mygo.RunOnMain(func() {
 		for _, local := range []bool{false, true} {
 			stop, e := macnative.Monitor(macCopyInputMask, local, func(event objc.ID) {
-				cg := event.Send(macnative.Sel("CGEvent"))
-				if cg == 0 || uintptr(getField(uintptr(cg), 42)) != state.marker {
+				if uintptr(macCopyEventMarker(event)) != state.marker {
 					state.invalidate(copyInputKey)
 				}
 			})
@@ -301,7 +313,7 @@ func copyMacSelection(ctx context.Context, source macSource, mainKey int) (sel S
 	defer cfRelease(up)
 	for _, event := range []uintptr{down, up} {
 		setFlags(event, 1<<20)
-		setField(event, 42, int64(watch.marker))
+		setField(event, macCGEventUserData, int64(watch.marker))
 		postEvent(1, event)
 	}
 	stage = "wait_copy"

@@ -23,6 +23,23 @@ type PrimaryPress struct {
 	Point mygo.Point
 }
 
+type SelectionPointerKind uint8
+
+const (
+	SelectionPointerCancel SelectionPointerKind = iota
+	SelectionPointerDown
+	SelectionPointerUp
+	SelectionPointerSourceChanged
+)
+
+// SelectionPointer reports an input edge without consuming the original event.
+// Point uses the same platform coordinates as PrimaryPress.
+type SelectionPointer struct {
+	Kind  SelectionPointerKind
+	At    time.Time
+	Point mygo.Point
+}
+
 // WindowHasFocus includes owned popups that can hold focus after the window
 // itself blurs. Call on the UI thread when handling a queued dismissal.
 func WindowHasFocus(w *mygo.Window) bool {
@@ -130,4 +147,16 @@ func GrabUIA(ctx context.Context) (Selection, error) {
 // debug command.
 func GrabClipboard(ctx context.Context) (Selection, error) {
 	return grabClipboard(ctx)
+}
+
+// Prepare captures the source on the UI thread for a shortcut-triggered read.
+func Prepare(shortcut string) func(context.Context) (Selection, error) {
+	read, _ := prepare(shortcut, true)
+	return read
+}
+
+// PreparePassive uses the same read as the shortcut, without prompting for
+// permission. The caller can check the captured source again after the read.
+func PreparePassive() (read func(context.Context) (Selection, error), check func(context.Context) error) {
+	return prepare("", false)
 }

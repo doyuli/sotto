@@ -19,24 +19,29 @@ import (
 // no-op when there really is nothing selected; Windows Terminal is the
 // exception, where even its copy chord interrupts an empty selection, so
 // the copy is skipped there (see copyChordFor).
-// Prepare captures identity on the hotkey thread, before background work queues.
-func Prepare(_ string) func(context.Context) (Selection, error) {
+func prepare(_ string, _ bool) (func(context.Context) (Selection, error), func(context.Context) error) {
 	hwnd, pid, class := foregroundWindow()
 	self := pid != 0 && pid == windows.GetCurrentProcessId()
-	return func(ctx context.Context) (Selection, error) {
-		logSelection(ctx, "event=source pid=%d self=%t hwnd=%x class=%q", pid, self, hwnd, class)
+	check := func(ctx context.Context) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if self {
-			return Selection{}, ErrSelfWindow
+			return ErrSelfWindow
 		}
 		if !sameForeground(hwnd, pid) {
-			return Selection{}, fmt.Errorf("foreground before UIA: %w", ErrSourceChanged)
+			return ErrSourceChanged
+		}
+		return nil
+	}
+	read := func(ctx context.Context) (Selection, error) {
+		logSelection(ctx, "event=source pid=%d self=%t hwnd=%x class=%q", pid, self, hwnd, class)
+		if err := check(ctx); err != nil {
+			return Selection{}, fmt.Errorf("foreground before UIA: %w", err)
 		}
 		sel, err := grabUIAFrom(ctx, pid)
-		if ctx.Err() != nil {
-			return Selection{}, ctx.Err()
-		}
-		if !sameForeground(hwnd, pid) {
-			return Selection{}, fmt.Errorf("foreground after UIA: %w", ErrSourceChanged)
+		if sourceErr := check(ctx); sourceErr != nil {
+			return Selection{}, fmt.Errorf("foreground after UIA: %w", sourceErr)
 		}
 		if err == nil && sel.Text != "" {
 			return sel, nil
@@ -47,8 +52,11 @@ func Prepare(_ string) func(context.Context) (Selection, error) {
 		logSelection(ctx, "fallback=clipboard")
 		return grabClipboardFrom(ctx, hwnd, pid, class)
 	}
+	return read, check
 }
+
 func grab(ctx context.Context) (Selection, error) { return Prepare("")(ctx) }
+
 func sameForeground(hwnd uintptr, pid uint32) bool {
 	current, process, _ := foregroundWindow()
 	return hwnd != 0 && current == hwnd && process == pid

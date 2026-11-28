@@ -28,7 +28,7 @@ func TestMacSelectionFallbackAndPermission(t *testing.T) {
 		{readErr: errProtectedSelection, wantErr: errProtectedSelection},
 	} {
 		copied := false
-		_, err := readMacSelection(context.Background(), func(ctx context.Context) error { return ctx.Err() }, func(bool) error { return tc.permissionErr }, func(context.Context) (Selection, error) { return Selection{Text: tc.text}, tc.readErr }, func(context.Context) (Selection, error) { copied = true; return Selection{Text: "copy"}, nil })
+		_, err := readMacSelection(context.Background(), func(ctx context.Context) error { return ctx.Err() }, func() error { return tc.permissionErr }, func(context.Context) (Selection, error) { return Selection{Text: tc.text}, tc.readErr }, func(context.Context) (Selection, error) { copied = true; return Selection{Text: "copy"}, nil })
 		if copied != tc.copied || !errors.Is(err, tc.wantErr) {
 			t.Fatalf("%+v: copied=%t err=%v", tc, copied, err)
 		}
@@ -45,7 +45,7 @@ func TestMacSelectionDropsTextWhenSourceChangesAfterAX(t *testing.T) {
 	// Stale text could reach the error bubble alongside the source-change error.
 	var sourceErr error
 	sel, err := readMacSelection(t.Context(), func(context.Context) error { return sourceErr },
-		func(bool) error { return nil },
+		func() error { return nil },
 		func(context.Context) (Selection, error) {
 			sourceErr = ErrSourceChanged
 			return Selection{Text: "previous window", HasRect: true}, nil
