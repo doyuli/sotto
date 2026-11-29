@@ -46,7 +46,7 @@ func prepare(_ string, _ bool, protectClipboard bool) (func(context.Context) (Se
 		if err == nil && sel.Text != "" {
 			return sel, nil
 		}
-		if errors.Is(err, errProtectedSelection) {
+		if errors.Is(err, ErrProtectedSelection) {
 			return Selection{}, err
 		}
 		logSelection(ctx, "fallback=clipboard")

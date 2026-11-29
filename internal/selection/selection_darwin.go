@@ -274,7 +274,7 @@ func readAXElementSelection(ctx context.Context, node uintptr, outcome *string) 
 		return Selection{}, err
 	}
 	if subrole, _ := axStringAttribute(node, "AXSubrole"); subrole == "AXSecureTextField" {
-		return Selection{}, errProtectedSelection
+		return Selection{}, ErrProtectedSelection
 	}
 	if err := ctx.Err(); err != nil {
 		return Selection{}, err

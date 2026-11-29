@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"sotto/internal/capture"
 	"sotto/internal/config"
 	"sotto/internal/selection"
 	"sotto/internal/translate"
@@ -250,44 +251,55 @@ func TestTrayMenuToggleHandlesNativeReentry(t *testing.T) {
 	}
 }
 
-// A clipboard ownership mismatch used to finish a current shortcut with no visible feedback.
-func TestSelectionFeedbackForCurrentEntry(t *testing.T) {
-	for _, err := range []error{selection.ErrSelfWindow, selection.ErrNoSelection, fmt.Errorf("clipboard owner: %w", selection.ErrSourceChanged), context.DeadlineExceeded} {
-		if selectionFeedback(err) == "" {
-			t.Errorf("no feedback for %v", err)
-		}
-	}
-	if selectionFeedback(nil) != "" {
-		t.Error("successful capture showed an error")
-	}
-}
-
-func TestClipboardSelectionFeedbackByMode(t *testing.T) {
-	// An advisory must not prevent a reliable selection from reaching translation.
+func TestSelectionFeedbackByMode(t *testing.T) {
+	// The selection error banner used to offer screenshot translation for every failure.
 	const skipped = "为保留剪贴板内容，已跳过本次划词"
 	const warning = "剪贴板未能完整还原，粘贴时请留意内容"
+	const noSelection = "请先选中文字再试"
 	current := selection.Selection{Text: "word", ClipboardNotRestored: true}
+	empty := selection.Selection{}
+	unrestored := selection.Selection{ClipboardNotRestored: true}
 	for _, tc := range []struct {
 		name                  string
 		sel                   selection.Selection
 		err                   error
 		minimal               bool
 		wantText, wantMessage string
+		wantScreenshot        bool
 	}{
-		{"bubble continues", current, nil, false, "word", warning},
-		{"minimal continues", current, nil, true, "word", ""},
-		{"bubble blocked", selection.Selection{}, selection.ErrClipboardCopySkipped, false, "", skipped},
-		{"minimal blocked", selection.Selection{}, selection.ErrClipboardCopySkipped, true, "", skipped},
-		{"restored", selection.Selection{Text: "word"}, nil, false, "word", ""},
-		{"empty unrestored copy", selection.Selection{ClipboardNotRestored: true}, selection.ErrNoSelection, false, "", selectionFeedback(selection.ErrNoSelection) + "\n" + warning},
-		{"minimal empty copy", selection.Selection{ClipboardNotRestored: true}, selection.ErrNoSelection, true, "", selectionFeedback(selection.ErrNoSelection)},
-		{"oversized unrestored copy", selection.Selection{Text: strings.Repeat("字", translate.MaxInputRunes+1), ClipboardNotRestored: true}, nil, false, "", translate.UserMessage(translate.ErrInputLimit) + "\n" + warning},
+		{"bubble continues", current, nil, false, "word", warning, false},
+		{"minimal continues", current, nil, true, "word", "", false},
+		{"bubble blocked", empty, selection.ErrClipboardCopySkipped, false, "", skipped, true},
+		{"minimal blocked", empty, selection.ErrClipboardCopySkipped, true, "", skipped, false},
+		{"could not read", empty, errors.New("read failed"), false, "", "未能读取选中的文字", true},
+		{"could not read in minimal mode", empty, errors.New("read failed"), true, "", "未能读取选中的文字，可以试试截图翻译", false},
+		{"timed out", empty, context.DeadlineExceeded, false, "", "读取选中文字超时，请重试", true},
+		{"capture interrupted", empty, fmt.Errorf("clipboard owner: %w", selection.ErrSourceChanged), false, "", "读取选中的文字时被中断，请重试", false},
+		{"shortcut held", empty, selection.ErrShortcutHeld, false, "", "请松开快捷键和鼠标按键后重试", false},
+		{"own window", empty, selection.ErrSelfWindow, false, "", "请先在其他应用中选中文字", false},
+		{"secure field", empty, selection.ErrProtectedSelection, false, "", "当前输入受保护，无法读取选中的文字", false},
+		{"restored", selection.Selection{Text: "word"}, nil, false, "word", "", false},
+		{"no text", empty, nil, false, "", noSelection, false},
+		{"empty unrestored copy", unrestored, selection.ErrNoSelection, false, "", noSelection + "\n" + warning, false},
+		{"unrestored with read error", unrestored, errors.New("read failed"), false, "", "未能读取选中的文字\n" + warning, true},
+		{"minimal empty copy", unrestored, selection.ErrNoSelection, true, "", noSelection, false},
+		{"oversized unrestored copy", selection.Selection{Text: strings.Repeat("字", translate.MaxInputRunes+1), ClipboardNotRestored: true}, nil, false, "", translate.UserMessage(translate.ErrInputLimit) + "\n" + warning, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			text, message := selectionContent(tc.sel, tc.err, tc.minimal)
-			if text != tc.wantText || message != tc.wantMessage {
-				t.Fatalf("text=%q message=%q", text, message)
+			text, status := selectionContent(tc.sel, tc.err, tc.minimal)
+			if text != tc.wantText || status.Message != tc.wantMessage || (!tc.minimal && status.Phase == bubble.PhaseScreenshotRetry) != tc.wantScreenshot ||
+				(status.Phase != "") != (tc.wantText == "") {
+				t.Fatalf("text=%q status=%+v", text, status)
 			}
 		})
+	}
+}
+
+func TestSnapshotFailureOffersRetryOnlyForTemporaryFailure(t *testing.T) {
+	// The display snapshot is taken before a smaller region can be selected.
+	limit := snapshotFailureStatus(fmt.Errorf("snapshot display: %w", capture.ErrLimit))
+	temporary := snapshotFailureStatus(context.DeadlineExceeded)
+	if limit.Phase != "error" || temporary.Phase != bubble.PhaseScreenshotRetry {
+		t.Fatalf("limit=%+v temporary=%+v", limit, temporary)
 	}
 }

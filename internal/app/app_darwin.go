@@ -3,7 +3,6 @@
 package app
 
 import (
-	"errors"
 	"log"
 	"os"
 	"slices"
@@ -11,6 +10,8 @@ import (
 	"github.com/egoist/mygo"
 
 	"sotto/internal/macnative"
+	"sotto/internal/platform"
+	"sotto/internal/ui/bubble"
 )
 
 func (a *application) platformMenuItems() []*mygo.MenuItem {
@@ -69,7 +70,7 @@ func (a *application) startScreenshot(task *entryTask) {
 				a.showMinimalEntryError(task, task.source(), message)
 				return
 			}
-			a.bubbles.ShowTask(a.settings(), "ocr", "", nil, "error", message, task.Valid, nil)
+			a.bubbles.ShowTask(a.settings(), "ocr", "", nil, bubble.TaskStatus{Phase: "error", Message: message}, task.Valid, nil)
 			return
 		}
 		mygo.RunOnMain(func() {
@@ -81,8 +82,8 @@ func (a *application) startScreenshot(task *entryTask) {
 }
 
 func screenRecordingFailureMessage(err error) string {
-	if errors.Is(err, macnative.ErrScreenRecording) {
-		return macnative.ErrScreenRecording.Error()
+	if message := platform.PermissionMessage(err); message != "" {
+		return message
 	}
 	log.Printf("initialize screen recording permissions: %v", err)
 	return "无法初始化截图功能，请重启 Sotto 后重试"

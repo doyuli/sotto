@@ -67,6 +67,7 @@ var (
 	ErrShortcutHeld         = errors.New("keys or mouse buttons still held")
 	ErrClipboardUnsafe      = errors.New("clipboard cannot be safely preserved")
 	ErrClipboardCopySkipped = errors.New("simulated copy skipped to preserve clipboard")
+	ErrProtectedSelection   = errors.New("当前输入受保护，无法读取选中的文字")
 	// ErrSelfWindow: the foreground window is the app's own, whose
 	// selection is not what a hotkey means to grab.
 	ErrSelfWindow = errors.New("the foreground window is the app's own")
@@ -74,10 +75,7 @@ var (
 	ErrUnsupported = errors.New("selection is not supported on this platform")
 )
 
-var (
-	errTrySelectionParent = errors.New("native element does not expose selected text")
-	errProtectedSelection = errors.New("无法读取安全输入框中的内容")
-)
+var errTrySelectionParent = errors.New("native element does not expose selected text")
 
 // readSelectionParents starts only after the focused node misses. Keep each
 // acquired parent alive until the walk has advanced past it.

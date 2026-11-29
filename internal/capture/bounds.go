@@ -47,10 +47,3 @@ func UserMessage(err error) string {
 	}
 	return "截屏失败，请重新框选"
 }
-
-func SnapshotUserMessage(err error) string {
-	if errors.Is(err, ErrLimit) {
-		return "屏幕截图过大，请降低显示分辨率或减少启用的显示器后重试"
-	}
-	return "截屏失败，请重试"
-}

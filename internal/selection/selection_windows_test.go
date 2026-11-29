@@ -138,7 +138,7 @@ func TestUIALogsMissingRangesSeparatelyFromEmptyText(t *testing.T) {
 		{"pattern_missing", errUIAPatternMissing},
 		{"empty", errUIAEmpty},
 		{"no_text", nil},
-		{"protected", errProtectedSelection},
+		{"protected", ErrProtectedSelection},
 	} {
 		t.Run(tc.outcome, func(t *testing.T) {
 			var output bytes.Buffer

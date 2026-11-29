@@ -545,7 +545,7 @@ func (v *bubbleView) StartRun(text string, service string) {
 	}
 	if err := translate.ValidateInput(text); err != nil {
 		v.clearRun()
-		v.message = translate.UserMessage(err)
+		v.phase, v.message = "error", translate.UserMessage(err)
 		return
 	}
 	// A retry after editing is a new full run; every card must match the draft.
@@ -951,7 +951,8 @@ func (v *bubbleView) renderBanners(c *ui.Context, p bubblePalette) {
 		return
 	}
 	ui.Column(c).Padding(2, 2).Children(func() {
-		isError := v.phase == "error" && !v.isDirty() && !v.isRecognizing()
+		isError := (v.phase == "error" || v.phase == PhaseScreenshotRetry) && !v.isDirty()
+		retryScreenshot := isError && v.phase == PhaseScreenshotRetry
 		textColor := p.muted
 		if isError {
 			textColor = p.error
@@ -973,9 +974,9 @@ func (v *bubbleView) renderBanners(c *ui.Context, p bubblePalette) {
 			})
 			if v.isRecognizing() {
 				v.renderLinkButton(c, p, "取消识别", v.closeBubble)
-			} else if v.trigger == "ocr" {
+			} else if v.trigger == "ocr" && (v.phase == "" || retryScreenshot) {
 				v.renderLinkButton(c, p, "重新框选", v.actions.startOCR)
-			} else if isError && v.trigger == "selection" {
+			} else if v.trigger == "selection" && retryScreenshot {
 				v.renderLinkButton(c, p, "截图翻译", v.actions.startOCR)
 			}
 		})

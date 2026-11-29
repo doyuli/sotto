@@ -16,6 +16,10 @@ func TestScreenRecordingFailureMessage(t *testing.T) {
 	if got := screenRecordingFailureMessage(denied); got != macnative.ErrScreenRecording.Error() {
 		t.Fatalf("permission message = %q", got)
 	}
+	// Permission can also be denied by the capture worker after preflight.
+	if status := snapshotFailureStatus(denied); status.Message != macnative.ErrScreenRecording.Error() || status.Phase != "error" {
+		t.Fatalf("snapshot permission denial = %+v", status)
+	}
 	loadErr := errors.New("resolve CGPreflightScreenCaptureAccess: symbol not found")
 	if got := screenRecordingFailureMessage(loadErr); got != "无法初始化截图功能，请重启 Sotto 后重试" {
 		t.Fatalf("component load message = %q", got)

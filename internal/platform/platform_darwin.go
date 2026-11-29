@@ -12,9 +12,12 @@ import (
 
 func WorkspaceGeneration() uint64 { return macnative.WorkspaceGeneration() }
 
-func SelectionPermissionMessage(err error) string {
+func PermissionMessage(err error) string {
 	if errors.Is(err, macnative.ErrAccessibility) {
 		return macnative.ErrAccessibility.Error()
+	}
+	if errors.Is(err, macnative.ErrScreenRecording) {
+		return macnative.ErrScreenRecording.Error()
 	}
 	return ""
 }

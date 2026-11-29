@@ -186,10 +186,18 @@ func (b *bubble) dismissInput(visible bool) bool {
 	return b.dismiss()
 }
 
+// PhaseScreenshotRetry marks a capture failure that a new screenshot can resolve.
+const PhaseScreenshotRetry = "screenshot-retry"
+
+// TaskStatus describes the banner for an entry or a completed capture.
+type TaskStatus struct {
+	Phase, Message string
+}
+
 // ShowTask starts a fresh session in the shared transient window.
 // valid is checked again on the UI thread, including a delayed first show.
 // Call from a worker only, and check Shown.Win before starting follow-up work.
-func (m *Manager) ShowTask(cfg config.Settings, trigger, text string, anchor *Anchor, phase, message string, valid func() bool, cancel context.CancelFunc) Shown {
+func (m *Manager) ShowTask(cfg config.Settings, trigger, text string, anchor *Anchor, status TaskStatus, valid func() bool, cancel context.CancelFunc) Shown {
 	var shown Shown
 	// Presentation and close commit on the same UI thread. A delayed close
 	// cannot pass validation and then race a new presentation before Hide.
@@ -209,7 +217,7 @@ func (m *Manager) ShowTask(cfg config.Settings, trigger, text string, anchor *An
 		}
 		m.mu.Lock()
 		b.stopIdleTimer()
-		b.replaceContent(cfg, trigger, text, phase, message, cancel)
+		b.replaceContent(cfg, trigger, text, status.Phase, status.Message, cancel)
 		b.present()
 		b.canShow = valid
 		b.workspace = platform.WorkspaceGeneration()

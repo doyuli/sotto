@@ -191,8 +191,10 @@ func TestEngineRoutingAndBudget(t *testing.T) {
 			if got.RetryCount > 1 {
 				t.Fatal("retry budget exceeded")
 			}
-			if errors.Is(err, failure) && !strings.Contains(UserMessage(err), "语言包") {
-				t.Fatalf("lost language-pack message: %s", UserMessage(err))
+			if errors.Is(err, failure) {
+				if message, retry := FailureFeedback(err); !strings.Contains(message, "语言包") || retry {
+					t.Fatalf("language-pack feedback: message=%q retry=%t", message, retry)
+				}
 			}
 		})
 	}
@@ -378,7 +380,9 @@ func TestTensorBoundsAndUserMessage(t *testing.T) {
 	if n, err := tensorElements([]int64{1, 3, 48, 320}); err != nil || n != 46080 {
 		t.Fatalf("elements %d %v", n, err)
 	}
-	if UserMessage(pipeline.ErrLimit) == UserMessage(errors.New("generic")) {
+	limit, retry := FailureFeedback(pipeline.ErrLimit)
+	generic, _ := FailureFeedback(errors.New("generic"))
+	if !retry || limit == generic {
 		t.Fatal("limit message missing")
 	}
 }

@@ -147,7 +147,7 @@ func (m *Manager) Cancel(win *mygo.Window, session string, revision int64) {
 }
 
 // CompleteCapture updates the existing progress bubble instead of reopening it.
-func (m *Manager) CompleteCapture(cfg config.Settings, shown Shown, text, message string) bool {
+func (m *Manager) CompleteCapture(cfg config.Settings, shown Shown, text string, status TaskStatus) bool {
 	m.mu.Lock()
 	var state BubbleState
 	var view *bubbleView
@@ -155,10 +155,7 @@ func (m *Manager) CompleteCapture(cfg config.Settings, shown Shown, text, messag
 	for _, b := range m.byID {
 		if b.win == shown.Win && !b.closeClaimed && b.sessionID == shown.ReqID && b.revision == -1 {
 			b.cancelCapture = nil
-			b.text, b.message, b.phase = text, message, ""
-			if message != "" {
-				b.phase = "error"
-			}
+			b.text, b.phase, b.message = text, status.Phase, status.Message
 			state = m.state(b, cfg)
 			view = b.view
 			found = true
@@ -198,7 +195,7 @@ func (b *bubble) stopPresentation() RunStoppedMsg {
 	b.fullRevision, b.fullReqID = b.revision, ""
 	b.canShow = func() bool { return false }
 	if b.phase == "recognizing" {
-		b.phase, b.message = "error", "已取消识别，可重新框选或直接输入"
+		b.phase, b.message = PhaseScreenshotRetry, "已取消识别，可重新框选或直接输入"
 	}
 	return RunStoppedMsg{SessionID: b.sessionID, ShowID: b.showID, Revision: b.revision}
 }

@@ -409,6 +409,41 @@ func TestBubbleViewOCRPin(t *testing.T) {
 	}
 }
 
+func TestBubbleOffersScreenshotForRecoverableSelectionFailure(t *testing.T) {
+	// Editing and submitting manually must not carry over the prior capture action.
+	cfg := testBubbleConfig()
+	var started int
+	v := newBubbleView(1, cfg, bubbleViewActions{startOCR: func() { started++ }})
+	v.applyState(BubbleState{
+		SessionID: "blocked", ReqID: "blocked", Trigger: "selection",
+		Phase: PhaseScreenshotRetry, Message: "为保留剪贴板内容，已跳过本次划词",
+		Settings: cfg,
+	}, false)
+	tt := ui.NewTester(v.render, 480, 420)
+	if err := tt.Click("截图翻译"); err != nil || started != 1 {
+		t.Fatalf("screenshot action: calls=%d err=%v", started, err)
+	}
+	if err := tt.Click("要翻译的原文"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("example")
+	tt.Key(0, ui.KeyEnter)
+	v.applyMeta(RunMetaMsg{ReqID: v.reqID, InputError: "原文过长，请分次提交"})
+	tt.Frame()
+	if _, found := tt.Find("截图翻译"); found {
+		t.Fatal("manual input error kept the old screenshot action")
+	}
+
+	v.applyState(BubbleState{
+		Generation: 1, SessionID: "permission", Trigger: "ocr", Phase: "error",
+		Message: "请在系统设置中允许 Sotto 录制屏幕", Settings: cfg,
+	}, false)
+	tt.Frame()
+	if _, found := tt.Find("重新框选"); found {
+		t.Fatal("screen recording permission error offered to select a new region")
+	}
+}
+
 func TestSelectionNoticeSurvivesInputError(t *testing.T) {
 	// A failed source cleanup used to replace the clipboard warning above the composer.
 	const notice = "剪贴板未能完整还原，粘贴时请留意内容"
@@ -420,11 +455,17 @@ func TestSelectionNoticeSurvivesInputError(t *testing.T) {
 	if !tt.HasText(notice) {
 		t.Fatal("missing selection notice")
 	}
+	if _, found := tt.Find("截图翻译"); found {
+		t.Fatal("clipboard notice for usable text offered screenshot translation")
+	}
 	inputError := translate.UserMessage(translate.ErrEmptySource)
 	v.applyMeta(RunMetaMsg{ReqID: "s", InputError: inputError})
 	tt.Frame()
 	if !tt.HasText(inputError + "\n" + notice) {
 		t.Fatalf("missing input error or clipboard notice: %v", tt.Texts())
+	}
+	if _, found := tt.Find("截图翻译"); found {
+		t.Fatal("source cleanup error offered screenshot translation")
 	}
 	v.applyState(BubbleState{Trigger: "input", SessionID: "next", Generation: 2, Settings: cfg}, false)
 	tt.Frame()

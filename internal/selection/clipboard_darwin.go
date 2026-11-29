@@ -260,7 +260,7 @@ func copyMacSelection(ctx context.Context, source macSource, mainKey int, protec
 		return Selection{}, err
 	}
 	if secureInput() {
-		return Selection{}, ErrClipboardUnsafe
+		return Selection{}, ErrProtectedSelection
 	}
 	stage = "wait_slot"
 	select {

@@ -210,7 +210,7 @@ func grabUIAWith(ctx context.Context, read func(func(string, string)) (Selection
 			outcome = "pattern_missing"
 		case errors.Is(a.err, errUIAEmpty):
 			outcome = "empty"
-		case errors.Is(a.err, errProtectedSelection):
+		case errors.Is(a.err, ErrProtectedSelection):
 			outcome = "protected"
 		case errors.Is(a.err, errUIAMiss):
 			outcome = "miss"
@@ -326,7 +326,7 @@ func uiaElementSelection(elem unsafe.Pointer, selected func(string)) (Selection,
 		return Selection{}, errUIAMiss
 	}
 	if password != 0 {
-		return Selection{}, errProtectedSelection
+		return Selection{}, ErrProtectedSelection
 	}
 
 	var pattern unsafe.Pointer

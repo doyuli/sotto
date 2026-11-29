@@ -37,9 +37,9 @@ func TestReadSelectionParentsStopsAtProtectedElement(t *testing.T) {
 		if node != 2 {
 			t.Fatalf("read past protected element: %d", node)
 		}
-		return Selection{}, errProtectedSelection
+		return Selection{}, ErrProtectedSelection
 	}, func(node int) int { return node + 1 }, func(int) {})
-	if !errors.Is(err, errProtectedSelection) {
+	if !errors.Is(err, ErrProtectedSelection) {
 		t.Fatalf("expected protected selection, got %v", err)
 	}
 }

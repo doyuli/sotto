@@ -126,19 +126,21 @@ func finish(t Text) (Text, error) {
 	t.Text, t.Blocks = doc.Text, doc.Blocks
 	return t, nil
 }
-func UserMessage(err error) string {
+
+// FailureFeedback explains recognition errors and whether selecting a new region can help.
+func FailureFeedback(err error) (message string, retryRegion bool) {
 	switch {
 	case errors.Is(err, context.Canceled):
-		return "文字识别已取消"
+		return "文字识别已取消", true
 	case errors.Is(err, context.DeadlineExceeded):
-		return "文字识别超时，请缩小框选范围后重试"
+		return "文字识别超时，请缩小框选范围后重试", true
 	case errors.Is(err, pipeline.ErrLimit):
-		return "截图内容过大或文字行过长，请缩小框选范围后重试"
+		return "截图内容过大或文字行过长，请缩小框选范围后重试", true
 	case errors.Is(err, errVisionLanguage):
-		return "当前 macOS OCR 不支持所选语言，请切换语言或使用自动识别"
+		return "当前 macOS OCR 不支持所选语言，请切换语言或使用自动识别", false
 	case err != nil && strings.Contains(err.Error(), "language pack"):
-		return "系统 OCR 语言包不可用，请在 Windows 设置中安装所需语言的文字识别功能"
+		return "系统 OCR 语言包不可用，请在 Windows 设置中安装所需语言的文字识别功能", false
 	default:
-		return "文字识别失败，请重新框选或直接输入"
+		return "文字识别失败，请重新框选或直接输入", true
 	}
 }

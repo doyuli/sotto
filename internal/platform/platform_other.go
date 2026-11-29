@@ -8,7 +8,7 @@ import (
 
 func Init()                                                  {}
 func WorkspaceGeneration() uint64                            { return 0 }
-func SelectionPermissionMessage(error) string                { return "" }
+func PermissionMessage(error) string                         { return "" }
 func SettingsWindow(o mygo.WindowOptions) mygo.WindowOptions { return o }
 func ShowBubbleWindow(w *mygo.Window, trigger string)        { w.Show() }
 func ConfigureScreenshotWindow(w *mygo.Window, bounds mygo.Rectangle) error {

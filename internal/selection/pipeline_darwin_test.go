@@ -25,7 +25,7 @@ func TestMacSelectionFallbackAndPermission(t *testing.T) {
 		{copied: true},
 		{permissionErr: denied, wantErr: denied},
 		{readErr: ErrSourceChanged, wantErr: ErrSourceChanged},
-		{readErr: errProtectedSelection, wantErr: errProtectedSelection},
+		{readErr: ErrProtectedSelection, wantErr: ErrProtectedSelection},
 	} {
 		copied := false
 		_, err := readMacSelection(context.Background(), func(ctx context.Context) error { return ctx.Err() }, func() error { return tc.permissionErr }, func(context.Context) (Selection, error) { return Selection{Text: tc.text}, tc.readErr }, func(context.Context) (Selection, error) { copied = true; return Selection{Text: "copy"}, nil })

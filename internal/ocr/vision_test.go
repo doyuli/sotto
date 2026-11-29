@@ -18,6 +18,8 @@ func TestVisionLanguageMapping(t *testing.T) {
 	}
 	if _, err := visionLanguages("ko", supported); err == nil {
 		t.Fatal("accepted unsupported language")
+	} else if _, retry := FailureFeedback(err); retry {
+		t.Fatal("an unsupported Vision language offered a new screenshot")
 	}
 }
 

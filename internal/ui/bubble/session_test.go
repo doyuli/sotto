@@ -121,7 +121,7 @@ func TestPinReclaimsTransientSlotAndRevokesDisplacedWork(t *testing.T) {
 	if b, displaced := m.changePin(cfg, input.win, input.id, "input", 2, false); b != input || displaced != ocr || m.transient != input || input.pinned {
 		t.Fatal("unpinning did not reclaim the slot and identify the displaced window for destruction")
 	}
-	if ocrCtx.Err() != context.Canceled || m.CompleteCapture(cfg, Shown{Win: ocr.win, ReqID: "ocr"}, "late OCR", "") {
+	if ocrCtx.Err() != context.Canceled || m.CompleteCapture(cfg, Shown{Win: ocr.win, ReqID: "ocr"}, "late OCR", TaskStatus{}) {
 		t.Fatal("displaced OCR work survived slot replacement")
 	}
 	if inputRun.Err() != nil || input.sessionID != "input" {
@@ -432,7 +432,7 @@ func TestOCRCompletionBeforeFirstShowPreservesNativeReadiness(t *testing.T) {
 	b.replaceContent(config.Default(), "ocr", "", "recognizing", "", nil)
 	b.present()
 	session, show, generation := b.sessionID, b.showID, b.generation
-	if !m.CompleteCapture(config.Default(), Shown{Win: b.win, ReqID: session}, "recognized text", "") {
+	if !m.CompleteCapture(config.Default(), Shown{Win: b.win, ReqID: session}, "recognized text", TaskStatus{}) {
 		t.Fatal("current capture completion rejected")
 	}
 	if b.text != "recognized text" || b.phase != "" || b.sessionID != session || b.showID != show || b.generation != generation {

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"image"
 	"log"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"sotto/internal/capture"
 	"sotto/internal/ocr"
+	"sotto/internal/platform"
 	"sotto/internal/translate"
 	"sotto/internal/ui/bubble"
 	"sotto/internal/ui/snip"
@@ -16,11 +18,22 @@ import (
 
 func (a *application) snipFailed(task snip.Task, err error) {
 	log.Printf("capture: %v", err)
+	status := snapshotFailureStatus(err)
 	if entry, ok := task.(*entryTask); ok && entry.minimal {
-		a.showMinimalEntryError(entry, entry.source(), capture.SnapshotUserMessage(err))
+		a.showMinimalEntryError(entry, entry.source(), status.Message)
 		return
 	}
-	go a.bubbles.ShowTask(a.settings(), "ocr", "", nil, "error", capture.SnapshotUserMessage(err), task.Valid, task.Cancel)
+	go a.bubbles.ShowTask(a.settings(), "ocr", "", nil, status, task.Valid, task.Cancel)
+}
+
+func snapshotFailureStatus(err error) bubble.TaskStatus {
+	if message := platform.PermissionMessage(err); message != "" {
+		return bubble.TaskStatus{Phase: "error", Message: message}
+	}
+	if errors.Is(err, capture.ErrLimit) {
+		return bubble.TaskStatus{Phase: "error", Message: "屏幕截图过大，请降低显示分辨率或减少启用的显示器后重试"}
+	}
+	return bubble.TaskStatus{Phase: bubble.PhaseScreenshotRetry, Message: "截屏失败，请重试"}
 }
 
 // snipDone crops the snapshot and starts recognition after the overlays close.
@@ -40,29 +53,29 @@ func (a *application) snipDone(shot *snip.Capture) {
 		if !task.Valid() {
 			return
 		}
-		phase, message := "recognizing", "正在识别文字…"
+		status := bubble.TaskStatus{Phase: "recognizing"}
 		if err != nil {
-			phase, message = "error", capture.UserMessage(err)
+			status = bubble.TaskStatus{Phase: bubble.PhaseScreenshotRetry, Message: capture.UserMessage(err)}
 			log.Printf("capture: %v", err)
 		}
-		shown := a.bubbles.ShowTask(a.settings(), "ocr", "", anchor, phase, message, task.Valid, task.Cancel)
+		shown := a.bubbles.ShowTask(a.settings(), "ocr", "", anchor, status, task.Valid, task.Cancel)
 		if shown.Win == nil || err != nil || !task.Valid() {
 			return
 		}
-		text, message := recognizeScreenshot(task.Context(), img)
+		text, status := recognizeScreenshot(task.Context(), img)
 		if !task.Valid() {
 			return
 		}
-		if !a.bubbles.CompleteCapture(a.settings(), shown, text, message) {
+		if !a.bubbles.CompleteCapture(a.settings(), shown, text, status) {
 			return
 		}
-		if message == "" && task.Valid() {
+		if text != "" && task.Valid() {
 			a.runTranslation(shown.Win, bubble.RunReq{ReqID: shown.ReqID, SessionID: shown.ReqID, Revision: 0, Source: "ocr", Text: text})
 		}
 	}()
 }
 
-func recognizeScreenshot(ctx context.Context, img image.Image) (text, message string) {
+func recognizeScreenshot(ctx context.Context, img image.Image) (string, bubble.TaskStatus) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	result, err := ocr.Recognize(ctx, img)
@@ -70,13 +83,18 @@ func recognizeScreenshot(ctx context.Context, img image.Image) (text, message st
 		if ctx.Err() != context.Canceled {
 			log.Printf("ocr: %v", err)
 		}
-		return "", ocr.UserMessage(err)
+		message, retry := ocr.FailureFeedback(err)
+		status := bubble.TaskStatus{Phase: "error", Message: message}
+		if retry {
+			status.Phase = bubble.PhaseScreenshotRetry
+		}
+		return "", status
 	}
 	if strings.TrimSpace(result.Text) == "" {
-		return "", "未识别到文字，请框选完整文字后重试"
+		return "", bubble.TaskStatus{Phase: bubble.PhaseScreenshotRetry, Message: "未识别到文字，请框选包含文字的区域"}
 	}
 	if err := translate.ValidateInput(result.Text); err != nil {
-		return "", translate.UserMessage(err)
+		return "", bubble.TaskStatus{Phase: bubble.PhaseScreenshotRetry, Message: "识别文字过长，请缩小框选范围后重试"}
 	}
-	return result.Text, ""
+	return result.Text, bubble.TaskStatus{}
 }

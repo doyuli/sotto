@@ -142,11 +142,11 @@ func TestBubbleDismissRecognitionRejectsLateCaptureAndShow(t *testing.T) {
 				t.Fatal("recognition dismissal did not cancel capture")
 			}
 			before := m.state(b, config.Default())
-			if before.Phase != "error" || before.Message == "" {
+			if before.Phase != PhaseScreenshotRetry || before.Message == "" {
 				t.Fatalf("dismissed recognition still appears pending: %+v", before)
 			}
-			for _, message := range []string{"", "late recognition error"} {
-				if m.CompleteCapture(config.Default(), shown, "late recognized text", message) {
+			for _, status := range []TaskStatus{{}, {Phase: "error", Message: "late recognition error"}} {
+				if m.CompleteCapture(config.Default(), shown, "late recognized text", status) {
 					t.Fatal("dismissed capture completed into the stopped session")
 				}
 			}
@@ -167,7 +167,7 @@ func TestBubbleDismissedCaptureRequiresOpenPresentation(t *testing.T) {
 	// check. A close claim must independently prevent committing recognition.
 	b.closeClaimed = true
 	before := m.state(b, config.Default())
-	if m.CompleteCapture(config.Default(), shown, "late recognized text", "") {
+	if m.CompleteCapture(config.Default(), shown, "late recognized text", TaskStatus{}) {
 		t.Fatal("capture ignored closure while its recognition revision still matched")
 	}
 	if after := m.state(b, config.Default()); !reflect.DeepEqual(before, after) {
@@ -271,7 +271,7 @@ func TestBubbleDismissAllowsReplacementButNotOldSession(t *testing.T) {
 					t.Fatal("old session entered the replacement")
 				}
 			}
-			if b.claimClose(oldSession, oldShow, 1<<60) || m.CompleteCapture(config.Default(), Shown{Win: b.win, ReqID: oldSession}, "old capture", "") {
+			if b.claimClose(oldSession, oldShow, 1<<60) || m.CompleteCapture(config.Default(), Shown{Win: b.win, ReqID: oldSession}, "old capture", TaskStatus{}) {
 				t.Fatal("old presentation callback affected replacement")
 			}
 			full, retry := startDismissTestJobs(t, m, b, nil)
@@ -293,7 +293,7 @@ func TestBubblePresentationAndCaptureCompletionDoNotDismissJobs(t *testing.T) {
 	if !b.claimShow() || capture.Err() != nil {
 		t.Fatal("first presentation dismissed pending capture")
 	}
-	if !m.CompleteCapture(config.Default(), Shown{Win: b.win, ReqID: b.sessionID}, "recognized text", "") {
+	if !m.CompleteCapture(config.Default(), Shown{Win: b.win, ReqID: b.sessionID}, "recognized text", TaskStatus{}) {
 		t.Fatal("current capture completion rejected")
 	}
 	if capture.Err() != nil || b.closeClaimed || !b.canShow() || b.revision != -1 || !b.presentationShown || b.cancelCapture != nil {
