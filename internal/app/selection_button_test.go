@@ -24,6 +24,7 @@ func TestSelectionButtonShowsOnlyAfterReadingText(t *testing.T) {
 	}{
 		{name: "clipboard", text: "\ufeff  first\r\nsecond ", want: "first\nsecond"},
 		{name: "whitespace", text: "\ufeff \r\n"},
+		{name: "protected clipboard", err: selection.ErrClipboardCopySkipped},
 		{name: "empty", err: selection.ErrNoSelection},
 		{name: "source changed", text: "stale text", err: selection.ErrSourceChanged},
 	} {
@@ -68,7 +69,7 @@ func TestSelectionButtonDropsTextFromCanceledRead(t *testing.T) {
 func TestSelectionButtonUsesTheConfirmedTextWhileItIsCurrent(t *testing.T) {
 	// The click reuses the selection already read before the button was shown.
 	watch := &selectionButtonWatch{}
-	want := selection.Selection{Text: "selected webpage text", Via: "ax"}
+	want := selection.Selection{Text: "selected webpage text", Via: "clipboard", ClipboardNotRestored: true}
 	var sourceErr error
 	grab := watch.confirmedSelection(1, want, func(context.Context) error { return sourceErr })
 	if got, err := grab(t.Context()); err != nil || got != want {

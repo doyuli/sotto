@@ -127,7 +127,9 @@ Bubble view state belongs to the UI thread. Publish background results through `
 
 Sotto restores the previous clipboard when it has a complete backup and can verify that the simulated copy is still current. If it detects a newer copy or cannot verify ownership, it leaves the clipboard alone.
 
-Once Sotto has read a stable selection, it can translate it even if restoration fails. Discard the result if the source window changes or user input cancels capture before delivery. A later shortcut or manual translation can proceed normally.
+With **划词时保护剪贴板** enabled, a missing or incomplete backup stops the fallback before it sends copy. A shortcut shows the reason in the bubble or minimal overlay. A passive selection probe leaves the button hidden. The preference defaults to off.
+
+Once Sotto has read a stable selection, it translates it even if restoration was skipped or failed. The full bubble shows a clipboard notice above the source text. Minimal mode shows the translation alone. Discard the result if the source window changes or user input cancels capture before delivery. A later shortcut or manual translation can proceed normally.
 
 Platform-specific checks are documented in the [Windows clipboard fallback](windows.md#3-selection-text-capture-and-clipboard-discipline) and [macOS selection capture](macos.md#3-selection-text-capture) sections.
 

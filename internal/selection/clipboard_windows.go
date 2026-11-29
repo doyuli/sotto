@@ -4,19 +4,18 @@ package selection
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"runtime"
 )
 
 func grabClipboard(ctx context.Context) (Selection, error) {
 	hwnd, pid, class := foregroundWindow()
-	return grabClipboardFrom(ctx, hwnd, pid, class)
+	return grabClipboardFrom(ctx, hwnd, pid, class, false)
 }
 
 // A copy is a bounded transaction. Never undo a late write in the background:
 // a later deliberate copy from the same process cannot be distinguished by PID.
-func grabClipboardFrom(ctx context.Context, hwnd uintptr, pid uint32, class string) (sel Selection, err error) {
+func grabClipboardFrom(ctx context.Context, hwnd uintptr, pid uint32, class string, protectClipboard bool) (sel Selection, err error) {
 	stage := "wait_slot"
 	defer func() { logCopyResult(ctx, stage, err) }()
 	select {
@@ -51,20 +50,14 @@ func grabClipboardFrom(ctx context.Context, hwnd uintptr, pid uint32, class stri
 	defer runtime.UnlockOSThread()
 	stage = "snapshot"
 	saved, before, err := saveClipboard()
-	if errors.Is(err, ErrSourceChanged) {
-		return Selection{}, err
-	}
 	var prepared *preparedClipboard
 	if err == nil {
 		stage = "prepare_restore"
 		prepared, err = prepareClipboardRestore(saved)
 	}
-	if err != nil {
-		logSelection(ctx, "clipboard copy without restore: stage=%s err=%v", stage, err)
-	} else {
+	if prepared != nil {
 		defer prepared.free()
 	}
-	stage = "send_copy"
 	// A delayed clipboard provider can take time. Recheck the source before injecting copy.
 	if copyControlsDown(keyDown) {
 		return Selection{}, fmt.Errorf("key or button held before copy injection: %w", ErrSourceChanged)
@@ -72,12 +65,13 @@ func grabClipboardFrom(ctx context.Context, hwnd uintptr, pid uint32, class stri
 	if clipboardSeq() != before || !sameForeground(hwnd, pid) {
 		return Selection{}, fmt.Errorf("clipboard or foreground before copy injection: %w", ErrSourceChanged)
 	}
-	if err := ctx.Err(); err != nil {
-		return Selection{}, err
-	}
 	if err := watch.check("preparing to send copy"); err != nil {
 		return Selection{}, err
 	}
+	if err := checkClipboardBackup(ctx, protectClipboard, stage, err); err != nil {
+		return Selection{}, err
+	}
+	stage = "send_copy"
 	if !sendCopy(chord, watch.marker) {
 		return Selection{}, ErrNoSelection
 	}
@@ -117,16 +111,12 @@ func grabClipboardFrom(ctx context.Context, hwnd uintptr, pid uint32, class stri
 	}
 	if !owned || !stillOwned || prepared == nil {
 		stage = "read_without_restore"
-		return finishClipboardCopy(ctx, text, nil)
+		return finishClipboardCopy(ctx, text, errRestoreSkipped)
 	}
 	stage = "restore"
-	owner, cleanup, err := clipboardOwner()
-	if err == nil {
-		err = prepared.restore(owner, func() bool {
-			owned, _ := checkClipboardOwner(pid)
-			return owned && clipboardSeq() == seq && sameForeground(hwnd, pid) && watch.unchanged()
-		})
-		cleanup()
-	}
+	err = prepared.restore(func() bool {
+		owned, _ := checkClipboardOwner(pid)
+		return owned && clipboardSeq() == seq && sameForeground(hwnd, pid) && watch.unchanged()
+	})
 	return watch.finishAfterRestore(ctx, text, err, sameForeground(hwnd, pid))
 }

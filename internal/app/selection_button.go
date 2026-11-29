@@ -179,7 +179,7 @@ func (a *application) handleSelectionPointer(watch *selectionButtonWatch, event 
 	// Cancellation covers a new gesture, a hotkey entry, and shutdown.
 	ctx, cancel := context.WithDeadline(context.Background(), event.At.Add(selectionReadTimeout))
 	b.cancel = cancel
-	read, checkSource := selection.PreparePassive()
+	read, checkSource := selection.PreparePassive(a.settings().ProtectClipboard)
 	go func() {
 		defer cancel()
 		defer a.idleMemory.begin(true)()

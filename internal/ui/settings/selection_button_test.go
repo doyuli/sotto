@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -29,6 +30,37 @@ func TestSelectionButtonSettingSavesBothValues(t *testing.T) {
 			}
 		case <-time.After(time.Second):
 			t.Fatal("selection button preference was not saved")
+		}
+	}
+}
+
+func TestClipboardProtectionSettingPersists(t *testing.T) {
+	// The preference applies to shortcut reads even when the selection button is off.
+	path := filepath.Join(t.TempDir(), "settings.json")
+	saved := make(chan error, 1)
+	v := NewView(TabGeneral, config.Default(), Actions{SaveSettings: func(next config.Settings) error {
+		err := config.Save(path, next)
+		saved <- err
+		return err
+	}})
+	defer v.Dispose()
+	tester := ui.NewTester(v.Render, 660, 600)
+	tester.Frame()
+	for _, want := range []bool{true, false} {
+		if err := tester.Click("切换划词剪贴板保护"); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case err := <-saved:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("clipboard preference was not saved")
+		}
+		got, err := config.Load(path)
+		if err != nil || got.ProtectClipboard != want || got.SelectionButton {
+			t.Fatalf("saved protection=%t button=%t, err=%v", got.ProtectClipboard, got.SelectionButton, err)
 		}
 	}
 }

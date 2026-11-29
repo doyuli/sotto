@@ -350,6 +350,17 @@ func (v *View) renderGeneral(c *ui.Context, p settingsPalette) {
 			})
 		})
 
+		protectClipboard := cfg.ProtectClipboard
+		v.renderSettingRow(c, p, "划词时保护剪贴板", "需要模拟复制时，若无法备份剪贴板，将跳过本次取词", true, func() {
+			ui.Switch(c.Key("protect-clipboard"), &protectClipboard).Label("切换划词剪贴板保护").OnClick(func() {
+				v.mu.Lock()
+				defer v.mu.Unlock()
+				next := v.settings
+				next.ProtectClipboard = protectClipboard
+				v.enqueueSaveLocked(next)
+			})
+		})
+
 		minimalTranslation := cfg.MinimalTranslation
 		v.renderSettingRow(c, p, "简约翻译模式", "划词和截图时仅显示译文，使用排在首位的已启用服务", true, func() {
 			ui.Switch(c, &minimalTranslation).Label("切换简约翻译模式").OnClick(func() {

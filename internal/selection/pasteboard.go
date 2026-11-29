@@ -2,13 +2,7 @@ package selection
 
 import "fmt"
 
-type pasteboardFormat struct {
-	name string
-	data []byte
-}
-type pasteboardItem []pasteboardFormat
 type pasteboardRestoreOps struct {
-	prepare func() error
 	allowed func() bool
 	change  func() int64
 	clear   func() int64
@@ -16,9 +10,6 @@ type pasteboardRestoreOps struct {
 }
 
 func restorePasteboardContents(expected int64, ops pasteboardRestoreOps) error {
-	if err := ops.prepare(); err != nil {
-		return err
-	}
 	if !ops.allowed() || ops.change() != expected {
 		return ErrSourceChanged
 	}
@@ -31,15 +22,14 @@ func restorePasteboardContents(expected int64, ops pasteboardRestoreOps) error {
 
 // Eagerly materialize every representation before copying; a file promise or
 // unreadable private type must never cause a lossy text-only restoration.
-func snapshotPasteboard(types [][]string, read func(int, string, int) ([]byte, error)) ([]pasteboardItem, error) {
+func copyPasteboardFormats(types [][]string, copyFormat func(int, string, int) (int, error)) error {
 	if len(types) > 1024 {
-		return nil, fmt.Errorf("too many pasteboard items")
+		return fmt.Errorf("too many pasteboard items")
 	}
 	var total, other int
-	items := make([]pasteboardItem, len(types))
 	for i, names := range types {
 		if len(names) == 0 || len(names) > 256 {
-			return nil, fmt.Errorf("invalid pasteboard representations")
+			return fmt.Errorf("invalid pasteboard representations")
 		}
 		for _, name := range names {
 			remaining := clipboardSnapshotLimit - total
@@ -47,19 +37,18 @@ func snapshotPasteboard(types [][]string, read func(int, string, int) ([]byte, e
 			if !image {
 				remaining = min(remaining, clipboardOtherLimit-other)
 			}
-			data, err := read(i, name, remaining)
+			size, err := copyFormat(i, name, remaining)
 			if err != nil {
-				return nil, fmt.Errorf("materialize pasteboard item %d type %s: %w", i, name, err)
+				return fmt.Errorf("materialize pasteboard item %d type %s: %w", i, name, err)
 			}
-			if len(data) > remaining {
-				return nil, fmt.Errorf("pasteboard snapshot exceeds budget")
+			if size > remaining {
+				return fmt.Errorf("pasteboard snapshot exceeds budget")
 			}
-			total += len(data)
+			total += size
 			if !image {
-				other += len(data)
+				other += size
 			}
-			items[i] = append(items[i], pasteboardFormat{name, data})
 		}
 	}
-	return items, nil
+	return nil
 }

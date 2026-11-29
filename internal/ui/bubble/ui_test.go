@@ -409,6 +409,30 @@ func TestBubbleViewOCRPin(t *testing.T) {
 	}
 }
 
+func TestSelectionNoticeSurvivesInputError(t *testing.T) {
+	// A failed source cleanup used to replace the clipboard warning above the composer.
+	const notice = "剪贴板未能完整还原，粘贴时请留意内容"
+	cfg := testBubbleConfig()
+	v := newBubbleView(1, cfg, bubbleViewActions{})
+	v.applyState(BubbleState{Trigger: "selection", SessionID: "s", ReqID: "s", Text: "_", Message: notice, Settings: cfg}, false)
+	tt := ui.NewTester(v.render, 480, 560)
+	tt.Frame()
+	if !tt.HasText(notice) {
+		t.Fatal("missing selection notice")
+	}
+	inputError := translate.UserMessage(translate.ErrEmptySource)
+	v.applyMeta(RunMetaMsg{ReqID: "s", InputError: inputError})
+	tt.Frame()
+	if !tt.HasText(inputError + "\n" + notice) {
+		t.Fatalf("missing input error or clipboard notice: %v", tt.Texts())
+	}
+	v.applyState(BubbleState{Trigger: "input", SessionID: "next", Generation: 2, Settings: cfg}, false)
+	tt.Frame()
+	if v.statusMessage() != "" {
+		t.Fatalf("new session kept the old notice: %q", v.statusMessage())
+	}
+}
+
 func TestBubbleViewComposerFocusAcrossDirtyBanner(t *testing.T) {
 	var runs []RunReq
 	cfg := testBubbleConfig()

@@ -84,12 +84,14 @@ func (s macSource) check(ctx context.Context) error {
 	return nil
 }
 
-func prepare(shortcut string, prompt bool) (func(context.Context) (Selection, error), func(context.Context) error) {
+func prepare(shortcut string, prompt, protectClipboard bool) (func(context.Context) (Selection, error), func(context.Context) error) {
 	s := prepareMacSource()
 	mainKey := hotkey.MacMainKeyCode(shortcut)
 	return func(ctx context.Context) (Selection, error) {
 		logSelection(ctx, "event=source pid=%d self=%t", s.pid, s.self)
-		return readMacSelection(ctx, s.check, func() error { return macnative.RequireAccessibility(prompt) }, func(ctx context.Context) (Selection, error) { return readAX(ctx, s) }, func(ctx context.Context) (Selection, error) { return copyMacSelection(ctx, s, mainKey) })
+		return readMacSelection(ctx, s.check, func() error { return macnative.RequireAccessibility(prompt) }, func(ctx context.Context) (Selection, error) { return readAX(ctx, s) }, func(ctx context.Context) (Selection, error) {
+			return copyMacSelection(ctx, s, mainKey, protectClipboard)
+		})
 	}, s.check
 }
 
@@ -117,7 +119,7 @@ func readMacSelection(ctx context.Context, check func(context.Context) error, pe
 	return copy(ctx)
 }
 
-func grab(ctx context.Context) (Selection, error) { return Prepare("")(ctx) }
+func grab(ctx context.Context) (Selection, error) { return Prepare("", false)(ctx) }
 func grabUIA(ctx context.Context) (Selection, error) {
 	s := prepareMacSource()
 	if err := macnative.RequireAccessibility(true); err != nil {
@@ -131,7 +133,7 @@ func grabClipboard(ctx context.Context) (Selection, error) {
 	if err := macnative.RequireAccessibility(true); err != nil {
 		return Selection{}, err
 	}
-	return copyMacSelection(ctx, s, -1)
+	return copyMacSelection(ctx, s, -1, false)
 }
 
 const (

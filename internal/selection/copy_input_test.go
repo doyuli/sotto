@@ -85,7 +85,7 @@ func TestCopySourceAfterRestore(t *testing.T) {
 			got, err := watch.finishAfterRestore(t.Context(), "selected", tc.restoreErr, tc.foreground)
 			want := Selection{}
 			if tc.wantErr == nil {
-				want = Selection{Text: "selected", Via: "clipboard"}
+				want = Selection{Text: "selected", Via: "clipboard", ClipboardNotRestored: tc.restoreErr != nil}
 			}
 			if got != want || !errors.Is(err, tc.wantErr) {
 				t.Fatalf("selection=%+v err=%v", got, err)

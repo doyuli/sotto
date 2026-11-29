@@ -371,6 +371,10 @@ func (v *bubbleView) applyMeta(meta RunMetaMsg) {
 		}
 	}
 	if meta.InputError != "" {
+		// Source cleanup can reject text after the selection notice is already visible.
+		if v.trigger == "selection" && v.phase == "" && v.message != "" {
+			meta.InputError += "\n" + v.message
+		}
 		v.phase, v.message = "error", meta.InputError
 	}
 	if v.retryService == "" {

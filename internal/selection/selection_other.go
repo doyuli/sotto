@@ -28,7 +28,7 @@ func CapturePrimaryPress() PrimaryPress { return PrimaryPress{} }
 
 func WindowOwnsForeground(hwnd uintptr) bool { return false }
 
-func prepare(_ string, _ bool) (func(context.Context) (Selection, error), func(context.Context) error) {
+func prepare(_ string, _ bool, _ bool) (func(context.Context) (Selection, error), func(context.Context) error) {
 	return grab, func(context.Context) error { return ErrUnsupported }
 }
 

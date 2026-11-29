@@ -88,7 +88,7 @@ Selection translation follows a two-tier strategy in `internal/selection`:
    - Reads `kAXSelectedTextAttribute`. If text is present, it returns directly without touching the system clipboard.
 2. **Fallback Path (Guarded Simulated Copy)**:
    - When AX yields no selected text (`ErrNoSelection` or an empty successful result), Sotto may simulate `⌘C` via `CGEventPost`; other AX errors are returned. `IsSecureEventInputEnabled` blocks simulated copy in secure input contexts, returning `ErrClipboardUnsafe` before injection.
-   - **Pasteboard Preservation**: Sotto attempts to snapshot every representation of every item before simulating copy. If a representation is unreadable or exceeds the budget, a stable copy can still supply the selection and remains on the pasteboard.
+   - **Pasteboard Preservation**: Sotto attempts to snapshot every representation of every item before simulating copy. If a representation is unreadable or exceeds the budget, clipboard protection skips simulated copy. With the default setting, a stable copy can still supply the selection and remains on the pasteboard.
    - **Guards**: Pasteboard `changeCount` checks detect version changes; they do not identify the writer. The transaction also checks the source application, workspace generation, held controls, secure input, and local/global input events. If ownership becomes uncertain, Sotto skips restoration. The backup is scoped to the current copy transaction. Future selection requests proceed normally. macOS provides no pasteboard lock or compare-and-swap operation, so these checks cannot make version validation and writing atomic.
 
 ---
@@ -165,8 +165,8 @@ Two macOS system permissions are required:
 ### Pasteboard snapshot scheduling
 
 All NSPasteboard and NSPasteboardItem access stays on the main thread. Snapshotting
-returns to the event loop between representations, retains an immutable NSData
-copy, and copies its bytes into Go storage on the selection goroutine. Each turn
+builds detached pasteboard items from immutable NSData copies before sending
+the copy shortcut and yields to the event loop between representations. Each turn
 checks cancellation and the original change count, including a final check before
 accepting the snapshot. A synchronous promised-data provider can still block its
 individual `dataForType:` call; this is not a hard timeout. Restoration and recovery

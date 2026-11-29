@@ -261,3 +261,33 @@ func TestSelectionFeedbackForCurrentEntry(t *testing.T) {
 		t.Error("successful capture showed an error")
 	}
 }
+
+func TestClipboardSelectionFeedbackByMode(t *testing.T) {
+	// An advisory must not prevent a reliable selection from reaching translation.
+	const skipped = "为保留剪贴板内容，已跳过本次划词"
+	const warning = "剪贴板未能完整还原，粘贴时请留意内容"
+	current := selection.Selection{Text: "word", ClipboardNotRestored: true}
+	for _, tc := range []struct {
+		name                  string
+		sel                   selection.Selection
+		err                   error
+		minimal               bool
+		wantText, wantMessage string
+	}{
+		{"bubble continues", current, nil, false, "word", warning},
+		{"minimal continues", current, nil, true, "word", ""},
+		{"bubble blocked", selection.Selection{}, selection.ErrClipboardCopySkipped, false, "", skipped},
+		{"minimal blocked", selection.Selection{}, selection.ErrClipboardCopySkipped, true, "", skipped},
+		{"restored", selection.Selection{Text: "word"}, nil, false, "word", ""},
+		{"empty unrestored copy", selection.Selection{ClipboardNotRestored: true}, selection.ErrNoSelection, false, "", selectionFeedback(selection.ErrNoSelection) + "\n" + warning},
+		{"minimal empty copy", selection.Selection{ClipboardNotRestored: true}, selection.ErrNoSelection, true, "", selectionFeedback(selection.ErrNoSelection)},
+		{"oversized unrestored copy", selection.Selection{Text: strings.Repeat("字", translate.MaxInputRunes+1), ClipboardNotRestored: true}, nil, false, "", translate.UserMessage(translate.ErrInputLimit) + "\n" + warning},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			text, message := selectionContent(tc.sel, tc.err, tc.minimal)
+			if text != tc.wantText || message != tc.wantMessage {
+				t.Fatalf("text=%q message=%q", text, message)
+			}
+		})
+	}
+}

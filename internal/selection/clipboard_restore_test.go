@@ -87,6 +87,33 @@ func TestPayloadFailurePreservesOtherFormats(t *testing.T) {
 	}
 }
 
+func TestClipboardBackupPolicy(t *testing.T) {
+	// Only backup failures may fall through to simulated copy in the default mode.
+	failure := errors.New("unreadable format")
+	for _, tc := range []struct {
+		name            string
+		protect         bool
+		backupErr, want error
+	}{
+		{"protected with backup", true, nil, nil},
+		{"protected without backup", true, failure, ErrClipboardCopySkipped},
+		{"unprotected without backup", false, failure, nil},
+		{"protected source changed", true, ErrSourceChanged, ErrSourceChanged},
+		{"unprotected source changed", false, ErrSourceChanged, ErrSourceChanged},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := checkClipboardBackup(t.Context(), tc.protect, "snapshot", tc.backupErr); !errors.Is(err, tc.want) {
+				t.Fatalf("backup decision = %v, want %v", err, tc.want)
+			}
+		})
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := checkClipboardBackup(ctx, true, "snapshot", failure); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled backup decision = %v", err)
+	}
+}
+
 // A stable selection used to be lost whenever writing back its backup failed.
 func TestFinishClipboardCopy(t *testing.T) {
 	writeFailure := errors.New("write failed")
@@ -95,6 +122,8 @@ func TestFinishClipboardCopy(t *testing.T) {
 		restoreErr, wantErr error
 	}{
 		{"ordinary copy", "selected", nil, nil},
+		{"skipped restoration", "selected", errRestoreSkipped, nil},
+		{"empty without restoration", "", errRestoreSkipped, ErrNoSelection},
 		{"write failed after reading", "selected", writeFailure, nil},
 		{"empty copy", "", nil, ErrNoSelection},
 		{"empty and write failed", "", writeFailure, writeFailure},
@@ -102,8 +131,9 @@ func TestFinishClipboardCopy(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := finishClipboardCopy(t.Context(), tc.text, tc.restoreErr)
-			if !errors.Is(err, tc.wantErr) || (err != nil && got.Text != "") ||
-				(err == nil && (got.Text != tc.text || got.Via != "clipboard")) {
+			wantWarning := tc.restoreErr != nil && !errors.Is(tc.restoreErr, ErrSourceChanged)
+			if !errors.Is(err, tc.wantErr) || got.ClipboardNotRestored != wantWarning ||
+				(err != nil && got.Text != "") || (err == nil && (got.Text != tc.text || got.Via != "clipboard")) {
 				t.Errorf("selection=%+v err=%v", got, err)
 			}
 		})

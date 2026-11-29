@@ -4,6 +4,7 @@ package selection
 
 import (
 	"bytes"
+	"runtime"
 	"testing"
 )
 
@@ -38,5 +39,25 @@ func TestClipboardPalettePreparationRejectsInvalidPayload(t *testing.T) {
 			procDeleteObject.Call(h)
 			t.Fatalf("invalid palette accepted: %v", data)
 		}
+	}
+}
+
+func TestClipboardRestorePreparesAndReleasesOwner(t *testing.T) {
+	// An owner creation failure used to surface only after copy replaced the clipboard.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	p, err := prepareClipboardRestore(&clipboardSnapshot{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.free()
+	owner := p.owner
+	isWindow := modUser32.NewProc("IsWindow")
+	if live, _, _ := isWindow.Call(owner); live == 0 {
+		t.Fatal("restore owner unavailable before copy")
+	}
+	p.free()
+	if live, _, _ := isWindow.Call(owner); live != 0 {
+		t.Fatal("restore owner survived the transaction")
 	}
 }

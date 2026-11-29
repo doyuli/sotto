@@ -287,6 +287,9 @@ func TestNormalizePartialFile(t *testing.T) {
 	if got.MinimalTranslation {
 		t.Error("legacy settings should use the full translation bubble")
 	}
+	if got.ProtectClipboard {
+		t.Error("legacy settings should allow simulated copy without a backup")
+	}
 	if got.SelectionButton {
 		t.Error("legacy settings should keep the selection button off")
 	}

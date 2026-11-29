@@ -25,12 +25,15 @@ func TestMacIsolatedPasteboardItems(t *testing.T) {
 		board := macnative.Class("NSPasteboard").Send(macnative.Sel("pasteboardWithUniqueName"))
 		defer board.Send(macnative.Sel("releaseGlobally"))
 		objects := macnative.Array()
-		expected := [][]byte{[]byte("selected text"), []byte{0, 1, 255}}
+		expected := [][]byte{[]byte("selected text"), []byte{0, 1, 255}, {}}
 		for _, payload := range expected {
 			item := macnative.Class("NSPasteboardItem").Send(macnative.Sel("alloc")).Send(macnative.Sel("init"))
 			item.Send(macnative.Sel("autorelease"))
 			if !objc.Send[bool](item, macnative.Sel("setData:forType:"), macnative.Data(payload), macnative.String("app.sotto.test")) {
 				t.Fatal("prepare item")
+			}
+			if !objc.Send[bool](item, macnative.Sel("setData:forType:"), macnative.Data([]byte("alternate")), macnative.String("app.sotto.alternate")) {
+				t.Fatal("prepare alternate format")
 			}
 			objects.Send(macnative.Sel("addObject:"), item)
 		}
@@ -42,15 +45,11 @@ func TestMacIsolatedPasteboardItems(t *testing.T) {
 		turns := 0
 		dispatch := func(fn func()) { turns++; macnative.Pool(fn) }
 		saved, err := snapshotMacPasteboard(context.Background(), func() objc.ID { return board }, dispatch)
-		if err != nil || saved == nil || len(saved) != len(expected) {
+		if err != nil || saved == 0 {
 			t.Fatalf("snapshot: %v, %v", saved, err)
 		}
-		for i, payload := range expected {
-			if len(saved[i]) != 1 || !bytes.Equal(saved[i][0].data, payload) {
-				t.Fatalf("snapshot item %d lost data", i)
-			}
-		}
-		if turns < len(expected)+2 {
+		defer saved.Send(macnative.Sel("release"))
+		if turns < 2*len(expected)+2 {
 			t.Fatal("did not yield between representations")
 		}
 		ctx, cancel := context.WithCancel(context.Background())
@@ -85,6 +84,10 @@ func TestMacIsolatedPasteboardItems(t *testing.T) {
 			if err != nil || !bytes.Equal(got, expected[i]) {
 				t.Fatalf("item %d: %v", i, err)
 			}
+			other, err := macnative.Bytes(item.Send(macnative.Sel("dataForType:"), macnative.String("app.sotto.alternate")), 1024)
+			if err != nil || string(other) != "alternate" {
+				t.Fatalf("item %d lost alternate format: %v", i, err)
+			}
 		}
 		turns = 0
 		_, err = snapshotMacPasteboard(context.Background(), func() objc.ID { return board }, func(fn func()) {
@@ -96,6 +99,23 @@ func TestMacIsolatedPasteboardItems(t *testing.T) {
 		})
 		if !errors.Is(err, ErrSourceChanged) {
 			t.Fatalf("changed clipboard: %v", err)
+		}
+		// An empty pasteboard is a complete backup and must be restored by clearing.
+		board.Send(macnative.Sel("clearContents"))
+		empty, err := snapshotMacPasteboard(t.Context(), func() objc.ID { return board }, dispatch)
+		if err != nil || empty == 0 {
+			t.Fatalf("empty snapshot: %v, %v", empty, err)
+		}
+		defer empty.Send(macnative.Sel("release"))
+		if !objc.Send[bool](board, macnative.Sel("setString:forType:"), macnative.String("temporary"), macnative.String("public.utf8-plain-text")) {
+			t.Fatal("write temporary text")
+		}
+		seq = objc.Send[int64](board, macnative.Sel("changeCount"))
+		if err := restorePasteboard(board, empty, seq, func() bool { return true }); err != nil {
+			t.Fatal(err)
+		}
+		if len(macnative.Items(board.Send(macnative.Sel("pasteboardItems")))) != 0 {
+			t.Fatal("empty pasteboard was not restored")
 		}
 		_, err = snapshotMacPasteboard(context.Background(), func() objc.ID { t.Fatal("dispatch dropped"); return 0 }, func(func()) {})
 		if !errors.Is(err, ErrSourceChanged) {

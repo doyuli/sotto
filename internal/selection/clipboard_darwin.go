@@ -4,7 +4,6 @@ package selection
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -54,24 +53,24 @@ func pasteboardChange() (n int64) {
 	return
 }
 
-func savePasteboard(ctx context.Context) ([]pasteboardItem, error) {
-	return snapshotMacPasteboard(ctx, pasteboard, pasteboardOnMain)
-}
-
-// Yield the main thread between representations and copy immutable NSData on
-// the caller's background goroutine. A promised dataForType call is still
-// synchronous; cancellation is checked before and after each AppKit turn.
-func snapshotMacPasteboard(ctx context.Context, getBoard func() objc.ID, onMain func(func())) ([]pasteboardItem, error) {
+// Build detached, writable items before sending copy. The returned array owns
+// each representation across AppKit turns and must be released on the main thread.
+func snapshotMacPasteboard(ctx context.Context, getBoard func() objc.ID, onMain func(func())) (_ objc.ID, err error) {
+	var backup objc.ID
 	var board, array objc.ID
 	var items []objc.ID
 	var types [][]string
 	var change int64
-	err := ErrSourceChanged // RunOnMain may drop work during shutdown.
+	err = ErrSourceChanged // RunOnMain may drop work during shutdown.
 	onMain(func() {
 		if err = ctx.Err(); err != nil {
 			return
 		}
 		board = getBoard().Send(macnative.Sel("retain"))
+		if board == 0 {
+			err = ErrClipboardUnsafe
+			return
+		}
 		change = objc.Send[int64](board, macnative.Sel("changeCount"))
 		array = board.Send(macnative.Sel("pasteboardItems")).Send(macnative.Sel("retain"))
 		if objc.Send[uint64](array, macnative.Sel("count")) > 1024 {
@@ -83,8 +82,20 @@ func snapshotMacPasteboard(ctx context.Context, getBoard func() objc.ID, onMain 
 			err = ErrClipboardUnsafe
 			return
 		}
+		backup = macnative.Array().Send(macnative.Sel("retain"))
+		if backup == 0 {
+			err = ErrClipboardUnsafe
+			return
+		}
 		types = make([][]string, len(items))
 		for i, item := range items {
+			dst := macnative.Class("NSPasteboardItem").Send(macnative.Sel("new"))
+			if dst == 0 {
+				err = ErrClipboardUnsafe
+				return
+			}
+			backup.Send(macnative.Sel("addObject:"), dst)
+			dst.Send(macnative.Sel("release"))
 			names := item.Send(macnative.Sel("types"))
 			if objc.Send[uint64](names, macnative.Sel("count")) > 256 {
 				err = ErrClipboardUnsafe
@@ -96,11 +107,14 @@ func snapshotMacPasteboard(ctx context.Context, getBoard func() objc.ID, onMain 
 		}
 	})
 	defer onMain(func() {
+		if err != nil {
+			backup.Send(macnative.Sel("release"))
+		}
 		array.Send(macnative.Sel("release"))
 		board.Send(macnative.Sel("release"))
 	})
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	check := func() error {
 		if err := ctx.Err(); err != nil {
@@ -111,66 +125,52 @@ func snapshotMacPasteboard(ctx context.Context, getBoard func() objc.ID, onMain 
 		}
 		return nil
 	}
-	data, err := snapshotPasteboard(types, func(i int, name string, budget int) ([]byte, error) {
-		var value objc.ID
+	err = copyPasteboardFormats(types, func(i int, name string, budget int) (int, error) {
+		var size int
 		readErr := ErrSourceChanged
 		onMain(func() {
 			if readErr = check(); readErr != nil {
 				return
 			}
-			value = items[i].Send(macnative.Sel("dataForType:"), macnative.String(name))
-			if value == 0 || objc.Send[uint64](value, macnative.Sel("length")) > uint64(max(budget, 0)) {
-				value, readErr = 0, ErrClipboardUnsafe
+			typ := macnative.String(name)
+			value := items[i].Send(macnative.Sel("dataForType:"), typ)
+			length := objc.Send[uint64](value, macnative.Sel("length"))
+			if value == 0 || length > uint64(budget) {
+				readErr = ErrClipboardUnsafe
 				return
 			}
-			// copy returns an immutable object whose lifetime spans this pool.
-			value = value.Send(macnative.Sel("copy"))
+			// NSData copy freezes mutable data without a Go byte-buffer round trip.
+			data := value.Send(macnative.Sel("copy"))
+			defer data.Send(macnative.Sel("release"))
+			dst := backup.Send(macnative.Sel("objectAtIndex:"), uint64(i))
+			if data == 0 || !objc.Send[bool](dst, macnative.Sel("setData:forType:"), data, typ) {
+				readErr = ErrClipboardUnsafe
+				return
+			}
+			size = int(length)
 			readErr = check()
 		})
-		defer value.Send(macnative.Sel("release"))
-		if readErr != nil {
-			return nil, readErr
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		return macnative.Bytes(value, budget)
+		return size, readErr
 	})
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	err = ErrSourceChanged
 	onMain(func() { err = check() })
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
-	return data, nil
+	return backup, nil
 }
 
-// Materialize the native replacement before clearing and recheck the version
-// after the clear, since macOS has no pasteboard lock.
-func restorePasteboard(board objc.ID, saved []pasteboardItem, expected int64, guard func() bool) error {
-	var objects objc.ID
+// macOS has no pasteboard lock, so recheck the version after clearing.
+func restorePasteboard(board, backup objc.ID, expected int64, guard func() bool) error {
 	return restorePasteboardContents(expected, pasteboardRestoreOps{
-		prepare: func() error {
-			objects = macnative.Array()
-			for _, formats := range saved {
-				item := macnative.Class("NSPasteboardItem").Send(macnative.Sel("alloc")).Send(macnative.Sel("init"))
-				item.Send(macnative.Sel("autorelease"))
-				for _, f := range formats {
-					if !objc.Send[bool](item, macnative.Sel("setData:forType:"), macnative.Data(f.data), macnative.String(f.name)) {
-						return fmt.Errorf("prepare pasteboard type %s", f.name)
-					}
-				}
-				objects.Send(macnative.Sel("addObject:"), item)
-			}
-			return nil
-		},
 		allowed: guard,
 		change:  func() int64 { return objc.Send[int64](board, macnative.Sel("changeCount")) },
 		clear:   func() int64 { return objc.Send[int64](board, macnative.Sel("clearContents")) },
 		write: func() error {
-			if len(saved) != 0 && !objc.Send[bool](board, macnative.Sel("writeObjects:"), objects) {
+			if objc.Send[uint64](backup, macnative.Sel("count")) != 0 && !objc.Send[bool](board, macnative.Sel("writeObjects:"), backup) {
 				return fmt.Errorf("restore pasteboard items")
 			}
 			return nil
@@ -247,7 +247,7 @@ func watchMacCopyInput() (*copyInputState, func(), error) {
 	return state, stop, nil
 }
 
-func copyMacSelection(ctx context.Context, source macSource, mainKey int) (sel Selection, err error) {
+func copyMacSelection(ctx context.Context, source macSource, mainKey int, protectClipboard bool) (sel Selection, err error) {
 	stage := "check_source"
 	defer func() { logCopyResult(ctx, stage, err) }()
 	if err := loadAX(); err != nil {
@@ -281,15 +281,9 @@ func copyMacSelection(ctx context.Context, source macSource, mainKey int) (sel S
 	defer stop()
 	stage = "snapshot"
 	before := pasteboardChange()
-	saved, err := savePasteboard(ctx)
-	if err != nil {
-		if cancelErr := ctx.Err(); cancelErr != nil {
-			return Selection{}, cancelErr
-		}
-		if errors.Is(err, ErrSourceChanged) {
-			return Selection{}, err
-		}
-		logSelection(ctx, "clipboard copy without restore: stage=%s err=%v", stage, err)
+	saved, err := snapshotMacPasteboard(ctx, pasteboard, pasteboardOnMain)
+	if saved != 0 {
+		defer pasteboardOnMain(func() { saved.Send(macnative.Sel("release")) })
 	}
 
 	if err := source.check(ctx); err != nil {
@@ -297,6 +291,9 @@ func copyMacSelection(ctx context.Context, source macSource, mainKey int) (sel S
 	}
 	if pasteboardChange() != before || copyControlsHeld(mainKey) || !watch.unchanged() || secureInput() {
 		return Selection{}, ErrSourceChanged
+	}
+	if err := checkClipboardBackup(ctx, protectClipboard, stage, err); err != nil {
+		return Selection{}, err
 	}
 	stage = "send_copy"
 	down, up := createKey(0, 8, true), createKey(0, 8, false)
@@ -349,9 +346,9 @@ func copyMacSelection(ctx context.Context, source macSource, mainKey int) (sel S
 			if !watch.unchanged() || pasteboardChange() != n || secureInput() {
 				return Selection{}, ErrSourceChanged
 			}
-			if saved == nil {
+			if saved == 0 {
 				stage = "read_without_restore"
-				return finishClipboardCopy(ctx, text, nil)
+				return finishClipboardCopy(ctx, text, errRestoreSkipped)
 			}
 			stage = "restore"
 			err := ErrSourceChanged // Main-thread dispatch may stop during shutdown.

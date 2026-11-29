@@ -19,7 +19,7 @@ import (
 // no-op when there really is nothing selected; Windows Terminal is the
 // exception, where even its copy chord interrupts an empty selection, so
 // the copy is skipped there (see copyChordFor).
-func prepare(_ string, _ bool) (func(context.Context) (Selection, error), func(context.Context) error) {
+func prepare(_ string, _ bool, protectClipboard bool) (func(context.Context) (Selection, error), func(context.Context) error) {
 	hwnd, pid, class := foregroundWindow()
 	self := pid != 0 && pid == windows.GetCurrentProcessId()
 	check := func(ctx context.Context) error {
@@ -50,12 +50,12 @@ func prepare(_ string, _ bool) (func(context.Context) (Selection, error), func(c
 			return Selection{}, err
 		}
 		logSelection(ctx, "fallback=clipboard")
-		return grabClipboardFrom(ctx, hwnd, pid, class)
+		return grabClipboardFrom(ctx, hwnd, pid, class, protectClipboard)
 	}
 	return read, check
 }
 
-func grab(ctx context.Context) (Selection, error) { return Prepare("")(ctx) }
+func grab(ctx context.Context) (Selection, error) { return Prepare("", false)(ctx) }
 
 func sameForeground(hwnd uintptr, pid uint32) bool {
 	current, process, _ := foregroundWindow()

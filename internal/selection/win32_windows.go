@@ -221,6 +221,7 @@ func closeClipboard() { procCloseClipboard.Call() }
 // replace the original. Successful SetClipboardData transfers its handle;
 // only untransferred handles may be freed or retried.
 type preparedClipboard struct {
+	owner   uintptr
 	formats []clipboardFormat
 	handles []uintptr
 }
@@ -251,7 +252,11 @@ func prepareClipboardRestore(snap *clipboardSnapshot) (*preparedClipboard, error
 		}
 		formats = filtered
 	}
-	p := &preparedClipboard{formats: append(protected, formats...)}
+	owner, err := newClipboardOwner()
+	if err != nil {
+		return nil, err
+	}
+	p := &preparedClipboard{owner: owner, formats: append(protected, formats...)}
 	p.handles = make([]uintptr, len(p.formats))
 	for i, f := range p.formats {
 		h, err := prepareClipboardFormat(f)
@@ -267,6 +272,10 @@ func prepareClipboardRestore(snap *clipboardSnapshot) (*preparedClipboard, error
 }
 
 func (p *preparedClipboard) free() {
+	if p.owner != 0 {
+		procDestroyWindow.Call(p.owner)
+		p.owner = 0
+	}
 	for i, h := range p.handles {
 		if h != 0 {
 			if p.formats[i].id == cfPalette {
@@ -281,11 +290,8 @@ func (p *preparedClipboard) free() {
 
 // Caller pins the OS thread through Open/CloseClipboard and owns a real HWND.
 // A changed clipboard is deliberately untouched; all other failures are surfaced.
-func (p *preparedClipboard) restore(owner uintptr, unchanged func() bool) error {
-	if owner == 0 {
-		return fmt.Errorf("missing clipboard owner")
-	}
-	if !openClipboardFor(owner) {
+func (p *preparedClipboard) restore(unchanged func() bool) error {
+	if !openClipboardFor(p.owner) {
 		return fmt.Errorf("open clipboard for restoration: clipboard remained unavailable")
 	}
 	defer closeClipboard()

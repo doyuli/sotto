@@ -129,6 +129,7 @@ type Settings struct {
 	TrayClickAction    string             `json:"trayClickAction"`
 	MinimalTranslation bool               `json:"minimalTranslation"`
 	SelectionButton    bool               `json:"selectionButton"`
+	ProtectClipboard   bool               `json:"protectClipboard"`
 	MinimalAutoHide    bool               `json:"minimalAutoHide"`
 	OpenAtLogin        bool               `json:"openAtLogin"`
 	AutoUpdate         bool               `json:"autoUpdate"`

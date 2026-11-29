@@ -290,7 +290,8 @@ func (a *application) startEntryWithSelection(action string, grab func(context.C
 		go a.bubbles.ShowTask(a.settings(), "input", "", nil, "", "", task.Valid, nil)
 	case "selection":
 		if grab == nil {
-			grab = selection.Prepare(a.settings().Hotkeys.Selection)
+			cfg := a.settings()
+			grab = selection.Prepare(cfg.Hotkeys.Selection, cfg.ProtectClipboard)
 		}
 		a.snip.Hide()
 		a.bubbles.HideTransient()
@@ -334,39 +335,55 @@ func (a *application) grabSelection(task *entryTask, grab func(context.Context) 
 	} else {
 		log.Printf("selection: entry=%d via=%s elapsed=%s", task.ID(), sel.Via, elapsed)
 	}
-	message := selectionFeedback(err)
-	sel.Text = selectionText(sel.Text)
-	if sel.Text == "" && message == "" {
-		message = selectionFeedback(selection.ErrNoSelection)
-	}
-	if message == "" {
-		if err := translate.ValidateInput(sel.Text); err != nil {
-			sel.Text = ""
-			message = translate.UserMessage(err)
-		}
-	}
+	text, message := selectionContent(sel, err, task.minimal)
 	source := task.selectionSource(sel)
 	if task.minimal {
-		if message != "" {
+		if text == "" {
 			a.showMinimalEntryError(task, source, message)
 		} else {
 			mygo.RunOnMain(func() {
 				a.startMinimalJob(task, source, func(ctx context.Context, progress func(string)) translate.Result {
-					return a.minimalTranslation(ctx, sel.Text, progress)
+					return a.minimalTranslation(ctx, text, progress)
 				})
 			})
 		}
 		return
 	}
 	phase := ""
-	if message != "" {
+	if text == "" {
 		phase = "error"
 	}
 	anchor := &bubble.Anchor{X: source.X + source.Width, Y: source.Y + source.Height}
-	shown := a.bubbles.ShowTask(a.settings(), "selection", sel.Text, anchor, phase, message, task.Valid, nil)
-	if shown.Win != nil && message == "" && task.Valid() {
-		a.runTranslation(shown.Win, bubble.RunReq{ReqID: shown.ReqID, SessionID: shown.ReqID, Revision: 0, Source: "selection", Text: sel.Text})
+	shown := a.bubbles.ShowTask(a.settings(), "selection", text, anchor, phase, message, task.Valid, nil)
+	if shown.Win != nil && text != "" && task.Valid() {
+		a.runTranslation(shown.Win, bubble.RunReq{ReqID: shown.ReqID, SessionID: shown.ReqID, Revision: 0, Source: "selection", Text: text})
 	}
+}
+
+// A restore warning can accompany usable text in the full bubble.
+func selectionContent(sel selection.Selection, err error, minimal bool) (text, message string) {
+	text = selectionText(sel.Text)
+	switch {
+	case err != nil:
+		message = selectionFeedback(err)
+	case text == "":
+		message = selectionFeedback(selection.ErrNoSelection)
+	default:
+		if err := translate.ValidateInput(text); err != nil {
+			message = translate.UserMessage(err)
+		}
+	}
+	if message != "" {
+		text = ""
+	}
+	if sel.ClipboardNotRestored && !minimal {
+		// Keep the reason translation stopped alongside the clipboard notice.
+		if message != "" {
+			message += "\n"
+		}
+		message += "剪贴板未能完整还原，粘贴时请留意内容"
+	}
+	return text, message
 }
 
 func selectionFeedback(err error) string {
@@ -377,6 +394,8 @@ func selectionFeedback(err error) string {
 		return message
 	}
 	switch {
+	case errors.Is(err, selection.ErrClipboardCopySkipped):
+		return "为保留剪贴板内容，已跳过本次划词"
 	case errors.Is(err, selection.ErrSelfWindow):
 		return "请先在其他应用中选中文字"
 	case errors.Is(err, selection.ErrShortcutHeld):

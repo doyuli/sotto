@@ -53,6 +53,23 @@ func writeClipboardFormats(count, markers int, write func(int) error) error {
 	return errors.Join(failures...)
 }
 
+// Source changes and cancellation take precedence over the fallback preference.
+func checkClipboardBackup(ctx context.Context, protect bool, stage string, backupErr error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if backupErr == nil || errors.Is(backupErr, ErrSourceChanged) {
+		return backupErr
+	}
+	if protect {
+		return fmt.Errorf("%w: %w", ErrClipboardCopySkipped, backupErr)
+	}
+	logSelection(ctx, "clipboard copy without restore: stage=%s err=%v", stage, backupErr)
+	return nil
+}
+
+var errRestoreSkipped = errors.New("clipboard restoration skipped")
+
 // A failed write-back does not invalidate text already read from a stable copy.
 // Even an empty selection must run restoration if the copy replaced the clipboard.
 func finishClipboardCopy(ctx context.Context, text string, restoreErr error) (Selection, error) {
@@ -62,14 +79,15 @@ func finishClipboardCopy(ctx context.Context, text string, restoreErr error) (Se
 	if errors.Is(restoreErr, ErrSourceChanged) {
 		return Selection{}, restoreErr
 	}
-	if restoreErr != nil {
-		if text == "" {
-			return Selection{}, fmt.Errorf("restore clipboard: %w", restoreErr)
-		}
+	sel := Selection{Text: text, Via: "clipboard", ClipboardNotRestored: restoreErr != nil}
+	if restoreErr != nil && restoreErr != errRestoreSkipped {
 		logSelection(ctx, "clipboard restore incomplete: %v", restoreErr)
+		if text == "" {
+			return sel, fmt.Errorf("%w: restore clipboard: %w", ErrNoSelection, restoreErr)
+		}
 	}
 	if text == "" {
-		return Selection{}, ErrNoSelection
+		return sel, ErrNoSelection
 	}
-	return Selection{Text: text, Via: "clipboard"}, nil
+	return sel, nil
 }
