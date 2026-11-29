@@ -134,16 +134,20 @@ func TestHistoryClearConfirmationInSettings(t *testing.T) {
 		ClearHistory: func() error { cleared++; return nil },
 	})
 	defer v.Dispose()
-	tt := ui.NewTester(v.Render, 780, 900)
+	const width, height = 780, 600
+	tt := ui.NewTester(v.Render, width, height)
+	openConfirmation := func() {
+		t.Helper()
+		// The history action can be below the fold when more preferences are added.
+		settingsScrollClick(t, tt, "清空翻译历史", width, height)
+	}
 	click := func(label string) {
 		t.Helper()
-		if err := tt.Click(label); err != nil {
-			t.Fatal(err)
-		}
+		settingsClick(t, tt, label)
 		drainSettingsTasks(v)
 		tt.Frame()
 	}
-	click("清空翻译历史")
+	openConfirmation()
 	if !tt.Focused("取消") || !tt.HasText("所有原文和译文都将删除，且无法恢复") {
 		t.Fatalf("unexpected clear confirmation state: texts=%v", tt.Texts())
 	}
@@ -151,12 +155,12 @@ func TestHistoryClearConfirmationInSettings(t *testing.T) {
 	if cleared != 0 || tt.HasText("确认清空") {
 		t.Fatalf("Escape left modal open or cleared history: cleared=%d", cleared)
 	}
-	click("清空翻译历史")
+	openConfirmation()
 	click("取消")
 	if cleared != 0 || tt.HasText("确认清空") {
 		t.Fatalf("Cancel left modal open or cleared history: cleared=%d", cleared)
 	}
-	click("清空翻译历史")
+	openConfirmation()
 	click("确认清空")
 	if cleared != 1 || tt.HasText("确认清空") {
 		t.Fatalf("confirm did not clear history cleanly: cleared=%d", cleared)

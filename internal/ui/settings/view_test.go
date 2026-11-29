@@ -1868,11 +1868,10 @@ func TestSettingsTrayClickActionSelect(t *testing.T) {
 	})
 	defer v.Dispose()
 
-	tt := ui.NewTester(v.Render, 780, 600)
-	if _, ok := tt.Find("选择点击托盘图标动作"); !ok {
-		t.Fatal("missing tray click action selector")
-	}
-	settingsClick(t, tt, "选择点击托盘图标动作")
+	const width, height = 780, 500
+	tt := ui.NewTester(v.Render, width, height)
+	// Exercise the tray selector when it starts below the initial viewport.
+	settingsScrollClick(t, tt, "选择点击托盘图标动作", width, height)
 	if _, ok := tt.Find("点击托盘图标选项"); !ok {
 		t.Fatal("tray click action popup did not open")
 	}
@@ -1884,7 +1883,7 @@ func TestSettingsTrayClickActionSelect(t *testing.T) {
 	settingsClick(t, tt, "截图翻译")
 	waitSettingsIdle(t, v)
 
-	settingsClick(t, tt, "选择点击托盘图标动作")
+	settingsScrollClick(t, tt, "选择点击托盘图标动作", width, height)
 	settingsClick(t, tt, "托盘菜单")
 	waitSettingsIdle(t, v)
 
