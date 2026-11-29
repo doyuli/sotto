@@ -40,7 +40,7 @@
 
 ### 3. Native, Lightweight & Private by Default
 - Pure-Go Native UI without WebView: Built with `CGO_ENABLED=0` (excludes WebView2 on Windows; runs as a menu-bar accessory with no Dock icon on macOS). Non-activating result overlays stay out of your focus and dismiss automatically on blur.
-- Clipboard-Friendly Selection: Reads selected text via OS accessibility APIs (Windows UIA / macOS AX) first, preserving your existing clipboard whenever possible.
+- Clipboard-Friendly Selection: Reads selected text via OS accessibility APIs (Windows UIA / macOS AX) first, preserving your existing clipboard whenever possible; optional clipboard protection skips simulated copy when a full backup cannot be prepared.
 - Offline Screen OCR & Dictionary: Windows embeds PP-OCR (with WinRT fallback) and macOS uses native Apple Vision—screenshots never leave your machine. A bundled offline dictionary gives instant phonetics and Chinese definitions for single English words.
 - Zero Telemetry & OS Keyring: Zero analytics or tracking; API keys live securely in Windows Credential Manager or macOS Keychain.
 
@@ -69,8 +69,9 @@ All global shortcuts can be customized in Settings → Shortcuts:
 | Toggle Minimal Mode | `Ctrl + Alt + F` | `⌥ Option + F` | Switch future selection/snip results between full Bubble and text-only Overlay |
 | Open Translation History | `Ctrl + Alt + H` | `⌥ Option + H` | Toggle Translation History to search, copy, or re-translate past entries |
 
+- Selection Button: Optionally show a floating translation button beside highlighted text in Settings to translate with a click.
 - Bubble Window: Automatically hides on blur, or click the pin icon to keep it visible; press `Esc` to close.
-- Minimal Overlay: Drag anywhere to move, scroll smoothly through long results, and press `Esc` or right-click to dismiss.
+- Minimal Overlay: Drag anywhere to move, scroll smoothly through long results, and press `Esc` or right-click to dismiss—or enable auto-hide on blur in Settings.
 
 ## Download & Installation
 
