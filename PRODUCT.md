@@ -57,7 +57,7 @@ A local Windows and macOS utility that combines selection capture, OCR, and mult
 - Services: Bilibili IndexTranslate, SiliconFlow, Zhipu, DeepL, any OpenAI-compatible endpoint, Baidu, Volcengine, Tencent Cloud, Youdao, Youdao Dictionary & Translation, Microsoft Azure, Google (keyless gtx), and Offline Dictionary. Youdao Dictionary & Translation and Offline Dictionary use the dictionary card for English word lookups.
 - OpenAI, SiliconFlow, and Zhipu support custom models with independent API keys. Defaults: `gpt-4o-mini`, `tencent/Hunyuan-MT-7B`, and `glm-4.7-flash`, respectively. Blank models restore defaults; pricing follows the provider. Connection tests require successfully saved settings.
 - Selection translation preserves the clipboard when possible. Optional clipboard protection skips simulated copy when a full backup cannot be prepared. By default Sotto can still translate the selection, and the selected text may remain on the clipboard.
-- Offline OCR: Windows uses local PP-OCR with WinRT fallback; macOS uses Apple Vision. Windows releases PP-OCR sessions and stops its system-OCR worker on their idle deadlines (see `resources/windows/ocr/README.md`); macOS creates and releases Vision request/handler objects per recognition call, with no Sotto-managed idle model session.
+- Offline OCR uses local PP-OCR with WinRT fallback on Windows and Apple Vision on macOS. See the [runtime resource lifecycle](docs/resource-lifecycle.md) for engine retention and release.
 - Screen snip: Sotto takes display snapshots before opening native selection overlays. OCR uses the selected pixels from the same snapshot shown in the preview. Interaction and visual tokens follow `DESIGN.md`.
 - Window presentation: The translation bubble is frameless, fixed-width, skips the taskbar, and sizes dynamically to content within display bounds. Full lifecycle and state contracts follow `docs/translation-state.md`.
 - Long text is chunked and merged; streamed per-service results arrive progressively.
@@ -79,7 +79,8 @@ A local Windows and macOS utility that combines selection capture, OCR, and mult
 - `docs/hotkeys.md` — key combination parsing, registration transactions, and limitations.
 - `docs/windows.md` — Windows Win32/COM architecture, UIA, clipboard exclusions, and GDI capture.
 - `docs/macos.md` — macOS purego architecture, framework bridges, and window policies.
-- `resources/windows/ocr/README.md` — Windows PP-OCR runtime assets, routing, and idle budgets.
+- `docs/resource-lifecycle.md` — idle deadlines, per-request ownership, and shutdown cleanup.
+- `resources/windows/ocr/README.md` — Windows PP-OCR runtime assets, routing, and benchmarks.
 - Running implementation: `internal/ui/bubble/view.go`, `internal/ui/settings/view.go`, `internal/ui/bubble/manager.go`.
 
 ## Product Principles

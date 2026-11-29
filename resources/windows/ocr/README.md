@@ -33,24 +33,17 @@ The models and dictionary live in `resources/windows/ocr`, shared by both Window
 ## Recognition behavior
 
 - The screenshot UI supplies no language hint. It tries PPOCR first without detecting the screenshot's script in advance. Nonempty misrecognitions of unsupported scripts are returned as local results.
-- Sessions initialize on first use and are reused serially until idle release. Detection defaults to `min(4, runtime.NumCPU())` inference threads; recognition uses 2.
+- Detection defaults to `min(4, runtime.NumCPU())` inference threads. Recognition uses 2.
 - Detection targets a short side of 448, capped at 1 Mi pixels and a 4,096-pixel side. Recognition crops use the original screenshot.
 - Successful local results with nonempty text after cleanup and layout are returned immediately. Confidence, character, empty-line and geometry risks remain in diagnostics. Local errors or an empty final text trigger one system OCR fallback. Cancellation and request deadlines terminate the request. Explicit language hints outside the local model's scope go directly to system OCR.
-- Failed initialization is retried on a later request. A broken system-worker pipe gets one transfer retry. Cancellation sets the current ONNX Runtime run-options termination flag from a background callback. The request waits for native inference and that callback to return before releasing tensors or run options; each new run receives fresh options. This is cooperative native cancellation, not a hard deadline for every kernel.
 
 Source images are limited to 16 Mi pixels and a 16,384-pixel side; detection to 1,000 candidates; recognition inputs to 2,048 pixels wide. Exceeded budgets return an error or use system fallback. Complex tables, vertical/inverted text and exact code indentation are not guaranteed.
 
 Screenshot capture applies the same source-image budget after DPI conversion and client-bound clipping, before creating a GDI DIB or Go image. Win32 coordinate ranges and pixel-storage arithmetic are checked before narrowing or allocation. Oversized selections ask the user to select a smaller region.
 
-Native model outputs are borrowed by synchronous pipeline consumers: full probability validation, detection postprocessing and CTC decoding finish before `OrtValue` is released. The bridge no longer copies complete output tensors into Go slices. Both tensor data and shape are valid only during the consumer callback; published lines and tokens own their results. Cancellation never releases a native output during consumption, and consumer errors or panics unwind native cleanup and the session lock. This removes output-copy allocations, not model outputs, ORT arenas or a guaranteed amount of working set.
-
 ## Idle resource lifetime
 
-PP-OCR has a 90-second idle deadline, and Windows OCR has a 30-second idle deadline. Each is measured from the actual completion of the most recent request that used that engine. Using system OCR does not renew idle local sessions, or vice versa. Local inference and system fallback share one admission gate for the full request. Queued requests, active inference and cancellation while a native call is still running prevent idle release; cancellation alone does not mean inference has returned. Once admission is returned, already-expired resources are scheduled immediately. Admission/worker contention uses a one-second retry deadline that requests using the other engine do not postpone.
-
-When idle, Sotto closes both local model sessions, drops the recognizer and dictionary references, and terminates and waits for an idle PowerShell worker. The next request initializes the resources it needs again; failed initialization is not cached. Local idle release also frees the shared memory-info object and environment, then unloads ONNX Runtime. A dismissed, unpinned translation bubble is destroyed after 90 seconds hidden. Used screenshot overlays are destroyed after their capture leases return, and unused hidden overlays expire after ten seconds. After translation or capture activity, fifteen minutes with no visible windows or active jobs triggers one background `debug.FreeOSMemory()` call. The amount returned depends on the idle Go heap.
-
-Set `SOTTO_OCR_IDLE` for PP-OCR or `SOTTO_OCR_WINRT_IDLE` for Windows OCR. Sotto reads both variables at startup. Each accepts positive durations such as `5s` and `1m30s`. An empty value uses that engine's default. An invalid value logs a diagnostic and uses the same default. Use both default deadlines for at least one acceptance run. An `init` stage on the next OCR summary indicates reconstruction after idle release.
+See [Windows OCR deadlines](../../../docs/resource-lifecycle.md#windows-ocr-deadlines) for worker recovery and timeout overrides. See [capture and OCR ownership](../../../docs/resource-lifecycle.md#capture-and-ocr) for screenshot resources, native cancellation, and tensor lifetimes.
 
 ## Diagnostics
 
@@ -74,7 +67,7 @@ Keep a build of the previous commit and fixed, non-private screenshot samples. C
 
 For each build, compare a fresh idle app, the first OCR, repeated warm OCR, the idle state after resources are released, and the first OCR after rebuilding resources. Observe end-to-end responsiveness after completing the screenshot selection, including requests arriving during cleanup. Note visible pauses and whether memory settles after idle; custom heap probes and precise sampling schedules are not required for acceptance.
 
-Repeat at least 20 release/rebuild cycles and check for growing private memory, worker count, handles or threads. With the defaults, verify that starting each PP-OCR request within 75 seconds of the previous completion keeps sessions warm. After more than 90 seconds of idle time, verify that the next request logs an `init` stage. Check that two Windows OCR calls within 30 seconds reuse the worker. Check that a new worker can recognize after release, canceled native inference is never closed midway, and real Chinese/English/long screenshots and language-pack fallback retain their results. Hosted CI validates lifecycle and native session reconstruction but does not replace this desktop memory, accuracy and latency acceptance.
+Repeat at least 20 release/rebuild cycles and check for growing private memory, worker count, handles or threads. Use the [default deadlines](../../../docs/resource-lifecycle.md#idle-release) for at least one run. For each engine, start the next request before the deadline and verify reuse, then wait past the deadline and verify that the next request logs an `init` stage. Check that a new worker can recognize after release, canceled native inference is never closed midway, and real Chinese/English/long screenshots and language-pack fallback retain their results. Hosted CI validates lifecycle and native session reconstruction but does not replace this desktop memory, accuracy and latency acceptance.
 
 ## Build and verification
 
@@ -84,11 +77,11 @@ go test ./internal/ocr/...
 bun run build:win
 ```
 
-On Windows, verify packaged runtime loading and model output shapes:
+On Windows, verify packaged runtime loading, model output shapes, and repeated requests against the real Windows OCR worker and installed language packs:
 
 ```powershell
 $env:SOTTO_OCR_PREFLIGHT = "1"
-go test ./internal/ocr -run '^TestV6SmallRuntimePreflight$' -count=1 -v
+go test ./internal/ocr -run '^(TestV6SmallRuntimePreflight|TestWinRTNativeRepeatedRequests)$' -count=1 -v
 Remove-Item Env:SOTTO_OCR_PREFLIGHT
 ```
 
@@ -105,11 +98,3 @@ Remove-Item Env:SOTTO_OCR_PREFLIGHT
 Both benchmark cases run the same warm native recognition model and checksum consumer on a zero input. `copied` adds a full output copy; `borrowed` consumes native storage directly. The comparison reports Go allocation traffic and bridge/inference time, excluding image preprocessing and CTC decoding. Native allocations and complete-OCR peak/idle process memory require desktop sampling.
 
 Capture acceptance additionally covers 1080p/4K selections, mixed DPI and negative monitor origins, and rejecting an over-budget physical selection before GDI allocation. A valid clipped selection must still work even when its unclipped dimensions exceed the budget. Check the smaller-selection error text in the screenshot bubble.
-
-
-The Windows OCR worker reads UTF-8 requests through a buffered StreamReader,
-clears per-request managed payload references after disposing native images, and
-still expires after 30 seconds. Run `SOTTO_OCR_PREFLIGHT=1 go test ./internal/ocr
--run '^TestWinRTNativeRepeatedRequests$' -count=1 -v` on Windows to exercise two
-requests against the real worker and installed language packs. Default Windows
-tests parse the embedded PowerShell script and exercise pipe recovery separately.

@@ -12,14 +12,14 @@ Tester does not create native windows; symbol loading does not prove actual sele
 
 ## Idle resource acceptance
 
-Repeat on Windows and macOS using the same settings. Sample the main process at startup, after feature use, and after the idle deadline. On Windows record private working set and commit size. On macOS record the Activity Monitor memory footprint.
+Repeat on Windows and macOS using the same settings and the [default idle deadlines](../docs/resource-lifecycle.md#idle-release). Sample the same process at startup, after feature use, shortly after the idle deadline, and again a few minutes later without new input. On Windows record private working set and commit size, and sample the PowerShell worker separately if it starts. On macOS record the Activity Monitor memory footprint.
 
-- Enable the offline dictionary, look up an English word, and repeat fourteen minutes later. After another fifteen minutes, look it up again and compare the returned pronunciation and definitions.
-- Enable the selection button. Show it, hide it, and keep it hidden for 90 seconds. Select new text and click the button. Verify the pointer placement and the translated selection. Repeat with the button visible across the old deadline.
-- Dismiss the unpinned translation bubble. Translate again within 90 seconds and verify that the bubble stays visible across the previous deadline. Dismiss it again, wait more than 90 seconds, and verify that the next translation can create a new bubble.
-- Play an utterance longer than 90 seconds. Let it finish, wait a little over 90 seconds, and play another. Check for uninterrupted playback and correct voice selection after restart.
-- Record a translation, dismiss all windows, and wait fifteen minutes. Check that the process has closed `sotto.db` using Process Explorer on Windows or `lsof` on macOS. Translate again before opening history, then search and copy both results. Repeat with recording disabled and check that the existing entries remain accessible.
-- Repeat with the settings window minimized. Restore it before fifteen minutes and verify the connection stays open. Minimize it again and check that the connection closes after the new fifteen-minute interval.
+- Enable the offline dictionary and look up an English word. Repeat the lookup before the first deadline, wait a full idle interval from the second lookup, then look it up again and compare the pronunciation and definitions. The [dictionary regression test](../internal/translate/dictionary_test.go) checks expiry and index rebuild directly.
+- Enable the selection button. Show it, hide it, and wait for its deadline. Select new text and click the button. Verify the pointer placement and the translated selection. Repeat with the button visible across the previous deadline.
+- Dismiss the unpinned translation bubble. Translate again before its deadline and verify that the bubble stays visible across the previous deadline. Dismiss it again, wait past the deadline, and verify that the next translation can create a new bubble.
+- Play an utterance longer than the speech idle interval. Let it finish, wait a little past the deadline, and play another. Check for uninterrupted playback and correct voice selection after restart.
+- Record a translation, dismiss all windows, and wait for the application-wide deadline. Check that the process has closed `sotto.db` using Process Explorer on Windows or `lsof` on macOS. Translate again before opening history, then search and copy both results. Repeat with recording disabled and check that the existing entries remain accessible.
+- With `sotto.db` open, minimize settings. Restore it before the application-wide deadline and keep it visible past that original deadline. Verify the connection stays open throughout. Minimize it again and check that the connection closes after a full idle interval.
 
 ## Translation History
 
@@ -79,12 +79,13 @@ On each desktop platform, verify the following for **简约翻译模式**.
 
 On an interactive Windows desktop, the native first-frame regression test opens a short translation near the bottom of the work area and checks that the card appears with input enabled and without taking focus.
 
-```bash
-SOTTO_DESKTOP=1 CGO_ENABLED=0 GOFLAGS=-tags=mygo_nowebview go test ./internal/ui/overlay -run '^TestOverlayAppearsNearWorkAreaBottom$' -v
+```powershell
+$env:SOTTO_DESKTOP = "1"
+$env:CGO_ENABLED = "0"
+go test -tags mygo_nowebview ./internal/ui/overlay -run '^TestOverlayAppearsNearWorkAreaBottom$' -v
+Remove-Item Env:SOTTO_DESKTOP
 ```
 
 Regular Windows CI runs noninteractive tests, ONNX runtime/model preflight, repeated WinRT worker requests, e2e vet, and DPI initialization checks on x64. It builds both Windows architectures without installers, checks the OCR assets, and scans the executables for the WebView2 loader marker. Regular macOS CI runs noninteractive tests, native image conversion, Vision recognition, and isolated pasteboard tests. It builds and verifies an ad-hoc signed app and DMG and checks that Windows OCR assets are excluded. Full desktop acceptance requires an interactive session, the appropriate permissions, and hardware.
 
-The maintainer previously confirmed Windows and macOS desktop acceptance. See [Windows acceptance](windows.md) and [macOS acceptance](macos.md) for the regression procedures to run after relevant changes.
-
-Environment-variable examples in build and verification commands use POSIX shell syntax. In PowerShell, set `$env:NAME="value"` and run the command separately.
+For POSIX shell examples on Windows, set each variable separately in PowerShell with `$env:NAME = "value"` before running the command.

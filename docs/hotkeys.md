@@ -18,7 +18,7 @@ In the History search field, Up and Down move the selected original, Enter copie
 
 The commit order in `internal/app/hotkeys.go` is: validate in-app duplicates → register new combinations → save configuration → publish the active mapping → release replaced combinations. Registration or save failures roll back only new registrations; old bindings remain registered. Callbacks dispatch through the current active mapping, so swapping combinations does not require clearing all registrations first.
 
-Windows continues to use MyGo's `RegisterHotKey` wrapper. On macOS, the project bridges Carbon directly through purego, uses `kEventHotKeyExclusive`, and calls `CopySymbolicHotKeys` before registration to check enabled system hotkeys. All Carbon operations run on the main thread; registrations and event handlers are released on exit. No event tap or Input Monitoring permission is added.
+Windows continues to use MyGo's `RegisterHotKey` wrapper. On macOS, the project bridges Carbon directly through purego, uses `kEventHotKeyExclusive`, and calls `CopySymbolicHotKeys` before registration to check enabled system hotkeys. All Carbon operations run on the main thread. See [application shutdown](resource-lifecycle.md#application-quit) for registration cleanup. No event tap or Input Monitoring permission is added.
 
 MyGo v0.9.2 passes `0` for `HotKeyOptions` in `internal/darwin/hotkey.go`. The local Apple SDK's `CarbonEvents.h` documents that a nonexclusive registration can succeed even when an exclusive owner suppresses event delivery. Sotto checks the enabled system shortcuts and the result of its own exclusive registration.
 
@@ -29,7 +29,7 @@ The system list does not include individual apps' menu shortcuts and cannot cove
 - Parsing and registration transaction tests cover both platforms' names, existing combination semantics, registration failures, save failures, and combination swaps.
 - UI Tester covers recording, global-event routing, retry after errors, manual main-key selection, cancellation/reopening, interleaved asynchronous saves, and startup failure states. Previews include widths of 660/780, light/dark themes, and recording/manual/conflict states.
 - `CGO_ENABLED=0 SOTTO_MACOS_NATIVE=1 go test ./internal/hotkey -v` temporarily registers `Ctrl+Option+Shift+Cmd+F19` in two independent AppKit processes to verify cross-process exclusive registration conflicts and re-registration after release. It does not synthesize keyboard input or modify user settings.
-- Actual keyboard triggering, input methods/keyboard layouts, system interception, and window focus are covered by the macOS desktop acceptance checklist in `e2e/macos.md`; the maintainer has confirmed completion. Windows cross-compilation is not Windows runtime validation.
+- The macOS desktop acceptance checklist covers keyboard triggering, input methods and layouts, system interception, and window focus. Use the Windows desktop checklist for native Windows validation. [macOS checklist](../e2e/macos.md) · [Windows checklist](../e2e/windows.md)
 
 ## Known Limitation: Third-Party Nonexclusive Registration
 

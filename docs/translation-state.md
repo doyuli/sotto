@@ -1,6 +1,6 @@
 # Translation Window State and Lifecycle
 
-This document records the ownership and lifecycle constraints of translation requests and native views. See [verification entry points](../e2e/README.md) for Tester coverage and desktop acceptance on Windows and macOS.
+This document records the state and concurrency contracts of translation requests and native views. See [runtime resource lifecycle](resource-lifecycle.md) for idle deadlines and release rules, and [verification entry points](../e2e/README.md) for Tester coverage and desktop acceptance on Windows and macOS.
 
 ## State Ownership
 
@@ -113,7 +113,7 @@ Key invariants:
 
 - OpenAI, SiliconFlow, and Zhipu save model settings independently; leaving a model blank restores its default. Credentials remain in the system keyring.
 - All three share model-draft logic. Settings synchronization preserves unsubmitted input. Changing a model clears the old test result; model fields and the OpenAI address are locked during testing.
-- Connection tests start after preceding settings tasks in the queue finish. If the latest save failed, abort the test; retry is allowed after a later successful save. Show save errors and read back from the backend after the queue drains. A failure does not stop the save queue. Closing settings still drains submitted snapshots and saves model/address drafts.
+- Connection tests start after preceding settings tasks in the queue finish. If the latest save failed, abort the test; retry is allowed after a later successful save. Show save errors and read back from the backend after the queue drains. A failure does not stop the save queue. See [settings window closure](resource-lifecycle.md#windows-and-translation-tasks) for the lifetime of drafts and submitted writes.
 
 ## Locks and Native View Closure
 
@@ -121,7 +121,7 @@ DeepL quota queries run only for an expanded service card. Repeated expansion re
 
 `m.mu` protects window state. While holding it, do not call native window methods that may wait for the main thread. Main-thread callbacks dispatch entry work; window reuse, creation, and destruction are committed serially on the main thread.
 
-Bubble view state belongs to the UI thread. Publish background results through `Window.Update`, validating session and request identities before applying them. Closing or hiding an unpinned bubble cancels work according to its presentation lifecycle; pinned windows are independent. The app owns the settings controller, whose state is mutex-protected. Settings saves, credential writes, and state refreshes share a serial task queue. Closing the window flushes model/address drafts and clears temporary UI state; reopening reuses optimistic settings. Connection tests and quota queries are canceled; generation checks reject late results. `Dispose` is reserved for final exit or test cleanup: it stops accepting tasks and drains queued work. The quit listener defers quitting while tasks remain, waits for `taskDone` in the background, then calls Quit again. The UI thread must continue processing tasks' native calls; it must not wait synchronously for the queue.
+Bubble view state belongs to the UI thread. Publish background results through `Window.Update`, validating session and request identities before applying them. The app owns the mutex-protected settings controller. Settings saves, credential writes, and state refreshes share a serial task queue. Generation checks reject late results after window closure. During quit, the listener waits for `taskDone` in the background and calls Quit again so the UI thread can continue processing native calls from the queue. See [window and task lifetimes](resource-lifecycle.md#windows-and-translation-tasks) and [application shutdown](resource-lifecycle.md#application-quit).
 
 ## Clipboard Restoration
 
@@ -138,7 +138,7 @@ Platform-specific checks are documented in the [Windows clipboard fallback](wind
 - **Session and presentation state**: `internal/ui/bubble/session_test.go` and `dismiss_test.go` verify request ordering, service isolation, workspace transitions, rejection of stale closes, and settling native cards through `onStopped`. Native UI tests (`ui_test.go`, `controls_test.go`, `scroll_test.go`) exercise streaming, retry, and sizing.
 - **Clipboard & pasteboard protection**: `internal/selection` unit tests cover Windows DIB/palette snapshots, format write fault injection, and macOS isolated item snapshots with version guards.
 - **Cross-document boundaries**: Hotkey registration transactions are specified in [hotkeys.md](hotkeys.md); platform architectures in [windows.md](windows.md) and [macos.md](macos.md).
-- **Desktop acceptance**: Automated tests and Tester do not replace physical hardware validation. macOS manual desktop acceptance has been confirmed by the maintainer (see [macOS acceptance](../e2e/macos.md)); Windows manual desktop acceptance has also been confirmed by the maintainer; its regression procedures are documented in [Windows acceptance](../e2e/windows.md).
+- **Desktop acceptance**. Use the target platform's regression checklist for physical hardware validation. [macOS acceptance](../e2e/macos.md) · [Windows acceptance](../e2e/windows.md)
 
 ## New Sessions and Content Size Updates
 
