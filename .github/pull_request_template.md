@@ -12,3 +12,5 @@
 ## Scope
 
 - <!-- Describe the areas covered and any relevant scope boundaries. -->
+
+<!-- Optional: Add a related link here, e.g. "Relates to #123". -->
