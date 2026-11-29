@@ -97,9 +97,7 @@ func TestSettingsViewGeneralTab(t *testing.T) {
 	if err := tt.Click("切换气泡失焦自动隐藏"); err != nil {
 		t.Fatalf("Click 切换气泡失焦自动隐藏: %v", err)
 	}
-	if err := tt.Click("切换自动更新"); err != nil {
-		t.Fatalf("Click 切换自动更新: %v", err)
-	}
+	settingsScrollClick(t, tt, "切换自动更新", 780, 600)
 
 	waitForCondition(t, time.Second, func() bool {
 		mu.Lock()
