@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"runtime"
 	"sync/atomic"
 	"time"
 
@@ -247,7 +248,9 @@ func (a *application) showSelectionButton(point mygo.Point, grab func(context.Co
 		w = mygo.NewWindow(mygo.WindowOptions{
 			Title: "划词翻译", Hidden: true, Panel: true,
 			Width: selectionButtonSize, Height: selectionButtonSize, UseContentSize: true,
-			Frameless: true, DisableResize: true, DisableMove: true, Transparent: true,
+			Frameless: true, DisableResize: true, Transparent: true,
+			// MyGo on Windows also blocks SetPosition when movement is disabled.
+			DisableMove:   runtime.GOOS == "darwin",
 			DisableShadow: true,
 			Content:       ui.View(func(c *ui.Context) { renderSelectionButton(c, translate) }),
 		})
