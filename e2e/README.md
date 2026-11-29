@@ -10,6 +10,16 @@ For subsystem architectures and platform integration details, see [Windows Archi
 
 Tester does not create native windows; symbol loading does not prove actual selection capture or screen capture. Cross-compilation is not platform test execution. Default tests do not synthesize input, modify the general pasteboard, or capture the actual screen.
 
+## Idle resource acceptance
+
+Repeat on Windows and macOS using the same settings. Sample the main process at startup, after feature use, and after the idle deadline. On Windows record private working set and commit size. On macOS record the Activity Monitor memory footprint.
+
+- Enable the offline dictionary, look up an English word, and repeat fourteen minutes later. After another fifteen minutes, look it up again and compare the returned pronunciation and definitions.
+- Enable the selection button. Show it, hide it, and keep it hidden for five minutes. Select new text and click the button. Verify the pointer placement and the translated selection. Repeat with the button visible across the old deadline.
+- Play an utterance longer than five minutes. Let it finish, wait five more minutes, and play another. Check for uninterrupted playback and correct voice selection after restart.
+- Record a translation, dismiss all windows, and wait fifteen minutes. Check that the process has closed `sotto.db` using Process Explorer on Windows or `lsof` on macOS. Translate again before opening history, then search and copy both results. Repeat with recording disabled and check that the existing entries remain accessible.
+- Repeat with the settings window minimized. Restore it before fifteen minutes and verify the connection stays open. Minimize it again and check that the connection closes after the new fifteen-minute interval.
+
 ## Translation History
 
 Run the SQLite acceptance cases and the native UI Tester on the host. The tests use temporary history databases and a fake clipboard.

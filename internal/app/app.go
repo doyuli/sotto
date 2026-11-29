@@ -94,11 +94,15 @@ func (a *application) isQuitting() bool {
 // ready assembles the app once mygo is up: settings, bubbles, hotkeys
 // and the tray. It runs on the main thread.
 func (a *application) ready() {
-	if runtime.GOOS == "windows" {
-		a.idleMemory = &idleMemory{reclaim: debug.FreeOSMemory}
-		mygo.App.OnWindowCreated(a.idleMemory.watchWindow)
-		a.snip.BeginCapture = func() func() { return a.idleMemory.begin(true) }
-	}
+	a.idleMemory = &idleMemory{reclaim: func() {
+		if err := a.history.ReleaseIdle(); err != nil {
+			log.Printf("release idle history connection: %v", err)
+		}
+		translate.ReleaseIdleDictionary()
+		debug.FreeOSMemory()
+	}}
+	mygo.App.OnWindowCreated(func(w *mygo.Window) { a.idleMemory.watchWindow(w) })
+	a.snip.BeginCapture = func() func() { return a.idleMemory.begin(true) }
 	dir, pathErr := mygo.App.Path(mygo.PathUserData)
 	if pathErr != nil {
 		log.Printf("user data path: %v", pathErr)
@@ -743,7 +747,7 @@ func (a *application) createSettingsView(tab settings.Tab) *settings.View {
 		SaveSettings:           svc.Set,
 		SaveMinimalTranslation: a.setMinimalTranslation,
 		SaveHistory:            a.updateHistorySettings,
-		ClearHistory:           func() error { return a.history.Clear(context.Background()) },
+		ClearHistory:           a.clearHistory,
 		ReadOpenAtLogin:        mygo.App.OpenAtLogin,
 		SaveOpenAtLogin:        a.setOpenAtLogin,
 		Credentials:            svc.Credentials,

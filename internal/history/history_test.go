@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -452,5 +453,115 @@ func assertChildCount(t *testing.T, s *Store, want int64) {
 	t.Helper()
 	if rows, err := s.db.Load().Query(ctx, "SELECT count(*) FROM history_result"); err != nil || rows.Values[0][0] != want {
 		t.Fatalf("child count: %+v, %v, want %d", rows, err, want)
+	}
+}
+
+func TestHistoryIdleDisconnectKeepsPendingResultsAndPolicy(t *testing.T) {
+	s, now, _ := fixture(t, 7)
+	key := Key{"before idle", "en", "zh"}
+	request := s.Begin(key, []string{"first", "second"})
+	defer request.Done()
+	record(t, s, request, "first", "first result", true)
+	rev := s.Revision()
+	park := func() {
+		t.Helper()
+		if err := s.ReleaseIdle(); err != nil || s.db.Load() != nil {
+			t.Fatalf("idle disconnect: %v", err)
+		}
+	}
+	park()
+	// A later provider must use the original request's revision and deduplication state.
+	record(t, s, request, "second", "second result", true)
+	record(t, s, request, "first", "duplicate", false)
+	park()
+	entries := page(t, s, "", Cursor{}, 30)
+	if len(entries) != 1 || len(results(t, s, entries[0].ID)) != 2 || s.Revision() != rev+1 {
+		t.Fatalf("history after reopen: %+v, revision=%d", entries, s.Revision())
+	}
+	if err := s.Delete(ctx, entries[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	park()
+	record(t, s, request, "late", "resurrected", false)
+	next := s.Begin(Key{"expires", "en", "zh"}, nil)
+	record(t, s, next, "first", "old result", true)
+	next.Done()
+	if err := s.UpdatePolicy(ctx, Policy{false, 7}, 0, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	park()
+	*now = now.Add(8 * 24 * time.Hour)
+	if err := s.Cleanup(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.Count(ctx); err != nil || n != 0 || s.Begin(key, nil) != nil {
+		t.Fatalf("retention or recording opt-out lost: count=%d, err=%v", n, err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Count(ctx); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("permanently closed store reopened: %v", err)
+	}
+}
+
+func TestHistoryConcurrentIdleDisconnect(t *testing.T) {
+	s, _, _ := fixture(t, 0)
+	// A read or a late provider may start just as the app's idle callback fires.
+	var work sync.WaitGroup
+	start := make(chan struct{})
+	for range 4 {
+		work.Go(func() {
+			<-start
+			for range 15 {
+				if _, err := s.List(ctx, "", Cursor{}, 30); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		})
+	}
+	work.Go(func() {
+		<-start
+		for i := range 15 {
+			r := s.Begin(Key{strconv.Itoa(i), "en", "zh"}, nil)
+			ok, err := s.Record(ctx, r, "test", "value", ResultTranslation)
+			r.Done()
+			if !ok || err != nil {
+				t.Errorf("write %d: %v, %v", i, ok, err)
+				return
+			}
+		}
+	})
+	close(start)
+	for range 15 {
+		if err := s.ReleaseIdle(); err != nil {
+			t.Error(err)
+		}
+	}
+	work.Wait()
+	if n, err := s.Count(ctx); err != nil || n != 15 {
+		t.Fatalf("count=%d, err=%v", n, err)
+	}
+}
+
+func TestUnlimitedRetentionKeepsIdleHistoryDisconnected(t *testing.T) {
+	s, _, _ := fixture(t, 7)
+	r := s.Begin(Key{"keep", "en", "zh"}, nil)
+	record(t, s, r, "first", "result", true)
+	r.Done()
+	if err := s.ReleaseIdle(); err != nil {
+		t.Fatal(err)
+	}
+	// Removing a retention limit should only save policy; the daily sweep is also a no-op.
+	mustPolicy(t, s, Policy{Enabled: true}, 0)
+	if err := s.Cleanup(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if s.db.Load() != nil {
+		t.Fatal("unlimited retention reopened the idle database")
+	}
+	if n, err := s.Count(ctx); err != nil || n != 1 {
+		t.Fatalf("history after policy change: count=%d err=%v", n, err)
 	}
 }

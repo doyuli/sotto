@@ -9,8 +9,10 @@ import (
 	"encoding/csv"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 
 	"sotto/internal/config"
@@ -21,9 +23,59 @@ import (
 var bundledDictionary []byte
 
 // Load the index on the first eligible lookup, off the UI thread.
-var dictionaryEntries = sync.OnceValues(loadDictionary)
+var bundledIndex dictionaryIndex
+
+const dictionaryIdleTimeout = 15 * time.Minute
+
+type dictionaryIndex struct {
+	mu       sync.Mutex
+	entries  []dictionaryRecord
+	deadline time.Time
+	timer    *time.Timer
+}
+
+func (d *dictionaryIndex) lookup(word string) (dictionaryRecord, bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.entries == nil {
+		entries, err := loadDictionary()
+		if err != nil {
+			return dictionaryRecord{}, false, err
+		}
+		d.entries = entries
+	}
+	d.deadline = time.Now().Add(dictionaryIdleTimeout)
+	if d.timer == nil {
+		d.timer = time.AfterFunc(dictionaryIdleTimeout, d.releaseIfIdle)
+	} else {
+		d.timer.Reset(dictionaryIdleTimeout)
+	}
+	// The bundled CSV is sorted by word by scripts/build_dictionary.ts.
+	i, ok := slices.BinarySearchFunc(d.entries, word, func(entry dictionaryRecord, word string) int {
+		return strings.Compare(entry.word, word)
+	})
+	if !ok {
+		return dictionaryRecord{}, false, nil
+	}
+	return d.entries[i], true, nil
+}
+
+// ReleaseIdleDictionary also checks the deadline before the app scavenges the
+// heap, in case both timers are due and the app's callback runs first.
+func ReleaseIdleDictionary() { bundledIndex.releaseIfIdle() }
+
+func (d *dictionaryIndex) releaseIfIdle() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.timer != nil && !time.Now().Before(d.deadline) {
+		d.timer.Stop()
+		d.timer = nil
+		d.entries = nil
+	}
+}
 
 type dictionaryRecord struct {
+	word     string
 	phonetic string
 	meanings string
 }
@@ -88,15 +140,14 @@ func (d Dictionary) Translate(ctx context.Context, req Request, _ KeyStore, _ co
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	entries, err := dictionaryEntries()
+	word := strings.ToLower(req.Text)
+	entry, ok, err := bundledIndex.lookup(word)
 	if err != nil {
 		return Result{}, usermessage.Explain(err, "无法读取离线词典")
 	}
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	word := strings.ToLower(req.Text)
-	entry, ok := entries[word]
 	if !ok {
 		return Result{}, ErrSkip
 	}
@@ -105,7 +156,7 @@ func (d Dictionary) Translate(ctx context.Context, req Request, _ KeyStore, _ co
 	return Result{Dictionary: result, Service: d.Name(), Text: result.text()}, nil
 }
 
-func loadDictionary() (map[string]dictionaryRecord, error) {
+func loadDictionary() ([]dictionaryRecord, error) {
 	archive, err := gzip.NewReader(bytes.NewReader(bundledDictionary))
 	if err != nil {
 		return nil, fmt.Errorf("open ECDICT data: %w", err)
@@ -115,7 +166,8 @@ func loadDictionary() (map[string]dictionaryRecord, error) {
 	reader.Comment = '#'
 	reader.FieldsPerRecord = 3
 	reader.ReuseRecord = true
-	entries := make(map[string]dictionaryRecord)
+	// Capacity hint for the bundled 47,582 entries. Larger dictionaries still grow.
+	entries := make([]dictionaryRecord, 0, 48_000)
 	for {
 		record, err := reader.Read()
 		if err == io.EOF {
@@ -124,6 +176,6 @@ func loadDictionary() (map[string]dictionaryRecord, error) {
 		if err != nil {
 			return nil, fmt.Errorf("read ECDICT record: %w", err)
 		}
-		entries[record[0]] = dictionaryRecord{phonetic: record[1], meanings: record[2]}
+		entries = append(entries, dictionaryRecord{word: record[0], phonetic: record[1], meanings: record[2]})
 	}
 }

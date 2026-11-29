@@ -19,6 +19,8 @@ type macSpeaker struct {
 	closed   atomic.Bool
 	revision atomic.Uint64
 	synth    objc.ID // main thread only
+	started  uint64  // revision dispatched to the synthesizer, main thread only
+	offQuit  func()  // only while a native synthesizer is owned, main thread only
 	post     func(func())
 	play     func(string, string) error
 	dispose  func()
@@ -34,23 +36,17 @@ func newEngine() (engine, error) {
 	e := &macSpeaker{post: macnative.PostMain}
 	e.play = e.playNative
 	e.dispose = e.release
-	// Registered after the application's Speaker.Close listener. Clean native
-	// objects on the main thread even if its async queue is no longer drained.
-	mygo.App.OnQuit(func() { e.closed.Store(true); e.release() })
 	return e, nil
 }
 
-func (e *macSpeaker) speak(text, lang string) error { e.speakAsync(text, lang, nil); return nil }
-
-func (e *macSpeaker) speakAsync(text, lang string, onError func(error)) {
+func (e *macSpeaker) speak(r *request) {
 	revision := e.revision.Add(1)
 	e.post(func() {
 		if e.closed.Load() || e.revision.Load() != revision {
 			return
 		}
-		if err := e.play(text, lang); err != nil && onError != nil {
-			onError(err)
-		}
+		e.started = revision
+		r.reportError(e.play(r.text, r.lang))
 	})
 }
 
@@ -60,6 +56,10 @@ func (e *macSpeaker) playNative(text, lang string) error {
 	}
 	if e.synth == 0 {
 		return ErrUnavailable
+	}
+	if e.offQuit == nil {
+		// The quit queue may stop before a worker's posted disposal runs.
+		e.offQuit = mygo.App.OnQuit(func() { e.closed.Store(true); e.release() })
 	}
 	utterance := macnative.Class("AVSpeechUtterance").Send(macnative.Sel("speechUtteranceWithString:"), macnative.String(text))
 	language := strings.ReplaceAll(lang, "_", "-")
@@ -81,7 +81,21 @@ func (e *macSpeaker) playNative(text, lang string) error {
 	return nil
 }
 
+func (e *macSpeaker) checkPlayback(reply chan<- playbackStatus) {
+	e.post(func() {
+		// The main queue may still be processing a replacement utterance.
+		finished := e.started == e.revision.Load() &&
+			(e.synth == 0 || (!objc.Send[bool](e.synth, macnative.Sel("isSpeaking")) &&
+				!objc.Send[bool](e.synth, macnative.Sel("isPaused"))))
+		reply <- playbackStatus{finished: finished}
+	})
+}
+
 func (e *macSpeaker) release() {
+	if e.offQuit != nil {
+		e.offQuit()
+		e.offQuit = nil
+	}
 	if e.synth != 0 {
 		e.synth.Send(macnative.Sel("stopSpeakingAtBoundary:"), int64(0))
 		e.synth.Send(macnative.Sel("release"))

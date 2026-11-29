@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"sotto/internal/config"
 )
@@ -86,5 +88,50 @@ func TestDictionaryServiceProbe(t *testing.T) {
 	// The default translation probe is a phrase, which the dictionary rejects.
 	if err := Test(t.Context(), "dictionary", config.Default(), nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDictionaryExpiresAfterLastLookupAndReloads(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// A warm lookup must postpone eviction, including when it misses.
+		index := &dictionaryIndex{}
+		read := func(word string) dictionaryRecord {
+			t.Helper()
+			entry, _, err := index.lookup(word)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return entry
+		}
+		want := read("went")
+		time.Sleep(14 * time.Minute)
+		_ = read("zzznodictionaryentry")
+		index.releaseIfIdle() // A global sweep can overlap a renewed lookup.
+		time.Sleep(14 * time.Minute)
+		synctest.Wait()
+		if index.entries == nil {
+			t.Fatal("evicted the index after a recent lookup")
+		}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if index.entries != nil {
+			t.Fatal("idle cache still holds the dictionary")
+		}
+		if got := read("went"); want.meanings == "" || got != want {
+			t.Fatalf("lookup after eviction = %+v, want %+v", got, want)
+		}
+	})
+}
+
+func TestBundledDictionaryIsSorted(t *testing.T) {
+	// Binary search requires every generated entry to be in strict key order.
+	entries, err := loadDictionary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i < len(entries); i++ {
+		if entries[i-1].word >= entries[i].word {
+			t.Fatalf("%q precedes %q", entries[i-1].word, entries[i].word)
+		}
 	}
 }

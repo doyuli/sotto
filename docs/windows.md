@@ -146,9 +146,12 @@ Dual-engine architecture for Windows offline recognition:
 
 ### Idle Resource Lifecycle
 
-- **PP-OCR**: Model sessions are closed and recognizer/dictionary references are dropped after **5 minutes** idle, measured from actual request completion. The shared ONNX Runtime stays loaded; this does not guarantee a particular working-set reduction.
+- **PP-OCR**: Model sessions are closed and recognizer/dictionary references are dropped after **5 minutes** idle, measured from actual request completion. Sotto then releases the shared ONNX Runtime environment and unloads the DLL.
 - **Windows OCR**: PowerShell worker process terminates after **30 seconds** of idle time.
 - Both engines share a unified admission gate and reload transparently on the next request.
+- The offline translation dictionary drops its index fifteen minutes after the last eligible lookup. The next lookup rebuilds it from the bundled data.
+- The selection button releases its window after five continuous minutes hidden. Its pointer listener can show a new window on the next qualifying selection.
+- After fifteen minutes with all windows closed, hidden, or minimized and no tracked jobs running, Sotto closes the history SQLite connection, drops any expired dictionary index, and calls `debug.FreeOSMemory()`. Clearing history and saving its retention policy count as tracked jobs. The next history read, write, or scheduled retention sweep can reopen the connection.
 - Detailed memory benchmarking protocols and model hash verification are documented in [resources/windows/ocr/README.md](../resources/windows/ocr/README.md).
 
 ---
@@ -158,6 +161,7 @@ Dual-engine architecture for Windows offline recognition:
 - **Speech Synthesis (`internal/speech/sapi_windows.go`)**:
   - Uses Windows SAPI via `SAPI.SpVoice` through COM dispatch (`github.com/go-ole/go-ole`).
   - Executed on a thread locked with `runtime.LockOSThread()`.
+  - Five minutes after playback completes, the worker releases the voice and its COM apartment. The next utterance starts a new worker.
   - Supports asynchronous speech with `speakAsync` and purges previous speech queues on new requests.
 - **Credential Storage (`internal/keys`)**:
   - API keys are encrypted and stored in the **Windows Credential Manager** via `mygo.Secrets`. No plain-text secrets are stored in settings JSON.

@@ -33,6 +33,7 @@ var selectionButtonIcon = ui.MustParseSVG([]byte(`
 // The selection button and its pending probe belong to the main thread.
 type selectionButton struct {
 	win           *mygo.Window
+	expiry        *time.Timer
 	watch         *selectionButtonWatch
 	cancel        context.CancelFunc
 	grab          func(context.Context) (selection.Selection, error)
@@ -139,6 +140,31 @@ func (b *selectionButton) hide() {
 	}
 	if b.win != nil {
 		b.win.Hide()
+	}
+}
+
+// Window events and posted expiry checks run on the main thread. Repeated
+// input while hidden does not restart the deadline.
+func (b *selectionButton) expireAfterHide(post func(func()), destroy func()) {
+	if b.expiry != nil {
+		return
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(5*time.Minute, func() {
+		post(func() {
+			if b.expiry == timer {
+				b.expiry = nil
+				destroy()
+			}
+		})
+	})
+	b.expiry = timer
+}
+
+func (b *selectionButton) cancelExpiry() {
+	if b.expiry != nil {
+		b.expiry.Stop()
+		b.expiry = nil
 	}
 }
 
@@ -261,8 +287,11 @@ func (a *application) showSelectionButton(point mygo.Point, grab func(context.Co
 			return
 		}
 		b.win = w
+		w.OnHide(func() { b.expireAfterHide(mygo.RunOnMain, w.Destroy) })
+		w.OnShow(b.cancelExpiry)
 		w.OnClosed(func() {
 			if b.win == w {
+				b.cancelExpiry()
 				b.win = nil
 				b.grab = nil
 			}

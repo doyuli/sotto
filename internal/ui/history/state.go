@@ -177,7 +177,7 @@ func (v *View) reset(clearSelection bool) {
 		var page []history.Entry
 		var more bool
 		var err error
-		if !v.store.IsOpen() && v.actions.OpenStore != nil {
+		if !v.store.Initialized() && v.actions.OpenStore != nil {
 			err = v.actions.OpenStore(ctx)
 		}
 		if err == nil {

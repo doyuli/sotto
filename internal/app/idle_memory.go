@@ -3,12 +3,10 @@ package app
 import (
 	"sync"
 	"time"
-
-	"github.com/egoist/mygo"
 )
 
-// Visible windows and running jobs share one idle deadline. A quiet startup
-// or an already reclaimed idle period needs no further collections.
+// Shown, non-minimized windows and running jobs share one deadline.
+// Each idle period needs at most one reclamation.
 type idleMemory struct {
 	mu      sync.Mutex
 	active  int
@@ -54,23 +52,37 @@ func (m *idleMemory) end() {
 	m.timer = timer
 }
 
-func (m *idleMemory) watchWindow(w *mygo.Window) {
-	var hidden func()
-	show := func() {
-		if hidden == nil {
-			hidden = m.begin(false)
+type idleWindow interface {
+	IsVisible() bool
+	IsMinimized() bool
+	OnShow(func()) func()
+	OnHide(func()) func()
+	OnMinimize(func()) func()
+	OnRestore(func()) func()
+	OnClosed(func()) func()
+}
+
+func (m *idleMemory) watchWindow(w idleWindow) {
+	var endActivity func()
+	deactivate := func() {
+		if endActivity != nil {
+			endActivity()
+			endActivity = nil
 		}
 	}
-	hide := func() {
-		if hidden != nil {
-			hidden()
-			hidden = nil
+	update := func() {
+		// MyGo counts a minimized window as visible. It can also be restored
+		// while hidden, so require both states before taking an activity lease.
+		if !w.IsVisible() || w.IsMinimized() {
+			deactivate()
+		} else if endActivity == nil {
+			endActivity = m.begin(false)
 		}
 	}
-	w.OnShow(show)
-	w.OnHide(hide)
-	w.OnClosed(hide)
-	if w.IsVisible() {
-		show()
-	}
+	w.OnShow(update)
+	w.OnRestore(update)
+	w.OnHide(deactivate)
+	w.OnMinimize(deactivate)
+	w.OnClosed(deactivate)
+	update()
 }

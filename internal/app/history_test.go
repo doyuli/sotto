@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -58,7 +59,7 @@ func TestHistoryRecoveryUsesDatabaseDirectorySettings(t *testing.T) {
 	if err := os.Mkdir(path, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.initializeHistory(ctx); err == nil || a.history.IsOpen() {
+	if err := a.initializeHistory(ctx); err == nil || a.history.Initialized() {
 		t.Fatalf("opened before settings were readable: %v", err)
 	}
 	if err := a.updateHistorySettings(disk.History, 0); err == nil {
@@ -118,6 +119,60 @@ func TestHistoryDatabaseRetryKeepsSettingsEditable(t *testing.T) {
 	}
 	if saved, err := config.Load(a.cfgPath); err != nil || saved.History != next {
 		t.Fatalf("history policy after retry: %+v, %v", saved.History, err)
+	}
+}
+
+func TestHistorySettingsActionsRenewIdleDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		action func(*application) error
+	}{
+		{"clear history", (*application).clearHistory},
+		{"change retention", func(a *application) error {
+			next := a.cfg.History
+			next.RetentionDays++
+			return a.updateHistorySettings(next, 0)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			cfg := config.Default()
+			store, err := history.Open(t.Context(), dir, historyPolicy(cfg.History), time.Now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := store.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			synctest.Test(t, func(t *testing.T) {
+				// The settings writer can use an already open connection after
+				// the window closes, without a connection-open event to renew idle time.
+				calls := 0
+				idle := &idleMemory{reclaim: func() { calls++ }}
+				a := &application{
+					cfg: cfg, cfgPath: filepath.Join(dir, "settings.json"),
+					history: store, idleMemory: idle,
+					bubbles: bubble.NewManager(nil, bubble.Actions{}),
+				}
+				idle.begin(true)()
+				time.Sleep(14 * time.Minute)
+				if err := tc.action(a); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(14 * time.Minute)
+				synctest.Wait()
+				if calls != 0 {
+					t.Fatal("idle cleanup ignored the history operation")
+				}
+				time.Sleep(time.Minute)
+				synctest.Wait()
+				if calls != 1 {
+					t.Fatalf("reclaimed %d times after the history operation", calls)
+				}
+			})
+		})
 	}
 }
 

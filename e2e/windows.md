@@ -59,6 +59,8 @@ After an interrupted capture, verify that the next shortcut and the manual input
 - Check UIA logs for `empty`, `miss`, `timeout`, `slot_busy`, `breaker_open`, and late worker returns. Keep one process running to verify that a blocked worker prevents further COM calls.
 - For clipboard failures, check the stage, format ID/name, size or budget, and timing. Logs should omit clipboard content. For a copy without restoration, save the source → UIA → clipboard → end trace and identify both the app supplying the selection and the app that supplied the original clipboard.
 
+For idle resource checks, see [the shared acceptance procedure](README.md#idle-resource-acceptance).
+
 ## Manual Native Screenshot Acceptance and Measurement
 
 Pure logic and `ui.NewTester` cover selection gestures, cancellation, stale tasks, and cropping the same pixels displayed in the preview. Tester cannot replace actual Windows composition and multi-display validation.

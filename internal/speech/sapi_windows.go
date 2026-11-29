@@ -54,7 +54,9 @@ func newEngine() (engine, error) {
 	return &sapi{voice: v, defaultVoice: def}, nil
 }
 
-func (s *sapi) speak(text, lang string) error {
+func (s *sapi) speak(r *request) { r.reportError(s.play(r.text, r.lang)) }
+
+func (s *sapi) play(text, lang string) error {
 	if err := s.call("", speakAsync|purgeBeforeSpeak|speakPlainText); err != nil {
 		return err
 	}
@@ -122,6 +124,26 @@ func (s *sapi) call(text string, flags int) error {
 		return fmt.Errorf("speech: speak: %w", err)
 	}
 	return nil
+}
+
+func (s *sapi) checkPlayback(reply chan<- playbackStatus) {
+	finished, err := s.playbackDone()
+	reply <- playbackStatus{finished: finished, err: err}
+}
+
+func (s *sapi) playbackDone() (bool, error) {
+	// A zero timeout keeps the worker available to replace an active utterance.
+	result, err := oleutil.CallMethod(s.voice, "WaitUntilDone", 0)
+	if result != nil {
+		defer result.Clear()
+	}
+	if err != nil {
+		return false, fmt.Errorf("speech: query playback completion: %w", err)
+	}
+	if result == nil || result.VT != ole.VT_BOOL {
+		return false, fmt.Errorf("speech: unexpected playback completion result")
+	}
+	return result.Value().(bool), nil
 }
 
 func (s *sapi) close() {

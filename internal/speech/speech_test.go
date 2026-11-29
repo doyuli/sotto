@@ -4,6 +4,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -53,37 +54,14 @@ type fakeEngine struct {
 	err    error
 }
 
-type fakeAsyncEngine struct {
-	fakeEngine
-	failure error
+func (e *fakeEngine) speak(r *request) {
+	e.spoken <- utterance{r.text, r.lang}
+	r.reportError(e.err)
 }
-
-func (e *fakeAsyncEngine) speak(string, string) error { panic("async speech used the blocking path") }
-func (e *fakeAsyncEngine) speakAsync(text, lang string, onError func(error)) {
-	e.spoken <- utterance{text, lang}
-	if onError != nil {
-		onError(e.failure)
-	}
+func (e *fakeEngine) checkPlayback(reply chan<- playbackStatus) {
+	reply <- playbackStatus{finished: true}
 }
-
-func TestAsyncSpeakerReportsNativeErrorsAndClosesWithoutMainDispatch(t *testing.T) {
-	want := errors.New("native voice unavailable")
-	e := &fakeAsyncEngine{fakeEngine: fakeEngine{spoken: make(chan utterance, 1), closed: make(chan struct{})}, failure: want}
-	s := newSpeaker(func() (engine, error) { return e, nil })
-	errs := make(chan error, 1)
-	s.Speak("test", "zh-HANS", func(err error) { errs <- err })
-	if got := receive(t, e.spoken); got != (utterance{"test", "zh-HANS"}) {
-		t.Fatal(got)
-	}
-	if err := receive(t, errs); !errors.Is(err, want) {
-		t.Fatal(err)
-	}
-	s.Close()
-	receive(t, e.closed)
-}
-
-func (e *fakeEngine) speak(text, lang string) error { e.spoken <- utterance{text, lang}; return e.err }
-func (e *fakeEngine) close()                        { close(e.closed) }
+func (e *fakeEngine) close() { close(e.closed) }
 
 func receive[T any](t *testing.T, ch <-chan T) T {
 	t.Helper()
@@ -184,4 +162,110 @@ func TestSpeakerConcurrentShutdown(t *testing.T) {
 		go func() { defer wg.Done(); s.Speak("hello", "en", nil); s.Close() }()
 	}
 	wg.Wait()
+}
+
+type monitoredVoice struct {
+	fakeEngine
+	finished bool
+	closing  chan struct{}
+	release  chan struct{}
+}
+
+func (e *monitoredVoice) checkPlayback(reply chan<- playbackStatus) {
+	reply <- playbackStatus{finished: e.finished}
+}
+func (e *monitoredVoice) close() {
+	if e.closing != nil {
+		close(e.closing)
+		<-e.release
+	}
+	e.fakeEngine.close()
+}
+
+func TestSpeakerExpiresAfterPlaybackAndRestarts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		opened := 0
+		var e *monitoredVoice
+		s := newSpeaker(func() (engine, error) {
+			opened++
+			e = &monitoredVoice{fakeEngine: fakeEngine{spoken: make(chan utterance, 1), closed: make(chan struct{})}}
+			return e, nil
+		})
+		defer s.Close()
+		speak := func(text string) {
+			s.Speak(text, "en", nil)
+			synctest.Wait()
+			if got := <-e.spoken; got.text != text {
+				t.Fatalf("spoke %q, want %q", got.text, text)
+			}
+		}
+		advance := func(d time.Duration) {
+			time.Sleep(d)
+			synctest.Wait()
+		}
+		speak("long passage")
+		workerDone := s.done
+		advance(6 * time.Minute)
+		select {
+		case <-e.closed:
+			t.Fatal("active playback was cut off")
+		default:
+		}
+		e.finished = true
+		advance(time.Second)
+		advance(4 * time.Minute)
+		speak("another passage")
+		advance(time.Second)
+		advance(5*time.Minute - time.Second)
+		select {
+		case <-workerDone:
+			t.Fatal("new utterance did not renew the idle deadline")
+		default:
+		}
+		advance(time.Second)
+		select {
+		case <-workerDone:
+		default:
+			t.Fatal("idle worker did not retire")
+		}
+		<-e.closed
+		speak("after idle")
+		if opened != 2 {
+			t.Fatalf("opened %d engines", opened)
+		}
+	})
+}
+
+func TestSpeakerAcceptsReplacementDuringIdleCleanup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// Native cleanup must finish before the next voice can open.
+		first := &monitoredVoice{
+			fakeEngine: fakeEngine{spoken: make(chan utterance, 1), closed: make(chan struct{})},
+			finished:   true, closing: make(chan struct{}), release: make(chan struct{}),
+		}
+		second := &fakeEngine{spoken: make(chan utterance, 1), closed: make(chan struct{})}
+		opened := 0
+		s := newSpeaker(func() (engine, error) {
+			opened++
+			if opened == 1 {
+				return first, nil
+			}
+			select {
+			case <-first.closed:
+			default:
+				t.Error("opened a second voice during cleanup")
+			}
+			return second, nil
+		})
+		defer s.Close()
+		s.Speak("first", "en", nil)
+		<-first.spoken
+		<-first.closing
+		s.Speak("obsolete", "en", nil)
+		s.Speak("newest", "en", nil)
+		close(first.release)
+		if got := <-second.spoken; got.text != "newest" {
+			t.Fatalf("played %q after cleanup", got.text)
+		}
+	})
 }

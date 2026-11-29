@@ -707,7 +707,7 @@ func (b *bubble) stopIdleTimer() {
 
 func (m *Manager) hideDismissed(b *bubble) {
 	b.win.Hide()
-	if runtime.GOOS != "windows" || b.idleTimer != nil {
+	if b.idleTimer != nil {
 		return
 	}
 	m.mu.Lock()

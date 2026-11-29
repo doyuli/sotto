@@ -192,3 +192,37 @@ func TestSelectionButtonPositionFitsDisplay(t *testing.T) {
 		t.Fatalf("button position = %+v, want it flipped away from both display edges", got)
 	}
 }
+
+func TestSelectionButtonExpiresAfterContinuousHide(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var b selectionButton
+		posted := make(chan func(), 1)
+		destroyed := 0
+		hide := func() {
+			b.expireAfterHide(func(fn func()) { posted <- fn }, func() { destroyed++ })
+		}
+		hide()
+		time.Sleep(4 * time.Minute)
+		hide() // A repeated hide keeps the original deadline.
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if len(posted) == 0 {
+			t.Fatal("repeated hide extended expiry")
+		}
+		stale := <-posted
+		// The button can reopen and hide again before the queued UI callback runs.
+		b.cancelExpiry()
+		hide()
+		stale()
+		time.Sleep(5*time.Minute - time.Second)
+		synctest.Wait()
+		if destroyed != 0 || len(posted) != 0 {
+			t.Fatal("old expiry destroyed the reused button")
+		}
+		time.Sleep(time.Second)
+		(<-posted)()
+		if destroyed != 1 {
+			t.Fatal("hidden button was not destroyed")
+		}
+	})
+}

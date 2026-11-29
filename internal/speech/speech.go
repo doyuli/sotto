@@ -3,21 +3,31 @@ package speech
 
 import (
 	"errors"
+	"log"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 var ErrUnavailable = errors.New("speech: system speech unavailable")
 
 type engine interface {
-	speak(text, lang string) error
+	speak(*request)
+	// Report exactly once, from the native engine's owning thread.
+	checkPlayback(chan<- playbackStatus)
 	close()
 }
 
 type request struct {
 	text, lang string
 	onError    func(error)
+}
+
+func (r *request) reportError(err error) {
+	if err != nil && r.onError != nil {
+		r.onError(err)
+	}
 }
 
 // Speaker serializes OS calls on one worker. Pending clicks replace each other
@@ -38,7 +48,7 @@ func newSpeaker(open func() (engine, error)) *Speaker {
 	return &Speaker{open: open}
 }
 
-// Speak returns immediately. Errors are reported on the worker, never the UI
+// Speak returns immediately. The engine reports playback errors on its owning
 // thread. Each processed request replaces the currently playing utterance.
 func (s *Speaker) Speak(text, lang string, onError func(error)) {
 	if strings.TrimSpace(text) == "" {
@@ -52,7 +62,7 @@ func (s *Speaker) Speak(text, lang string, onError func(error)) {
 	if s.wake == nil {
 		s.wake = make(chan struct{}, 1)
 		s.done = make(chan struct{})
-		go s.run()
+		go s.run(s.wake, s.done)
 	}
 	s.pending = &request{text: text, lang: lang, onError: onError}
 	select {
@@ -80,53 +90,91 @@ func (s *Speaker) Close() {
 	}
 }
 
-func (s *Speaker) run() {
-	defer close(s.done)
-	// Blocking engines stay on their initialized OS thread; asynchronous
-	// engines dispatch to their native queue without blocking this worker.
-	runThread(func() {
-		var e engine
-		defer func() {
-			if e != nil {
-				e.close()
-			}
-		}()
-		for range s.wake {
-			s.mu.Lock()
-			r, closed := s.pending, s.closed
-			s.pending = nil
+// An idle worker releases its engine on its original OS thread. Requests
+// arriving during native cleanup remain queued until that cleanup finishes.
+func (s *Speaker) run(wake <-chan struct{}, done chan struct{}) {
+	for {
+		runThread(func() { s.serve(wake) })
+		s.mu.Lock()
+		if s.closed || s.pending == nil {
+			s.wake, s.done = nil, nil
+			close(done)
 			s.mu.Unlock()
-			if closed {
-				return
-			}
-			if r == nil {
-				continue
-			}
-			var err error
-			if e == nil {
-				e, err = s.open()
-			}
-			// A click or shutdown during initialization supersedes this request.
-			s.mu.Lock()
-			stale := s.closed || s.pending != nil
-			s.mu.Unlock()
-			if stale {
-				continue
-			}
-			if err == nil {
-				if async, ok := e.(interface {
-					speakAsync(string, string, func(error))
-				}); ok {
-					async.speakAsync(r.text, r.lang, r.onError)
-				} else {
-					err = e.speak(r.text, r.lang)
-				}
-			}
-			if err != nil && r.onError != nil {
-				r.onError(err)
-			}
+			return
 		}
-	})
+		s.mu.Unlock()
+	}
+}
+
+type playbackStatus struct {
+	finished bool
+	err      error
+}
+
+func (s *Speaker) serve(wake <-chan struct{}) {
+	const idleTimeout = 5 * time.Minute
+	var e engine
+	var poll, idle <-chan time.Time
+	var status chan playbackStatus
+	defer func() {
+		if e != nil {
+			e.close()
+		}
+	}()
+	for {
+		select {
+		case <-idle:
+			return
+		case <-poll:
+			poll = nil
+			e.checkPlayback(status)
+			continue
+		case result := <-status:
+			switch {
+			case result.err != nil:
+				log.Printf("speech: %v", result.err)
+				poll = time.After(time.Minute)
+			case !result.finished:
+				poll = time.After(time.Second)
+			default:
+				idle = time.After(idleTimeout)
+			}
+			continue
+		case <-wake:
+		}
+
+		s.mu.Lock()
+		r, closed := s.pending, s.closed
+		s.pending = nil
+		s.mu.Unlock()
+		if closed {
+			return
+		}
+		if r == nil {
+			continue
+		}
+		var err error
+		if e == nil {
+			e, err = s.open()
+		}
+		// A click or shutdown during initialization supersedes this request.
+		s.mu.Lock()
+		stale := s.closed || s.pending != nil
+		s.mu.Unlock()
+		if stale {
+			continue
+		}
+		if err != nil {
+			r.reportError(err)
+			return
+		}
+		e.speak(r)
+		// One buffered slot per utterance lets a superseded AppKit check
+		// finish without blocking the UI or retiring the replacement voice.
+		status = make(chan playbackStatus, 1)
+		idle = nil
+		poll = time.After(time.Second)
+	}
 }
 
 // voiceIndex prefers mainland Chinese for the former UI's zh-HANS -> zh-CN

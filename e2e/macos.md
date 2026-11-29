@@ -1,5 +1,7 @@
 # macOS Desktop Acceptance
 
+For idle resource checks, see [the shared acceptance procedure](README.md#idle-resource-acceptance).
+
 Supported scope: macOS 14+, Apple Silicon. Use an interactive desktop session; do not terminate existing user instances. Record the OS version, launch method, display layout, and permission state. For the purego subsystem bridge architecture, see [macOS Architecture](../docs/macos.md).
 
 ## Automated Entry Points
