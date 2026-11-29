@@ -283,8 +283,8 @@ func renderSelectionButton(c *ui.Context, translate func()) {
 		background = theme.SurfaceHover
 	}
 	button.Children(func() {
-		ui.Box(c).Size(24, 24).Center().Radius(6).Background(background).Border(1, theme.Border).Children(func() {
-			ui.Icon(c, selectionButtonIcon).Size(16, 16).TextColor(theme.Text)
+		ui.Box(c).Size(20, 20).Center().Radius(5).Background(background).Border(1, theme.Border).Children(func() {
+			ui.Icon(c, selectionButtonIcon).Size(14, 14).TextColor(theme.Text)
 		})
 	})
 }
