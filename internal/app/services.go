@@ -182,7 +182,6 @@ func (s ConfigSvc) Credentials(name string) (settings.CredentialStatus, error) {
 
 // TestService returns a user-facing error, or an empty string on success.
 func (s ConfigSvc) TestService(ctx context.Context, name string) string {
-	defer s.app.idleMemory.begin(true)()
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	a := s.app

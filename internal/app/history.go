@@ -37,10 +37,6 @@ func (a *application) startHistory(cfg config.HistorySettings) {
 		policy = history.Policy{}
 	}
 	s := history.New(policy, time.Now)
-	if a.idleMemory != nil {
-		// Startup and a first history-only read after idle must also arm cleanup.
-		s.OnConnect = func() { a.idleMemory.begin(true)() }
-	}
 	a.history = s
 	ctx, cancel := context.WithCancel(context.Background())
 	a.historyCtx, a.stopHistory = ctx, cancel
@@ -61,17 +57,12 @@ func (a *application) startHistory(cfg config.HistorySettings) {
 					}
 				})
 			case <-timer.C:
-				if err := a.cleanupHistory(ctx); err != nil && !errors.Is(err, history.ErrUnavailable) && ctx.Err() == nil {
+				if err := s.Cleanup(ctx); err != nil && !errors.Is(err, history.ErrUnavailable) && ctx.Err() == nil {
 					log.Print("translation history: scheduled cleanup failed")
 				}
 			}
 		}
 	}()
-}
-
-func (a *application) cleanupHistory(ctx context.Context) error {
-	defer a.idleMemory.begin(true)()
-	return a.history.Cleanup(ctx)
 }
 
 func (a *application) initializeHistory(ctx context.Context) error {
@@ -120,7 +111,6 @@ func (a *application) updateHistorySettings(settings config.HistorySettings, app
 	if a.fallbackSettings {
 		return usermessage.New("本次启动未能读取用户设置，请重启后再修改历史设置")
 	}
-	defer a.idleMemory.begin(true)()
 	a.configWriteMu.Lock()
 	defer a.configWriteMu.Unlock()
 	cfg := a.settings()
@@ -140,7 +130,6 @@ func (a *application) updateHistorySettings(settings config.HistorySettings, app
 }
 
 func (a *application) clearHistory() error {
-	defer a.idleMemory.begin(true)()
 	return a.history.Clear(context.Background())
 }
 
@@ -324,7 +313,6 @@ func prepareHistoryRequest(entry history.Entry, provider string, cfg config.Sett
 }
 
 func (a *application) retranslateHistory(ctx context.Context, selected history.Entry, provider string) (historyview.RetryResult, error) {
-	defer a.idleMemory.begin(true)()
 	cfg := a.settings()
 	if !slices.Contains(enabledHistoryProviders(cfg.Services), provider) {
 		return historyview.RetryResult{}, errors.New("请在设置里启用此翻译源后重试")

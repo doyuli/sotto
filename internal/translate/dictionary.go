@@ -25,7 +25,7 @@ var bundledDictionary []byte
 // Load the index on the first eligible lookup, off the UI thread.
 var bundledIndex dictionaryIndex
 
-const dictionaryIdleTimeout = 15 * time.Minute
+const dictionaryIdleTimeout = 5 * time.Minute
 
 type dictionaryIndex struct {
 	mu       sync.Mutex
@@ -59,10 +59,6 @@ func (d *dictionaryIndex) lookup(word string) (dictionaryRecord, bool, error) {
 	}
 	return d.entries[i], true, nil
 }
-
-// ReleaseIdleDictionary also checks the deadline before the app scavenges the
-// heap, in case both timers are due and the app's callback runs first.
-func ReleaseIdleDictionary() { bundledIndex.releaseIfIdle() }
 
 func (d *dictionaryIndex) releaseIfIdle() {
 	d.mu.Lock()

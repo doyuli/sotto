@@ -14,7 +14,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -119,60 +118,6 @@ func TestHistoryDatabaseRetryKeepsSettingsEditable(t *testing.T) {
 	}
 	if saved, err := config.Load(a.cfgPath); err != nil || saved.History != next {
 		t.Fatalf("history policy after retry: %+v, %v", saved.History, err)
-	}
-}
-
-func TestHistorySettingsActionsRenewIdleDeadline(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		action func(*application) error
-	}{
-		{"clear history", (*application).clearHistory},
-		{"change retention", func(a *application) error {
-			next := a.cfg.History
-			next.RetentionDays++
-			return a.updateHistorySettings(next, 0)
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			cfg := config.Default()
-			store, err := history.Open(t.Context(), dir, historyPolicy(cfg.History), time.Now)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() {
-				if err := store.Close(); err != nil {
-					t.Error(err)
-				}
-			})
-			synctest.Test(t, func(t *testing.T) {
-				// The settings writer can use an already open connection after
-				// the window closes, without a connection-open event to renew idle time.
-				calls := 0
-				idle := &idleMemory{reclaim: func() { calls++ }}
-				a := &application{
-					cfg: cfg, cfgPath: filepath.Join(dir, "settings.json"),
-					history: store, idleMemory: idle,
-					bubbles: bubble.NewManager(nil, bubble.Actions{}),
-				}
-				idle.begin(true)()
-				time.Sleep(14 * time.Minute)
-				if err := tc.action(a); err != nil {
-					t.Fatal(err)
-				}
-				time.Sleep(14 * time.Minute)
-				synctest.Wait()
-				if calls != 0 {
-					t.Fatal("idle cleanup ignored the history operation")
-				}
-				time.Sleep(time.Minute)
-				synctest.Wait()
-				if calls != 1 {
-					t.Fatalf("reclaimed %d times after the history operation", calls)
-				}
-			})
-		})
 	}
 }
 
@@ -325,25 +270,10 @@ func TestHistoryProviderMenuFollowsEnabledServiceOrder(t *testing.T) {
 }
 
 func TestHistoryRetranslatesOnlyChosenProvider(t *testing.T) {
-	// History retries outlive their window and must keep idle reclamation suspended.
-	idle := &idleMemory{reclaim: func() {}}
-	t.Cleanup(func() {
-		idle.mu.Lock()
-		defer idle.mu.Unlock()
-		if idle.timer != nil {
-			idle.timer.Stop()
-		}
-	})
 	var offline atomic.Bool
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
-		idle.mu.Lock()
-		active := idle.active
-		idle.mu.Unlock()
-		if active == 0 {
-			t.Error("history retry counted as idle during the request")
-		}
 		var payload struct {
 			Messages []map[string]string
 		}
@@ -370,7 +300,7 @@ func TestHistoryRetranslatesOnlyChosenProvider(t *testing.T) {
 	cfg := config.Default()
 	cfg.Services.Enabled = []string{"dictionary"}
 	cfg.Services.OpenAI.BaseURL = server.URL
-	a := &application{idleMemory: idle, cfg: cfg, history: store, keys: &serviceTestKeyring{values: map[string]string{keys.OpenAIKey: "fixture"}}}
+	a := &application{cfg: cfg, history: store, keys: &serviceTestKeyring{values: map[string]string{keys.OpenAIKey: "fixture"}}}
 	// Cyrillic script alone must not turn automatic detection into a Russian source on retry.
 	r := a.beginHistory("Привіт", translate.Request{Text: "Привіт", SourceLang: "auto", TargetLang: "ja"}, cfg.Services.Order)
 	if ok, err := store.Record(ctx, r, "deepl", "以前の訳", history.ResultTranslation); err != nil || !ok {

@@ -456,32 +456,23 @@ func assertChildCount(t *testing.T, s *Store, want int64) {
 	}
 }
 
-func TestHistoryIdleDisconnectKeepsPendingResultsAndPolicy(t *testing.T) {
+func TestHistoryKeepsPendingResultsAndPolicy(t *testing.T) {
 	s, now, _ := fixture(t, 7)
-	key := Key{"before idle", "en", "zh"}
+	key := Key{"original", "en", "zh"}
 	request := s.Begin(key, []string{"first", "second"})
 	defer request.Done()
 	record(t, s, request, "first", "first result", true)
 	rev := s.Revision()
-	park := func() {
-		t.Helper()
-		if err := s.ReleaseIdle(); err != nil || s.db.Load() != nil {
-			t.Fatalf("idle disconnect: %v", err)
-		}
-	}
-	park()
 	// A later provider must use the original request's revision and deduplication state.
 	record(t, s, request, "second", "second result", true)
 	record(t, s, request, "first", "duplicate", false)
-	park()
 	entries := page(t, s, "", Cursor{}, 30)
 	if len(entries) != 1 || len(results(t, s, entries[0].ID)) != 2 || s.Revision() != rev+1 {
-		t.Fatalf("history after reopen: %+v, revision=%d", entries, s.Revision())
+		t.Fatalf("history after provider results: %+v, revision=%d", entries, s.Revision())
 	}
 	if err := s.Delete(ctx, entries[0].ID); err != nil {
 		t.Fatal(err)
 	}
-	park()
 	record(t, s, request, "late", "resurrected", false)
 	next := s.Begin(Key{"expires", "en", "zh"}, nil)
 	record(t, s, next, "first", "old result", true)
@@ -489,7 +480,6 @@ func TestHistoryIdleDisconnectKeepsPendingResultsAndPolicy(t *testing.T) {
 	if err := s.UpdatePolicy(ctx, Policy{false, 7}, 0, func() error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	park()
 	*now = now.Add(8 * 24 * time.Hour)
 	if err := s.Cleanup(ctx); err != nil {
 		t.Fatal(err)
@@ -505,9 +495,8 @@ func TestHistoryIdleDisconnectKeepsPendingResultsAndPolicy(t *testing.T) {
 	}
 }
 
-func TestHistoryConcurrentIdleDisconnect(t *testing.T) {
+func TestHistoryConcurrentReadsAndWrites(t *testing.T) {
 	s, _, _ := fixture(t, 0)
-	// A read or a late provider may start just as the app's idle callback fires.
 	var work sync.WaitGroup
 	start := make(chan struct{})
 	for range 4 {
@@ -534,32 +523,22 @@ func TestHistoryConcurrentIdleDisconnect(t *testing.T) {
 		}
 	})
 	close(start)
-	for range 15 {
-		if err := s.ReleaseIdle(); err != nil {
-			t.Error(err)
-		}
-	}
 	work.Wait()
 	if n, err := s.Count(ctx); err != nil || n != 15 {
 		t.Fatalf("count=%d, err=%v", n, err)
 	}
 }
 
-func TestUnlimitedRetentionKeepsIdleHistoryDisconnected(t *testing.T) {
-	s, _, _ := fixture(t, 7)
+func TestUnlimitedRetentionPreservesExpiredEntries(t *testing.T) {
+	s, now, _ := fixture(t, 7)
 	r := s.Begin(Key{"keep", "en", "zh"}, nil)
 	record(t, s, r, "first", "result", true)
 	r.Done()
-	if err := s.ReleaseIdle(); err != nil {
-		t.Fatal(err)
-	}
+	*now = now.Add(8 * 24 * time.Hour)
 	// Removing a retention limit should only save policy; the daily sweep is also a no-op.
 	mustPolicy(t, s, Policy{Enabled: true}, 0)
 	if err := s.Cleanup(ctx); err != nil {
 		t.Fatal(err)
-	}
-	if s.db.Load() != nil {
-		t.Fatal("unlimited retention reopened the idle database")
 	}
 	if n, err := s.Count(ctx); err != nil || n != 1 {
 		t.Fatalf("history after policy change: count=%d err=%v", n, err)

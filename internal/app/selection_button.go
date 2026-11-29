@@ -208,7 +208,6 @@ func (a *application) handleSelectionPointer(watch *selectionButtonWatch, event 
 	read, checkSource := selection.PreparePassive(a.settings().ProtectClipboard)
 	go func() {
 		defer cancel()
-		defer a.idleMemory.begin(true)()
 		sel, ok := readSelectionForButton(ctx, read)
 		if !ok {
 			return

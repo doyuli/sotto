@@ -167,12 +167,13 @@ func TestSpeakerConcurrentShutdown(t *testing.T) {
 type monitoredVoice struct {
 	fakeEngine
 	finished bool
+	checkErr error
 	closing  chan struct{}
 	release  chan struct{}
 }
 
 func (e *monitoredVoice) checkPlayback(reply chan<- playbackStatus) {
-	reply <- playbackStatus{finished: e.finished}
+	reply <- playbackStatus{finished: e.finished, err: e.checkErr}
 }
 func (e *monitoredVoice) close() {
 	if e.closing != nil {
@@ -266,6 +267,47 @@ func TestSpeakerAcceptsReplacementDuringIdleCleanup(t *testing.T) {
 		close(first.release)
 		if got := <-second.spoken; got.text != "newest" {
 			t.Fatalf("played %q after cleanup", got.text)
+		}
+	})
+}
+
+func TestSpeakerRetiresAfterPersistentPlaybackCheckErrors(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// A broken completion check used to keep the native voice alive indefinitely.
+		broken := errors.New("playback status unavailable")
+		first := &monitoredVoice{fakeEngine: fakeEngine{spoken: make(chan utterance, 1), closed: make(chan struct{})}, checkErr: broken}
+		second := &fakeEngine{spoken: make(chan utterance, 1), closed: make(chan struct{})}
+		engines := []engine{first, second}
+		s := newSpeaker(func() (engine, error) {
+			e := engines[0]
+			engines = engines[1:]
+			return e, nil
+		})
+		defer s.Close()
+		advance := func(d time.Duration) {
+			time.Sleep(d)
+			synctest.Wait()
+		}
+		s.Speak("first", "en", nil)
+		receive(t, first.spoken)
+		advance(time.Second + time.Minute) // Two failed checks.
+		first.checkErr = nil
+		advance(time.Minute) // A successful check while still speaking.
+		first.checkErr = broken
+		advance(time.Second + time.Minute)
+		s.Speak("replacement", "en", nil)
+		receive(t, first.spoken)
+		advance(time.Second + time.Minute)
+		select {
+		case <-first.closed:
+			t.Fatal("replacement inherited failures from the first utterance")
+		default:
+		}
+		advance(time.Minute)
+		receive(t, first.closed)
+		s.Speak("after failure", "en", nil)
+		if got := receive(t, second.spoken); got.text != "after failure" {
+			t.Fatalf("new engine spoke %q", got.text)
 		}
 	})
 }

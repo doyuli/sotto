@@ -67,14 +67,7 @@ func (e *Confirmation) Error() string {
 // Store serializes writes and policy changes independently from cancellable reads.
 // stateMu protects request bookkeeping; it is never held across database I/O.
 type Store struct {
-	// OnConnect runs after opening a connection, including after idle release.
-	// Set it before initializing the store.
-	OnConnect func()
-
 	writes   sync.Mutex
-	reads    sync.RWMutex // readers hold RLock across SQL; idle release takes writes then reads
-	openMu   sync.Mutex   // serializes concurrent cold opens
-	path     string       // set under writes and openMu, retained while disconnected
 	db       atomic.Pointer[sqlite.DB]
 	now      func() time.Time
 	policy   Policy // guarded by writes
@@ -129,13 +122,7 @@ func Open(ctx context.Context, dir string, policy Policy, now func() time.Time) 
 	return s, nil
 }
 
-// Initialized stays true across an idle disconnect. Recovery of the original
-// settings and startup retention policy only runs once per store.
-func (s *Store) Initialized() bool {
-	s.openMu.Lock()
-	defer s.openMu.Unlock()
-	return s.path != ""
-}
+func (s *Store) Initialized() bool { return s.db.Load() != nil }
 
 func (s *Store) Initialize(ctx context.Context, dir string, policy Policy) error {
 	s.writes.Lock()
@@ -143,7 +130,7 @@ func (s *Store) Initialize(ctx context.Context, dir string, policy Policy) error
 	if s.closed {
 		return ErrUnavailable
 	}
-	if s.path != "" {
+	if s.Initialized() {
 		return nil
 	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -168,10 +155,7 @@ func (s *Store) Initialize(ctx context.Context, dir string, policy Policy) error
 	s.enabled = policy.Enabled
 	s.stateMu.Unlock()
 	s.revision.Store(uint64(latest))
-	s.openMu.Lock()
-	s.path = path
-	s.publishConnection(db)
-	s.openMu.Unlock()
+	s.db.Store(db)
 	s.changed()
 	return nil
 }
@@ -191,55 +175,18 @@ func openHistoryDB(ctx context.Context, path string) (*sqlite.DB, error) {
 	return db, nil
 }
 
-func (s *Store) publishConnection(db *sqlite.DB) {
-	s.db.Store(db)
-	if s.OnConnect != nil {
-		s.OnConnect()
-	}
-}
-
-// Callers hold writes or a read lease until their SQL operation completes.
-func (s *Store) connection(ctx context.Context) (*sqlite.DB, error) {
+func (s *Store) connection() (*sqlite.DB, error) {
 	if db := s.db.Load(); db != nil {
 		return db, nil
 	}
-	s.openMu.Lock()
-	defer s.openMu.Unlock()
-	if s.path == "" {
-		return nil, ErrUnavailable
-	}
-	if db := s.db.Load(); db != nil {
-		return db, nil
-	}
-	db, err := openHistoryDB(ctx, s.path)
-	if err == nil {
-		s.publishConnection(db)
-	}
-	return db, err
-}
-
-// ReleaseIdle closes the connection while retaining request arbitration,
-// revisions and policy for the next read or write.
-func (s *Store) ReleaseIdle() error {
-	s.writes.Lock()
-	defer s.writes.Unlock()
-	s.reads.Lock()
-	defer s.reads.Unlock()
-	return s.closeConnection()
+	return nil, ErrUnavailable
 }
 
 func (s *Store) Close() error {
 	s.writes.Lock()
 	defer s.writes.Unlock()
-	s.openMu.Lock()
-	defer s.openMu.Unlock()
 	s.closed = true
-	s.path = ""
 	// At shutdown SQLite can interrupt a running query and wake queued readers.
-	return s.closeConnection()
-}
-
-func (s *Store) closeConnection() error {
 	if db := s.db.Swap(nil); db != nil {
 		return db.Close()
 	}
@@ -332,7 +279,7 @@ func (s *Store) Record(ctx context.Context, r *Request, provider, text string, r
 	if previous.ms == r.at && previous.sequence > r.seq {
 		return false, nil
 	}
-	db, err := s.connection(ctx)
+	db, err := s.connection()
 	if err != nil {
 		return false, err
 	}
@@ -383,7 +330,7 @@ func (s *Store) Delete(ctx context.Context, id int64) error {
 func (s *Store) Clear(ctx context.Context) error {
 	s.writes.Lock()
 	defer s.writes.Unlock()
-	db, err := s.connection(ctx)
+	db, err := s.connection()
 	if err != nil {
 		return err
 	}
@@ -404,15 +351,7 @@ func (s *Store) UpdatePolicy(ctx context.Context, policy Policy, approved int64,
 	s.writes.Lock()
 	defer s.writes.Unlock()
 	retentionChanged := s.policy.Days != policy.Days
-	var db *sqlite.DB
-	// Unlimited retention has no rows to count or prune, even after an idle disconnect.
-	if retentionChanged && policy.Days > 0 && s.path != "" {
-		var err error
-		db, err = s.connection(ctx)
-		if err != nil {
-			return err
-		}
-	}
+	db := s.db.Load()
 	checkTime := s.now()
 	if retentionChanged && policy.Days > 0 && (s.policy.Days == 0 || policy.Days < s.policy.Days) {
 		if db == nil {
@@ -436,7 +375,7 @@ func (s *Store) UpdatePolicy(ctx context.Context, policy Policy, approved int64,
 	}
 	s.enabled = policy.Enabled
 	s.stateMu.Unlock()
-	if db != nil {
+	if retentionChanged && policy.Days > 0 && db != nil {
 		// Use the confirmed cutoff even if saving preferences crossed a time boundary.
 		return s.prune(ctx, db, checkTime)
 	}
@@ -446,10 +385,7 @@ func (s *Store) UpdatePolicy(ctx context.Context, policy Policy, approved int64,
 func (s *Store) Cleanup(ctx context.Context) error {
 	s.writes.Lock()
 	defer s.writes.Unlock()
-	if s.policy.Days == 0 && s.path != "" {
-		return nil
-	}
-	db, err := s.connection(ctx)
+	db, err := s.connection()
 	if err != nil {
 		return err
 	}

@@ -118,9 +118,7 @@ func entryFromRow(r []any) Entry {
 }
 
 func (s *Store) query(ctx context.Context, sql string, args ...any) ([][]any, error) {
-	s.reads.RLock()
-	defer s.reads.RUnlock()
-	db, err := s.connection(ctx)
+	db, err := s.connection()
 	if err != nil {
 		return nil, err
 	}
@@ -329,9 +327,7 @@ func (s *Store) CopyText(ctx context.Context, id int64, provider string) (string
 }
 
 func (s *Store) Count(ctx context.Context) (int64, error) {
-	s.reads.RLock()
-	defer s.reads.RUnlock()
-	db, err := s.connection(ctx)
+	db, err := s.connection()
 	if err != nil {
 		return 0, err
 	}

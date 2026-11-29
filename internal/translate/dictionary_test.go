@@ -104,15 +104,15 @@ func TestDictionaryExpiresAfterLastLookupAndReloads(t *testing.T) {
 			return entry
 		}
 		want := read("went")
-		time.Sleep(14 * time.Minute)
+		time.Sleep(4 * time.Minute)
 		_ = read("zzznodictionaryentry")
-		index.releaseIfIdle() // A global sweep can overlap a renewed lookup.
-		time.Sleep(14 * time.Minute)
+		index.releaseIfIdle() // An expired timer callback can race with renewal.
+		time.Sleep(5*time.Minute - time.Nanosecond)
 		synctest.Wait()
 		if index.entries == nil {
 			t.Fatal("evicted the index after a recent lookup")
 		}
-		time.Sleep(time.Minute)
+		time.Sleep(time.Nanosecond)
 		synctest.Wait()
 		if index.entries != nil {
 			t.Fatal("idle cache still holds the dictionary")

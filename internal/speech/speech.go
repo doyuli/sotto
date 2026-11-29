@@ -111,10 +111,13 @@ type playbackStatus struct {
 	err      error
 }
 
+const maxPlaybackCheckFailures = 3
+
 func (s *Speaker) serve(wake <-chan struct{}) {
 	var e engine
 	var poll, idle <-chan time.Time
 	var status chan playbackStatus
+	var checkFailures int
 	defer func() {
 		if e != nil {
 			e.close()
@@ -129,14 +132,20 @@ func (s *Speaker) serve(wake <-chan struct{}) {
 			e.checkPlayback(status)
 			continue
 		case result := <-status:
-			switch {
-			case result.err != nil:
+			if result.err != nil {
 				log.Printf("speech: %v", result.err)
+				checkFailures++
+				if checkFailures >= maxPlaybackCheckFailures {
+					return
+				}
 				poll = time.After(time.Minute)
-			case !result.finished:
-				poll = time.After(time.Second)
-			default:
+				continue
+			}
+			checkFailures = 0
+			if result.finished {
 				idle = time.After(90 * time.Second)
+			} else {
+				poll = time.After(time.Second)
 			}
 			continue
 		case <-wake:
@@ -168,6 +177,7 @@ func (s *Speaker) serve(wake <-chan struct{}) {
 			return
 		}
 		e.speak(r)
+		checkFailures = 0
 		// One buffered slot per utterance lets a superseded AppKit check
 		// finish without blocking the UI or retiring the replacement voice.
 		status = make(chan playbackStatus, 1)

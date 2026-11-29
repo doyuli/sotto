@@ -7,7 +7,6 @@ import (
 	"log"
 	"path/filepath"
 	"runtime"
-	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -37,7 +36,6 @@ import (
 // the bubble windows and the settings window. Its mutex guards the
 // fields and is never held across a call that waits for the main thread.
 type application struct {
-	idleMemory       *idleMemory
 	cfgPath          string
 	fallbackSettings bool // fixed at startup; the session cannot persist history preferences
 	configWriteMu    sync.Mutex
@@ -94,15 +92,6 @@ func (a *application) isQuitting() bool {
 // ready assembles the app once mygo is up: settings, bubbles, hotkeys
 // and the tray. It runs on the main thread.
 func (a *application) ready() {
-	a.idleMemory = &idleMemory{reclaim: func() {
-		if err := a.history.ReleaseIdle(); err != nil {
-			log.Printf("release idle history connection: %v", err)
-		}
-		translate.ReleaseIdleDictionary()
-		debug.FreeOSMemory()
-	}}
-	mygo.App.OnWindowCreated(func(w *mygo.Window) { a.idleMemory.watchWindow(w) })
-	a.snip.BeginCapture = func() func() { return a.idleMemory.begin(true) }
 	dir, pathErr := mygo.App.Path(mygo.PathUserData)
 	if pathErr != nil {
 		log.Printf("user data path: %v", pathErr)
@@ -272,7 +261,6 @@ func (a *application) startEntryWithSelection(action string, grab func(context.C
 	if a.isQuitting() {
 		return
 	}
-	defer a.idleMemory.begin(true)()
 	a.selectionButton.dismiss()
 	a.clearTrayAutoDismiss()
 	// Preserve the active input page before begin revokes its entry ownership.
@@ -323,7 +311,6 @@ func selectionText(text string) string {
 }
 
 func (a *application) grabSelection(task *entryTask, grab func(context.Context) (selection.Selection, error)) {
-	defer a.idleMemory.begin(true)()
 	ctx, cancel := context.WithTimeout(task.Context(), selectionReadTimeout)
 	defer cancel()
 	started := time.Now()
@@ -505,7 +492,6 @@ func (a *application) popUpTrayMenu() {
 }
 
 func (a *application) trackTrayMenu() {
-	defer a.idleMemory.begin(false)()
 	if trayMenuOnDemand {
 		// MyGo's popup reads the installed menu. Keep it installed only for
 		// the explicit popup so the platform cannot open another automatically.
@@ -779,7 +765,6 @@ func (a *application) createSettingsView(tab settings.Tab) *settings.View {
 // runTranslation resolves the languages, fans the request out to the
 // services and pushes every result to win.
 func (a *application) runTranslation(win *mygo.Window, req bubble.RunReq) {
-	defer a.idleMemory.begin(true)()
 	if req.ReqID == "" {
 		req.ReqID = bubble.NewRequestID()
 	}

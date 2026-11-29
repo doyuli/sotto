@@ -1,6 +1,6 @@
 # Runtime resource lifecycle
 
-Sotto releases runtime resources after idle intervals, at the end of a request, and when a window or the app closes. Each idle deadline starts when its own resource becomes idle. After tracked work, the application-wide deadline starts once all tracked jobs have ended and every window is closed, hidden, or minimized.
+Sotto releases runtime resources after idle intervals, at the end of a request, and when a window or the app closes. Each idle deadline starts when its own resource becomes idle. The Go runtime manages garbage collection and returns unused heap pages to the operating system on its own schedule.
 
 ## Idle release
 
@@ -10,17 +10,8 @@ Sotto releases runtime resources after idle intervals, at the end of a request, 
 | Windows OCR fallback | Windows | 30 seconds after the last request that used Windows OCR completes | Close the PowerShell worker's input pipe, terminate the worker, and wait for exit. The next fallback request starts a fresh worker. |
 | Selection button | Both | 90 seconds continuously hidden | Destroy the native window. Showing it cancels the timer. The pointer listener can create another button while the feature is enabled. |
 | Unpinned translation bubble | Both | 90 seconds after dismissal | Destroy the hidden window. A new presentation can reuse it and cancel the old timer. A pinned bubble closes on dismissal or app quit. |
-| Speech engine | Both | 90 seconds after detecting playback completion | Retire the worker. Windows releases the SAPI voice and COM apartment on its owning thread. macOS releases `AVSpeechSynthesizer` on the main thread. Starting another utterance renews the worker's lifetime. |
-| Offline dictionary index | Both | 15 minutes after the last eligible lookup | Drop the in-memory index. The next lookup rebuilds it from the bundled dictionary. |
-| History SQLite connection and Go heap | Both | 15 minutes of application-wide idle after tracked work | Close SQLite, release the dictionary index if its own deadline has passed, then call `debug.FreeOSMemory()` once. The next history operation can reopen the connection. |
-
-### Application-wide idle
-
-Shown, non-minimized windows and tracked jobs keep the application active. Tracked work includes selection reads, screenshot capture, translation, service tests, history maintenance, and successful history connections. Clearing history and saving its retention settings also count. New activity cancels a pending reclamation. After reclamation, a new tracked job is needed to schedule another one.
-
-MyGo keeps the SQLite native module loaded after the connection closes. The history file and its records remain available for the next operation. The amount of Go memory returned to the OS depends on the heap at the time of collection. See [history record retention](#history-record-retention) for the policy governing stored data.
-
-See the [application idle tracker](../internal/app/idle_memory.go), [reclamation callback](../internal/app/app.go), and [history store](../internal/history/store.go).
+| Speech engine | Both | 90 seconds after detecting playback completion | Retire the worker. Windows releases the SAPI voice and COM apartment on its owning thread. macOS releases `AVSpeechSynthesizer` on the main thread. Starting another utterance renews the worker's lifetime. On Windows, three consecutive playback-status errors for one utterance also retire the worker, with retries one minute apart. |
+| Offline dictionary index | Both | 5 minutes after the last eligible lookup | An eligible lookup renews the deadline even when the word is missing. At expiry the cache drops its reference to the index. The next eligible lookup rebuilds it from the bundled dictionary. |
 
 ### Windows OCR deadlines
 
@@ -61,7 +52,7 @@ App quit cancels active entry work, dismisses selection UI, and closes result wi
 
 ### History record retention
 
-History defaults to a 30-day retention period. Users can choose 7 days, 14 days, or unlimited retention, and can delete individual entries or clear all history. The store prunes expired entries at startup, every 24 hours while the app is running, and when a finite retention policy changes. [Defaults and supported options](../internal/config/config.go) · [Daily sweep](../internal/app/history.go) · [History store](../internal/history/store.go)
+The history store reuses its SQLite connection from successful initialization until app shutdown. History defaults to a 30-day retention period. Users can choose 7 days, 14 days, or unlimited retention, and can delete individual entries or clear all history. The store prunes expired entries at startup, every 24 hours while the app is running, and when a finite retention policy changes. [Defaults and supported options](../internal/config/config.go) · [Daily sweep](../internal/app/history.go) · [History store](../internal/history/store.go)
 
 ## Framework-managed idle resources
 
