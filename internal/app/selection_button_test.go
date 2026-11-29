@@ -202,9 +202,9 @@ func TestSelectionButtonExpiresAfterContinuousHide(t *testing.T) {
 			b.expireAfterHide(func(fn func()) { posted <- fn }, func() { destroyed++ })
 		}
 		hide()
-		time.Sleep(4 * time.Minute)
+		time.Sleep(75 * time.Second)
 		hide() // A repeated hide keeps the original deadline.
-		time.Sleep(time.Minute)
+		time.Sleep(15 * time.Second)
 		synctest.Wait()
 		if len(posted) == 0 {
 			t.Fatal("repeated hide extended expiry")
@@ -214,7 +214,7 @@ func TestSelectionButtonExpiresAfterContinuousHide(t *testing.T) {
 		b.cancelExpiry()
 		hide()
 		stale()
-		time.Sleep(5*time.Minute - time.Second)
+		time.Sleep(90*time.Second - time.Second)
 		synctest.Wait()
 		if destroyed != 0 || len(posted) != 0 {
 			t.Fatal("old expiry destroyed the reused button")

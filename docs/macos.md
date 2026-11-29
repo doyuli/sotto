@@ -150,7 +150,7 @@ Two macOS system permissions are required:
 4. **Block Lifetimes**:
    - `objc.Block` values used for notification observers and event monitors remain owned until unregistration, then are released with `block.Release()`. ScreenCaptureKit completion blocks and retained native objects remain alive until native completion, even when the calling entry has already been canceled; cancellation does not release them early.
 
-A hidden selection button and a dismissed, unpinned translation bubble release their native windows after five minutes. The speech worker checks playback on the main queue and releases its `AVSpeechSynthesizer` five minutes after playback finishes. The next selection or utterance creates the resources it needs.
+A hidden selection button and a dismissed, unpinned translation bubble release their native windows after 90 seconds. The speech worker checks playback on the main queue and releases its `AVSpeechSynthesizer` 90 seconds after detecting that playback has finished. The next selection, translation, or utterance creates the resources it needs.
 
 The offline dictionary discards its index fifteen minutes after the last lookup. After fifteen minutes with all windows closed, hidden, or minimized and no tracked jobs running, Sotto closes the history SQLite connection, drops any expired index, and runs `debug.FreeOSMemory()` once. Clearing history and saving its retention policy count as tracked jobs. The next history read, write, or scheduled retention sweep can reopen the connection.
 

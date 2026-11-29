@@ -150,7 +150,7 @@ func (b *selectionButton) expireAfterHide(post func(func()), destroy func()) {
 		return
 	}
 	var timer *time.Timer
-	timer = time.AfterFunc(5*time.Minute, func() {
+	timer = time.AfterFunc(90*time.Second, func() {
 		post(func() {
 			if b.expiry == timer {
 				b.expiry = nil

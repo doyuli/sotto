@@ -205,7 +205,7 @@ func TestSpeakerExpiresAfterPlaybackAndRestarts(t *testing.T) {
 		}
 		speak("long passage")
 		workerDone := s.done
-		advance(6 * time.Minute)
+		advance(2 * time.Minute)
 		select {
 		case <-e.closed:
 			t.Fatal("active playback was cut off")
@@ -213,10 +213,10 @@ func TestSpeakerExpiresAfterPlaybackAndRestarts(t *testing.T) {
 		}
 		e.finished = true
 		advance(time.Second)
-		advance(4 * time.Minute)
+		advance(75 * time.Second)
 		speak("another passage")
 		advance(time.Second)
-		advance(5*time.Minute - time.Second)
+		advance(90*time.Second - time.Second)
 		select {
 		case <-workerDone:
 			t.Fatal("new utterance did not renew the idle deadline")

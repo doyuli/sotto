@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	defaultLocalIdleTimeout  = 5 * time.Minute
+	defaultLocalIdleTimeout  = 90 * time.Second
 	defaultSystemIdleTimeout = 30 * time.Second
 	idleRetryDelay           = time.Second
 	localOCR                 = 0

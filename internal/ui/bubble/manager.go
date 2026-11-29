@@ -715,7 +715,7 @@ func (m *Manager) hideDismissed(b *bubble) {
 	eligible := m.canExpire(b, showID)
 	m.mu.Unlock()
 	if eligible {
-		b.idleTimer = time.AfterFunc(5*time.Minute, func() {
+		b.idleTimer = time.AfterFunc(90*time.Second, func() {
 			mygo.RunOnMain(func() {
 				m.mu.Lock()
 				expire := m.canExpire(b, showID)

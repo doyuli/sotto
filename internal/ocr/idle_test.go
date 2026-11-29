@@ -134,14 +134,18 @@ func TestIdleStaleCallbackCannotReplaceNewTimer(t *testing.T) {
 	f := newIdleFixture()
 	f.warm(localOCR)
 	old := f.clock.latest()
-	f.clock.advance(4 * time.Minute)
+	f.clock.advance(defaultLocalIdleTimeout - time.Second)
 	f.warm(localOCR)
 	current := f.clock.latest()
 	old.f() // Stop does not guarantee that a real callback is not running.
 	if !current.active || f.clock.active() != 1 || f.closed[0] != 0 {
 		t.Fatal("stale callback changed the current timer or resource")
 	}
-	f.clock.advance(defaultLocalIdleTimeout)
+	f.clock.advance(defaultLocalIdleTimeout - time.Nanosecond)
+	if f.closed[0] != 0 {
+		t.Fatal("released before the renewed deadline")
+	}
+	f.clock.advance(time.Nanosecond)
 	if f.closed[0] != 1 {
 		t.Fatal("new deadline was lost")
 	}
@@ -354,7 +358,7 @@ func TestIdleInitializationFailureAndCanceledAttempt(t *testing.T) {
 		t.Fatal("failed initialization scheduled permanent retries")
 	}
 	f.warm(localOCR)
-	f.clock.advance(time.Minute)
+	f.clock.advance(defaultLocalIdleTimeout / 2)
 	r = f.coordinator.begin()
 	f.coordinator.admission <- struct{}{}
 	r.used[localOCR] = true
@@ -375,13 +379,13 @@ func TestIdleTimeoutConfiguration(t *testing.T) {
 		local, winrt string
 		want         idleTimeouts
 	}{
-		{"defaults", "", "", idleTimeouts{5 * time.Minute, 30 * time.Second}},
+		{"defaults", "", "", idleTimeouts{90 * time.Second, 30 * time.Second}},
 		{"local override only", "2s", "", idleTimeouts{2 * time.Second, 30 * time.Second}},
-		{"Windows override only", "", "1m30s", idleTimeouts{5 * time.Minute, 90 * time.Second}},
-		{"both overrides", "2s", "1m30s", idleTimeouts{2 * time.Second, 90 * time.Second}},
-		{"invalid local override", "bad", "1m30s", idleTimeouts{5 * time.Minute, 90 * time.Second}},
+		{"Windows override only", "", "2m", idleTimeouts{90 * time.Second, 2 * time.Minute}},
+		{"both overrides", "2s", "2m", idleTimeouts{2 * time.Second, 2 * time.Minute}},
+		{"invalid local override", "bad", "2m", idleTimeouts{90 * time.Second, 2 * time.Minute}},
 		{"invalid Windows override", "2s", "bad", idleTimeouts{2 * time.Second, 30 * time.Second}},
-		{"nonpositive overrides", "0", "-1s", idleTimeouts{5 * time.Minute, 30 * time.Second}},
+		{"nonpositive overrides", "0", "-1s", idleTimeouts{90 * time.Second, 30 * time.Second}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("SOTTO_OCR_IDLE", tc.local)

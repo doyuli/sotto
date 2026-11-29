@@ -112,7 +112,6 @@ type playbackStatus struct {
 }
 
 func (s *Speaker) serve(wake <-chan struct{}) {
-	const idleTimeout = 5 * time.Minute
 	var e engine
 	var poll, idle <-chan time.Time
 	var status chan playbackStatus
@@ -137,7 +136,7 @@ func (s *Speaker) serve(wake <-chan struct{}) {
 			case !result.finished:
 				poll = time.After(time.Second)
 			default:
-				idle = time.After(idleTimeout)
+				idle = time.After(90 * time.Second)
 			}
 			continue
 		case <-wake:
