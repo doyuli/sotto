@@ -339,28 +339,6 @@ func (v *View) renderGeneral(c *ui.Context, p settingsPalette) {
 			})
 		})
 
-		selectionButton := cfg.SelectionButton
-		v.renderSettingRow(c, p, "划词后显示翻译按钮", "用鼠标选中文字后，点击选区旁的按钮翻译", true, func() {
-			ui.Switch(c.Key("selection-button"), &selectionButton).Label("切换划词翻译按钮").OnClick(func() {
-				v.mu.Lock()
-				defer v.mu.Unlock()
-				next := v.settings
-				next.SelectionButton = selectionButton
-				v.enqueueSaveLocked(next)
-			})
-		})
-
-		protectClipboard := cfg.ProtectClipboard
-		v.renderSettingRow(c, p, "划词时保护剪贴板", "需要模拟复制时，若无法备份剪贴板，将跳过本次取词", true, func() {
-			ui.Switch(c.Key("protect-clipboard"), &protectClipboard).Label("切换划词剪贴板保护").OnClick(func() {
-				v.mu.Lock()
-				defer v.mu.Unlock()
-				next := v.settings
-				next.ProtectClipboard = protectClipboard
-				v.enqueueSaveLocked(next)
-			})
-		})
-
 		minimalTranslation := cfg.MinimalTranslation
 		v.renderSettingRow(c, p, "简约翻译模式", "划词和截图时仅显示译文，使用排在首位的已启用服务", true, func() {
 			ui.Switch(c, &minimalTranslation).Label("切换简约翻译模式").OnClick(func() {
@@ -384,7 +362,7 @@ func (v *View) renderGeneral(c *ui.Context, p settingsPalette) {
 		})
 
 		autoHide := cfg.Bubble.AutoHide
-		v.renderSettingRow(c, p, "气泡失焦自动隐藏", "未钉住的气泡失去焦点即隐藏", false, func() {
+		v.renderSettingRow(c, p, "气泡失焦自动隐藏", "未钉住的气泡失去焦点即隐藏", true, func() {
 			sw := ui.Switch(c, &autoHide).Label("切换气泡失焦自动隐藏")
 			if sw.Changed() {
 				v.mu.Lock()
@@ -393,6 +371,28 @@ func (v *View) renderGeneral(c *ui.Context, p settingsPalette) {
 				v.enqueueSaveLocked(next)
 				v.mu.Unlock()
 			}
+		})
+
+		selectionButton := cfg.SelectionButton
+		v.renderSettingRow(c, p, "划词后显示翻译按钮", "用鼠标选中文字后，点击选区旁的按钮翻译", true, func() {
+			ui.Switch(c.Key("selection-button"), &selectionButton).Label("切换划词翻译按钮").OnClick(func() {
+				v.mu.Lock()
+				defer v.mu.Unlock()
+				next := v.settings
+				next.SelectionButton = selectionButton
+				v.enqueueSaveLocked(next)
+			})
+		})
+
+		protectClipboard := cfg.ProtectClipboard
+		v.renderSettingRow(c, p, "划词时保护剪贴板", "需要模拟复制时，若无法备份剪贴板，将跳过本次取词", false, func() {
+			ui.Switch(c.Key("protect-clipboard"), &protectClipboard).Label("切换划词剪贴板保护").OnClick(func() {
+				v.mu.Lock()
+				defer v.mu.Unlock()
+				next := v.settings
+				next.ProtectClipboard = protectClipboard
+				v.enqueueSaveLocked(next)
+			})
 		})
 	})
 
