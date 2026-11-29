@@ -87,7 +87,7 @@ Selection translation follows a two-tier strategy in `internal/selection`:
    - Obtains the focused UI element using `AXUIElementCreateApplication` and `kAXFocusedUIElementAttribute`.
    - Reads `kAXSelectedTextAttribute`. If text is present, it returns directly without touching the system clipboard.
 2. **Fallback Path (Guarded Simulated Copy)**:
-   - When AX yields no selected text (`ErrNoSelection` or an empty successful result), Sotto may simulate `⌘C` via `CGEventPost`; other AX errors are returned. `IsSecureEventInputEnabled` blocks simulated copy in secure input contexts, returning `ErrClipboardUnsafe` before injection.
+   - When AX yields no selected text (`ErrNoSelection` or an empty successful result), Sotto may simulate `⌘C` via `CGEventPost`. Other AX errors are returned. If `IsSecureEventInputEnabled` is active at the start of the copy fallback, Sotto returns `ErrProtectedSelection`.
    - **Pasteboard Preservation**: Sotto attempts to snapshot every representation of every item before simulating copy. If a representation is unreadable or exceeds the budget, clipboard protection skips simulated copy. With the default setting, a stable copy can still supply the selection and remains on the pasteboard.
    - **Guards**: Pasteboard `changeCount` checks detect version changes; they do not identify the writer. The transaction also checks the source application, workspace generation, held controls, secure input, and local/global input events. If ownership becomes uncertain, Sotto skips restoration. The backup is scoped to the current copy transaction. Future selection requests proceed normally. macOS provides no pasteboard lock or compare-and-swap operation, so these checks cannot make version validation and writing atomic.
 

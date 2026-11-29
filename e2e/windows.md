@@ -44,7 +44,7 @@ Use a Windows desktop. Run `sotto.exe --grab clipboard`, switch to the target ap
 | Action | Expected result |
 | --- | --- |
 | Start with a 4K DIB and DIBV5 pair within the 128 MiB total budget. | Both formats are restored. |
-| Include an unreadable format, exceed 128 MiB total, or exceed 32 MiB across non-DIB/DIBV5 formats. | With protection off, the fresh selection translates and remains available to paste. With protection on, the shortcut explains the skip and the original clipboard survives. A passive probe shows no button. |
+| Include an unreadable format, exceed 128 MiB total, or exceed 32 MiB across non-DIB/DIBV5 formats. | With protection off, the fresh selection translates and remains available to paste. The full bubble shows the clipboard notice, and the minimal overlay shows only the translation. With protection on, the shortcut explains the skip and offers **截图翻译** in the full bubble. The minimal overlay shows the reason, the passive probe leaves the button hidden, and the original clipboard survives. |
 | Select text in an app that publishes clipboard formats in batches without an owner window. | The panel translates the final selection. Pasting yields the same text. |
 | Copy a recognizable value, then trigger capture with no selection and no clipboard sequence change. | The bubble shows feedback after the one-second copy wait. The old value stays on the clipboard. |
 | Manually copy new content during capture. | The new copy remains available to paste. |
