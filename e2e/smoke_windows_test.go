@@ -118,65 +118,44 @@ func TestPanelAndSelectionShareBubble(t *testing.T) {
 	defer stop()
 
 	tapAccel(hotkeys["panel"])
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		count := len(visibleHandles(pid))
-		if count >= 1 {
-			break
+	waitVisible := func(want, requireFocus bool) []uintptr {
+		t.Helper()
+		deadline := time.Now().Add(8 * time.Second)
+		for {
+			current := visibleHandles(pid)
+			if (len(current) != 0) == want && (!requireFocus || foregroundPID() == pid) {
+				return current
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("windows = %v, foreground pid = %d, want visible=%t focused=%t", current, foregroundPID(), want, requireFocus)
+			}
+			time.Sleep(50 * time.Millisecond)
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("bubble never appeared after the panel hotkey")
-		}
-		time.Sleep(150 * time.Millisecond)
 	}
-	if fg := foregroundPID(); fg != pid {
-		t.Errorf("bubble did not take the focus: foreground pid = %d, want %d", fg, pid)
+	handles := waitVisible(true, true)
+
+	// The panel shortcut toggles a visible input session. Reopening an
+	// empty session should still reuse the same native window.
+	tapAccel(hotkeys["panel"])
+	waitVisible(false, false)
+	allowForeground(pid)
+	tapAccel(hotkeys["panel"])
+	if current := waitVisible(true, true); !slices.Equal(current, handles) {
+		t.Fatalf("reopening input did not focus the original window: %v", current)
 	}
 
-	// Reopening a visible input panel keeps its native window and focus. Draft
-	// and in-flight request preservation are covered by the native UI/state tests.
-	handles := visibleHandles(pid)
-	for range 3 {
-		tapAccel(hotkeys["panel"])
-		time.Sleep(100 * time.Millisecond)
-		if current := visibleHandles(pid); !slices.Equal(current, handles) {
-			t.Fatalf("repeated panel hotkey changed visible windows: got %v, want %v", current, handles)
-		}
-		if fg := foregroundPID(); fg != pid {
-			t.Fatalf("repeated panel hotkey lost focus: foreground pid = %d", fg)
-		}
-	}
-
-	// Something else takes the focus; the bubble must go.
 	closeDummy, err := activateOwnWindow()
 	if err != nil {
 		t.Fatalf("dummy window: %v", err)
 	}
 	defer closeDummy()
-	deadline = time.Now().Add(5 * time.Second)
-	for len(visibleHandles(pid)) != 0 {
-		if time.Now().After(deadline) {
-			t.Fatalf("bubble still visible after losing focus")
-		}
-		time.Sleep(150 * time.Millisecond)
-	}
+	waitVisible(false, false)
 
-	// The dummy window has no selection. The selection hotkey still opens
-	// the editable fallback, which must use the hidden panel's HWND.
+	// An empty selection opens the editable fallback in the hidden panel's HWND.
 	allowForeground(pid)
 	tapAccel(hotkeys["selection"])
-	deadline = time.Now().Add(8 * time.Second)
-	for {
-		if current := visibleHandles(pid); len(current) != 0 {
-			if !slices.Equal(current, handles) {
-				t.Fatalf("selection did not reuse the input bubble: got %v, want %v", current, handles)
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("no bubble after the selection hotkey with nothing selected")
-		}
-		time.Sleep(150 * time.Millisecond)
+	if current := waitVisible(true, false); !slices.Equal(current, handles) {
+		t.Fatalf("selection did not reuse the input bubble: got %v, want %v", current, handles)
 	}
 }
 

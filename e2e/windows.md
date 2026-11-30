@@ -2,7 +2,7 @@
 
 The checklist below covers Windows desktop regression checks. See [Windows Architecture](../docs/windows.md) for the Win32 and COM integration.
 
-Drive the **built production executable** as a user would: synthesize global hotkeys and inspect windows, focus, and blur. All checks use direct Win32 calls (`x/sys`), without relying on window titles or screenshots.
+Drive the **built production executable** as a user would: synthesize global hotkeys and inspect windows, focus, and blur. The automated smoke tests inspect Win32 window state. The manual checks also cover visible content and saved files.
 
 ## Running
 
@@ -19,7 +19,7 @@ go test -tags e2e,mygo_nowebview ./e2e/ -v
 | Test | Verification |
 |---|---|
 | `TestDPIAwarenessAlreadyInitialized` | The test process uses the same per-monitor DPI V2 mode as the app. Repeated initialization confirms the existing mode rather than treating "already set" as failure. Requires no desktop session and can run separately in CI. |
-| `TestPanelAndSelectionShareBubble` | The panel hotkey opens and focuses the input bubble. Three repeated invocations while visible retain the same window and focus. After blur hides it, the selection hotkey with no selected text opens an editable fallback page, reusing the same HWND. |
+| `TestPanelAndSelectionShareBubble` | The panel hotkey opens and focuses the input bubble. Pressing it again closes the session. A third press opens a fresh input session in the same window. After blur hides it, the selection hotkey with no selected text opens an editable fallback page, reusing the same HWND. |
 | `TestSnipOverlay` | The OCR hotkey opens a native screenshot overlay using a transparent DirectComposition window without whole-window fading. Confirms DWM has uncloaked it, `MyGoSurface` exists, and there is no WebView child window; it remains present after 700 ms. Twenty open/cancel cycles alternate Esc and right-click and verify that each round destroys all its HWNDs. Canceling during a drag also destroys each overlay and a new capture can open. |
 
 Hotkey combinations are parsed from the app startup log's "hotkeys in force" line and sent as synthesized input. Tests follow changes to defaults or user bindings rather than hardcoding Alt+A/S/D.
@@ -62,6 +62,14 @@ After an interrupted capture, verify that the next shortcut and the manual input
 
 For idle resource checks, see [the shared acceptance procedure](README.md#idle-resource-acceptance).
 
+## Selection Replacement
+
+Use disposable files in Cursor and VS Code, and also test a native Win32 Edit control. Start from both the floating selection button and the shortcut. Try a streaming translation and select read-only text, including a read-only range inside a writable document. A completed card can be copied immediately. **替换原文** appears once Sotto confirms a single writable selection. A clipboard-only grab on Windows provides translation and copy only. Repeat near the end of a large file. When the selection starts at or beyond 262,144 UTF-16 code units, the card still translates and can be copied.
+
+- Click **替换原文** with auto-hide enabled and disabled. The bubble closes once and the editor receives focus. Save and check that only the intended selection changed. Undo once and verify the original file. The native Edit path should leave the clipboard untouched. For an editor using Ctrl+V, check restoration of a known clipboard item and preservation of a new copy made during the attempt.
+- With auto-hide disabled, change the selection before clicking. Include identical text in another control and a later occurrence scrolled into the same screen position. Both occurrences should be intact after the click. If an already dispatched paste cannot be confirmed, check for at most one edit and a brief status message with the bubble still closed.
+- Edit the bubble's source or pin and unpin the bubble. The replace action disappears. Open a fresh selection, copy the translation, then click outside with auto-hide enabled. Verify that the reused bubble dismisses. Repeat a selection in minimal mode and verify the ordinary overlay.
+
 ## Manual Native Screenshot Acceptance and Measurement
 
 Pure logic and `ui.NewTester` cover selection gestures, cancellation, stale tasks, and cropping the same pixels displayed in the preview. Tester cannot replace actual Windows composition and multi-display validation.
@@ -95,7 +103,7 @@ Windows tests in `internal/selection` use hidden windows and `NotifyWinEvent` to
 Requires a Windows desktop session. Local HTTP simulations and native UI tests cover protocol and state but cannot replace hardware acceptance.
 
 - Enable Bilibili and a configured OpenAI-compatible service together and translate long text. Skeletons disappear when the first text arrives; the title shows "生成中" and the body grows progressively. New text fades in over roughly 150 ms without repeatedly flashing old text. With system reduced motion enabled, new text appears immediately.
-- Copy and speech buttons are disabled during generation, and English translations do not request naming formats. Successful completion enables actions and shows naming formats for the complete translation.
+- During generation, copy and speech are disabled. On completion, both become available. An English result shows the enabled naming formats.
 - Disconnect the network after receiving partial text. Preserve text, show an incomplete notice, and keep copy disabled. Restore the network and retry one card; other cards and reading position remain intact.
 - Use a slow model or controlled mock endpoint. Continuous heartbeats/reasoning/translation beyond 30 seconds must not hit an overall time limit. After text arrives, 30 consecutive seconds without data preserves text and reports generation timeout. A successful OpenAI connection test shows "连接成功".
 - Return model-unavailable, insufficient-balance, rate-limit, and excessive-input errors from a mock endpoint. Connection tests and normal translation give consistent messages; streaming errors preserve existing text.
@@ -114,8 +122,7 @@ Requires a Windows desktop session.
 
 - Complete a long translation that expands the bubble beyond 400 DIPs, then blur and trigger screenshot translation. Blur ends the old unpinned session. The new bubble's first visible frame uses the short recognition-state size without flashing old translations or height; it grows normally after recognition.
 - Take screenshots in rapid succession, close during recognition, and take another screenshot during recognition. Old OCR and layout acknowledgments must not redisplay the bubble or contaminate a new session. First capture after a cold start must also display normally.
-- With the input panel visible, type an unsubmitted draft, manually choose languages, start translation, and press the input hotkey again. The window does not hide or flash; draft, languages, translations, and in-flight requests remain, and input receives focus. Repeatedly invoke before initial layout completes; only the latest valid session appears.
-- After entering an unsubmitted draft or completing translation, blur or close the input panel, then press its hotkey. The new panel is empty with no old source text or cards, and accepts input and translation normally.
+- With the input panel visible, type an unsubmitted draft, manually choose languages, start translation, and press the input hotkey again. The panel closes and its pending translation stops. Press the hotkey again and verify a fresh, focused input session with an empty draft.
 - Trigger slow selection capture while input is visible, then press the input hotkey before capture returns. Start a blank input session and revoke old capture; late results must not take over the window. Switching from screenshot selection to input also cancels overlays. Pinned windows always remain independent.
 - With a controlled slow service, repeatedly close, change sessions, and quit. Late native height measurements and state updates must not redisplay old windows or expose old content. Initial presentation and sizing also have coverage in `internal/ui/bubble/ui_test.go`, `internal/ui/bubble/layout_test.go`, and regression tests.
 - Pin an old bubble, then open new input, selection, or OCR. Pinned content and work remain; the new bubble is independent. Unpin while the new bubble is visible and while it is hidden: confirm the new bubble's HWND is destroyed, the unpinned window retains its content, and the next invocation starts a new session in it. Repeat with auto-hide disabled.

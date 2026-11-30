@@ -151,10 +151,12 @@ type bubbleViewActions struct {
 	close        func(sessionID string, showID, revision int64) bool
 	startOCR     func()
 	openSettings func()
-	// Completion callbacks run on the UI thread after background clipboard work.
-	copyText         func(c *ui.Context, text string) error
-	speakText        func(text, lang string, onError func()) // onError runs on the UI thread
-	onHeightMeasured func(bubbleHeightMeasurement)
+	// Completion callbacks run on the UI thread after background work.
+	replaceText        func(sessionID string, showID int64, text string)
+	discardReplacement func(sessionID string, showID int64)
+	copyText           func(c *ui.Context, text string) error
+	speakText          func(text, lang string, onError func()) // onError runs on the UI thread
+	onHeightMeasured   func(bubbleHeightMeasurement)
 }
 
 type bubbleHeightMeasurement struct {
@@ -223,6 +225,9 @@ type bubbleView struct {
 	speechAttempt uint64
 	speechError   bool
 
+	replacementSource string
+	replacementReady  bool
+
 	actions bubbleViewActions
 }
 
@@ -268,6 +273,10 @@ func (v *bubbleView) applyState(st BubbleState, focus bool) {
 	v.submittedText = st.Text
 	v.composerText = st.Text
 	v.lastComposer = st.Text
+	v.clearReplacement()
+	if st.Trigger == "selection" && !st.Pinned {
+		v.replacementSource = st.Text
+	}
 	v.retryService = ""
 	v.autoTargetLang = ""
 	if st.SourceLang != "" {
@@ -321,12 +330,13 @@ func (v *bubbleView) onPresented(msg BubblePresentedMsg) {
 }
 
 func (v *bubbleView) onStopped(msg RunStoppedMsg) {
-	if msg.SessionID != v.sessionID {
+	if msg.SessionID != v.sessionID || msg.ShowID < v.showID {
 		return
 	}
 	if msg.ShowID > v.showID {
 		v.showID = msg.ShowID
 	}
+	v.clearReplacement()
 	if msg.Revision > v.revision {
 		v.stopRenderedRun(msg.Revision)
 		v.bumpContent()
@@ -535,6 +545,7 @@ func (v *bubbleView) setPendingCard(service string) {
 }
 
 func (v *bubbleView) StartRun(text string, service string) {
+	v.revokeEditedSelection(text)
 	trimmed := strings.TrimSpace(text)
 	if v.sessionID == "" || v.isRecognizing() {
 		return
@@ -609,6 +620,7 @@ func (v *bubbleView) submitComposer(text string) {
 func (v *bubbleView) clearComposer(c *ui.Context) {
 	v.composerText = ""
 	v.lastComposer = ""
+	v.revokeEditedSelection("")
 	v.clearRun()
 	v.composerHandle.Focus(c)
 }
@@ -694,6 +706,9 @@ func (v *bubbleView) togglePin() {
 	next := !v.pinned
 	if v.actions.setPinned == nil || v.actions.setPinned(v.sessionID, v.showID, next) {
 		v.pinned = next
+		if next {
+			v.clearReplacement()
+		}
 		v.bumpContent()
 	}
 }
@@ -786,6 +801,7 @@ func (v *bubbleView) render(c *ui.Context) {
 
 	if v.composerText != v.lastComposer {
 		v.lastComposer = v.composerText
+		v.revokeEditedSelection(v.composerText)
 		if strings.TrimSpace(v.composerText) == "" {
 			v.StartRun("", "")
 		} else {
@@ -1361,6 +1377,9 @@ func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card
 						copyTip = "复制"
 					}
 					v.renderResultCopyButton(c.Key("copy"), p, "复制 "+title, copyTip, card.Text, ready)
+					if ready && v.canReplaceOriginal() && strings.TrimSpace(card.Text) != "" {
+						v.renderReplaceButton(c.Key("replace"), p, title, card.Text)
+					}
 				})
 			}
 		})

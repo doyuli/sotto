@@ -1,0 +1,118 @@
+package bubble
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"sotto/internal/selection"
+)
+
+func TestBubbleReplacesWithChosenCompletedTranslation(t *testing.T) {
+	// A partial result or a second click must never write back to the editor.
+	cfg := testBubbleConfig()
+	var written []string
+	var copied string
+	v := newBubbleView(1, cfg, bubbleViewActions{
+		replaceText: func(_ string, _ int64, text string) {
+			written = append(written, text)
+		},
+		copyText: func(_ *ui.Context, text string) error { copied = text; return nil },
+	})
+	v.applyState(BubbleState{SessionID: "sel", ShowID: 1, ReqID: "run", Trigger: "selection",
+		Text: "hello", Settings: cfg}, false)
+	v.applyMeta(RunMetaMsg{ReqID: "run", Services: []string{"google", "baidu"}})
+	v.applyResult(TranslationUpdateMsg{ReqID: "run", Service: "google", Text: "你好"})
+	v.applyResult(TranslationUpdateMsg{ReqID: "run", Service: "baidu", Text: "您", Streaming: true})
+	tt := ui.NewTester(v.render, 480, 700)
+	const google = "替换原文（Google）"
+	const baidu = "替换原文（百度翻译）"
+	if err := tt.Click("复制 Google"); err != nil || copied != "你好" {
+		t.Fatalf("completed translation was unavailable before validation: copied=%q, error=%v", copied, err)
+	}
+	if _, ok := tt.Find(google); ok {
+		t.Fatal("completed translation exposed replacement before validation")
+	}
+	v.replacementReady = true
+	tt.Frame()
+	if err := tt.Click(baidu); err == nil || len(written) != 0 {
+		t.Fatalf("streaming card attempted replacement: %v, %v", written, err)
+	}
+	v.applyResult(TranslationUpdateMsg{ReqID: "run", Service: "baidu", Text: "您好"})
+	tt.Frame()
+	if err := tt.Click(baidu); err != nil || len(written) != 1 || written[0] != "您好" {
+		t.Fatalf("clicked card wrote %v, error=%v", written, err)
+	}
+	if err := tt.Click(google); err == nil || len(written) != 1 {
+		t.Fatalf("second card attempted replacement: %v, %v", written, err)
+	}
+}
+
+func TestBubbleRevokesReplacementWhenComposerIsEdited(t *testing.T) {
+	// Keeping the selection entry open while changing its draft used to
+	// risk writing a translation that no longer matched the original source.
+	cfg := testBubbleConfig()
+	discarded := false
+	v := newBubbleView(1, cfg, bubbleViewActions{
+		replaceText: func(_ string, _ int64, _ string) {
+			t.Fatal("edited source attempted replacement")
+		},
+		discardReplacement: func(sessionID string, showID int64) {
+			discarded = sessionID == "sel" && showID == 1
+		},
+	})
+	v.applyState(BubbleState{SessionID: "sel", ShowID: 1, ReqID: "run", Trigger: "selection",
+		Text: "hello", Settings: cfg}, false)
+	v.applyMeta(RunMetaMsg{ReqID: "run", Services: []string{"google"}})
+	v.applyResult(TranslationUpdateMsg{ReqID: "run", Service: "google", Text: "你好"})
+	v.replacementReady = true
+	tt := ui.NewTester(v.render, 480, 700)
+	if _, ok := tt.Find("替换原文（Google）"); !ok {
+		t.Fatal("editable selection is missing its replacement action")
+	}
+	if err := tt.Click("要翻译的原文"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("!")
+	if err := tt.Click("替换原文（Google）"); err == nil || !discarded {
+		t.Fatalf("edited source: discarded=%t, click error=%v", discarded, err)
+	}
+}
+
+func TestBubbleReplacementDismissesBeforeWriting(t *testing.T) {
+	// The old focus handoff hid and re-showed the same presentation.
+	m, b := newDismissTestBubble(t, "selection", "")
+	b.claimShow()
+	entry, cancelEntry := context.WithCancel(t.Context())
+	defer cancelEntry()
+	editor := &selection.Replacement{}
+	b.replacement, b.replacementContext = editor, entry
+	session, showID := b.sessionID, b.showID
+	target, owner, stopped := m.claimReplacement(b, session, showID)
+	if target != editor || owner != entry || owner.Err() != nil {
+		t.Fatal("dismissing the bubble revoked its accepted write")
+	}
+	defer target.Close()
+	if !b.closeClaimed || b.canShow() || b.claimShow() || stopped.SessionID != session {
+		t.Fatal("the accepted replacement left its presentation open")
+	}
+	if again, _, _ := m.claimReplacement(b, session, showID); again != nil {
+		t.Fatal("the dismissed presentation accepted a second replacement")
+	}
+	cancelEntry()
+	if !errors.Is(owner.Err(), context.Canceled) {
+		t.Fatal("a newer entry could not cancel the detached write")
+	}
+}
+
+func TestReplacementFeedbackAvoidsRetryForUnconfirmedWrite(t *testing.T) {
+	if got := replacementErrorMessage(selection.ErrSourceChanged); got != "原选区已变化，请重新划词" {
+		t.Fatalf("changed selection reported %q", got)
+	}
+	err := errors.Join(selection.ErrReplacementUnconfirmed, selection.ErrSourceChanged)
+	if got := replacementErrorMessage(err); got != "未能确认替换结果，请检查原应用" {
+		t.Fatalf("unconfirmed write reported %q", got)
+	}
+}

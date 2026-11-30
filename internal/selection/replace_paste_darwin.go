@@ -1,0 +1,217 @@
+//go:build darwin
+
+package selection
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+
+	"github.com/ebitengine/purego/objc"
+
+	"sotto/internal/macnative"
+)
+
+var postPasteToPID func(int32, uintptr)
+
+const macPasteKey = 9 // ANSI V
+
+var loadMacPaste = sync.OnceValue(func() error {
+	if err := loadCopy(); err != nil {
+		return err
+	}
+	return macnative.Bind("CoreGraphics", macnative.Symbol{Target: &postPasteToPID, Name: "CGEventPostToPid"})
+})
+
+// pasteMacReplacement shares the copy admission slot so the synthetic copy
+// path cannot observe or overwrite the temporary replacement pasteboard.
+func pasteMacReplacement(ctx context.Context, source macSource, menu uintptr, replacement string, checkSelection func() error, verify func(context.Context) (bool, error)) (err error) {
+	if err := loadMacPaste(); err != nil {
+		return err
+	}
+	select {
+	case <-clipboardMu:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { clipboardMu <- struct{}{} }()
+	if err := waitCopyRelease(ctx, func() bool { return copyControlsHeld(macPasteKey) }); err != nil {
+		return err
+	}
+	watch, stop, err := watchMacCopyInput()
+	if err != nil {
+		return fmt.Errorf("watch replacement input: %w", err)
+	}
+	defer stop()
+	check := func() error {
+		if err := source.check(ctx); err != nil {
+			return err
+		}
+		if secureInput() {
+			return ErrProtectedSelection
+		}
+		if !watch.unchanged() || copyControlsHeld(macPasteKey) {
+			return ErrSourceChanged
+		}
+		return nil
+	}
+	if err := check(); err != nil {
+		return err
+	}
+
+	before := pasteboardChange()
+	backup, err := snapshotMacPasteboard(ctx, pasteboard, pasteboardOnMain)
+	if err != nil {
+		return fmt.Errorf("back up clipboard for paste: %w: %w", ErrClipboardUnsafe, err)
+	}
+	defer pasteboardOnMain(func() { backup.Send(macnative.Sel("release")) })
+
+	if err := checkSelection(); err != nil {
+		return err
+	}
+
+	var ownership int64
+	var staged bool
+	defer func() {
+		if !staged {
+			return
+		}
+		pasteboardOnMain(func() {
+			restoreErr := restorePasteboard(pasteboard(), backup, ownership, func() bool { return true })
+			if restoreErr != nil && !errors.Is(restoreErr, ErrSourceChanged) {
+				err = errors.Join(err, fmt.Errorf("restore clipboard after paste: %w", restoreErr))
+			}
+		})
+	}()
+
+	checkStaged := func() error {
+		if err := check(); err != nil {
+			return err
+		}
+		if objc.Send[int64](pasteboard(), macnative.Sel("changeCount")) != ownership {
+			return ErrSourceChanged
+		}
+		return nil
+	}
+	err = ErrSourceChanged
+	pasteboardOnMain(func() {
+		if err = check(); err == nil {
+			ownership, staged, err = stageMacPaste(pasteboard(), before, replacement)
+		}
+	})
+	if err != nil {
+		return err
+	}
+
+	var press func() (int32, error)
+	if menu != 0 {
+		press = func() (int32, error) {
+			if err := setAXSelectionTimeout(ctx, menu); err != nil {
+				return 0, err
+			}
+			enabled, err := macPasteMenuEnabled(menu)
+			if err != nil {
+				return 0, err
+			}
+			if !enabled {
+				return 0, errMacPasteMenuDisabled
+			}
+			if err := checkSelection(); err != nil {
+				return 0, err
+			}
+			err = ErrSourceChanged
+			pasteboardOnMain(func() { err = checkStaged() })
+			if err != nil {
+				return 0, err
+			}
+			return axPerformAction(menu, macnative.String("AXPress")), nil
+		}
+	}
+	dispatched, dispatchErr := dispatchMacPaste(press, func() error {
+		if err := checkSelection(); err != nil {
+			return err
+		}
+		err := ErrSourceChanged
+		pasteboardOnMain(func() {
+			if err = checkStaged(); err == nil {
+				err = postMacPasteKeys(source.pid, watch.marker)
+			}
+		})
+		return err
+	})
+	if !dispatched {
+		return dispatchErr
+	}
+	return awaitPastedText(ctx, dispatchErr, func(readback context.Context) bool {
+		if !watch.unchanged() || secureInput() {
+			return false
+		}
+		written, err := verify(readback)
+		return err == nil && written
+	})
+}
+
+// An ambiguous AX reply may still be executing Paste. Keep its clipboard
+// payload alive for readback and never send a second action in that case.
+func dispatchMacPaste(press func() (int32, error), shortcut func() error) (dispatched bool, err error) {
+	if press != nil {
+		code, err := press()
+		if err != nil {
+			return false, err
+		}
+		switch code {
+		case 0:
+			return true, nil
+		case axActionUnsupported, axNotImplemented:
+		default:
+			return true, fmt.Errorf("press paste menu: AXError %d", code)
+		}
+	}
+	err = shortcut()
+	return err == nil, err
+}
+
+func postMacPasteKeys(pid int32, marker uintptr) error {
+	down, up := createKey(0, macPasteKey, true), createKey(0, macPasteKey, false)
+	for _, event := range []uintptr{down, up} {
+		if event != 0 {
+			defer cfRelease(event)
+			setFlags(event, 1<<20) // Command
+			setField(event, macCGEventUserData, int64(marker))
+		}
+	}
+	if down == 0 || up == 0 {
+		return fmt.Errorf("create paste key events")
+	}
+	postPasteToPID(pid, down)
+	postPasteToPID(pid, up)
+	return nil
+}
+
+func stageMacPaste(board objc.ID, before int64, text string) (ownership int64, staged bool, err error) {
+	item := macnative.Class("NSPasteboardItem").Send(macnative.Sel("new"))
+	if item == 0 {
+		return 0, false, fmt.Errorf("create temporary pasteboard item")
+	}
+	defer item.Send(macnative.Sel("release"))
+	value := macnative.String(text)
+	if value == 0 || !objc.Send[bool](item, macnative.Sel("setString:forType:"), value, macnative.String("public.utf8-plain-text")) ||
+		!objc.Send[bool](item, macnative.Sel("setData:forType:"), macnative.Data(nil), macnative.String("org.nspasteboard.ConcealedType")) {
+		return 0, false, fmt.Errorf("prepare temporary pasteboard item")
+	}
+	items := macnative.Array()
+	items.Send(macnative.Sel("addObject:"), item)
+	if objc.Send[int64](board, macnative.Sel("changeCount")) != before {
+		return 0, false, ErrSourceChanged
+	}
+	const currentHostOnly = 1
+	ownership = objc.Send[int64](board, macnative.Sel("prepareForNewContentsWithOptions:"), currentHostOnly)
+	if objc.Send[int64](board, macnative.Sel("changeCount")) != ownership {
+		return ownership, true, ErrSourceChanged
+	}
+	if !objc.Send[bool](board, macnative.Sel("writeObjects:"), items) {
+		return ownership, true, fmt.Errorf("write temporary pasteboard item")
+	}
+	return ownership, true, nil
+}

@@ -56,18 +56,23 @@ type Selection struct {
 	Via string
 	// ClipboardNotRestored records a skipped or incomplete write-back, even for a non-text copy.
 	ClipboardNotRestored bool
+	Replacement          *Replacement
+	uiaPoint             uintptr
+	uiaOrigin            chan uiaLocation
+	uiaLocation          uiaLocation
 }
 
 // The errors Grab reports.
 var (
 	// ErrNoSelection: nothing was selected, or the foreground app
 	// ignored the simulated copy.
-	ErrNoSelection          = errors.New("no text selected")
-	ErrSourceChanged        = errors.New("selection source changed")
-	ErrShortcutHeld         = errors.New("keys or mouse buttons still held")
-	ErrClipboardUnsafe      = errors.New("clipboard cannot be safely preserved")
-	ErrClipboardCopySkipped = errors.New("simulated copy skipped to preserve clipboard")
-	ErrProtectedSelection   = errors.New("当前输入受保护，无法读取选中的文字")
+	ErrNoSelection            = errors.New("no text selected")
+	ErrSourceChanged          = errors.New("selection source changed")
+	ErrReplacementUnconfirmed = errors.New("replacement could not be confirmed")
+	ErrShortcutHeld           = errors.New("keys or mouse buttons still held")
+	ErrClipboardUnsafe        = errors.New("clipboard cannot be safely preserved")
+	ErrClipboardCopySkipped   = errors.New("simulated copy skipped to preserve clipboard")
+	ErrProtectedSelection     = errors.New("当前输入受保护，无法读取选中的文字")
 	// ErrSelfWindow: the foreground window is the app's own, whose
 	// selection is not what a hotkey means to grab.
 	ErrSelfWindow = errors.New("the foreground window is the app's own")
@@ -152,12 +157,13 @@ func GrabClipboard(ctx context.Context) (Selection, error) {
 
 // Prepare captures the source on the UI thread for a shortcut-triggered read.
 func Prepare(shortcut string, protectClipboard bool) func(context.Context) (Selection, error) {
-	read, _ := prepare(shortcut, true, protectClipboard)
+	read, _, _ := prepare(shortcut, true, protectClipboard)
 	return read
 }
 
 // PreparePassive uses the same read as the shortcut, without prompting for
-// permission. The caller can check the captured source again after the read.
-func PreparePassive(protectClipboard bool) (read func(context.Context) (Selection, error), check func(context.Context) error) {
+// permission. Where available, readNative can recover a replacement for a
+// selection previously read through the clipboard without another copy.
+func PreparePassive(protectClipboard bool) (read func(context.Context) (Selection, error), check func(context.Context) error, readNative func(context.Context) (Selection, error)) {
 	return prepare("", false, protectClipboard)
 }

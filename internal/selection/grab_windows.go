@@ -19,7 +19,7 @@ import (
 // no-op when there really is nothing selected; Windows Terminal is the
 // exception, where even its copy chord interrupts an empty selection, so
 // the copy is skipped there (see copyChordFor).
-func prepare(_ string, _ bool, protectClipboard bool) (func(context.Context) (Selection, error), func(context.Context) error) {
+func prepare(_ string, _ bool, protectClipboard bool) (func(context.Context) (Selection, error), func(context.Context) error, func(context.Context) (Selection, error)) {
 	hwnd, pid, class := foregroundWindow()
 	self := pid != 0 && pid == windows.GetCurrentProcessId()
 	check := func(ctx context.Context) error {
@@ -39,11 +39,26 @@ func prepare(_ string, _ bool, protectClipboard bool) (func(context.Context) (Se
 		if err := check(ctx); err != nil {
 			return Selection{}, fmt.Errorf("foreground before UIA: %w", err)
 		}
-		sel, err := grabUIAFrom(ctx, pid)
+		var source winEdit
+		var capture chan Selection
+		if wantsReplacement(ctx) {
+			switch class {
+			case "ConsoleWindowClass", "mintty", "CASCADIA_HOSTING_WINDOW_CLASS":
+				// Terminal selections are for copying, not editing.
+			default:
+				thread, _ := windowThread(hwnd)
+				source = winEdit{window: hwnd, control: threadFocus(thread), pid: pid, thread: thread}
+				if source.control != 0 {
+					capture = make(chan Selection, 1)
+				}
+			}
+		}
+		sel, err := grabUIAFrom(ctx, pid, capture)
 		if sourceErr := check(ctx); sourceErr != nil {
 			return Selection{}, fmt.Errorf("foreground after UIA: %w", sourceErr)
 		}
 		if err == nil && sel.Text != "" {
+			sel.Replacement = source.replacement(sel)
 			return sel, nil
 		}
 		if errors.Is(err, ErrProtectedSelection) {
@@ -52,7 +67,7 @@ func prepare(_ string, _ bool, protectClipboard bool) (func(context.Context) (Se
 		logSelection(ctx, "fallback=clipboard")
 		return grabClipboardFrom(ctx, hwnd, pid, class, protectClipboard)
 	}
-	return read, check
+	return read, check, nil
 }
 
 func grab(ctx context.Context) (Selection, error) { return Prepare("", false)(ctx) }

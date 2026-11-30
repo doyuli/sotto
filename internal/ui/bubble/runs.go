@@ -13,6 +13,7 @@ import (
 // Input entries also replace drafts instead of reviving a hidden session.
 func (b *bubble) replaceContent(cfg config.Settings, trigger, text, phase, message string, cancel context.CancelFunc) {
 	b.stopWork()
+	b.discardReplacement()
 	b.generation++
 	b.sessionID = NewRequestID()
 	b.reqID = b.sessionID
@@ -119,9 +120,15 @@ func (m *Manager) PushResult(win *mygo.Window, msg TranslationUpdateMsg) bool {
 	for _, b := range m.byID {
 		if b.win == win && msg.ReqID != "" && b.serviceRequests[msg.Service] == msg.ReqID {
 			view := b.view
+			session, showID := b.sessionID, b.showID
 			m.mu.Unlock()
 			if view != nil {
-				win.Update(func() { view.applyResult(msg) })
+				win.Update(func() {
+					view.applyResult(msg)
+					if !msg.Streaming && msg.Err == "" && msg.Text != "" && msg.Dictionary == nil {
+						m.checkReplacement(b, session, showID, msg)
+					}
+				})
 			}
 			return true
 		}
@@ -188,6 +195,7 @@ func (m *Manager) FinishRun(win *mygo.Window, reqID string) {
 // do not call it; a dismissed page must not restart work through delayed IPC.
 func (b *bubble) stopPresentation() RunStoppedMsg {
 	b.stopWork()
+	b.discardReplacement()
 	b.reqID = ""
 	b.serviceRequests = nil
 	b.revision++

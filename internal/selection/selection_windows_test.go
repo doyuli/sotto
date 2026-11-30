@@ -118,13 +118,37 @@ func TestUIAKeepsTextWhenBoundsStall(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
 		defer close(release)
-		sel, err := grabUIAWith(t.Context(), func(selected func(string, string)) (Selection, error) {
+		sel, err := grabUIAWith(t.Context(), nil, func(selected func(string, string)) (Selection, error) {
 			selected("selected text", "ancestor")
 			<-release
 			return Selection{Text: "selected text", Via: "uia", HasRect: true}, nil
 		})
 		if err != nil || sel.Text != "selected text" || sel.HasRect || sel.Via != "uia" {
 			t.Fatalf("got %+v, %v while bounds were pending", sel, err)
+		}
+	})
+}
+
+func TestUIAGrabReturnsBeforeReadingReplacementLocation(t *testing.T) {
+	// An editor can stall on document ranges after returning the text and bounds.
+	synctest.Test(t, func(t *testing.T) {
+		capture := make(chan Selection, 1)
+		finish := make(chan struct{})
+		origin := make(chan uiaLocation, 1)
+		result, err := grabUIAWith(t.Context(), capture, func(selected func(string, string)) (Selection, error) {
+			sel := Selection{Text: "word", HasRect: true, uiaOrigin: origin}
+			selected(sel.Text, "focus")
+			capture <- sel
+			<-finish
+			sel.uiaLocation = uiaLocation{editor: "source", offset: 12}
+			return sel, nil
+		})
+		close(finish)
+		if err != nil || !result.HasRect || result.Text != "word" || result.uiaOrigin != origin {
+			t.Fatalf("grab lost the selection while its location was pending: %+v, %v", result, err)
+		}
+		if got := <-origin; got.editor != "source" || got.offset != 12 {
+			t.Fatalf("lost original UIA location: %+v", got)
 		}
 	})
 }
@@ -146,7 +170,7 @@ func TestUIALogsMissingRangesSeparatelyFromEmptyText(t *testing.T) {
 			log.SetOutput(&output)
 			t.Cleanup(func() { log.SetOutput(previous) })
 			synctest.Test(t, func(t *testing.T) {
-				_, err := grabUIAWith(WithEntry(t.Context(), 42), func(func(string, string)) (Selection, error) {
+				_, err := grabUIAWith(WithEntry(t.Context(), 42), nil, func(func(string, string)) (Selection, error) {
 					return Selection{}, tc.err
 				})
 				if !errors.Is(err, tc.err) {

@@ -36,7 +36,7 @@ type selectionButton struct {
 	expiry        *time.Timer
 	watch         *selectionButtonWatch
 	cancel        context.CancelFunc
-	grab          func(context.Context) (selection.Selection, error)
+	pending       *confirmedButtonSelection
 	gesture       selectionButtonGesture
 	ignoreThrough uint64
 }
@@ -45,6 +45,7 @@ type selectionButtonWatch struct {
 	stop             func()
 	version          atomic.Uint64
 	lastCancel       atomic.Uint64
+	lastPress        atomic.Uint64
 	lastSourceChange atomic.Uint64
 }
 
@@ -94,6 +95,8 @@ func (watch *selectionButtonWatch) enqueue(input chan<- selectionPointerInput, e
 	switch event.Kind {
 	case selection.SelectionPointerCancel:
 		watch.invalidateThrough(next.version)
+	case selection.SelectionPointerDown:
+		watch.lastPress.Store(next.version)
 	case selection.SelectionPointerSourceChanged:
 		watch.lastSourceChange.Store(next.version)
 	}
@@ -133,7 +136,7 @@ func (b *selectionButton) resetGesture() {
 }
 
 func (b *selectionButton) hide() {
-	b.grab = nil
+	b.discardSelection()
 	if b.cancel != nil {
 		b.cancel()
 		b.cancel = nil
@@ -141,6 +144,11 @@ func (b *selectionButton) hide() {
 	if b.win != nil {
 		b.win.Hide()
 	}
+}
+
+func (b *selectionButton) discardSelection() {
+	b.pending.release()
+	b.pending = nil
 }
 
 // Window events and posted expiry checks run on the main thread. Repeated
@@ -205,7 +213,11 @@ func (a *application) handleSelectionPointer(watch *selectionButtonWatch, event 
 	// Cancellation covers a new gesture, a hotkey entry, and shutdown.
 	ctx, cancel := context.WithDeadline(context.Background(), event.At.Add(selectionReadTimeout))
 	b.cancel = cancel
-	read, checkSource := selection.PreparePassive(a.settings().ProtectClipboard)
+	cfg := a.settings()
+	read, checkSource, readNative := selection.PreparePassive(cfg.ProtectClipboard)
+	if !cfg.MinimalTranslation {
+		ctx = selection.WithReplacement(ctx)
+	}
 	go func() {
 		defer cancel()
 		sel, ok := readSelectionForButton(ctx, read)
@@ -214,9 +226,12 @@ func (a *application) handleSelectionPointer(watch *selectionButtonWatch, event 
 		}
 		mygo.RunOnMain(func() {
 			if b.watch == watch && !a.isQuitting() && checkSource(ctx) == nil && event.version == watch.version.Load() {
-				a.showSelectionButton(event.Point, watch.confirmedSelection(event.version, sel, checkSource))
+				a.showSelectionButton(event.Point, watch.confirmedSelection(event.version, sel, checkSource, readNative))
+				sel.Replacement = nil
 			}
 		})
+		// RunOnMain can drop an invocation after the UI loop has stopped.
+		sel.Replacement.Close()
 	}()
 }
 
@@ -241,33 +256,94 @@ func readSelectionForButton(ctx context.Context, read func(context.Context) (sel
 	}
 	sel, err := read(ctx)
 	if err != nil || ctx.Err() != nil {
+		sel.Replacement.Close()
 		return selection.Selection{}, false
 	}
-	sel.Text = selectionText(sel.Text)
-	return sel, sel.Text != ""
+	if selectionText(sel.Text) == "" {
+		sel.Replacement.Close()
+		return selection.Selection{}, false
+	}
+	return sel, true
 }
 
-func (watch *selectionButtonWatch) confirmedSelection(version uint64, sel selection.Selection, checkSource func(context.Context) error) func(context.Context) (selection.Selection, error) {
-	return func(ctx context.Context) (selection.Selection, error) {
+type confirmedButtonSelection struct {
+	selection  selection.Selection
+	check      func(context.Context) error
+	readNative func(context.Context) (selection.Selection, error)
+	watch      *selectionButtonWatch
+	press      uint64
+}
+
+func (watch *selectionButtonWatch) confirmedSelection(version uint64, sel selection.Selection, checkSource func(context.Context) error, readNative func(context.Context) (selection.Selection, error)) *confirmedButtonSelection {
+	return &confirmedButtonSelection{selection: sel, readNative: readNative, watch: watch, check: func(ctx context.Context) error {
 		if err := checkSource(ctx); err != nil {
-			return selection.Selection{}, err
+			return err
 		}
 		// An input event can invalidate the selection before its dismissal
 		// is processed on the UI thread.
 		if max(watch.lastCancel.Load(), watch.lastSourceChange.Load()) > version {
-			return selection.Selection{}, selection.ErrSourceChanged
+			return selection.ErrSourceChanged
 		}
-		return sel, nil
+		return nil
+	}}
+}
+
+func (s *confirmedButtonSelection) grab(ctx context.Context) (selection.Selection, error) {
+	if err := s.check(ctx); err != nil {
+		s.release()
+		return selection.Selection{}, err
+	}
+	sel := s.selection
+	s.selection.Replacement = nil
+	if sel.Replacement == nil && sel.Via == "clipboard" && s.readNative != nil {
+		// Keep the confirmed copy usable immediately. Recover the native
+		// range after translation only if no input followed the button click.
+		raw := sel.Text
+		sel.Replacement = selection.DeferredReplacement(func(ctx context.Context) (*selection.Replacement, error) {
+			if err := s.check(ctx); err != nil {
+				return nil, err
+			}
+			if s.watch.lastPress.Load() != s.press {
+				return nil, selection.ErrSourceChanged
+			}
+			current, err := s.readNative(selection.WithReplacement(ctx))
+			if sourceErr := s.check(ctx); sourceErr != nil {
+				err = sourceErr
+			}
+			if s.watch.lastPress.Load() != s.press {
+				err = selection.ErrSourceChanged
+			}
+			if err == nil && current.Text != raw {
+				err = selection.ErrSourceChanged
+			}
+			if err != nil {
+				current.Replacement.Close()
+				return nil, err
+			}
+			return current.Replacement, nil
+		})
+	}
+	return sel, nil
+}
+
+func (s *confirmedButtonSelection) release() {
+	if s != nil {
+		s.selection.Replacement.Close()
+		s.selection.Replacement = nil
 	}
 }
 
-func (a *application) showSelectionButton(point mygo.Point, grab func(context.Context) (selection.Selection, error)) {
+func (a *application) showSelectionButton(point mygo.Point, pending *confirmedButtonSelection) {
 	b := &a.selectionButton
 	if b.win == nil {
 		var w *mygo.Window
 		translate := func() {
-			if b.win == w && w.IsVisible() && b.grab != nil && a.settings().SelectionButton {
-				a.startEntryWithSelection("selection", b.grab)
+			if b.win == w && w.IsVisible() && b.pending != nil && a.settings().SelectionButton && !a.isQuitting() {
+				// Transfer ownership before the entry dismisses the button.
+				pending := b.pending
+				b.pending = nil
+				pending.press = pending.watch.lastPress.Load()
+				a.startEntryWithSelection("selection", pending.grab)
 			}
 		}
 		w = mygo.NewWindow(mygo.WindowOptions{
@@ -282,6 +358,7 @@ func (a *application) showSelectionButton(point mygo.Point, grab func(context.Co
 		})
 		if err := platform.ConfigureSelectionButtonWindow(w, translate); err != nil {
 			log.Printf("configure selection button window: %v", err)
+			pending.release()
 			w.Destroy()
 			return
 		}
@@ -292,13 +369,14 @@ func (a *application) showSelectionButton(point mygo.Point, grab func(context.Co
 			if b.win == w {
 				b.cancelExpiry()
 				b.win = nil
-				b.grab = nil
+				b.discardSelection()
 			}
 		})
 	}
 	work := mygo.Screen.DisplayNearestPoint(point).WorkArea
 	position := selectionButtonPosition(point, work)
-	b.grab = grab
+	b.discardSelection()
+	b.pending = pending
 	b.win.SetPosition(position.X, position.Y)
 	b.win.ShowInactive()
 }

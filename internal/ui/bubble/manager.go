@@ -21,12 +21,13 @@ import (
 )
 
 type Actions struct {
-	Speak           func(text, lang string, onError func(error))
-	Run             func(win *mygo.Window, req RunReq)
-	Settings        func() config.Settings
-	StartOCR        func()
-	OpenSettings    func(source *mygo.Window)
-	OnInputAutoHide func(selection.PrimaryPress)
+	Speak               func(text, lang string, onError func(error))
+	Run                 func(win *mygo.Window, req RunReq)
+	Settings            func() config.Settings
+	StartOCR            func()
+	OpenSettings        func(source *mygo.Window)
+	OnInputAutoHide     func(selection.PrimaryPress)
+	ReplacementFeedback func(string)
 }
 
 // Manager keeps one reusable window for all entries. Pinning detaches
@@ -66,6 +67,10 @@ type bubble struct {
 	runCancels             map[string]context.CancelFunc
 	serviceRequests        map[string]string
 	cancelCapture          context.CancelFunc
+	replacementCandidate   *selection.Replacement
+	cancelReplacementCheck context.CancelFunc
+	replacement            *selection.Replacement
+	replacementContext     context.Context
 	canShow                func() bool
 	// Restoring a fixed bubble renews its workspace, never its entry ownership.
 	workspace uint64
@@ -191,13 +196,17 @@ const PhaseScreenshotRetry = "screenshot-retry"
 
 // TaskStatus describes the banner for an entry or a completed capture.
 type TaskStatus struct {
-	Phase, Message string
+	Phase, Message     string
+	Replacement        *selection.Replacement
+	ReplacementContext context.Context
 }
 
 // ShowTask starts a fresh session in the shared transient window.
 // valid is checked again on the UI thread, including a delayed first show.
+// Takes ownership of status.Replacement even if the presentation is rejected.
 // Call from a worker only, and check Shown.Win before starting follow-up work.
 func (m *Manager) ShowTask(cfg config.Settings, trigger, text string, anchor *Anchor, status TaskStatus, valid func() bool, cancel context.CancelFunc) Shown {
+	defer func() { status.Replacement.Close() }()
 	var shown Shown
 	// Presentation and close commit on the same UI thread. A delayed close
 	// cannot pass validation and then race a new presentation before Hide.
@@ -218,6 +227,8 @@ func (m *Manager) ShowTask(cfg config.Settings, trigger, text string, anchor *An
 		m.mu.Lock()
 		b.stopIdleTimer()
 		b.replaceContent(cfg, trigger, text, status.Phase, status.Message, cancel)
+		b.replacementCandidate, status.Replacement = status.Replacement, nil
+		b.replacementContext = status.ReplacementContext
 		b.present()
 		b.canShow = valid
 		b.workspace = platform.WorkspaceGeneration()
@@ -292,6 +303,7 @@ func (m *Manager) changePin(cfg config.Settings, win *mygo.Window, id int64, ses
 	}
 	b.pinned = pinned
 	if pinned {
+		b.discardReplacement()
 		m.transient = nil
 		b.placement = nil // User-dragged windows keep their position after unpinning.
 	} else {
@@ -314,6 +326,7 @@ func (m *Manager) Close(id int64, sessionID string, showID, revision int64) bool
 		ok = ok && b.claimClose(sessionID, showID, revision)
 		if ok {
 			b.stopWork()
+			b.discardReplacement()
 			b.canShow = func() bool { return false }
 		}
 		m.mu.Unlock()
@@ -525,6 +538,16 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 		close: func(sessionID string, showID, revision int64) bool {
 			return m.Close(b.id, sessionID, showID, revision)
 		},
+		replaceText: func(sessionID string, showID int64, text string) {
+			m.replaceSelection(b, sessionID, showID, text)
+		},
+		discardReplacement: func(sessionID string, showID int64) {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			if b.sessionID == sessionID && b.showID == showID {
+				b.discardReplacement()
+			}
+		},
 		startOCR: func() {
 			if m.actions.StartOCR != nil {
 				m.actions.StartOCR()
@@ -619,6 +642,7 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		b.stopWork()
+		b.discardReplacement()
 		delete(m.byID, b.id)
 		if m.transient == b {
 			m.transient = nil

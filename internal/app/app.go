@@ -137,12 +137,13 @@ func (a *application) ready() {
 	a.speaker = speech.New()
 	mygo.App.OnQuit(a.speaker.Close)
 	a.bubbles = bubble.NewManager(a.isQuitting, bubble.Actions{
-		Speak:           a.speaker.Speak,
-		Run:             a.runTranslation,
-		Settings:        a.settings,
-		StartOCR:        func() { a.startEntry("ocr") },
-		OpenSettings:    func(source *mygo.Window) { a.showSettings(true, source) },
-		OnInputAutoHide: func(press selection.PrimaryPress) { a.recordTrayAutoDismiss(config.TrayActionPanel, press) },
+		Speak:               a.speaker.Speak,
+		Run:                 a.runTranslation,
+		Settings:            a.settings,
+		StartOCR:            func() { a.startEntry("ocr") },
+		OpenSettings:        func(source *mygo.Window) { a.showSettings(true, source) },
+		OnInputAutoHide:     func(press selection.PrimaryPress) { a.recordTrayAutoDismiss(config.TrayActionPanel, press) },
+		ReplacementFeedback: a.overlays.ShowStatus,
 	})
 	mygo.Screen.OnDisplaysChanged(a.bubbles.RefreshDisplays)
 	a.overlays.SetAutoHide(cfg.MinimalAutoHide)
@@ -313,8 +314,12 @@ func selectionText(text string) string {
 func (a *application) grabSelection(task *entryTask, grab func(context.Context) (selection.Selection, error)) {
 	ctx, cancel := context.WithTimeout(task.Context(), selectionReadTimeout)
 	defer cancel()
+	if !task.minimal {
+		ctx = selection.WithReplacement(ctx)
+	}
 	started := time.Now()
 	sel, err := grab(selection.WithEntry(ctx, task.ID()))
+	defer func() { sel.Replacement.Close() }()
 	valid := task.Valid()
 	elapsed := time.Since(started).Round(time.Millisecond)
 	if !valid {
@@ -324,7 +329,7 @@ func (a *application) grabSelection(task *entryTask, grab func(context.Context) 
 	if err != nil {
 		log.Printf("selection: entry=%d failed elapsed=%s err=%v", task.ID(), elapsed, err)
 	} else {
-		log.Printf("selection: entry=%d via=%s elapsed=%s", task.ID(), sel.Via, elapsed)
+		log.Printf("selection: entry=%d via=%s replacement=%t elapsed=%s", task.ID(), sel.Via, sel.Replacement != nil, elapsed)
 	}
 	text, status := selectionContent(sel, err, task.minimal)
 	source := task.selectionSource(sel)
@@ -339,6 +344,12 @@ func (a *application) grabSelection(task *entryTask, grab func(context.Context) 
 			})
 		}
 		return
+	}
+	if text != "" {
+		status.Replacement, sel.Replacement = sel.Replacement, nil
+		if status.Replacement != nil {
+			status.ReplacementContext = task.Context()
+		}
 	}
 	anchor := &bubble.Anchor{X: source.X + source.Width, Y: source.Y + source.Height}
 	shown := a.bubbles.ShowTask(a.settings(), "selection", text, anchor, status, task.Valid, nil)

@@ -10,18 +10,18 @@ Supported scope: macOS 14+, Apple Silicon. Use an interactive desktop session; d
 CGO_ENABLED=0 go test ./... -count=1
 CGO_ENABLED=0 SOTTO_MACOS_NATIVE=1 go test ./internal/hotkey -v
 CGO_ENABLED=0 SOTTO_MACOS_NATIVE=1 go test ./internal/ocr -run '^TestVisionNativeSmoke$' -count=1 -v
-CGO_ENABLED=0 SOTTO_MACOS_NATIVE=1 go test ./internal/selection -run '^TestMacIsolatedPasteboardItems$' -count=1 -v
+CGO_ENABLED=0 SOTTO_MACOS_NATIVE=1 go test ./internal/selection -run '^TestMac(IsolatedPasteboardItems|CompatibilityPasteboardOwnership)$' -count=1 -v
 bun run build:mac -skip-dmg -skip-notarize
 CGO_ENABLED=0 SOTTO_DESKTOP=1 go test -tags e2e ./e2e -run '^TestMacPanelFocus$' -count=1 -v
 ```
 
-The isolated pasteboard test does not touch the general pasteboard. The SCK probe requires Screen Recording permission to be granted to its process beforehand; it does not automatically request permission through a prompt:
+The isolated pasteboard tests exercise snapshot, temporary writes, and restoration on a private pasteboard. Grant Screen Recording permission to the ScreenCaptureKit probe process before running this command.
 
 ```bash
 CGO_ENABLED=0 SOTTO_MACOS_NATIVE=1 go test ./internal/capture -run '^TestMacCaptureNative$' -count=1 -v
 ```
 
-The window probe uses `TestMacPanelFocus` above: compile a temporary binary first (2-minute limit), then launch the probe directly (30-second limit). JSON and the exit code report check results. The probe waits for both an actual input-focus event and the independently posted main-queue callback before quitting, with a separate 10-second in-app timeout; focus alone does not establish dispatch completion. The outer process directly owns and reaps the probe process, so it can terminate it even if the native main thread blocks; it does not launch indirectly through `go run`. `TestMacProbeCancellationReapsProcess` verifies cancellation and process reaping without a desktop. Record missing permissions, missing desktop sessions, and assertion failures separately; do not obtain a pass by skipping failed assertions.
+`TestMacPanelFocus` builds and launches a temporary probe. Its JSON reports unfocused passive presentation, input-mode focus acquisition, main-queue dispatch, and screenshot overlay coverage. Record missing permissions, missing desktop sessions, and assertion failures separately.
 
 ## Manual Checklist
 
@@ -55,10 +55,21 @@ Run the [Translation History checklist](README.md#translation-history) with a bu
 | Settings saves are pending and several windows are open | Quit from the tray/menu bar | Tasks drain in order, all OnClose handlers allow closure, and the process actually exits |
 | Dedicated signed-installation test environment | Check updates, retry failures, download, install, and restart; disable automatic checks | Background work only discovers versions; installation requires a click; disabling automatic checks stops future scheduling, and quitting cancels in-flight requests |
 
-## Verification Status and Coverage
+## Selection Replacement
 
-Hotkey detection covers Sotto's internal duplicates, the public system list, and exclusive registration conflicts. Third-party nonexclusive registrations are an accepted capability limitation, not a release blocker or mandatory test item; see [known hotkey limitation](../docs/hotkeys.md#known-limitation-third-party-nonexclusive-registration). Do not report a pass as complete cross-app conflict detection.
+Sotto prefers the editor's standard Paste menu when it can identify it. It can write through Accessibility when the menu is unavailable or the clipboard cannot be safely backed up. An explicit unsupported response from the menu action or Accessibility setter can allow a keyboard paste. After dispatch, an uncertain result ends the attempt with feedback. See the [replacement flow](../internal/selection/replace_darwin.go) and [clipboard handling](../internal/selection/replace_paste_darwin.go).
 
-The maintainer confirmed completion of macOS desktop acceptance on 2026-11-14, covering input focus and passive presentation, permission handling, AX selection and general-pasteboard recovery, screenshot/OCR and self-window exclusion, multiple displays, Space/sleep behavior, and signed installation and updates. The checklist above remains the procedure for future regression checks.
+Use a disposable file in TextEdit, Cursor, and VS Code. Record save and undo separately for each editor.
 
-Automated probes have narrower coverage than desktop acceptance. The isolated pasteboard probe exercises the production snapshot and restore routines on a private pasteboard. The global shortcut, general pasteboard, and source application still require desktop acceptance. Separately, the SCK size probe checks a small capture region, not every color-space, scaling, or cancellation path. Manual acceptance does not expand those automated guarantees.
+- Start from both the floating selection button and the selection shortcut. Try a streaming translation and a read-only selection. Copy a completed translation immediately. **替换原文** appears after the editable range is confirmed. If the floating button acquired text through the clipboard, it can recover the same AX selection after translation without sending another copy.
+- Click **替换原文** with the bubble focused, with auto-hide enabled and disabled. Verify that the bubble closes once, stays closed, and the original editor receives the edit and keyboard focus.
+- Save the file and verify it contains exactly one replacement. Undo once, save again, and verify the original bytes. Repeat with a known clipboard item and check that it can still be pasted after replacement.
+- With auto-hide disabled, select another occurrence of the same text before clicking **替换原文**. Verify that the editor is unchanged and a brief message asks you to select the text again. For an unconfirmed write, verify that the saved file contains at most one replacement and Sotto reports **未能确认替换结果，请检查原应用**. In both cases, the status message keeps focus in the editor and the bubble stays closed.
+- Copy new content during a clipboard-backed attempt and verify that it remains available afterward.
+- Edit the bubble’s source or pin and unpin it. The replace action disappears. Open a fresh selection, copy the translation, and click outside with auto-hide enabled. Verify that the reused bubble dismisses. Repeat a selection in minimal mode and verify the ordinary overlay.
+
+## Verification Coverage
+
+Hotkey checks cover Sotto's internal duplicates, the public system list, and exclusive registrations. Third-party nonexclusive registrations remain a [known limitation](../docs/hotkeys.md#known-limitation-third-party-nonexclusive-registration).
+
+Use the desktop checklist to verify global shortcuts, the general pasteboard, source apps, and the full screenshot workflow. The native capture probe exercises a small capture region.

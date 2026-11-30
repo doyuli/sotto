@@ -37,7 +37,7 @@ var loadAX = sync.OnceValue(func() error {
 	if _, err := macnative.Framework("AppKit"); err != nil {
 		return err
 	}
-	if err := macnative.Bind("CoreFoundation", macnative.Symbol{Target: &cfRelease, Name: "CFRelease"}, macnative.Symbol{Target: &cfTypeID, Name: "CFGetTypeID"}, macnative.Symbol{Target: &cfStringID, Name: "CFStringGetTypeID"}); err != nil {
+	if err := macnative.Bind("CoreFoundation", macnative.Symbol{Target: &cfRelease, Name: "CFRelease"}, macnative.Symbol{Target: &cfRetainAX, Name: "CFRetain"}, macnative.Symbol{Target: &cfTypeID, Name: "CFGetTypeID"}, macnative.Symbol{Target: &cfStringID, Name: "CFStringGetTypeID"}); err != nil {
 		return err
 	}
 	return macnative.Bind("ApplicationServices",
@@ -84,15 +84,17 @@ func (s macSource) check(ctx context.Context) error {
 	return nil
 }
 
-func prepare(shortcut string, prompt, protectClipboard bool) (func(context.Context) (Selection, error), func(context.Context) error) {
+func prepare(shortcut string, prompt, protectClipboard bool) (func(context.Context) (Selection, error), func(context.Context) error, func(context.Context) (Selection, error)) {
 	s := prepareMacSource()
 	mainKey := hotkey.MacMainKeyCode(shortcut)
-	return func(ctx context.Context) (Selection, error) {
+	readAXFromSource := func(ctx context.Context) (Selection, error) { return readAX(ctx, s) }
+	read := func(ctx context.Context) (Selection, error) {
 		logSelection(ctx, "event=source pid=%d self=%t", s.pid, s.self)
-		return readMacSelection(ctx, s.check, func() error { return macnative.RequireAccessibility(prompt) }, func(ctx context.Context) (Selection, error) { return readAX(ctx, s) }, func(ctx context.Context) (Selection, error) {
+		return readMacSelection(ctx, s.check, func() error { return macnative.RequireAccessibility(prompt) }, readAXFromSource, func(ctx context.Context) (Selection, error) {
 			return copyMacSelection(ctx, s, mainKey, protectClipboard)
 		})
-	}, s.check
+	}
+	return read, s.check, readAXFromSource
 }
 
 func readMacSelection(ctx context.Context, check func(context.Context) error, permission func() error, read, copy func(context.Context) (Selection, error)) (Selection, error) {
@@ -105,6 +107,7 @@ func readMacSelection(ctx context.Context, check func(context.Context) error, pe
 	sel, err := read(ctx)
 	if err == nil && sel.Text != "" {
 		if err := check(ctx); err != nil {
+			sel.Replacement.Close()
 			return Selection{}, err
 		}
 		return sel, nil
@@ -194,11 +197,19 @@ func readAX(ctx context.Context, s macSource) (sel Selection, err error) {
 		if err = setAXSelectionTimeout(ctx, focus); err != nil {
 			return
 		}
+		var span axTextRange
 		read := func(ctx context.Context, node uintptr) (Selection, error) {
-			return readAXElementSelection(ctx, node, &outcome)
+			var selected *axTextRange
+			if node == focus && wantsReplacement(ctx) {
+				selected = &span
+			}
+			return readAXElementSelection(ctx, node, &outcome, selected)
 		}
 		sel, err = read(ctx, focus)
 		if err != errTrySelectionParent {
+			if err == nil && sel.Text != "" && span.length > 0 {
+				sel.Replacement = macReplacement(s, focus, span, sel.Text)
+			}
 			return
 		}
 		// Give the added traversal its own budget before falling back to copy.
@@ -215,6 +226,7 @@ func readAX(ctx context.Context, s macSource) (sel Selection, err error) {
 		}
 	})
 	if sourceErr := s.check(ctx); sourceErr != nil {
+		sel.Replacement.Close()
 		return Selection{}, sourceErr
 	}
 	return sel, err
@@ -269,7 +281,7 @@ func axStringAttribute(node uintptr, attribute string) (string, int32) {
 	return macnative.GoString(objc.ID(value)), code
 }
 
-func readAXElementSelection(ctx context.Context, node uintptr, outcome *string) (Selection, error) {
+func readAXElementSelection(ctx context.Context, node uintptr, outcome *string, span *axTextRange) (Selection, error) {
 	if err := ctx.Err(); err != nil {
 		return Selection{}, err
 	}
@@ -292,7 +304,7 @@ func readAXElementSelection(ctx context.Context, node uintptr, outcome *string) 
 		// element may still expose another selection, so keep copy as fallback.
 		if text != "" {
 			sel := Selection{Text: text, Via: "ax"}
-			sel.Rect, sel.HasRect = axSelectionBounds(node)
+			sel.Rect, sel.HasRect = axSelectionBounds(node, span)
 			return sel, nil
 		}
 		*outcome = "empty"
@@ -302,14 +314,18 @@ func readAXElementSelection(ctx context.Context, node uintptr, outcome *string) 
 	return Selection{}, ErrNoSelection
 }
 
-func axSelectionBounds(node uintptr) (Rect, bool) {
+func axSelectionBounds(node uintptr, selected *axTextRange) (Rect, bool) {
 	var span uintptr
 	if axAttribute(node, macnative.String("AXSelectedTextRange"), &span) != 0 || span == 0 {
 		return Rect{}, false
 	}
 	defer cfRelease(span)
-	if cfTypeID(span) != axValueID() || axValueType(span) != 4 {
+	if cfTypeID(span) != axValueID() || axValueType(span) != axRangeValueType {
 		return Rect{}, false
+	}
+	var textRange axTextRange
+	if selected != nil && axValue(span, axRangeValueType, unsafe.Pointer(&textRange)) && textRange.location >= 0 && textRange.length > 0 {
+		*selected = textRange
 	}
 	var bounds uintptr
 	if axParameter(node, macnative.String("AXBoundsForRange"), span, &bounds) != 0 || bounds == 0 {

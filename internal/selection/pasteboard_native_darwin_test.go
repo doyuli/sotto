@@ -14,6 +14,57 @@ import (
 	"sotto/internal/macnative"
 )
 
+func TestMacCompatibilityPasteboardOwnership(t *testing.T) {
+	if os.Getenv("SOTTO_MACOS_NATIVE") != "1" {
+		t.Skip("set SOTTO_MACOS_NATIVE=1 for isolated pasteboard round trip")
+	}
+	if _, err := macnative.Framework("AppKit"); err != nil {
+		t.Fatal(err)
+	}
+	macnative.Pool(func() {
+		board := macnative.Class("NSPasteboard").Send(macnative.Sel("pasteboardWithUniqueName"))
+		defer board.Send(macnative.Sel("releaseGlobally"))
+		change := func() int64 { return objc.Send[int64](board, macnative.Sel("changeCount")) }
+		write := func(s string) {
+			board.Send(macnative.Sel("clearContents"))
+			if !objc.Send[bool](board, macnative.Sel("setString:forType:"), macnative.String(s), macnative.String("public.utf8-plain-text")) {
+				t.Fatal("write isolated clipboard")
+			}
+		}
+		read := func() string {
+			return macnative.GoString(board.Send(macnative.Sel("stringForType:"), macnative.String("public.utf8-plain-text")))
+		}
+		write("original")
+		before := change()
+		backup, err := snapshotMacPasteboard(t.Context(), func() objc.ID { return board }, macnative.Pool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer backup.Send(macnative.Sel("release"))
+
+		// Paste can read the temporary item only while we still own that
+		// generation. A subsequent user copy must survive restoration.
+		owned, staged, err := stageMacPaste(board, before, "早上好")
+		if err != nil || !staged || change() != owned || read() != "早上好" {
+			t.Fatalf("temporary clipboard: staged=%t owns=%t text=%q error=%v", staged, change() == owned, read(), err)
+		}
+		if err := restorePasteboard(board, backup, owned, func() bool { return true }); err != nil || read() != "original" {
+			t.Fatalf("restore original: text=%q error=%v", read(), err)
+		}
+		owned, _, err = stageMacPaste(board, change(), "second paste")
+		if err != nil {
+			t.Fatal(err)
+		}
+		write("newer copy")
+		if err := restorePasteboard(board, backup, owned, func() bool { return true }); !errors.Is(err, ErrSourceChanged) || read() != "newer copy" {
+			t.Fatalf("preserve newer copy: text=%q error=%v", read(), err)
+		}
+		if _, staged, err := stageMacPaste(board, owned, "stale paste"); !errors.Is(err, ErrSourceChanged) || staged || read() != "newer copy" {
+			t.Fatalf("reject staging over newer copy: staged=%t text=%q error=%v", staged, read(), err)
+		}
+	})
+}
+
 func TestMacIsolatedPasteboardItems(t *testing.T) {
 	if os.Getenv("SOTTO_MACOS_NATIVE") != "1" {
 		t.Skip("set SOTTO_MACOS_NATIVE=1 for isolated pasteboard round trip")
