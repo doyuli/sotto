@@ -326,10 +326,7 @@ func mouseHookProc(code int, wparam uintptr, lparam uintptr) uintptr {
 }
 
 func dispatchSelectionPointer(message uintptr, mouse *msllHookStruct) {
-	const injected = 1
-	if mouse.Flags&injected != 0 {
-		return
-	}
+	// Remote-control software can inject the user's mouse gestures.
 	watches, _ := watch.outside.Load().([]*windowLeaveWatch)
 	for _, w := range watches {
 		if w.pointer == nil {

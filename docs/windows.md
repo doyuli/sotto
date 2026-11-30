@@ -101,7 +101,7 @@ Selection capture in `internal/selection` strictly enforces a non-intrusive cont
 When UIA returns empty or unsupported, Sotto falls back to simulating `Ctrl+C`:
 
 1. **Safety Checks**: Confirms mouse buttons and keys are released (`waitCopyRelease`) and the target foreground window has not changed.
-2. **Low-Level Hook Protection**: Sotto temporarily installs `WH_KEYBOARD_LL` and `WH_MOUSE_LL` hooks. Simulated keystrokes carry a unique `ExtraInfo` marker; the keyboard hook ignores injected events carrying that marker while canceling the copy transaction if genuine user keyboard or mouse input is detected.
+2. **Low-Level Hook Protection**: Sotto temporarily installs `WH_KEYBOARD_LL` and `WH_MOUSE_LL` hooks. The keyboard hook recognizes Sotto's simulated copy keystrokes by their injection flag and the current transaction's unique `ExtraInfo` marker. Any other keyboard input or mouse button event cancels the transaction.
 3. **Clipboard Restoration with Exclusion Markers**:
    Before sending `Ctrl+C`, Sotto snapshots the current clipboard. When restoring the original content, Sotto writes three Windows clipboard exclusion formats to request exclusion from history, cloud synchronization, and monitor processing:
    - `CanIncludeInClipboardHistory = DWORD(0)`

@@ -9,8 +9,36 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/egoist/mygo"
 	"golang.org/x/sys/windows"
 )
+
+func TestDispatchSelectionPointerAcceptsInjectedGesture(t *testing.T) {
+	// The hook used to drop both edges of a remote-control selection gesture.
+	const llmhfInjected = 0x00000001
+	previous, _ := watch.outside.Load().([]*windowLeaveWatch)
+	t.Cleanup(func() { watch.outside.Store(previous) })
+	var events []SelectionPointer
+	watch.outside.Store([]*windowLeaveWatch{{pointer: func(event SelectionPointer) {
+		events = append(events, event)
+	}}})
+
+	dispatchSelectionPointer(wmLButtonDown, &msllHookStruct{X: 100, Y: 200, Flags: llmhfInjected})
+	dispatchSelectionPointer(wmLButtonUp, &msllHookStruct{X: 140, Y: 200, Flags: llmhfInjected})
+
+	want := []SelectionPointer{
+		{Kind: SelectionPointerDown, Point: mygo.Point{X: 100, Y: 200}},
+		{Kind: SelectionPointerUp, Point: mygo.Point{X: 140, Y: 200}},
+	}
+	if len(events) != len(want) {
+		t.Fatalf("forwarded %d pointer events, want %d", len(events), len(want))
+	}
+	for i, event := range events {
+		if event.Kind != want[i].Kind || event.Point != want[i].Point {
+			t.Errorf("pointer event %d = %+v, want kind %v at %+v", i, event, want[i].Kind, want[i].Point)
+		}
+	}
+}
 
 func newHookTestWindow(t *testing.T) func(parent, style uintptr) uintptr {
 	t.Helper()
