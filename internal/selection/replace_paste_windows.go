@@ -82,21 +82,31 @@ func (e winEdit) paste(ctx context.Context, original Selection, text string) (er
 		return fmt.Errorf("prepare clipboard text: %w", err)
 	}
 	defer staged.free()
-	sequence, changed, err := staged.write(func() bool { return clipboardSeq() == before && check() })
+	sequence, changed, writeErr := staged.write(func() bool { return clipboardSeq() == before && check() })
+	if !changed {
+		return writeErr
+	}
+	sequence, err = settleWindowsPaste(ctx, before, sequence, writeErr, staged.ownedSequence)
 	ownsClipboard := func() bool {
-		owner, _, _ := procGetClipboardOwner.Call()
-		return owner == staged.owner && clipboardSeq() == sequence
+		current, err := staged.ownedSequence()
+		return err == nil && current == sequence
 	}
-	if changed {
-		defer func() {
-			restoreErr := saved.restore(ownsClipboard)
-			if restoreErr != nil && !errors.Is(restoreErr, ErrSourceChanged) {
-				err = errors.Join(err, fmt.Errorf("restore clipboard after paste: %w", restoreErr))
-			}
-		}()
-	}
+	defer func() {
+		restoreErr := saved.restore(func() bool {
+			// The restore guard runs with the clipboard open. A partial write
+			// may own the clipboard without having published any text.
+			return ownsClipboard() && (writeErr != nil || readOpenClipboardText() == text)
+		})
+		if restoreErr != nil && !errors.Is(restoreErr, ErrSourceChanged) {
+			err = errors.Join(err, fmt.Errorf("restore clipboard after paste: %w", restoreErr))
+		}
+	}()
+
 	if err != nil {
-		return err
+		return fmt.Errorf("publish replacement clipboard: %w", err)
+	}
+	if !ownsClipboard() || readClipboardText() != text {
+		return ErrSourceChanged
 	}
 	if err := checkSelection(); err != nil {
 		return err

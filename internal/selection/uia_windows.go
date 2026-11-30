@@ -158,9 +158,9 @@ func grabUIAFrom(ctx context.Context, pid uint32, capture chan Selection) (Selec
 }
 
 type uiaReplacementRead struct {
-	point     uintptr
-	fromPoint bool
-	inserted  string
+	previewEditor string
+	point         uintptr
+	inserted      string
 }
 
 // A replacement probe uses the same MTA admission slot but never queues or
@@ -319,7 +319,7 @@ func uiaGrabThread(ctx context.Context, pid uint32, selected func(string, string
 	defer comCall(auto, vtblRelease)
 
 	var elem unsafe.Pointer
-	if replacement != nil && replacement.fromPoint {
+	if replacement != nil && replacement.point != 0 {
 		if err := comCall(auto, vtblUiaElementFromPoint, replacement.point, uintptr(unsafe.Pointer(&elem))); err != nil {
 			return Selection{}, fmt.Errorf("uia: ElementFromPoint: %w", err)
 		}
@@ -454,6 +454,9 @@ func uiaElementSelection(elem unsafe.Pointer, selected func(string), replacement
 			}
 			if replacement != nil {
 				sel.uiaLocation = uiaRangeLocation(elem, pattern, r)
+				if replacement.previewEditor != "" && replacement.previewEditor != sel.uiaLocation.editor {
+					sel.Rect, sel.HasRect, _ = rangeFirstRect(r)
+				}
 			} else if capture != nil && length == 1 && sel.HasRect {
 				// Return the ordinary grab before asking the provider for
 				// identity. Only Go values cross the MTA boundary.

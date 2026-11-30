@@ -142,3 +142,23 @@ func matchesWindowsRange(original, current Selection, text string) bool {
 	return original.uiaLocation.editor != "" && original.uiaLocation == current.uiaLocation &&
 		sameWindowsText(text, current.Text)
 }
+
+// Even a partial write can have emptied the clipboard. Keep its last owned
+// sequence for rollback if publication never settles under the same owner.
+func settleWindowsPaste(ctx context.Context, before, written uint32, writeErr error, ownedSequence func() (uint32, error)) (uint32, error) {
+	stable, err := waitForStableCopy(context.WithoutCancel(ctx), before, ownedSequence)
+	if err != nil {
+		return written, errors.Join(writeErr, err)
+	}
+	return stable, writeErr
+}
+
+// Focus and point hit-testing may expose the same selection through different
+// providers. Matching visible bounds can offer the action, but cannot authorize
+// a write. After focus returns, paste requires the original provider and offset.
+func windowsReplacementPreview(original, current Selection) bool {
+	return original.uiaLocation.editor != "" && current.uiaLocation.editor != "" &&
+		original.uiaLocation.editor != current.uiaLocation.editor &&
+		original.HasRect && current.HasRect && original.Rect == current.Rect &&
+		sameWindowsText(original.Text, current.Text)
+}

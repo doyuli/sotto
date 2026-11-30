@@ -293,6 +293,17 @@ func (p *preparedClipboard) free() {
 	}
 }
 
+// Closing a write can publish more formats. Accept sequence changes only
+// while the window created for this transaction still owns the clipboard.
+func (p *preparedClipboard) ownedSequence() (uint32, error) {
+	seq := clipboardSeq()
+	owner, _, _ := procGetClipboardOwner.Call()
+	if owner != p.owner {
+		return 0, ErrSourceChanged
+	}
+	return seq, nil
+}
+
 // Caller pins the OS thread through Open/CloseClipboard and owns a real HWND.
 // A changed clipboard is deliberately untouched; all other failures are surfaced.
 func (p *preparedClipboard) restore(unchanged func() bool) error {
@@ -300,8 +311,8 @@ func (p *preparedClipboard) restore(unchanged func() bool) error {
 	return err
 }
 
-// Capture the new sequence while the clipboard is still locked. An external
-// write immediately after CloseClipboard must never be mistaken for ours.
+// Keep the last known owned sequence for cleanup if publishing fails. A
+// paste waits for publication to settle after CloseClipboard before dispatch.
 func (p *preparedClipboard) write(unchanged func() bool) (sequence uint32, changed bool, err error) {
 	if !openClipboardFor(p.owner) {
 		return 0, false, fmt.Errorf("open clipboard for write: clipboard remained unavailable")
@@ -330,6 +341,10 @@ func readClipboardText() string {
 		return ""
 	}
 	defer closeClipboard()
+	return readOpenClipboardText()
+}
+
+func readOpenClipboardText() string {
 	h, _, _ := procGetClipboardData.Call(cfUnicodeText)
 	if h == 0 {
 		return ""

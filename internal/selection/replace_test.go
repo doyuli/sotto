@@ -112,3 +112,66 @@ func TestWindowsReplacementChecksSelectionLocationAndEditor(t *testing.T) {
 		t.Fatal("the new text at the original location failed verification")
 	}
 }
+
+func TestWindowsPasteKeepsOwnedSequenceForRollback(t *testing.T) {
+	// Notepad can publish more formats after CloseClipboard. A failed write
+	// also needs rollback, even if the entry is canceled during publication.
+	partial := errors.New("failed to publish text")
+	for _, tc := range []struct {
+		name     string
+		writeErr error
+		takeover bool
+		want     uint32
+	}{
+		{"published", nil, false, 440},
+		{"partial write", partial, false, 440},
+		{"new owner", nil, true, 429},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				cancel()
+				start := time.Now()
+				seq, err := settleWindowsPaste(ctx, 428, 429, tc.writeErr, func() (uint32, error) {
+					if time.Since(start) < 30*time.Millisecond {
+						return 432, nil
+					}
+					if tc.takeover {
+						return 441, ErrSourceChanged
+					}
+					return 440, nil
+				})
+				wantErr := tc.writeErr
+				if tc.takeover {
+					wantErr = ErrSourceChanged
+				}
+				if seq != tc.want || !errors.Is(err, wantErr) {
+					t.Fatalf("rollback sequence=%d err=%v, want %d and %v", seq, err, tc.want, wantErr)
+				}
+			})
+		})
+	}
+}
+
+func TestWindowsAlternateProviderOnlyOffersReplacement(t *testing.T) {
+	// One editor can expose its selection in both an Edit and a Document.
+	edit := Selection{Text: "word", HasRect: true, Rect: Rect{10, 20, 50, 15}, uiaLocation: uiaLocation{"edit", 0}}
+	doc := edit
+	doc.uiaLocation = uiaLocation{"document", 182}
+	if !windowsReplacementPreview(edit, doc) || matchesWindowsRange(edit, doc, edit.Text) {
+		t.Fatal("an alternate provider should offer the button but cannot authorize paste")
+	}
+	for _, change := range []func(*Selection){
+		func(s *Selection) { s.Text = "other" },
+		func(s *Selection) { s.Rect.Y++ },
+		func(s *Selection) { s.HasRect = false },
+		func(s *Selection) { s.uiaLocation.editor = "edit" },
+		func(s *Selection) { s.uiaLocation.editor = "" },
+	} {
+		other := doc
+		change(&other)
+		if windowsReplacementPreview(edit, other) {
+			t.Fatalf("unverified selection offered replacement: %+v", other)
+		}
+	}
+}

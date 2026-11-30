@@ -5,9 +5,11 @@ package selection
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"runtime"
 	"strings"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -157,13 +159,20 @@ func (e winEdit) replacement(original Selection) *Replacement {
 	}
 	var native editSelection
 	return &Replacement{
-		check: func(ctx context.Context, bubble uintptr) error {
+		check: func(ctx context.Context, bubble uintptr) (err error) {
+			started := time.Now()
+			defer func() {
+				if err != nil && !errors.Is(err, context.Canceled) {
+					logSelection(ctx, "replacement check elapsed=%s err=%v", time.Since(started).Round(time.Millisecond), err)
+				}
+			}()
 			if !e.sourceAvailable(bubble) {
 				return ErrSourceChanged
 			}
-			fromPoint := !sameForeground(e.window, e.pid)
-			if fromPoint {
-				hit, _, _ := procWindowFromPhysicalPoint.Call(original.uiaPoint)
+			var point uintptr
+			if !sameForeground(e.window, e.pid) {
+				point = original.uiaPoint
+				hit, _, _ := procWindowFromPhysicalPoint.Call(point)
 				if !windowContains(e.window, hit) {
 					return ErrSourceChanged
 				}
@@ -171,19 +180,24 @@ func (e winEdit) replacement(original Selection) *Replacement {
 			select {
 			case original.uiaLocation = <-original.uiaOrigin:
 				if original.uiaLocation.editor == "" {
-					return ErrNoSelection
+					return fmt.Errorf("identify original UIA range: %w", ErrNoSelection)
 				}
 			case <-ctx.Done():
-				return ctx.Err()
+				return fmt.Errorf("await original UIA range: %w", ctx.Err())
 			}
-			current, err := readUIAReplacement(ctx, e.pid, uiaReplacementRead{point: original.uiaPoint, fromPoint: fromPoint})
+			current, err := readUIAReplacement(ctx, e.pid, uiaReplacementRead{previewEditor: original.uiaLocation.editor, point: point})
 			if err != nil {
-				return err
+				return fmt.Errorf("read writable UIA selection (from point=%t): %w", point != 0, err)
 			}
-			if !matchesWindowsRange(original, current, original.Text) || !e.sourceAvailable(bubble) {
+			if !e.sourceAvailable(bubble) {
 				return ErrSourceChanged
 			}
-
+			if windowsReplacementPreview(original, current) {
+				return nil // Paste rechecks the original provider after focus returns.
+			}
+			if !matchesWindowsRange(original, current, original.Text) {
+				return fmt.Errorf("UIA range mismatch (same provider=%t): %w", original.uiaLocation.editor == current.uiaLocation.editor, ErrSourceChanged)
+			}
 			if windowClass(e.control) == "Edit" {
 				native, _ = e.readSelection()
 				if !sameWindowsText(native.text, original.Text) {
