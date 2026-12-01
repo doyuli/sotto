@@ -154,7 +154,8 @@ func (e winEdit) readSelection() (sel editSelection, content []uint16) {
 }
 
 func (e winEdit) replacement(original Selection) *Replacement {
-	if e.control == 0 || !original.HasRect || original.uiaPoint == 0 || original.uiaOrigin == nil {
+	fromClipboard := original.uiaLocation.end != 0
+	if e.control == 0 || (!fromClipboard && (!original.HasRect || original.uiaPoint == 0 || original.uiaOrigin == nil)) {
 		return nil
 	}
 	var native editSelection
@@ -168,6 +169,14 @@ func (e winEdit) replacement(original Selection) *Replacement {
 			}()
 			if !e.sourceAvailable(bubble) {
 				return ErrSourceChanged
+			}
+			if fromClipboard {
+				// Some providers only expose the selected range while focused.
+				// The paste worker checks both endpoints before staging text.
+				if !sameForeground(e.window, e.pid) {
+					return nil
+				}
+				return e.checkPasteSelection(ctx, original)
 			}
 			var point uintptr
 			if !sameForeground(e.window, e.pid) {

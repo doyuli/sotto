@@ -65,7 +65,15 @@ func prepare(_ string, _ bool, protectClipboard bool) (func(context.Context) (Se
 			return Selection{}, err
 		}
 		logSelection(ctx, "fallback=clipboard")
-		return grabClipboardFrom(ctx, hwnd, pid, class, protectClipboard)
+		copied, err := grabClipboardFrom(ctx, hwnd, pid, class, protectClipboard)
+		if err == nil && clipboardMatchesWindowsRange(sel.uiaLocation, copied.Text) {
+			copied.uiaLocation = sel.uiaLocation
+			copied.Replacement = source.replacement(copied)
+		}
+		if err == nil && capture != nil {
+			logSelection(ctx, "clipboard replacement range=%t target=%t", sel.uiaLocation.editor != "", copied.Replacement != nil)
+		}
+		return copied, err
 	}
 	return read, check, nil
 }

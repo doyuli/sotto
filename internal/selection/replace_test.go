@@ -155,9 +155,9 @@ func TestWindowsPasteKeepsOwnedSequenceForRollback(t *testing.T) {
 
 func TestWindowsAlternateProviderOnlyOffersReplacement(t *testing.T) {
 	// One editor can expose its selection in both an Edit and a Document.
-	edit := Selection{Text: "word", HasRect: true, Rect: Rect{10, 20, 50, 15}, uiaLocation: uiaLocation{"edit", 0}}
+	edit := Selection{Text: "word", HasRect: true, Rect: Rect{10, 20, 50, 15}, uiaLocation: uiaLocation{editor: "edit"}}
 	doc := edit
-	doc.uiaLocation = uiaLocation{"document", 182}
+	doc.uiaLocation = uiaLocation{editor: "document", offset: 182}
 	if !windowsReplacementPreview(edit, doc) || matchesWindowsRange(edit, doc, edit.Text) {
 		t.Fatal("an alternate provider should offer the button but cannot authorize paste")
 	}
@@ -173,5 +173,49 @@ func TestWindowsAlternateProviderOnlyOffersReplacement(t *testing.T) {
 		if windowsReplacementPreview(edit, other) {
 			t.Fatalf("unverified selection offered replacement: %+v", other)
 		}
+	}
+}
+
+func TestWindowsClipboardReplacementRequiresOriginalRangeAndText(t *testing.T) {
+	// An empty UIA text response used to discard the target, while using its
+	// start alone would also accept a collapsed or shortened selection.
+	original := Selection{Text: "a🙂\r\nb", uiaLocation: uiaLocation{
+		editor: "focused edit", offset: 10, end: 15, text: windowsRangeTextDigest("a🙂\nb"),
+	}}
+	if !clipboardMatchesWindowsRange(original.uiaLocation, original.Text) ||
+		clipboardMatchesWindowsRange(original.uiaLocation, "z🙂\r\nb") {
+		t.Fatal("clipboard text did not have to match the range's document text")
+	}
+
+	current := Selection{uiaLocation: original.uiaLocation}
+	if !matchesWindowsSelection(original, current) {
+		t.Fatal("the same range lost eligibility when GetText returned empty")
+	}
+	for _, change := range []func(*Selection){
+		func(s *Selection) { s.uiaLocation.end = s.uiaLocation.offset },
+		func(s *Selection) { s.uiaLocation.end-- },
+		func(s *Selection) { s.uiaLocation.offset++ },
+		func(s *Selection) { s.uiaLocation.editor = "another edit" },
+		func(s *Selection) { s.uiaLocation.text = windowsRangeTextDigest("z🙂\nb") },
+		func(s *Selection) { s.Text = "z🙂\nb" },
+	} {
+		different := current
+		change(&different)
+		if matchesWindowsSelection(original, different) {
+			t.Fatalf("accepted a different selection: %+v", different)
+		}
+	}
+	atStart := uiaLocation{editor: original.uiaLocation.editor, offset: original.uiaLocation.offset}
+	if !verifiesWindowsPaste(original, Selection{Text: "译文", uiaLocation: atStart}, "译文") {
+		t.Fatal("the new text at the original start should verify a paste")
+	}
+	if verifiesWindowsPaste(original, Selection{uiaLocation: atStart}, "译文") {
+		t.Fatal("a caret cannot verify a paste")
+	}
+	atStart.end = atStart.offset + 2
+	atStart.text = windowsRangeTextDigest("译文")
+	if !verifiesWindowsPaste(original, Selection{uiaLocation: atStart}, "译文") ||
+		verifiesWindowsPaste(original, Selection{uiaLocation: atStart}, "別の") {
+		t.Fatal("paste verification accepted a textless range without matching its document text")
 	}
 }

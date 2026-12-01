@@ -74,6 +74,7 @@ const (
 	vtblRangeMoveEndpointByRange   = 15
 	vtblRangeArrayGetLength        = 3
 	vtblRangeArrayGetElement       = 4
+	vtblRangeCompareEndpoints      = 5
 	vtblRangeGetAttributeValue     = 9
 	vtblRangeGetBoundingRectangles = 10
 	vtblRangeGetText               = 12
@@ -161,6 +162,7 @@ type uiaReplacementRead struct {
 	previewEditor string
 	point         uintptr
 	inserted      string
+	allowTextless bool
 }
 
 // A replacement probe uses the same MTA admission slot but never queues or
@@ -339,13 +341,20 @@ func uiaGrabThread(ctx context.Context, pid uint32, selected func(string, string
 			return Selection{}, err
 		}
 		sel, err := uiaElementSelection(node, func(text string) { selected(text, hit) }, replacement, capture)
-		if replacement != nil && ((err == nil && sel.Text == "") || errors.Is(err, errUIAEmpty)) {
+		if replacement != nil && ((err == nil && sel.Text == "" && sel.uiaLocation.editor == "") || errors.Is(err, errUIAEmpty)) {
 			return Selection{}, errTrySelectionParent
 		}
 		return sel, err
 	}
 	sel, err := read(ctx, elem)
-	if err != errTrySelectionParent {
+	// Keep the existing clipboard read when the focused provider answered
+	// empty. A writable ancestor can still supply the range for replacement.
+	seekClipboardRange := capture != nil && replacement == nil &&
+		(errors.Is(err, errUIAEmpty) || (err == nil && sel.Text == "" && sel.uiaLocation.editor == ""))
+	if seekClipboardRange {
+		replacement = &uiaReplacementRead{allowTextless: true}
+		capture = nil
+	} else if err != errTrySelectionParent {
 		return sel, err
 	}
 	if ctx.Err() != nil || !uiaOwnedBy(elem, pid) {
@@ -367,6 +376,9 @@ func uiaGrabThread(ctx context.Context, pid uint32, selected func(string, string
 	})
 	if err == errTrySelectionParent {
 		err = errUIAPatternMissing
+	}
+	if seekClipboardRange {
+		sel.Text = ""
 	}
 	return sel, err
 }
@@ -431,21 +443,38 @@ func uiaElementSelection(elem unsafe.Pointer, selected func(string), replacement
 			continue
 		}
 		text, ok := rangeText(r)
-		if replacement != nil {
-			if replacement.inserted != "" && !ok {
-				// After Paste, most editors collapse the selection to a caret.
-				var moved int32
-				count := len(utf16.Encode([]rune(replacement.inserted)))
-				if comCall(r, vtblRangeMoveEndpointByUnit, 0, 0, uintptr(-count), uintptr(unsafe.Pointer(&moved))) == nil {
-					text, ok = rangeText(r)
-				}
-			}
-			if ok && !uiaWritable(elem, r) {
-				// A non-writable range cannot authorize a write to its parent.
-				comCall(r, vtblRelease)
-				return Selection{}, ErrNoSelection
+		if replacement != nil && replacement.inserted != "" && text == "" {
+			// After Paste, most editors collapse the selection to a caret.
+			var order, moved int32
+			count := utf16Length(replacement.inserted)
+			if comCall(r, vtblRangeCompareEndpoints, 0, uintptr(r), 1, uintptr(unsafe.Pointer(&order))) == nil && order == 0 &&
+				comCall(r, vtblRangeMoveEndpointByUnit, 0, 0, uintptr(-count), uintptr(unsafe.Pointer(&moved))) == nil {
+				text, ok = rangeText(r)
 			}
 		}
+		captureFallback := replacement == nil && capture != nil && length == 1 && ok && text == ""
+		if captureFallback || (replacement != nil && replacement.allowTextless) {
+			// A caret cannot authorize a replacement. A nonempty but
+			// read-only range cannot authorize a write to its parent.
+			var order int32
+			if comCall(r, vtblRangeCompareEndpoints, 0, uintptr(r), 1, uintptr(unsafe.Pointer(&order))) == nil && order < 0 {
+				if !uiaWritable(elem, r) {
+					comCall(r, vtblRelease)
+					return Selection{}, ErrNoSelection
+				}
+				sel.uiaLocation = uiaRangeLocation(elem, pattern, r, true)
+				if sel.uiaLocation.editor != "" {
+					sel.Text = text
+					comCall(r, vtblRelease)
+					return sel, nil
+				}
+			}
+		}
+		if replacement != nil && ok && text != "" && !uiaWritable(elem, r) {
+			comCall(r, vtblRelease)
+			return Selection{}, ErrNoSelection
+		}
+
 		if ok && strings.TrimSpace(text) != "" {
 			selected(text)
 			sel.Text = text
@@ -453,7 +482,7 @@ func uiaElementSelection(elem unsafe.Pointer, selected func(string), replacement
 				sel.Rect, sel.HasRect, sel.uiaPoint = rangeFirstRect(r)
 			}
 			if replacement != nil {
-				sel.uiaLocation = uiaRangeLocation(elem, pattern, r)
+				sel.uiaLocation = uiaRangeLocation(elem, pattern, r, false)
 				if replacement.previewEditor != "" && replacement.previewEditor != sel.uiaLocation.editor {
 					sel.Rect, sel.HasRect, _ = rangeFirstRect(r)
 				}
@@ -462,7 +491,7 @@ func uiaElementSelection(elem unsafe.Pointer, selected func(string), replacement
 				// identity. Only Go values cross the MTA boundary.
 				sel.uiaOrigin = make(chan uiaLocation, 1)
 				capture <- sel
-				sel.uiaLocation = uiaRangeLocation(elem, pattern, r)
+				sel.uiaLocation = uiaRangeLocation(elem, pattern, r, false)
 			}
 		}
 		comCall(r, vtblRelease)
@@ -490,25 +519,39 @@ func uiaWritable(elem, textRange unsafe.Pointer) bool {
 		readOnly.VT == ole.VT_BOOL && readOnly.Val == 0
 }
 
-// Read the length of the document prefix without retaining its contents.
-// A screen rectangle alone can also describe a different, scrolled selection.
-func uiaRangeLocation(elem, pattern, textRange unsafe.Pointer) uiaLocation {
+// Use the length of the document prefix as the UTF-16 offset. When the
+// provider omits the selection text, also check its end and document text.
+func uiaRangeLocation(elem, pattern, textRange unsafe.Pointer, bothEndpoints bool) uiaLocation {
 	var prefix unsafe.Pointer
 	if comCall(pattern, vtblTextPatternDocumentRange, uintptr(unsafe.Pointer(&prefix))) != nil || prefix == nil {
 		return uiaLocation{}
 	}
 	defer comCall(prefix, vtblRelease)
-	if comCall(prefix, vtblRangeMoveEndpointByRange, 1, uintptr(textRange), 0) != nil { // prefix.End = selection.Start
+	startPrefix := uiaPrefixText(prefix, textRange, 0)
+	if startPrefix == nil {
 		return uiaLocation{}
 	}
-	var value uintptr
-	if comCall(prefix, vtblRangeGetText, editTextLimit, uintptr(unsafe.Pointer(&value))) != nil || value == 0 {
-		return uiaLocation{}
-	}
-	offset := ole.SysStringLen((*int16)(native(value)))
-	ole.SysFreeString((*int16)(native(value)))
-	if offset >= editTextLimit {
-		return uiaLocation{} // The provider may have truncated the prefix.
+	start := ole.SysStringLen(startPrefix)
+	ole.SysFreeString(startPrefix)
+	location := uiaLocation{offset: start}
+	if bothEndpoints {
+		// A zero-length prefix must be a caret at the start of the document.
+		var order int32
+		if start == 0 && (comCall(prefix, vtblRangeCompareEndpoints, 0, uintptr(prefix), 1, uintptr(unsafe.Pointer(&order))) != nil || order != 0) {
+			return uiaLocation{}
+		}
+		endPrefix := uiaPrefixText(prefix, textRange, 1)
+		if endPrefix == nil {
+			return uiaLocation{}
+		}
+		defer ole.SysFreeString(endPrefix)
+		end := ole.SysStringLen(endPrefix)
+		if end <= start {
+			return uiaLocation{}
+		}
+		location.end = end
+		units := unsafe.Slice((*uint16)(unsafe.Pointer(endPrefix)), end)
+		location.text = windowsRangeTextDigest(string(utf16.Decode(units[start:])))
 	}
 	var id unsafe.Pointer
 	if comCall(elem, vtblElementGetRuntimeID, uintptr(unsafe.Pointer(&id))) != nil || id == nil {
@@ -533,18 +576,40 @@ func uiaRangeLocation(elem, pattern, textRange unsafe.Pointer) uiaLocation {
 		key.WriteString(strconv.FormatInt(int64(part), 10))
 		key.WriteByte('/')
 	}
-	return uiaLocation{editor: key.String(), offset: offset}
+	location.editor = key.String()
+	return location
 }
 
-// rangeText reads an ITextRange's text, or reports that it has none.
+// uiaPrefixText returns an owned BSTR for the document prefix ending at the
+// requested endpoint. Discard potentially truncated reads.
+func uiaPrefixText(prefix, textRange unsafe.Pointer, endpoint uintptr) *int16 {
+	if comCall(prefix, vtblRangeMoveEndpointByRange, 1, uintptr(textRange), endpoint) != nil {
+		return nil
+	}
+	var value uintptr
+	if comCall(prefix, vtblRangeGetText, editTextLimit, uintptr(unsafe.Pointer(&value))) != nil || value == 0 {
+		return nil
+	}
+	bstr := (*int16)(native(value))
+	if ole.SysStringLen(bstr) >= editTextLimit {
+		ole.SysFreeString(bstr)
+		return nil
+	}
+	return bstr
+}
+
+// rangeText distinguishes an empty answer from a failed GetText call.
 func rangeText(r unsafe.Pointer) (string, bool) {
 	var bstr uintptr
-	if err := comCall(r, vtblRangeGetText, ^uintptr(0), uintptr(unsafe.Pointer(&bstr))); err != nil || bstr == 0 {
+	if comCall(r, vtblRangeGetText, ^uintptr(0), uintptr(unsafe.Pointer(&bstr))) != nil {
 		return "", false
+	}
+	if bstr == 0 {
+		return "", true
 	}
 	text := bstrText(bstr)
 	ole.SysFreeString((*int16)(native(bstr)))
-	return text, text != ""
+	return text, true
 }
 
 // Only the first rectangle anchors the bubble, even for a multiline selection.

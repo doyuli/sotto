@@ -12,24 +12,25 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+func (e winEdit) checkPasteSelection(ctx context.Context, original Selection) error {
+	if !e.focusedControl() || !sameForeground(e.window, e.pid) {
+		return ErrSourceChanged
+	}
+	current, err := readUIAReplacement(ctx, e.pid, uiaReplacementRead{allowTextless: original.uiaLocation.end != 0})
+	if err != nil {
+		return err
+	}
+	if !matchesWindowsSelection(original, current) {
+		return ErrSourceChanged
+	}
+	return nil
+}
+
 func (e winEdit) paste(ctx context.Context, original Selection, text string) (err error) {
 	if err := e.verifyReplacementFocus(ctx); err != nil {
 		return err
 	}
-	checkSelection := func() error {
-		if !e.focusedControl() || !sameForeground(e.window, e.pid) {
-			return ErrSourceChanged
-		}
-		current, err := readUIAReplacement(ctx, e.pid, uiaReplacementRead{})
-		if err != nil {
-			return err
-		}
-		if !matchesWindowsRange(original, current, original.Text) {
-			return ErrSourceChanged
-		}
-		return nil
-	}
-	if err := checkSelection(); err != nil {
+	if err := e.checkPasteSelection(ctx, original); err != nil {
 		return err
 	}
 	if sameWindowsText(original.Text, text) {
@@ -108,7 +109,7 @@ func (e winEdit) paste(ctx context.Context, original Selection, text string) (er
 	if !ownsClipboard() || readClipboardText() != text {
 		return ErrSourceChanged
 	}
-	if err := checkSelection(); err != nil {
+	if err := e.checkPasteSelection(ctx, original); err != nil {
 		return err
 	}
 	if !ownsClipboard() || !check() {
@@ -123,7 +124,9 @@ func (e winEdit) paste(ctx context.Context, original Selection, text string) (er
 		if !watch.unchanged() || !e.focusedControl() || !sameForeground(e.window, e.pid) {
 			return false
 		}
-		current, err := readUIAReplacement(readback, e.pid, uiaReplacementRead{inserted: text})
-		return err == nil && matchesWindowsRange(original, current, text)
+		current, err := readUIAReplacement(readback, e.pid, uiaReplacementRead{inserted: text, allowTextless: original.uiaLocation.end != 0})
+		// The post-paste range has a new end. Verify the inserted text
+		// at the original start, including when the original came from copy.
+		return err == nil && verifiesWindowsPaste(original, current, text)
 	})
 }

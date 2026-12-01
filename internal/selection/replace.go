@@ -2,16 +2,20 @@ package selection
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf16"
 )
 
 // A UIA range is tied to its editor and its UTF-16 offset in the document.
 type uiaLocation struct {
 	editor string
 	offset uint32
+	end    uint32 // Set when the selected text could not be read directly.
+	text   [sha256.Size]byte
 }
 
 // Replacement owns a verified native target until it is used or discarded.
@@ -139,8 +143,44 @@ func sameWindowsText(a, b string) bool {
 }
 
 func matchesWindowsRange(original, current Selection, text string) bool {
-	return original.uiaLocation.editor != "" && original.uiaLocation == current.uiaLocation &&
-		sameWindowsText(text, current.Text)
+	return original.uiaLocation.editor != "" && original.uiaLocation.editor == current.uiaLocation.editor &&
+		original.uiaLocation.offset == current.uiaLocation.offset && sameWindowsText(text, current.Text)
+}
+
+// A provider may expose both endpoints and document text even when GetText
+// on the selection itself returns empty. Keep only a digest of the range.
+func windowsRangeTextDigest(text string) [sha256.Size]byte {
+	return sha256.Sum256([]byte(strings.ReplaceAll(text, "\r\n", "\n")))
+}
+
+func clipboardMatchesWindowsRange(location uiaLocation, text string) bool {
+	return location.editor != "" && location.end > location.offset &&
+		strings.TrimSpace(text) != "" && location.text == windowsRangeTextDigest(text)
+}
+
+func matchesWindowsSelection(original, current Selection) bool {
+	if original.uiaLocation.end == 0 {
+		return matchesWindowsRange(original, current, original.Text)
+	}
+	return original.uiaLocation == current.uiaLocation &&
+		(current.Text == "" || sameWindowsText(original.Text, current.Text))
+}
+
+func verifiesWindowsPaste(original, current Selection, text string) bool {
+	if current.Text != "" {
+		return matchesWindowsRange(original, current, text)
+	}
+	return original.uiaLocation.editor == current.uiaLocation.editor &&
+		original.uiaLocation.offset == current.uiaLocation.offset &&
+		clipboardMatchesWindowsRange(current.uiaLocation, text)
+}
+
+func utf16Length(text string) int {
+	n := 0
+	for _, r := range text {
+		n += utf16.RuneLen(r)
+	}
+	return n
 }
 
 // Even a partial write can have emptied the clipboard. Keep its last owned
