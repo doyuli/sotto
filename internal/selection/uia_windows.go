@@ -261,8 +261,10 @@ func grabUIAWith(ctx context.Context, capture <-chan Selection, read func(func(s
 	select {
 	case sel := <-capture:
 		breaker.noteAnswer()
-		outcome = "selected"
-		hit = selected.Load().hit
+		outcome = "no_text"
+		if sel.Text != "" {
+			outcome, hit = "selected", selected.Load().hit
+		}
 		return sel, nil
 	case a := <-ch:
 		breaker.noteAnswer()
@@ -341,7 +343,7 @@ func uiaGrabThread(ctx context.Context, pid uint32, selected func(string, string
 			return Selection{}, err
 		}
 		sel, err := uiaElementSelection(node, func(text string) { selected(text, hit) }, replacement, capture)
-		if replacement != nil && ((err == nil && sel.Text == "" && sel.uiaLocation.editor == "") || errors.Is(err, errUIAEmpty)) {
+		if replacement != nil && missingUIARange(sel, err) {
 			return Selection{}, errTrySelectionParent
 		}
 		return sel, err
@@ -349,11 +351,9 @@ func uiaGrabThread(ctx context.Context, pid uint32, selected func(string, string
 	sel, err := read(ctx, elem)
 	// Keep the existing clipboard read when the focused provider answered
 	// empty. A writable ancestor can still supply the range for replacement.
-	seekClipboardRange := capture != nil && replacement == nil &&
-		(errors.Is(err, errUIAEmpty) || (err == nil && sel.Text == "" && sel.uiaLocation.editor == ""))
+	seekClipboardRange := capture != nil && replacement == nil && missingUIARange(sel, err)
 	if seekClipboardRange {
 		replacement = &uiaReplacementRead{allowTextless: true}
-		capture = nil
 	} else if err != errTrySelectionParent {
 		return sel, err
 	}
@@ -381,6 +381,12 @@ func uiaGrabThread(ctx context.Context, pid uint32, selected func(string, string
 		sel.Text = ""
 	}
 	return sel, err
+}
+
+// A published range belongs to the selected provider even if its position
+// later proves unreadable. Never substitute another provider after capture.
+func missingUIARange(sel Selection, err error) bool {
+	return errors.Is(err, errUIAEmpty) || (err == nil && sel.Text == "" && sel.uiaOrigin == nil && sel.uiaLocation.editor == "")
 }
 
 func uiaOwnedBy(elem unsafe.Pointer, pid uint32) bool {
@@ -452,18 +458,21 @@ func uiaElementSelection(elem unsafe.Pointer, selected func(string), replacement
 				text, ok = rangeText(r)
 			}
 		}
-		captureFallback := replacement == nil && capture != nil && length == 1 && ok && text == ""
+		captureFallback := capture != nil && length == 1 && ok && text == ""
 		if captureFallback || (replacement != nil && replacement.allowTextless) {
-			// A caret cannot authorize a replacement. A nonempty but
-			// read-only range cannot authorize a write to its parent.
 			var order int32
 			if comCall(r, vtblRangeCompareEndpoints, 0, uintptr(r), 1, uintptr(unsafe.Pointer(&order))) == nil && order < 0 {
 				if !uiaWritable(elem, r) {
 					comCall(r, vtblRelease)
 					return Selection{}, ErrNoSelection
 				}
+				if capture != nil {
+					// A single writable range commits the grab to this provider.
+					// Copy may now overlap reading its endpoints and text digest.
+					sel.publishUIARange(capture)
+				}
 				sel.uiaLocation = uiaRangeLocation(elem, pattern, r, true)
-				if sel.uiaLocation.editor != "" {
+				if capture != nil || sel.uiaLocation.editor != "" {
 					sel.Text = text
 					comCall(r, vtblRelease)
 					return sel, nil
@@ -476,22 +485,19 @@ func uiaElementSelection(elem unsafe.Pointer, selected func(string), replacement
 		}
 
 		if ok && strings.TrimSpace(text) != "" {
-			selected(text)
 			sel.Text = text
-			if replacement == nil {
-				sel.Rect, sel.HasRect, sel.uiaPoint = rangeFirstRect(r)
-			}
 			if replacement != nil {
 				sel.uiaLocation = uiaRangeLocation(elem, pattern, r, false)
 				if replacement.previewEditor != "" && replacement.previewEditor != sel.uiaLocation.editor {
 					sel.Rect, sel.HasRect, _ = rangeFirstRect(r)
 				}
-			} else if capture != nil && length == 1 && sel.HasRect {
-				// Return the ordinary grab before asking the provider for
-				// identity. Only Go values cross the MTA boundary.
-				sel.uiaOrigin = make(chan uiaLocation, 1)
-				capture <- sel
-				sel.uiaLocation = uiaRangeLocation(elem, pattern, r, false)
+			} else {
+				selected(text)
+				sel.Rect, sel.HasRect, sel.uiaPoint = rangeFirstRect(r)
+				if capture != nil && length == 1 && sel.HasRect {
+					sel.publishUIARange(capture)
+					sel.uiaLocation = uiaRangeLocation(elem, pattern, r, false)
+				}
 			}
 		}
 		comCall(r, vtblRelease)
@@ -504,6 +510,11 @@ func uiaElementSelection(elem unsafe.Pointer, selected func(string), replacement
 		return Selection{}, nil
 	}
 	return sel, nil
+}
+
+func (s *Selection) publishUIARange(capture chan<- Selection) {
+	s.uiaOrigin = make(chan uiaLocation, 1)
+	capture <- *s
 }
 
 func uiaWritable(elem, textRange unsafe.Pointer) bool {

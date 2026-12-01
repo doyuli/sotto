@@ -154,8 +154,8 @@ func (e winEdit) readSelection() (sel editSelection, content []uint16) {
 }
 
 func (e winEdit) replacement(original Selection) *Replacement {
-	fromClipboard := original.uiaLocation.end != 0
-	if e.control == 0 || (!fromClipboard && (!original.HasRect || original.uiaPoint == 0 || original.uiaOrigin == nil)) {
+	fromClipboard := original.Via == "clipboard"
+	if e.control == 0 || original.uiaOrigin == nil || (!fromClipboard && original.uiaPoint == 0) {
 		return nil
 	}
 	var native editSelection
@@ -167,10 +167,21 @@ func (e winEdit) replacement(original Selection) *Replacement {
 					logSelection(ctx, "replacement check elapsed=%s err=%v", time.Since(started).Round(time.Millisecond), err)
 				}
 			}()
+			select {
+			case original.uiaLocation = <-original.uiaOrigin:
+				if original.uiaLocation.editor == "" {
+					return fmt.Errorf("identify original UIA range: %w", ErrNoSelection)
+				}
+			case <-ctx.Done():
+				return fmt.Errorf("await original UIA range: %w", ctx.Err())
+			}
 			if !e.sourceAvailable(bubble) {
 				return ErrSourceChanged
 			}
 			if fromClipboard {
+				if !clipboardMatchesWindowsRange(original.uiaLocation, original.Text) {
+					return fmt.Errorf("clipboard text does not match the original UIA range: %w", ErrSourceChanged)
+				}
 				// Some providers only expose the selected range while focused.
 				// The paste worker checks both endpoints before staging text.
 				if !sameForeground(e.window, e.pid) {
@@ -186,14 +197,7 @@ func (e winEdit) replacement(original Selection) *Replacement {
 					return ErrSourceChanged
 				}
 			}
-			select {
-			case original.uiaLocation = <-original.uiaOrigin:
-				if original.uiaLocation.editor == "" {
-					return fmt.Errorf("identify original UIA range: %w", ErrNoSelection)
-				}
-			case <-ctx.Done():
-				return fmt.Errorf("await original UIA range: %w", ctx.Err())
-			}
+
 			current, err := readUIAReplacement(ctx, e.pid, uiaReplacementRead{previewEditor: original.uiaLocation.editor, point: point})
 			if err != nil {
 				return fmt.Errorf("read writable UIA selection (from point=%t): %w", point != 0, err)
