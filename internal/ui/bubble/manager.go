@@ -27,6 +27,7 @@ type Actions struct {
 	Settings            func() config.Settings
 	StartOCR            func()
 	OpenSettings        func(source *mygo.Window)
+	OpenServiceSettings func(source *mygo.Window)
 	AdjustBodyFontSize  func(int)
 	OnInputAutoHide     func(selection.PrimaryPress)
 	ReplacementFeedback func(string)
@@ -523,6 +524,12 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 	id := m.nextID
 	m.nextID++
 	b := &bubble{id: id, maxHeight: bubbleMaxHeight}
+	bindToWindow := func(action func(*mygo.Window)) func() {
+		if action == nil {
+			return nil
+		}
+		return func() { action(b.win) }
+	}
 	b.view = newBubbleView(id, cfg, bubbleViewActions{
 		run: func(req RunReq) {
 			if m.actions.Run != nil && b.win != nil {
@@ -558,12 +565,9 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 				m.actions.StartOCR()
 			}
 		},
-		openSettings: func() {
-			if m.actions.OpenSettings != nil {
-				m.actions.OpenSettings(b.win)
-			}
-		},
-		adjustBodyFontSize: m.actions.AdjustBodyFontSize,
+		openSettings:        bindToWindow(m.actions.OpenSettings),
+		openServiceSettings: bindToWindow(m.actions.OpenServiceSettings),
+		adjustBodyFontSize:  m.actions.AdjustBodyFontSize,
 		copyText: func(_ *ui.Context, text string) error {
 			if err := mygo.Clipboard.Write(transfer.TextData(text)); err != nil {
 				log.Printf("write clipboard: %v", err)

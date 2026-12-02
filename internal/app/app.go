@@ -140,7 +140,8 @@ func (a *application) ready() {
 		Run:                 a.runTranslation,
 		Settings:            a.settings,
 		StartOCR:            func() { a.startEntry("ocr") },
-		OpenSettings:        func(source *mygo.Window) { a.showSettings(true, source) },
+		OpenSettings:        a.showSettings,
+		OpenServiceSettings: a.showServiceSettings,
 		AdjustBodyFontSize:  a.adjustBodyFontSize,
 		OnInputAutoHide:     func(press selection.PrimaryPress) { a.recordTrayAutoDismiss(config.TrayActionPanel, press) },
 		ReplacementFeedback: a.overlays.ShowStatus,
@@ -453,7 +454,7 @@ func (a *application) onTrayClick() {
 		}
 		a.toggleHistory()
 	case config.TrayActionSettings:
-		a.showSettings(false, nil)
+		a.showSettings(nil)
 	case config.TrayActionMenu:
 		if a.consumeTrayAutoDismiss(config.TrayActionMenu) {
 			return
@@ -556,7 +557,7 @@ func (a *application) refreshTrayMenu() {
 
 func (a *application) trayMenu() *mygo.Menu {
 	items := append(a.trayTranslationItems(), mygo.Separator(), &mygo.MenuItem{
-		Label: "设置", Click: func(*mygo.MenuItem, *mygo.Window) { a.showSettings(false, nil) },
+		Label: "设置", Click: func(*mygo.MenuItem, *mygo.Window) { a.showSettings(nil) },
 	})
 	items = append(items, a.platformMenuItems()...)
 	items = append(items, platform.UpdateMenuItem(a.refreshTrayMenu), mygo.Separator(), &mygo.MenuItem{Label: "退出 Sotto", Role: mygo.RoleQuit})
@@ -619,9 +620,17 @@ func (a *application) commitOpenAtLogin(open bool, setLoginItem func(bool) error
 
 const settingsMinWidth, settingsMinHeight = 660, 500
 
-// showSettings opens or focuses settings on the main thread. In-app actions
-// follow the source window; tray and launch actions have no source window.
-func (a *application) showSettings(services bool, source *mygo.Window) {
+func (a *application) showSettings(source *mygo.Window) {
+	a.showSettingsWindow(source, "")
+}
+
+func (a *application) showServiceSettings(source *mygo.Window) {
+	a.showSettingsWindow(source, settings.TabServices)
+}
+
+// showSettingsWindow runs on the main thread and follows the source display.
+// An empty tab preserves the current page when the window is already open.
+func (a *application) showSettingsWindow(source *mygo.Window, tab settings.Tab) {
 	if a.isQuitting() {
 		return
 	}
@@ -636,22 +645,19 @@ func (a *application) showSettings(services bool, source *mygo.Window) {
 	win := a.settingsWin
 	a.mu.Unlock()
 	sv := a.settingsController()
+	if tab == "" && win == nil {
+		tab = settings.TabGeneral
+	}
+	if tab == "" {
+		sv.RefreshMagpieAsync()
+	} else {
+		sv.SetActiveTab(tab)
+	}
+	sv.RefreshOpenAtLogin()
 	if win != nil {
-		if services {
-			sv.SetActiveTab(settings.TabServices)
-		} else {
-			sv.RefreshMagpieAsync()
-		}
-		sv.RefreshOpenAtLogin()
 		presentSettingsWindow(win, work)
 		return
 	}
-	tab := settings.TabGeneral
-	if services {
-		tab = settings.TabServices
-	}
-	sv.SetActiveTab(tab)
-	sv.RefreshOpenAtLogin()
 	w := mygo.NewWindow(platform.SettingsWindow(mygo.WindowOptions{
 		Title:           "Sotto 设置",
 		Content:         ui.View(sv.Render),

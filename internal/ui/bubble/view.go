@@ -16,6 +16,7 @@ import (
 )
 
 var (
+	settingsSVG    = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.38a2 2 0 0 0-.73-2.73l-.15-.09a2 2 0 0 1-1-1.74v-.51a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>`))
 	brandBubbleSVG = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24"><rect x="2.5" y="2.8" width="19" height="16.8" rx="5.2" fill="currentColor"/><path d="M7 19.2 5.8 22.4 9 20.6" fill="currentColor"/></svg>`))
 	brandLetterSVG = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24"><path d="M15 8.2C14.3 7 12.4 6.8 11.25 7.5C9.84 8.34 9.6 9.73 10.9 10.6C12.07 11.39 13.6 11.39 14.3 12.2C15.23 13.24 14.65 15.23 13 15.8C11.72 16.3 10.31 15.8 9.49 14.88" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>`))
 	pinOutlineSVG  = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24"><path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`))
@@ -145,13 +146,14 @@ func bubbleDetectedName(code string) string {
 // bubbleViewActions wires native bubble UI events back into the manager and OS
 // integration hooks. Keeping callbacks explicit allows headless ui.NewTester tests.
 type bubbleViewActions struct {
-	run                func(req RunReq)
-	cancel             func(sessionID string, revision int64)
-	setPinned          func(sessionID string, showID int64, pinned bool) bool
-	close              func(sessionID string, showID, revision int64) bool
-	startOCR           func()
-	openSettings       func()
-	adjustBodyFontSize func(int)
+	run                 func(req RunReq)
+	cancel              func(sessionID string, revision int64)
+	setPinned           func(sessionID string, showID int64, pinned bool) bool
+	close               func(sessionID string, showID, revision int64) bool
+	startOCR            func()
+	openSettings        func()
+	openServiceSettings func()
+	adjustBodyFontSize  func(int)
 	// Completion callbacks run on the UI thread after background work.
 	replaceText        func(sessionID string, showID int64, text string)
 	discardReplacement func(sessionID string, showID int64)
@@ -919,60 +921,51 @@ func (v *bubbleView) renderHeader(c *ui.Context, p bubblePalette) {
 		ui.Spacer(c)
 
 		ui.Row(c).AlignItems(ui.Center).Gap(2).Children(func() {
-			pinTip := "钉住：失焦不隐藏，之后的新翻译另开气泡"
-			if v.pinned {
-				pinTip = "已钉住：点击取消，气泡恢复失焦隐藏"
-			}
-			pinBtn := ui.ButtonBase(c).
-				Label("钉住").
-				Tooltip(pinTip).
-				Disabled(v.isRecognizing()).
-				Cursor(ui.CursorPointer).
-				Size(24, 24).
-				Radius(6).
-				Center()
-			if !v.isRecognizing() && pinBtn.Hovered() {
-				pinBtn.Background(p.hover)
-			}
-			if pinBtn.Clicked() {
-				v.togglePin()
-			}
-			pinBtn.Children(func() {
-				color := p.icon
-				if v.pinned {
-					color = p.accent
-					ui.Icon(c, pinFilledSVG).Size(15, 15).TextColor(color)
-					return
-				}
-				if v.isRecognizing() {
-					color = p.muted.Alpha(0.45)
-				} else if pinBtn.Hovered() {
-					color = p.iconStrong
-				}
-				ui.Icon(c, pinOutlineSVG).Size(15, 15).TextColor(color)
+			renderHeaderAction(c, p, headerAction{
+				label: "设置", tooltip: "打开设置", icon: settingsSVG, onClick: v.actions.openSettings,
 			})
 
-			closeBtn := ui.ButtonBase(c).
-				Label("关闭").
-				Tooltip("关闭 (Esc)").
-				Cursor(ui.CursorPointer).
-				Size(24, 24).
-				Radius(6).
-				Center()
-			if closeBtn.Hovered() {
-				closeBtn.Background(p.hover)
+			pin := headerAction{
+				label: "钉住", tooltip: "钉住：失焦不隐藏，之后的新翻译另开气泡",
+				icon: pinOutlineSVG, onClick: v.togglePin, selected: v.pinned, disabled: v.isRecognizing(),
 			}
-			if closeBtn.Clicked() {
-				v.closeBubble()
+			if v.pinned {
+				pin.tooltip = "已钉住：点击取消，气泡恢复失焦隐藏"
+				pin.icon = pinFilledSVG
 			}
-			closeBtn.Children(func() {
-				color := p.icon
-				if closeBtn.Hovered() {
-					color = p.iconStrong
-				}
-				ui.Icon(c, shared.CloseIcon).Size(15, 15).TextColor(color)
+			renderHeaderAction(c, p, pin)
+
+			renderHeaderAction(c, p, headerAction{
+				label: "关闭", tooltip: "关闭 (Esc)", icon: shared.CloseIcon, onClick: v.closeBubble,
 			})
 		})
+	})
+}
+
+type headerAction struct {
+	label, tooltip     string
+	icon               *ui.SVG
+	onClick            func()
+	disabled, selected bool
+}
+
+func renderHeaderAction(c *ui.Context, p bubblePalette, action headerAction) {
+	c.Key(action.label)
+	btn := ui.ButtonBase(c).Label(action.label).Tooltip(action.tooltip).
+		Disabled(action.disabled).Cursor(ui.CursorPointer).Size(24, 24).Radius(6).
+		OnClick(action.onClick)
+	color := p.icon
+	if action.disabled {
+		color = p.muted.Alpha(0.45)
+	} else if btn.Hovered() {
+		btn.Background(p.hover)
+		color = p.iconStrong
+	}
+	if action.selected {
+		color = p.accent
+	}
+	btn.Children(func() {
+		ui.Icon(c, action.icon).Size(15, 15).TextColor(color)
 	})
 }
 
@@ -1245,7 +1238,7 @@ func (v *bubbleView) renderResults(c *ui.Context, p bubblePalette) bool {
 		if v.phase == "" && v.submittedText != "" && len(v.enabledServices()) == 0 {
 			ui.Row(c).Padding(12, 0).Gap(12).Wrap().Center().Children(func() {
 				ui.Text(c, "没有可用的翻译服务").FontSize(12).TextColor(p.muted)
-				v.renderLinkButton(c, p, "配置翻译服务", v.actions.openSettings)
+				v.renderLinkButton(c, p, "配置翻译服务", v.actions.openServiceSettings)
 			})
 		}
 		return false
@@ -1341,7 +1334,7 @@ func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card
 						v.StartRun(v.composerText, svc)
 					})
 					if svc == "google" || svc == "index-translate" || strings.Contains(card.Err, "配置") {
-						v.renderLinkButton(c, p, "配置翻译服务", v.actions.openSettings)
+						v.renderLinkButton(c, p, "配置翻译服务", v.actions.openServiceSettings)
 					}
 				})
 			}

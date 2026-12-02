@@ -76,7 +76,7 @@ Each service drawer has a draft for its configuration fields. “保存配置”
 
 ## Components
 
-- **Top bar**: speech-bubble S mark at the left; pin/close at the right. Pinned bubbles drag by the whole bar.
+- **Top bar**: speech-bubble S mark at the left; settings, pin, and close at the right, in that order. Pinned bubbles drag by the whole bar.
 - **Composer**: textarea plus an inline row of speak, copy, detected-language badge, and clear. The textarea grows to 112 DIP, capped further at 18% of the bubble height on short work areas, then scrolls internally. The badge is hidden until a concrete language is known.
 - **Language bar**: one control with source select, swap, target select. Carets are drawn; source supports automatic detection or a manual language. No flags.
 - **Result cards**: deeper title strip, lighter body, collapse chevron (down expanded, left collapsed), full-height translation text with no card scrollbar, tools row with naming-style icons then speak/copy.

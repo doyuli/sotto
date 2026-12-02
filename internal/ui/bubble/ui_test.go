@@ -221,14 +221,38 @@ func TestBubbleCopyAfterDisablingLastNamingFormat(t *testing.T) {
 	}
 }
 
+func TestBubbleHeaderOpensSettings(t *testing.T) {
+	var openedSettings int
+	cfg := testBubbleConfig()
+	v := newBubbleView(1, cfg, bubbleViewActions{
+		openSettings:        func() { openedSettings++ },
+		openServiceSettings: func() { t.Error("header opened translation service settings") },
+	})
+	v.applyState(BubbleState{Trigger: "input", Settings: cfg}, true)
+	tt := ui.NewTester(v.render, 480, 240)
+
+	// The header opens regular settings even when there is no translation result.
+	if err := tt.Click("设置"); err != nil {
+		t.Fatalf("Click 设置: %v", err)
+	}
+	if openedSettings != 1 {
+		t.Fatalf("settings opened %d times after click, want 1", openedSettings)
+	}
+	tt.Key(0, ui.KeySpace)
+	if openedSettings != 2 {
+		t.Fatalf("settings opened %d times after Space, want 2", openedSettings)
+	}
+}
+
 func TestBubbleViewStreamingErrorRetryAndNamingChips(t *testing.T) {
 	var runs []RunReq
-	var openedSettings int
+	var openedServices int
 
 	cfg := testBubbleConfig()
 	v := newBubbleView(1, cfg, bubbleViewActions{
-		run:          func(req RunReq) { runs = append(runs, req) },
-		openSettings: func() { openedSettings++ },
+		run:                 func(req RunReq) { runs = append(runs, req) },
+		openSettings:        func() { t.Error("service link opened regular settings") },
+		openServiceSettings: func() { openedServices++ },
 	})
 	v.applyState(BubbleState{
 		ID:         1,
@@ -306,8 +330,8 @@ func TestBubbleViewStreamingErrorRetryAndNamingChips(t *testing.T) {
 	if err := tt.Click("配置翻译服务"); err != nil {
 		t.Fatalf("Click 配置翻译服务: %v", err)
 	}
-	if openedSettings != 1 {
-		t.Fatalf("openSettings count = %d, want 1", openedSettings)
+	if openedServices != 1 {
+		t.Fatalf("service settings opened %d times, want 1", openedServices)
 	}
 
 	if err := tt.Click("重试"); err != nil {

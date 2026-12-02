@@ -198,7 +198,7 @@ func (a *application) showHistory() {
 			})
 		},
 		Close:        func() { w.Close() },
-		OpenServices: func() { a.showSettings(true, w) },
+		OpenServices: func() { a.showServiceSettings(w) },
 		Options: func() ([]string, []string) {
 			cfg := a.settings()
 			return enabledHistoryProviders(cfg.Services), cfg.CopyFormats
