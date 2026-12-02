@@ -138,6 +138,7 @@ Requires a Windows desktop session.
 `internal/ui/settings/view_test.go` covers settings saves, credential operations, model configuration, ordering, and keyboard interaction. Use the following Windows desktop checks for regression acceptance:
 
 - Open settings from the tray and bubble; confirm singleton reuse, correct reopening after closure, and process exit through tray quit while settings is open.
+- Pin a bubble, open settings from its gear, and overlap the two windows. Settings controls in the overlap should be clickable while settings is focused. Switch away from settings and back to confirm the bubble stays open and settings gives up its topmost position on blur. Repeat with an unpinned bubble and auto-hide off; with auto-hide on, an unpinned bubble should dismiss as settings takes focus. `SOTTO_DESKTOP=1` enables `TestSettingsTopmostTracksFocus` in `internal/platform` to check the native focus transitions.
 - Check all four tabs, long service lists, and minimum window size in both themes at 100% / 125% / 150% / 200% scaling.
 - Operate controls with Tab, Shift+Tab, Enter, Space, and Esc. Check focus and credential drafts after drag reordering and service-group changes.
 - Actually save and clear keys, then restart to check Windows Credential Manager persistence. Model and address fields remain locked during connection tests; results after window closure must not affect the new window.

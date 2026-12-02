@@ -672,6 +672,7 @@ func (a *application) showSettingsWindow(source *mygo.Window, tab settings.Tab) 
 	a.mu.Lock()
 	a.settingsWin = w
 	a.mu.Unlock()
+	platform.ConfigureSettingsWindowZOrder(w)
 	w.OnFocus(sv.RefreshOpenAtLogin)
 	w.OnBlur(sv.CancelHotkeyRecording)
 	w.OnClosed(func() {
