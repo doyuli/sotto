@@ -4,6 +4,7 @@ package speech
 
 import (
 	"fmt"
+	"log"
 	"runtime"
 
 	ole "github.com/go-ole/go-ole"
@@ -17,6 +18,7 @@ const (
 )
 
 type sapi struct {
+	clip         mpegClip
 	voice        *ole.IDispatch
 	defaultVoice *ole.VARIANT
 }
@@ -27,36 +29,56 @@ func runThread(fn func()) {
 	fn()
 }
 
-func newEngine() (engine, error) {
+func newEngine() (engine, error) { return &sapi{}, nil }
+
+// A recorded pronunciation only needs the multimedia device. Defer COM and
+// SAPI voice initialization until there is text to speak on this worker.
+func (s *sapi) initVoice() error {
 	if err := ole.CoInitializeEx(0, ole.COINIT_MULTITHREADED); err != nil {
 		// go-ole reports S_FALSE as an error even though COM initialized.
 		if e, ok := err.(*ole.OleError); !ok || e.Code() != 1 {
-			return nil, fmt.Errorf("speech: initialize COM: %w", err)
+			return fmt.Errorf("speech: initialize COM: %w", err)
 		}
 	}
 	u, err := oleutil.CreateObject("SAPI.SpVoice")
 	if err != nil {
 		ole.CoUninitialize()
-		return nil, fmt.Errorf("speech: create SAPI voice: %w", err)
+		return fmt.Errorf("speech: create SAPI voice: %w", err)
 	}
 	v, err := u.QueryInterface(ole.IID_IDispatch)
 	u.Release()
 	if err != nil {
 		ole.CoUninitialize()
-		return nil, fmt.Errorf("speech: query SAPI voice: %w", err)
+		return fmt.Errorf("speech: query SAPI voice: %w", err)
 	}
 	def, err := oleutil.GetProperty(v, "Voice")
 	if err != nil {
 		v.Release()
 		ole.CoUninitialize()
-		return nil, fmt.Errorf("speech: get default voice: %w", err)
+		return fmt.Errorf("speech: get default voice: %w", err)
 	}
-	return &sapi{voice: v, defaultVoice: def}, nil
+	s.voice, s.defaultVoice = v, def
+	return nil
 }
 
-func (s *sapi) speak(r *request) { r.reportError(s.play(r.text, r.lang)) }
+func (s *sapi) speak(r *request) {
+	if err := s.clip.close(); err != nil {
+		r.reportError(err)
+		return
+	}
+	if len(r.audio) != 0 {
+		r.reportError(s.clip.play(r.audio))
+		return
+	}
+	r.reportError(s.play(r.text, r.lang))
+}
 
 func (s *sapi) play(text, lang string) error {
+	if s.voice == nil {
+		if err := s.initVoice(); err != nil {
+			return err
+		}
+	}
 	if err := s.call("", speakAsync|purgeBeforeSpeak|speakPlainText); err != nil {
 		return err
 	}
@@ -132,6 +154,23 @@ func (s *sapi) checkPlayback(reply chan<- playbackStatus) {
 }
 
 func (s *sapi) playbackDone() (bool, error) {
+	if s.clip.alias != "" {
+		mode, err := mci("status " + s.clip.alias + " mode")
+		if err != nil {
+			s.clip.close()
+			return false, err
+		}
+		if mode != "stopped" {
+			return false, nil
+		}
+	}
+	if s.clip.path != "" {
+		err := s.clip.close()
+		return err == nil, err
+	}
+	if s.voice == nil {
+		return true, nil
+	}
 	// A zero timeout keeps the worker available to replace an active utterance.
 	result, err := oleutil.CallMethod(s.voice, "WaitUntilDone", 0)
 	if result != nil {
@@ -146,9 +185,20 @@ func (s *sapi) playbackDone() (bool, error) {
 	return result.Value().(bool), nil
 }
 
+func (s *sapi) stop() {
+	if err := s.clip.close(); err != nil {
+		log.Printf("speech: %v", err)
+	}
+	if s.voice != nil {
+		_ = s.call("", speakAsync|purgeBeforeSpeak|speakPlainText)
+	}
+}
+
 func (s *sapi) close() {
-	_ = s.call("", speakAsync|purgeBeforeSpeak|speakPlainText)
-	s.defaultVoice.Clear()
-	s.voice.Release()
-	ole.CoUninitialize()
+	s.stop()
+	if s.voice != nil {
+		s.defaultVoice.Clear()
+		s.voice.Release()
+		ole.CoUninitialize()
+	}
 }

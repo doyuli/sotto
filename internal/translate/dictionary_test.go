@@ -32,8 +32,7 @@ func TestDictionaryWord(t *testing.T) {
 				t.Fatalf("dictionary results = %+v", results)
 			}
 			entry := results[0].Dictionary
-			if entry == nil || entry.Word != strings.ToLower(tc.word) || entry.Meanings == "" || entry.Phonetic == "" ||
-				entry.UKPhonetic != "" || entry.USPhonetic != "" {
+			if entry == nil || entry.Word != strings.ToLower(tc.word) || len(entry.Definitions) == 0 || len(entry.Pronunciations) != 1 || entry.Pronunciations[0].IPA == "" || entry.Pronunciations[0].Accent != "" {
 				t.Fatalf("incomplete dictionary entry after translation fan-out: %+v", entry)
 			}
 			for _, want := range tc.want {
@@ -41,8 +40,8 @@ func TestDictionaryWord(t *testing.T) {
 					t.Errorf("dictionary text %q missing %q", results[0].Text, want)
 				}
 			}
-			if tc.word == "went" && entry.Meanings != "go的过去式" {
-				t.Errorf("went gloss = %q, want the original dictionary gloss", entry.Meanings)
+			if tc.word == "went" && entry.Definitions[0].Text != "go的过去式" {
+				t.Errorf("went gloss = %q, want the original dictionary gloss", entry.Definitions[0].Text)
 			}
 		})
 	}
@@ -132,6 +131,24 @@ func TestBundledDictionaryIsSorted(t *testing.T) {
 	for i := 1; i < len(entries); i++ {
 		if entries[i-1].word >= entries[i].word {
 			t.Fatalf("%q precedes %q", entries[i-1].word, entries[i].word)
+		}
+	}
+}
+
+func TestOfflineDefinitionLabels(t *testing.T) {
+	// Labels in bundled glosses can be adjacent to the definition or to each other.
+	for line, want := range map[string]Definition{
+		"[医]生物物理学的":      {Label: "[医]", Text: "生物物理学的"},
+		"abbr. 缩写":       {Label: "abbr.", Text: "缩写"},
+		"phr. 短语":        {Label: "phr.", Text: "短语"},
+		" [医]调谐":         {Label: "[医]", Text: "调谐"},
+		"vt.& vi. 用母乳喂养": {Label: "vt.& vi.", Text: "用母乳喂养"},
+		"n. [建] 回廊":      {Label: "n. [建]", Text: "回廊"},
+		"go的过去式":         {Text: "go的过去式"},
+		"[主美用英语]":        {Text: "[主美用英语]"},
+	} {
+		if got := offlineDefinitions(line); len(got) != 1 || got[0] != want {
+			t.Errorf("%q: got %+v, want %+v", line, got, want)
 		}
 	}
 }

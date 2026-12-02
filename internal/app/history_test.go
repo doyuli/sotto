@@ -176,11 +176,14 @@ func TestRecordOnlyCopyableFinalTranslations(t *testing.T) {
 	if n, err := store.Count(ctx); n != 0 || err != nil {
 		t.Fatalf("unsettled results entered history: %d, %v", n, err)
 	}
-	// Youdao's flat result text contains only one accent even when the entry has both.
-	a.recordTranslation(ctx, req, translate.Result{
-		Service: "youdaoweb", Text: "/ˈjuːzər/\n词义\n",
-		Dictionary: &translate.DictionaryEntry{Word: "user", Meanings: "词义\n", UKPhonetic: "ˈjuːzə", USPhonetic: "ˈjuːzər"},
-	})
+	// History and the bubble used to copy different text for the same entry.
+	entry := translate.DictionaryEntry{
+		Word:           "user",
+		Definitions:    []translate.Definition{{Text: "词义"}},
+		Examples:       []translate.Example{{Source: "A user.", Translation: "一位用户。"}},
+		Pronunciations: []translate.Pronunciation{{Accent: "英", IPA: "ˈjuːzə", AudioURL: "ephemeral"}, {Accent: "美", IPA: "ˈjuːzər"}},
+	}
+	a.recordTranslation(ctx, req, entry.Result("youdaoweb"))
 	a.recordTranslation(ctx, req, translate.Result{Service: "deepl", Text: "complete\nresult"})
 	rows, err := store.List(ctx, "", history.Cursor{}, 10)
 	if err != nil || len(rows) != 1 || rows[0].Text != "user_name" || rows[0].SourceLang != "auto" {
@@ -188,7 +191,7 @@ func TestRecordOnlyCopyableFinalTranslations(t *testing.T) {
 	}
 	got, err := store.Results(ctx, rows[0].ID)
 	if err != nil || len(got) != 2 || got[0].Type != history.ResultTranslation || got[0].Text != "complete\nresult" ||
-		got[1].Type != history.ResultDictionary || got[1].Text != "user\n英 /ˈjuːzə/  美 /ˈjuːzər/\n词义\n" {
+		got[1].Type != history.ResultDictionary || got[1].Text != "user\n英 /ˈjuːzə/  美 /ˈjuːzər/\n词义\n\n例句\nA user.\n一位用户。" {
 		t.Fatalf("copyable results: %+v, %v", got, err)
 	}
 	if err := store.Close(); err != nil {

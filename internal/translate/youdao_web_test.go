@@ -23,23 +23,29 @@ func TestYoudaoWebWordUsesDictionaryEndpoint(t *testing.T) {
 	}{
 		{
 			name: "entry with both accents",
-			body: `{"ec":{"word":{"usphone":"ˈklæsɪkl","ukphone":"ˈklæsɪkəl","trs":[{"pos":"adj.","tran":"古典的"},{"tran":"经典的"}]}}}`,
-			want: Result{Service: "youdaoweb", Text: "/ˈklæsɪkl/\nadj. 古典的\n经典的", Dictionary: &DictionaryEntry{
-				Word: "classical", Meanings: "adj. 古典的\n经典的",
-				UKPhonetic: "ˈklæsɪkəl", USPhonetic: "ˈklæsɪkl",
+			body: `{"ec":{"word":{"usphone":"ˈklæsɪkl","ukphone":"ˈklæsɪkəl","ukspeech":"classical&type=1","usspeech":"classical&type=2","trs":[{"pos":"adj.","tran":"古典的"},{"tran":"经典的"}]}},"blng_sents_part":{"sentence-pair":[{"sentence":"Classical music.","sentence-eng":"<b>Classical</b> music.","sentence-translation":"古典音乐。"},{"sentence":"  "}]}}`,
+			want: Result{Service: "youdaoweb", Text: "classical\n英 /ˈklæsɪkəl/  美 /ˈklæsɪkl/\nadj. 古典的\n经典的\n\n例句\nClassical music.\n古典音乐。", Dictionary: &DictionaryEntry{
+				Word:        "classical",
+				Definitions: []Definition{{Label: "adj.", Text: "古典的"}, {Text: "经典的"}},
+				Examples:    []Example{{Source: "Classical music.", Translation: "古典音乐。"}},
+				Pronunciations: []Pronunciation{
+					{Accent: "英", IPA: "ˈklæsɪkəl", AudioURL: "https://dict.youdao.com/dictvoice?audio=classical&type=1"},
+					{Accent: "美", IPA: "ˈklæsɪkl", AudioURL: "https://dict.youdao.com/dictvoice?audio=classical&type=2"},
+				},
 			}},
 		},
 		{
 			name: "entry with only UK phonetic",
 			body: `{"ec":{"word":{"ukphone":" ˈklæsɪkəl ","trs":[{"tran":"古典的"}]}}}`,
-			want: Result{Service: "youdaoweb", Text: "/ˈklæsɪkəl/\n古典的", Dictionary: &DictionaryEntry{
-				Word: "classical", Meanings: "古典的", UKPhonetic: "ˈklæsɪkəl",
+			want: Result{Service: "youdaoweb", Text: "classical\n英 /ˈklæsɪkəl/\n古典的", Dictionary: &DictionaryEntry{
+				Word:        "classical",
+				Definitions: []Definition{{Text: "古典的"}}, Pronunciations: []Pronunciation{{Accent: "英", IPA: "ˈklæsɪkəl"}},
 			}},
 		},
 		{
 			name: "entry without phonetic",
 			body: `{"ec":{"word":{"trs":[{"tran":"古典的"}]}}}`,
-			want: Result{Service: "youdaoweb", Text: "古典的", Dictionary: &DictionaryEntry{Word: "classical", Meanings: "古典的"}},
+			want: Result{Service: "youdaoweb", Text: "classical\n古典的", Dictionary: &DictionaryEntry{Word: "classical", Definitions: []Definition{{Text: "古典的"}}}},
 		},
 		{
 			name: "entry missing",

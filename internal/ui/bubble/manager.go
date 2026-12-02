@@ -21,6 +21,7 @@ import (
 )
 
 type Actions struct {
+	PlayAudio           func(url string, onError func(error))
 	Speak               func(text, lang string, onError func(error))
 	Run                 func(win *mygo.Window, req RunReq)
 	Settings            func() config.Settings
@@ -564,6 +565,13 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 				return usermessage.Explain(err, "请稍后重试")
 			}
 			return nil
+		},
+		playAudio: func(url string, onError func()) {
+			if m.actions.PlayAudio == nil {
+				onError()
+				return
+			}
+			m.actions.PlayAudio(url, func(err error) { log.Printf("dictionary audio: %v", err); b.win.Update(onError) })
 		},
 		speakText: func(text, lang string, onError func()) {
 			if m.actions.Speak == nil {

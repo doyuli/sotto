@@ -1,7 +1,8 @@
-// Package speech reads text aloud using the system's installed voices.
+// Package speech plays dictionary recordings and reads text with system voices.
 package speech
 
 import (
+	"context"
 	"errors"
 	"log"
 	"strconv"
@@ -14,6 +15,7 @@ var ErrUnavailable = errors.New("speech: system speech unavailable")
 
 type engine interface {
 	speak(*request)
+	stop()
 	// Report exactly once, from the native engine's owning thread.
 	checkPlayback(chan<- playbackStatus)
 	close()
@@ -21,6 +23,8 @@ type engine interface {
 
 type request struct {
 	text, lang string
+	audioURL   string
+	audio      []byte
 	onError    func(error)
 }
 
@@ -33,12 +37,13 @@ func (r *request) reportError(err error) {
 // Speaker serializes OS calls on one worker. Pending clicks replace each other
 // rather than building a playback queue while the engine starts.
 type Speaker struct {
-	mu      sync.Mutex
-	pending *request
-	wake    chan struct{}
-	done    chan struct{}
-	closed  bool
-	open    func() (engine, error)
+	mu          sync.Mutex
+	cancelAudio context.CancelFunc
+	pending     *request
+	wake        chan struct{}
+	done        chan struct{}
+	closed      bool
+	open        func() (engine, error)
 }
 
 // New does not load system speech or voices until the first nonempty request.
@@ -54,6 +59,18 @@ func (s *Speaker) Speak(text, lang string, onError func(error)) {
 	if strings.TrimSpace(text) == "" {
 		return
 	}
+	s.submit(&request{text: text, lang: lang, onError: onError})
+}
+
+// PlayAudio shares the same replacement queue as system speech.
+func (s *Speaker) PlayAudio(url string, onError func(error)) {
+	if url == "" {
+		return
+	}
+	s.submit(&request{audioURL: url, onError: onError})
+}
+
+func (s *Speaker) submit(r *request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -64,7 +81,10 @@ func (s *Speaker) Speak(text, lang string, onError func(error)) {
 		s.done = make(chan struct{})
 		go s.run(s.wake, s.done)
 	}
-	s.pending = &request{text: text, lang: lang, onError: onError}
+	if s.cancelAudio != nil {
+		s.cancelAudio()
+	}
+	s.pending = r
 	select {
 	case s.wake <- struct{}{}:
 	default:
@@ -76,6 +96,9 @@ func (s *Speaker) Speak(text, lang string, onError func(error)) {
 func (s *Speaker) Close() {
 	s.mu.Lock()
 	s.closed = true
+	if s.cancelAudio != nil {
+		s.cancelAudio()
+	}
 	s.pending = nil
 	done := s.done
 	if s.wake != nil {
@@ -151,9 +174,13 @@ func (s *Speaker) serve(wake <-chan struct{}) {
 		case <-wake:
 		}
 
+		var download context.Context
 		s.mu.Lock()
 		r, closed := s.pending, s.closed
 		s.pending = nil
+		if r != nil && r.audioURL != "" {
+			download, s.cancelAudio = context.WithTimeout(context.Background(), 10*time.Second)
+		}
 		s.mu.Unlock()
 		if closed {
 			return
@@ -162,7 +189,19 @@ func (s *Speaker) serve(wake <-chan struct{}) {
 			continue
 		}
 		var err error
-		if e == nil {
+		if r.audioURL != "" {
+			// Stop the previous utterance before waiting on the network.
+			poll, idle, status = nil, nil, nil
+			if e != nil {
+				e.stop()
+			}
+			r.audio, err = fetchAudio(download, r.audioURL)
+			s.mu.Lock()
+			s.cancelAudio()
+			s.cancelAudio = nil
+			s.mu.Unlock()
+		}
+		if e == nil && err == nil {
 			e, err = s.open()
 		}
 		// A click or shutdown during initialization supersedes this request.

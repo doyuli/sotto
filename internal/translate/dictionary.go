@@ -2,13 +2,13 @@ package translate
 
 import (
 	"bytes"
-	"cmp"
 	"compress/gzip"
 	"context"
 	_ "embed"
 	"encoding/csv"
 	"fmt"
 	"io"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -76,27 +76,21 @@ type dictionaryRecord struct {
 	meanings string
 }
 
-// DictionaryEntry is the result shared by all dictionary providers.
-type DictionaryEntry struct {
-	Word       string `json:"word"`
-	Meanings   string `json:"meanings"`
-	Phonetic   string `json:"phonetic,omitempty"` // accent unspecified
-	UKPhonetic string `json:"ukPhonetic,omitempty"`
-	USPhonetic string `json:"usPhonetic,omitempty"`
-}
+// ECDICT can put several labels before a gloss, with or without spaces.
+var offlineLabels = regexp.MustCompile(`^(?:(?:\[[^\[\]\n]+\]|(?:v[ti]\.\s*[,/&]?\s*v[ti]|abbr|adj|adv|art|aux|conj|det|interj|int|num|phr|pref|prep|pron|pl|vt|vi|vbl|v|n|a)\.)\s*)+`)
 
-// CopyText is the same complete plain text used by the dictionary card.
-func (e *DictionaryEntry) CopyText(text string) string {
-	return e.Word + "\n" + text
-}
-
-func (e DictionaryEntry) text() string {
-	// Plain text retains a single pronunciation and prefers US when available.
-	ipa := cmp.Or(e.USPhonetic, e.UKPhonetic, e.Phonetic)
-	if ipa == "" {
-		return e.Meanings
+func offlineDefinitions(meanings string) []Definition {
+	var definitions []Definition
+	for line := range strings.SplitSeq(meanings, "\n") {
+		text := strings.TrimSpace(line)
+		labels := offlineLabels.FindString(text)
+		d := Definition{Text: line}
+		if labels != "" && len(labels) < len(text) {
+			d = Definition{Label: strings.TrimSpace(labels), Text: text[len(labels):]}
+		}
+		definitions = append(definitions, d)
 	}
-	return "/" + ipa + "/\n" + e.Meanings
+	return definitions
 }
 
 // AllowsEnglishLookup reports whether text and sourceLang qualify for a
@@ -137,7 +131,7 @@ func (d Dictionary) Translate(ctx context.Context, req Request, _ KeyStore, _ co
 		return Result{}, err
 	}
 	word := strings.ToLower(req.Text)
-	entry, ok, err := bundledIndex.lookup(word)
+	record, ok, err := bundledIndex.lookup(word)
 	if err != nil {
 		return Result{}, usermessage.Explain(err, "无法读取离线词典")
 	}
@@ -148,8 +142,12 @@ func (d Dictionary) Translate(ctx context.Context, req Request, _ KeyStore, _ co
 		return Result{}, ErrSkip
 	}
 	// An English spelling match cannot identify the source language.
-	result := &DictionaryEntry{Word: word, Meanings: entry.meanings, Phonetic: entry.phonetic}
-	return Result{Dictionary: result, Service: d.Name(), Text: result.text()}, nil
+	entry := DictionaryEntry{
+		Word:           word,
+		Definitions:    offlineDefinitions(record.meanings),
+		Pronunciations: []Pronunciation{{IPA: record.phonetic}},
+	}
+	return entry.Result(d.Name()), nil
 }
 
 func loadDictionary() ([]dictionaryRecord, error) {

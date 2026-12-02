@@ -138,6 +138,7 @@ func (a *application) ready() {
 	mygo.App.OnQuit(a.speaker.Close)
 	a.bubbles = bubble.NewManager(a.isQuitting, bubble.Actions{
 		Speak:               a.speaker.Speak,
+		PlayAudio:           a.speaker.PlayAudio,
 		Run:                 a.runTranslation,
 		Settings:            a.settings,
 		StartOCR:            func() { a.startEntry("ocr") },

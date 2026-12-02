@@ -41,8 +41,9 @@ func TestDictionaryCardWaitsForLookupResult(t *testing.T) {
 	}
 
 	v.submitComposer("classical")
-	entry := &translate.DictionaryEntry{Word: "classical", Meanings: "a. 古典的", Phonetic: "ˈklæsikl"}
-	v.applyResult(TranslationUpdateMsg{ReqID: v.reqID, Service: "dictionary", Text: "/ˈklæsikl/\n" + entry.Meanings, Dictionary: entry})
+	entry := &translate.DictionaryEntry{Word: "classical", Definitions: []translate.Definition{{Label: "a.", Text: "古典的"}}, Pronunciations: []translate.Pronunciation{{Accent: "", IPA: "ˈklæsikl"}}}
+	result := entry.Result("dictionary")
+	v.applyResult(TranslationUpdateMsg{ReqID: v.reqID, Service: result.Service, Text: result.Text, Dictionary: result.Dictionary})
 	assertDictionaryVisible(true, "a successful lookup")
 	v.StartRun("classical", "dictionary")
 	assertDictionaryVisible(false, "retrying a lookup")
@@ -129,38 +130,55 @@ func TestDictionaryCardPhonetics(t *testing.T) {
 		hide  []string
 	}{
 		{
-			name:  "different accents",
-			entry: translate.DictionaryEntry{Word: "water", Meanings: "n. 水", UKPhonetic: "ˈwɔːtə", USPhonetic: "ˈwɔːtər"},
+			name: "different accents",
+			entry: translate.DictionaryEntry{
+				Word:           "water",
+				Definitions:    []translate.Definition{{Label: "n.", Text: "水"}},
+				Pronunciations: []translate.Pronunciation{{Accent: "英", IPA: "ˈwɔːtə"}, {Accent: "美", IPA: "ˈwɔːtər"}},
+			},
 			shown: []string{"英 /ˈwɔːtə/", "美 /ˈwɔːtər/"},
 		},
 		{
-			name:  "shared transcription",
-			entry: translate.DictionaryEntry{Word: "run", Meanings: "v. 跑", UKPhonetic: "rʌn", USPhonetic: "rʌn"},
+			name: "shared transcription",
+			entry: translate.DictionaryEntry{
+				Word:           "run",
+				Definitions:    []translate.Definition{{Label: "v.", Text: "跑"}},
+				Pronunciations: []translate.Pronunciation{{Accent: "英", IPA: "rʌn"}, {Accent: "美", IPA: "rʌn"}},
+			},
 			shown: []string{"英 /rʌn/", "美 /rʌn/"},
 			hide:  []string{"英美"},
 		},
 		{
-			name:  "one accent",
-			entry: translate.DictionaryEntry{Word: "water", Meanings: "n. 水", UKPhonetic: "ˈwɔːtə"},
+			name: "one accent",
+			entry: translate.DictionaryEntry{
+				Word:           "water",
+				Definitions:    []translate.Definition{{Label: "n.", Text: "水"}},
+				Pronunciations: []translate.Pronunciation{{Accent: "英", IPA: "ˈwɔːtə"}},
+			},
 			shown: []string{"英 /ˈwɔːtə/"},
 			hide:  []string{"美 /"},
 		},
 		{
-			name:  "unlabeled transcription",
-			entry: translate.DictionaryEntry{Word: "run", Meanings: "v. 跑", Phonetic: "rʌn"},
+			name: "unlabeled transcription",
+			entry: translate.DictionaryEntry{
+				Word:           "run",
+				Definitions:    []translate.Definition{{Label: "v.", Text: "跑"}},
+				Pronunciations: []translate.Pronunciation{{Accent: "", IPA: "rʌn"}},
+			},
 			shown: []string{"/rʌn/"},
 			hide:  []string{"英", "美"},
 		},
 		{
 			name:  "no transcription",
-			entry: translate.DictionaryEntry{Word: "run", Meanings: "v. 跑"},
+			entry: translate.DictionaryEntry{Word: "run", Definitions: []translate.Definition{{Label: "v.", Text: "跑"}}},
 			shown: []string{"run", "跑"},
 			hide:  []string{"/"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			v := newBubbleView(1, testBubbleConfig(), bubbleViewActions{})
 			tt := ui.NewTester(func(c *ui.Context) {
-				renderDictionary(c, lightBubblePalette, &tc.entry)
+				v.renderDictionary(c, lightBubblePalette, &tc.entry, true)
 			}, 480, 110)
 			tt.Frame()
 			for _, text := range tc.shown {
@@ -201,8 +219,8 @@ func testDictionaryCardActions(t *testing.T, service string) {
 		ID: 1, ShowID: 1, Generation: 1, SessionID: "sess-1", ReqID: "req-1",
 		Text: "CLASSICAL", Trigger: "selection", TargetLang: "zh-HANS", Settings: cfg,
 	}, false)
-	entry := translate.DictionaryEntry{Word: "classical", Meanings: "a. 古典的, 经典的", Phonetic: "ˈklæsikl"}
-	dictionaryText := "/ˈklæsikl/\n" + entry.Meanings
+	entry := translate.DictionaryEntry{Word: "classical", Definitions: []translate.Definition{{Label: "a.", Text: "古典的, 经典的"}}, Pronunciations: []translate.Pronunciation{{Accent: "", IPA: "ˈklæsikl"}}}
+	dictionaryText := entry.Result(service).Text
 	v.applyResult(TranslationUpdateMsg{ReqID: "req-1", Service: service, Text: dictionaryText, Dictionary: &entry})
 	v.applyResult(TranslationUpdateMsg{ReqID: "req-1", Service: "google", Text: "古典的"})
 	tt := ui.NewTester(v.render, 480, 480)
@@ -215,7 +233,7 @@ func testDictionaryCardActions(t *testing.T, service string) {
 	if err := tt.Click("复制词条"); err != nil {
 		t.Fatal(err)
 	}
-	if got := tt.Clipboard(); got != entry.Word+"\n"+dictionaryText {
+	if got := tt.Clipboard(); got != dictionaryText {
 		t.Fatalf("dictionary clipboard = %q", got)
 	}
 	if err := tt.Click("复制 Google"); err != nil {
@@ -229,5 +247,39 @@ func testDictionaryCardActions(t *testing.T, service string) {
 	}
 	if _, ok := tt.Find("复制词条"); ok {
 		t.Fatal("collapsed dictionary still exposes its copy action")
+	}
+}
+
+func TestDictionaryAccentPlaybackAndCopy(t *testing.T) {
+	// Equal transcriptions can have separate recordings; copying must retain the
+	// text of both accents and examples without leaking their playback references.
+	cfg := testBubbleConfig()
+	cfg.Services.Enabled = []string{"youdaoweb"}
+	cfg.Services.Order = cfg.Services.Enabled
+	var played string
+	v := newBubbleView(1, cfg, bubbleViewActions{playAudio: func(url string, _ func()) { played = url }})
+	v.applyState(BubbleState{ID: 1, Generation: 1, ShowID: 1, SessionID: "word", ReqID: "r", Text: "went", Trigger: "selection", Settings: cfg}, false)
+	entry := translate.DictionaryEntry{
+		Word:           "went",
+		Pronunciations: []translate.Pronunciation{{Accent: "英", IPA: "went", AudioURL: "uk-recording"}, {Accent: "美", IPA: "went", AudioURL: "us-recording"}},
+		Definitions:    []translate.Definition{{Text: "go 的过去式"}},
+		Examples:       []translate.Example{{Source: "She went home.", Translation: "她回家了。"}},
+	}
+	result := entry.Result("youdaoweb")
+	v.applyResult(TranslationUpdateMsg{ReqID: "r", Service: result.Service, Text: result.Text, Dictionary: result.Dictionary})
+	tt := ui.NewTester(v.render, 480, 580)
+	for _, click := range []struct{ label, url string }{{"播放英音", "uk-recording"}, {"播放美音", "us-recording"}} {
+		if err := tt.Click(click.label); err != nil || played != click.url {
+			t.Fatalf("click %s: played %q, err %v", click.label, played, err)
+		}
+	}
+	if !tt.HasText("她回家了。") {
+		t.Fatal("missing translated example")
+	}
+	if err := tt.Click("复制词条"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := tt.Clipboard(), "went\n英 /went/  美 /went/\ngo 的过去式\n\n例句\nShe went home.\n她回家了。"; got != want {
+		t.Fatalf("copied %q, want %q", got, want)
 	}
 }

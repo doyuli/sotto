@@ -1,48 +1,56 @@
 package bubble
 
 import (
-	"strings"
-
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/translate"
 )
 
-func renderDictionary(c *ui.Context, p bubblePalette, entry *translate.DictionaryEntry) {
-	heading := []ui.Span{{Text: entry.Word, Weight: 600}}
-	addPhonetic := func(label, ipa string) {
-		if ipa != "" {
-			heading = append(heading, ui.Span{Text: "  " + label + "/" + ipa + "/", Size: 12, Color: p.muted})
+func (v *bubbleView) renderDictionary(c *ui.Context, p bubblePalette, entry *translate.DictionaryEntry, ready bool) {
+	ui.Text(c, entry.Word).FontSize(16).Bold().TextColor(p.fg).Selectable().SelectionColor(p.selection)
+	ui.Row(c).Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
+		hasAudio := false
+		for _, pron := range entry.Pronunciations {
+			ui.Row(c.Key(pron.Accent)).AlignItems(ui.Center).Gap(2).Children(func() {
+				label := pron.Transcription()
+				if label == "" {
+					label = pron.Accent
+				}
+				ui.Text(c, label).FontSize(12).TextColor(p.muted).Selectable().SelectionColor(p.selection)
+				if pron.AudioURL != "" {
+					hasAudio = true
+					label := "播放发音"
+					if pron.Accent != "" {
+						label = "播放" + pron.Accent + "音"
+					}
+					v.renderPlaybackButton(c.Key("play"), p, label, label, ready, 14, func() { v.playAudio(pron.AudioURL) })
+				}
+			})
 		}
-	}
-	addPhonetic("", entry.Phonetic)
-	addPhonetic("英 ", entry.UKPhonetic)
-	addPhonetic("美 ", entry.USPhonetic)
-	ui.RichText(c, heading...).MinHeight(24).FontSize(16).LineHeight(1.4).TextColor(p.fg).Selectable().SelectionColor(p.selection)
-	ui.RichText(c, dictionaryMeaningSpans(entry.Meanings, p.muted)...).
-		FontSize(15).LineHeight(1.65).TextColor(p.fg).Selectable().SelectionColor(p.selection)
-}
-
-func dictionaryMeaningSpans(text string, muted ui.Color) []ui.Span {
+		if !hasAudio {
+			v.renderSpeakButton(c.Key("speak"), p, "朗读单词", "朗读单词", entry.Word, "en", ready, 14)
+		}
+	})
 	var spans []ui.Span
-	for line := range strings.SplitSeq(text, "\n") {
-		if len(spans) != 0 {
+	for i, d := range entry.Definitions {
+		if i > 0 {
 			spans = append(spans, ui.Span{Text: "\n"})
 		}
-		label, definition, hasSpace := strings.Cut(line, " ")
-		if hasSpace && dictionaryMeaningLabel(label) {
-			spans = append(spans, ui.Span{Text: label + "  ", Size: 12, Color: muted}, ui.Span{Text: definition})
-		} else {
-			spans = append(spans, ui.Span{Text: line})
+		if d.Label != "" {
+			spans = append(spans, ui.Span{Text: d.Label + "  ", Size: 12, Color: p.muted})
+		}
+		spans = append(spans, ui.Span{Text: d.Text})
+	}
+	ui.RichText(c, spans...).FontSize(15).LineHeight(1.65).TextColor(p.fg).Selectable().SelectionColor(p.selection)
+	if len(entry.Examples) > 0 {
+		ui.Text(c, "例句").FontSize(12).TextColor(p.muted)
+		for _, ex := range entry.Examples {
+			ui.Column(c).Gap(2).Children(func() {
+				ui.Text(c, ex.Source).FontSize(14).TextColor(p.fg).Selectable().SelectionColor(p.selection)
+				if ex.Translation != "" {
+					ui.Text(c, ex.Translation).FontSize(13).TextColor(p.muted).Selectable().SelectionColor(p.selection)
+				}
+			})
 		}
 	}
-	return spans
-}
-
-func dictionaryMeaningLabel(label string) bool {
-	switch label {
-	case "n.", "a.", "adj.", "v.", "vt.", "vi.", "adv.", "pron.", "prep.", "conj.", "interj.", "num.", "art.", "det.", "aux.":
-		return true
-	}
-	return strings.HasPrefix(label, "[") && strings.HasSuffix(label, "]")
 }

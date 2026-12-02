@@ -61,6 +61,7 @@ func (e *fakeEngine) speak(r *request) {
 func (e *fakeEngine) checkPlayback(reply chan<- playbackStatus) {
 	reply <- playbackStatus{finished: true}
 }
+func (e *fakeEngine) stop()  {}
 func (e *fakeEngine) close() { close(e.closed) }
 
 func receive[T any](t *testing.T, ch <-chan T) T {

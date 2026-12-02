@@ -94,33 +94,54 @@ func (y YoudaoWeb) lookup(ctx context.Context, word string) (Result, error) {
 	var response struct {
 		EC struct {
 			Word struct {
-				USPhone string `json:"usphone"`
-				UKPhone string `json:"ukphone"`
-				Entries []struct {
+				USSpeech string `json:"usspeech"`
+				UKSpeech string `json:"ukspeech"`
+				USPhone  string `json:"usphone"`
+				UKPhone  string `json:"ukphone"`
+				Entries  []struct {
 					Part        string `json:"pos"`
 					Translation string `json:"tran"`
 				} `json:"trs"`
 			} `json:"word"`
 		} `json:"ec"`
+		Bilingual struct {
+			Pairs []struct {
+				Source      string `json:"sentence"`
+				Translation string `json:"sentence-translation"`
+			} `json:"sentence-pair"`
+		} `json:"blng_sents_part"`
 	}
 	if err := json.Unmarshal(body, &response); err != nil {
 		return Result{}, usermessage.Explain(fmt.Errorf("decode Youdao dictionary: %w", err), "有道词典查询失败，请稍后重试")
 	}
-	var meanings []string
-	for _, definition := range response.EC.Word.Entries {
-		if value := strings.TrimSpace(definition.Translation); value != "" {
-			meanings = append(meanings, strings.TrimSpace(definition.Part+" "+value))
+	entry := DictionaryEntry{Word: word}
+	for _, d := range response.EC.Word.Entries {
+		if text := strings.TrimSpace(d.Translation); text != "" {
+			entry.Definitions = append(entry.Definitions, Definition{Label: strings.TrimSpace(d.Part), Text: text})
 		}
 	}
-	if len(meanings) == 0 {
+	if len(entry.Definitions) == 0 {
 		return Result{}, usermessage.New("有道词典未找到该词条")
 	}
-	entry := &DictionaryEntry{
-		Word: word, Meanings: strings.Join(meanings, "\n"),
-		UKPhonetic: strings.TrimSpace(response.EC.Word.UKPhone),
-		USPhonetic: strings.TrimSpace(response.EC.Word.USPhone),
+	addPronunciation := func(accent, ipa, speech string) {
+		p := Pronunciation{Accent: accent, IPA: strings.TrimSpace(ipa)}
+		// Web dictionary speech references are dictvoice query fragments.
+		if query, err := url.ParseQuery("audio=" + speech); err == nil && query.Get("audio") != "" {
+			p.AudioURL = youdaoWebAPI + "/dictvoice?" + query.Encode()
+		}
+		if p.IPA != "" || p.AudioURL != "" {
+			entry.Pronunciations = append(entry.Pronunciations, p)
+		}
 	}
-	return Result{Service: y.Name(), Dictionary: entry, Text: entry.text()}, nil
+	w := response.EC.Word
+	addPronunciation("英", w.UKPhone, w.UKSpeech)
+	addPronunciation("美", w.USPhone, w.USSpeech)
+	for _, pair := range response.Bilingual.Pairs {
+		if source := strings.TrimSpace(pair.Source); source != "" {
+			entry.Examples = append(entry.Examples, Example{Source: source, Translation: strings.TrimSpace(pair.Translation)})
+		}
+	}
+	return entry.Result(y.Name()), nil
 }
 
 func (y YoudaoWeb) translateText(ctx context.Context, req Request) (Result, error) {

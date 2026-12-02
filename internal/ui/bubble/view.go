@@ -155,6 +155,7 @@ type bubbleViewActions struct {
 	replaceText        func(sessionID string, showID int64, text string)
 	discardReplacement func(sessionID string, showID int64)
 	copyText           func(c *ui.Context, text string) error
+	playAudio          func(url string, onError func())
 	speakText          func(text, lang string, onError func()) // onError runs on the UI thread
 	onHeightMeasured   func(bubbleHeightMeasurement)
 }
@@ -736,28 +737,46 @@ func (v *bubbleView) speak(text, lang string) {
 	if strings.TrimSpace(text) == "" {
 		return
 	}
+	fail := v.playbackErrorHandler()
+	if v.actions.speakText == nil {
+		fail()
+		return
+	}
+	v.actions.speakText(text, lang, fail)
+}
+
+func (v *bubbleView) playAudio(url string) {
+	fail := v.playbackErrorHandler()
+	if v.actions.playAudio == nil {
+		fail()
+		return
+	}
+	v.actions.playAudio(url, fail)
+}
+
+func (v *bubbleView) playbackErrorHandler() func() {
 	v.speechAttempt++
 	v.speechError = false
 	attempt, session, show := v.speechAttempt, v.sessionID, v.showID
-	if v.actions.speakText == nil {
-		v.speechError = true
-		return
-	}
-	v.actions.speakText(text, lang, func() {
+	return func() {
 		if v.speechAttempt == attempt && v.sessionID == session && v.showID == show {
 			v.speechError = true
 		}
-	})
+	}
 }
 
 func (v *bubbleView) renderSpeakButton(c *ui.Context, p bubblePalette, label, tip, text, lang string, ready bool, size float32) {
+	v.renderPlaybackButton(c, p, label, tip, ready, size, func() { v.speak(text, lang) })
+}
+
+func (v *bubbleView) renderPlaybackButton(c *ui.Context, p bubblePalette, label, tip string, ready bool, size float32, play func()) {
 	btn := ui.ButtonBase(c).Label(label).Tooltip(tip).Disabled(!ready).
 		Cursor(ui.CursorPointer).Size(24, 24).Radius(6).Center()
 	if ready && btn.Hovered() {
 		btn.Background(p.hover)
 	}
 	if btn.Clicked() {
-		v.speak(text, lang)
+		play()
 	}
 	btn.Children(func() {
 		color := p.icon
@@ -1277,10 +1296,11 @@ func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card
 			return
 		}
 
+		ready := !card.Loading && !card.Streaming && card.Err == ""
 		ui.Column(c).Padding(12, 14, 10, 14).Gap(6).Children(func() {
 			switch {
 			case card.Dictionary != nil:
-				renderDictionary(c, p, card.Dictionary)
+				v.renderDictionary(c, p, card.Dictionary, ready)
 			case card.Loading && card.Text == "":
 				shimmer := p.pill
 				pulse := func(el ui.Element) float32 {
@@ -1318,11 +1338,9 @@ func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card
 			}
 
 			if card.Text != "" {
-				ready := !card.Loading && !card.Streaming && card.Err == ""
 				ui.Row(c).Padding(4, 0, 0, 0).AlignItems(ui.Center).Wrap().Gap(2).Children(func() {
-					if entry := card.Dictionary; entry != nil {
-						v.renderSpeakButton(c.Key("speak"), p, "朗读单词", "朗读单词", entry.Word, "en", ready, 14)
-						v.renderResultCopyButton(c.Key("copy"), p, "复制词条", "复制词条", entry.CopyText(card.Text), ready)
+					if card.Dictionary != nil {
+						v.renderResultCopyButton(c.Key("copy"), p, "复制词条", "复制词条", card.Text, ready)
 						return
 					}
 

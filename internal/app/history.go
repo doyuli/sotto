@@ -155,20 +155,8 @@ func completedHistoryResult(result translate.Result) (string, history.ResultType
 	if result.Streaming || result.Err != "" || strings.TrimSpace(result.Text) == "" {
 		return "", 0
 	}
-	if entry := result.Dictionary; entry != nil {
-		text := result.Text
-		// The provider's plain result only carries one accent. Preserve all labeled pronunciations for history.
-		var accents []string
-		if entry.UKPhonetic != "" {
-			accents = append(accents, "英 /"+entry.UKPhonetic+"/")
-		}
-		if entry.USPhonetic != "" {
-			accents = append(accents, "美 /"+entry.USPhonetic+"/")
-		}
-		if len(accents) > 0 {
-			text = strings.Join(accents, "  ") + "\n" + entry.Meanings
-		}
-		return entry.CopyText(text), history.ResultDictionary
+	if result.Dictionary != nil {
+		return result.Text, history.ResultDictionary
 	}
 	return result.Text, history.ResultTranslation
 }
