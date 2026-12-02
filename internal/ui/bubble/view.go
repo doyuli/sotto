@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/config"
@@ -154,6 +155,7 @@ type bubbleViewActions struct {
 	openSettings        func()
 	openServiceSettings func()
 	adjustBodyFontSize  func(int)
+	newMDictView        func(url string) (*mygo.WebView, error)
 	// Completion callbacks run on the UI thread after background work.
 	replaceText        func(sessionID string, showID int64, text string)
 	discardReplacement func(sessionID string, showID int64)
@@ -171,6 +173,7 @@ type bubbleHeightMeasurement struct {
 
 type bubbleCard struct {
 	Dictionary *translate.DictionaryEntry
+	MDict      []translate.MDictHit
 	Loading    bool
 	Streaming  bool
 	Text       string
@@ -179,6 +182,7 @@ type bubbleCard struct {
 
 // bubbleView owns the native UI state for one bubble window on the UI thread.
 type bubbleView struct {
+	mdict         mdictPreview
 	id            int64
 	generation    int64
 	sessionID     string
@@ -258,6 +262,7 @@ func (v *bubbleView) applyState(st BubbleState, focus bool) {
 	if st.SessionID != v.sessionID || st.ShowID != v.showID {
 		v.collapsed = make(map[string]bool)
 	}
+	v.resetMDict()
 	v.generation = st.Generation
 	v.sessionID = st.SessionID
 	v.showID = st.ShowID
@@ -428,21 +433,34 @@ func (v *bubbleView) applyResult(msg TranslationUpdateMsg) {
 	}
 	prev := v.cards[msg.Service]
 	card := &bubbleCard{Text: msg.Text, Streaming: msg.Streaming, Dictionary: msg.Dictionary}
+	if msg.MDict != nil {
+		card.MDict = msg.MDict.Hits
+	}
 	if !msg.Streaming && msg.Err != "" {
 		card.Err = msg.Err
 		if card.Text == "" && prev != nil {
 			card.Text = prev.Text
 			card.Dictionary = prev.Dictionary
+			card.MDict = prev.MDict
 		}
 	}
 	v.cards[msg.Service] = card
+	if msg.MDict != nil && len(card.MDict) > 0 {
+		v.showMDict(card.MDict[0])
+	}
 }
 
 func (v *bubbleView) ApplySettings(s config.Settings) {
-	if v.settings.BodyFontSize != s.BodyFontSize {
+	fontChanged := v.settings.BodyFontSize != s.BodyFontSize
+	if fontChanged {
 		v.readingScroll.Capture(&v.scroll)
 	}
 	v.settings = s
+	if !slices.Contains(s.Services.Enabled, "dictionary") {
+		v.resetMDict()
+	} else if fontChanged && v.mdict.view != nil {
+		v.mdict.view.Page().SetZoomFactor(v.mdictZoom())
+	}
 	v.bumpContent()
 }
 
@@ -547,6 +565,7 @@ func (v *bubbleView) canSwapLanguages() bool {
 
 func (v *bubbleView) setPendingCard(service string) {
 	if service == "dictionary" {
+		v.resetMDict()
 		// Skipped lookups publish no update, so a loading card would stay visible.
 		delete(v.cards, service)
 		return
@@ -583,6 +602,7 @@ func (v *bubbleView) StartRun(text string, service string) {
 
 	target := v.targetLang
 	if service == "" {
+		v.resetMDict()
 		v.autoTargetLang = ""
 		v.retryService = ""
 		v.submittedText = text
@@ -636,6 +656,7 @@ func (v *bubbleView) clearComposer(c *ui.Context) {
 }
 
 func (v *bubbleView) clearRun() {
+	v.resetMDict()
 	if v.sessionID != "" {
 		v.revision++
 		v.stateRevision = v.revision
@@ -1251,16 +1272,26 @@ func (v *bubbleView) renderResults(c *ui.Context, p bubblePalette) bool {
 			if card == nil {
 				continue
 			}
-			hasResult = hasResult || (card.Text != "" && !v.collapsed[svc])
-			v.renderCard(c.Key("card:"+svc), p, svc, card)
+			if len(card.MDict) > 0 {
+				for i := range card.MDict {
+					hit := &card.MDict[i]
+					hasResult = v.renderCard(c.Key("card:"+svc+":"+hit.ID), p, svc, card, hit) || hasResult
+				}
+				continue
+			}
+			hasResult = v.renderCard(c.Key("card:"+svc), p, svc, card, nil) || hasResult
 		}
 	})
 	return hasResult
 }
 
-func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card *bubbleCard) {
+func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card *bubbleCard, hit *translate.MDictHit) bool {
 	collapsed := v.collapsed[svc]
 	title := shared.ServiceName(svc)
+	if hit != nil {
+		collapsed = v.mdict.bookID != hit.ID
+		title = hit.Title
+	}
 	ui.Column(c).Radius(12).Clip().Background(p.cardBody).Children(func() {
 		header := ui.ButtonBase(c.Key("header")).
 			Label("折叠 "+title).
@@ -1271,7 +1302,14 @@ func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card
 			Gap(6).
 			Cursor(ui.CursorPointer).
 			OnClick(func() {
-				v.collapsed[svc] = !v.collapsed[svc]
+				switch {
+				case hit == nil:
+					v.collapsed[svc] = !v.collapsed[svc]
+				case collapsed:
+					v.showMDict(*hit)
+				default:
+					v.resetMDict()
+				}
 				v.bumpContent()
 				v.animateHeight = true
 			})
@@ -1301,6 +1339,8 @@ func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card
 		ready := !card.Loading && !card.Streaming && card.Err == ""
 		ui.Column(c).Padding(12, 14, 10, 14).Gap(6).Children(func() {
 			switch {
+			case hit != nil:
+				v.renderMDict(c, p)
 			case card.Dictionary != nil:
 				v.renderDictionary(c, p, card.Dictionary, ready)
 			case card.Loading && card.Text == "":
@@ -1341,6 +1381,10 @@ func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card
 
 			if card.Text != "" {
 				ui.Row(c).Padding(4, 0, 0, 0).AlignItems(ui.Center).Wrap().Gap(2).Children(func() {
+					if hit != nil {
+						v.renderResultCopyButton(c.Key("copy"), p, "复制 "+title+" 词条", "复制词条", hit.Text, ready)
+						return
+					}
 					if card.Dictionary != nil {
 						v.renderResultCopyButton(c.Key("copy"), p, "复制词条", "复制词条", card.Text, ready)
 						return
@@ -1404,4 +1448,5 @@ func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card
 			}
 		})
 	})
+	return card.Text != "" && !collapsed
 }

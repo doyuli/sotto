@@ -31,6 +31,7 @@ type BubbleState struct {
 // Streaming is true until completion; Err settles a failure without losing text.
 type TranslationUpdateMsg struct {
 	Dictionary   *translate.DictionaryEntry `json:"dictionary,omitempty"`
+	MDict        *translate.MDictResult     `json:"mdict,omitempty"`
 	Streaming    bool                       `json:"streaming"`
 	ReqID        string                     `json:"reqID"`
 	Service      string                     `json:"service"`

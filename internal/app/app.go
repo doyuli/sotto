@@ -20,6 +20,7 @@ import (
 	"sotto/internal/hotkey"
 	"sotto/internal/keys"
 	"sotto/internal/langdetect"
+	"sotto/internal/mdict"
 	"sotto/internal/naming"
 	"sotto/internal/platform"
 	"sotto/internal/selection"
@@ -59,6 +60,7 @@ type application struct {
 
 	bubbles         *bubble.Manager
 	speaker         *speech.Speaker
+	mdict           *mdict.Library
 	overlays        overlay.Manager
 	minimalJobs     map[int64]*minimalJob // main thread only
 	snip            *snip.Manager
@@ -96,6 +98,17 @@ func (a *application) ready() {
 	if pathErr != nil {
 		log.Printf("user data path: %v", pathErr)
 		dir = "."
+	} else {
+		library, err := mdict.OpenLibrary(filepath.Join(dir, "mdict-paths.json"))
+		if err == nil {
+			err = mygo.Protocol.Handle(mdict.Scheme, library)
+		}
+		if err != nil {
+			log.Printf("initialize MDict: %v", err)
+		} else {
+			a.mdict = library
+			mygo.App.OnQuit(library.Close)
+		}
 	}
 	a.cfgPath = filepath.Join(dir, "settings.json")
 	cfg, err := config.Load(a.cfgPath)
@@ -804,6 +817,10 @@ func (a *application) settingsController() *settings.View {
 			}
 		},
 	}
+	if a.mdict != nil {
+		actions.MDictBooks = a.mdict.Books()
+		actions.ChangeMDict = a.changeMDict
+	}
 	a.settingsView = settings.NewView(settings.TabGeneral, a.cfg, actions)
 	return a.settingsView
 }
@@ -869,7 +886,7 @@ func (a *application) runTranslation(win *mygo.Window, req bubble.RunReq) {
 	emit := a.bubbleResultHandler(ctx, record, &writes, req.ReqID, func(msg bubble.TranslationUpdateMsg) bool {
 		return a.bubbles.PushResult(win, msg)
 	})
-	translate.Run(ctx, cfg, credentials, request, emit)
+	a.runServices(ctx, cfg, credentials, request, emit)
 }
 
 func (a *application) bubbleResultHandler(ctx context.Context, record *history.Request, writes *sync.WaitGroup, reqID string, push func(bubble.TranslationUpdateMsg) bool) func(translate.Result) {
@@ -879,7 +896,7 @@ func (a *application) bubbleResultHandler(ctx context.Context, record *history.R
 		}
 		accepted := push(bubble.TranslationUpdateMsg{
 			ReqID: reqID, Service: res.Service, Text: res.Text, DetectedLang: res.DetectedLang,
-			Err: res.Err, Streaming: res.Streaming, Dictionary: res.Dictionary,
+			Err: res.Err, Streaming: res.Streaming, Dictionary: res.Dictionary, MDict: res.MDict,
 		})
 		if accepted && record != nil && !res.Streaming && res.Err == "" {
 			// Once accepted, dismissing the bubble no longer owns the history write.

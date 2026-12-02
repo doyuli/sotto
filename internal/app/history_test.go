@@ -429,7 +429,7 @@ func TestHistoryPreparedDictionaryEligibility(t *testing.T) {
 		{"getUserInfo", "get User Info", false}, {"**hello**", "hello", true},
 	} {
 		entry := history.Entry{Key: history.Key{Text: tc.source, SourceLang: "auto", TargetLang: "zh-HANS"}}
-		req, err := prepareHistoryRequest(entry, "dictionary", cfg)
+		req, err := prepareHistoryRequest(entry, "dictionary", cfg, nil)
 		if (err == nil) != tc.eligible || tc.eligible && req.Text != tc.prepared {
 			t.Errorf("%s: %+v, %v", tc.source, req, err)
 		}

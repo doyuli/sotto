@@ -48,6 +48,8 @@ type Actions struct {
 	SaveHotkey             func(action, accel string) error
 	HotkeyErrors           func() map[string]string
 	Invalidate             func()
+	MDictBooks             []translate.MDictBook
+	ChangeMDict            func(context.Context, string) ([]translate.MDictBook, error)
 }
 
 // ServiceChanges contains only edited fields. Nil options are unchanged,
@@ -112,6 +114,9 @@ type View struct {
 	savingOpenAtLogin bool
 	historyBusy       bool
 	historyPrompt     *historyConfirmation
+	mdictBooks        []translate.MDictBook
+	mdictCancel       context.CancelFunc
+	mdictError        string
 
 	credentialsLoaded bool
 	credentials       CredentialStatus
@@ -148,6 +153,7 @@ func NewView(initialTab Tab, cfg config.Settings, actions Actions) *View {
 		serviceHandles:   make(map[string]*serviceRowHandles),
 		activeTab:        initialTab,
 		settings:         cloneSettings(cfg),
+		mdictBooks:       slices.Clone(actions.MDictBooks),
 		taskWake:         make(chan struct{}, 1),
 		taskStop:         make(chan struct{}),
 		taskDone:         make(chan struct{}),
@@ -188,6 +194,9 @@ func (v *View) Dispose() {
 	clear(v.serviceDrafts)
 	v.resetUsageLocked()
 	v.cancelMagpieLocked()
+	if v.mdictCancel != nil {
+		v.mdictCancel()
+	}
 	for _, cancel := range v.probeCancels {
 		cancel()
 	}

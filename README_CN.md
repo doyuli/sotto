@@ -39,7 +39,7 @@
 - 可检索的本地历史：按原文或译文秒搜历史记录，支持键盘上下选择回车即复制、发音与一键换源重译。
 
 ### 3. 原生轻量，隐私从不妥协
-- 无 WebView 的纯 Go 原生界面：全栈 `CGO_ENABLED=0` 构建（Windows 排除 WebView2，macOS 无 Dock 图标菜单栏常驻），反应迅捷；译文浮窗默认不抢占当前窗口焦点，失焦即收。
+- 纯 Go 桌面界面：全栈 `CGO_ENABLED=0` 构建。对比分支在导入的 MDict 命中时打开 WebView，Windows 使用 WebView2。macOS 无 Dock 图标，菜单栏常驻。
 - 无感划词，守护剪贴板：优先通过系统无障碍接口（Windows UIA / macOS AX）直接读取选中文本，尽最大可能保持原剪贴板内容完整；也可开启「划词时保护剪贴板」，在无法完整备份时跳过模拟复制。
 - 完全离线的截图 OCR 与词典：Windows 内置 PP-OCR（及 WinRT 兜底），macOS 原生调用 Apple Vision，截图全程本地识别；内置离线英汉词典，单英文词秒查音标与释义。
 - 零遥测与系统级密钥托管：无任何埋点上报，所有 API 密钥均加密存储在 Windows 凭据管理器或 macOS 钥匙串中。

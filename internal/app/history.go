@@ -17,6 +17,7 @@ import (
 
 	"sotto/internal/config"
 	"sotto/internal/history"
+	"sotto/internal/mdict"
 	"sotto/internal/platform"
 	"sotto/internal/selection"
 	"sotto/internal/translate"
@@ -155,7 +156,7 @@ func completedHistoryResult(result translate.Result) (string, history.ResultType
 	if result.Streaming || result.Err != "" || strings.TrimSpace(result.Text) == "" {
 		return "", 0
 	}
-	if result.Dictionary != nil {
+	if result.Dictionary != nil || result.MDict != nil {
 		return result.Text, history.ResultDictionary
 	}
 	return result.Text, history.ResultTranslation
@@ -204,7 +205,7 @@ func (a *application) showHistory() {
 			return enabledHistoryProviders(cfg.Services), cfg.CopyFormats
 		},
 		DictionaryEligible: func(entry history.Entry) bool {
-			_, err := prepareHistoryRequest(entry, "dictionary", a.settings())
+			_, err := prepareHistoryRequest(entry, "dictionary", a.settings(), a.mdict)
 			return err == nil
 		},
 		Retry: func(entry history.Entry, provider string) (historyview.RetryResult, error) {
@@ -289,12 +290,12 @@ func enabledHistoryProviders(services config.ServiceSettings) []string {
 	})
 }
 
-func prepareHistoryRequest(entry history.Entry, provider string, cfg config.Settings) (translate.Request, error) {
+func prepareHistoryRequest(entry history.Entry, provider string, cfg config.Settings, library *mdict.Library) (translate.Request, error) {
 	request, err := prepareTranslationRequest(entry.Text, entry.SourceLang, entry.TargetLang, cfg)
 	if err != nil {
 		return translate.Request{}, errors.New(translate.UserMessage(err))
 	}
-	if provider == "dictionary" && !translate.AllowsEnglishLookup(request.Text, request.SourceLang) {
+	if provider == "dictionary" && !translate.AllowsEnglishLookup(request.Text, request.SourceLang) && !translate.AllowsMDictLookup(request, library) {
 		return translate.Request{}, errors.New("词典仅支持查询单个英文单词")
 	}
 	return request, nil
@@ -310,7 +311,7 @@ func (a *application) retranslateHistory(ctx context.Context, selected history.E
 		return historyview.RetryResult{}, err
 	}
 	defer record.Done()
-	request, err := prepareHistoryRequest(entry, provider, cfg)
+	request, err := prepareHistoryRequest(entry, provider, cfg, a.mdict)
 	if err != nil {
 		return historyview.RetryResult{}, err
 	}
@@ -324,7 +325,7 @@ func (a *application) retranslateHistory(ctx context.Context, selected history.E
 	}
 	cfg.Services.Enabled = []string{provider}
 	var final translate.Result
-	translate.Run(ctx, cfg, credentials, request, func(result translate.Result) {
+	a.runServices(ctx, cfg, credentials, request, func(result translate.Result) {
 		if !result.Streaming {
 			final = result
 		}

@@ -39,7 +39,7 @@
 - Searchable Local History: Search saved originals and translations instantly, navigate with keyboard shortcuts to copy on `Enter`, play TTS, or re-translate with other engines.
 
 ### 3. Native, Lightweight & Private by Default
-- Pure-Go Native UI without WebView: Built with `CGO_ENABLED=0` (excludes WebView2 on Windows; runs as a menu-bar accessory with no Dock icon on macOS). Non-activating result overlays stay out of your focus and dismiss automatically on blur.
+- Pure-Go Desktop UI: Built with `CGO_ENABLED=0`. This comparison branch opens a WebView for imported MDict results and uses WebView2 on Windows. The macOS app runs as a menu-bar accessory with no Dock icon. Non-activating result overlays stay out of your focus and dismiss automatically on blur.
 - Clipboard-Friendly Selection: Reads selected text via OS accessibility APIs (Windows UIA / macOS AX) first, preserving your existing clipboard whenever possible; optional clipboard protection skips simulated copy when a full backup cannot be prepared.
 - Offline Screen OCR & Dictionary: Windows embeds PP-OCR (with WinRT fallback) and macOS uses native Apple Vision—screenshots never leave your machine. A bundled offline dictionary gives instant phonetics and Chinese definitions for single English words.
 - Zero Telemetry & OS Keyring: Zero analytics or tracking; API keys live securely in Windows Credential Manager or macOS Keychain.

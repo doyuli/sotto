@@ -515,8 +515,8 @@ func (b *bubble) stopWindowLeave() {
 	}
 }
 
-// createTransient fills the empty reuse slot on the main thread with a native
-// ui.View bubble window, avoiding WebView2 startup and per-bubble memory cost.
+// createTransient fills the empty reuse slot on the main thread. An embedded
+// dictionary view is created only when an imported book has a hit.
 func (m *Manager) createTransient(cfg config.Settings) *bubble {
 	if m.actions.Settings != nil {
 		cfg.BodyFontSize = m.actions.Settings().BodyFontSize
@@ -568,6 +568,16 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 		openSettings:        bindToWindow(m.actions.OpenSettings),
 		openServiceSettings: bindToWindow(m.actions.OpenServiceSettings),
 		adjustBodyFontSize:  m.actions.AdjustBodyFontSize,
+		newMDictView: func(url string) (*mygo.WebView, error) {
+			if b.win == nil || !mygo.WebViewAvailable() {
+				return nil, fmt.Errorf("system WebView is unavailable")
+			}
+			return b.win.NewWebView(mygo.WebViewOptions{
+				URL:             url,
+				Page:            mygo.PageOptions{Untrusted: true},
+				BackgroundColor: "#ffffff",
+			})
+		},
 		copyText: func(_ *ui.Context, text string) error {
 			if err := mygo.Clipboard.Write(transfer.TextData(text)); err != nil {
 				log.Printf("write clipboard: %v", err)
@@ -666,6 +676,7 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 		}
 	})
 	b.win.OnHide(func() {
+		b.view.releaseMDict()
 		if animation := b.heightAnimation; animation != nil {
 			b.stopHeightAnimation()
 			// A pinned bubble may be restored before its hidden view redraws.
@@ -673,6 +684,7 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 		}
 		b.stopWindowLeave()
 	})
+	b.win.OnShow(b.view.restoreMDict)
 	m.mu.Lock()
 	m.setBlurLocked(b, cfg.Bubble.AutoHide)
 	m.byID[id] = b

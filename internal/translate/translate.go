@@ -30,6 +30,7 @@ type Request struct {
 // UserMessage when the service failed.
 type Result struct {
 	Dictionary   *DictionaryEntry `json:"dictionary,omitempty"`
+	MDict        *MDictResult     `json:"mdict,omitempty"`
 	Streaming    bool             `json:"streaming"` // true until the terminal result
 	Service      string           `json:"service"`
 	Text         string           `json:"text"`
@@ -316,6 +317,9 @@ func translateParts(ctx context.Context, t Translator, req Request, k KeyStore, 
 		}
 		if res.Dictionary != nil {
 			result.Dictionary = res.Dictionary
+		}
+		if res.MDict != nil {
+			result.MDict = res.MDict
 		}
 		result.Text = completed.String()
 		if err != nil {

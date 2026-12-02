@@ -6,6 +6,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/csv"
+	"errors"
 	"fmt"
 	"io"
 	"regexp"
@@ -16,6 +17,7 @@ import (
 	"unicode"
 
 	"sotto/internal/config"
+	"sotto/internal/mdict"
 	"sotto/internal/usermessage"
 )
 
@@ -116,7 +118,7 @@ func (r Request) allowsEnglishLookup() bool {
 }
 
 // Dictionary looks up single English words in the bundled ECDICT data.
-type Dictionary struct{}
+type Dictionary struct{ MDict *mdict.Library }
 
 func (Dictionary) Name() string { return "dictionary" }
 
@@ -124,6 +126,9 @@ func (Dictionary) Name() string { return "dictionary" }
 func (Dictionary) Available(KeyStore, config.Settings) bool { return true }
 
 func (d Dictionary) Translate(ctx context.Context, req Request, _ KeyStore, _ config.Settings) (Result, error) {
+	if result, err := d.lookupMDict(ctx, req); !errors.Is(err, ErrSkip) {
+		return result, err
+	}
 	if !req.allowsEnglishLookup() {
 		return Result{}, ErrSkip
 	}
