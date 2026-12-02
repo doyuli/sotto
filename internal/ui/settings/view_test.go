@@ -819,8 +819,8 @@ func TestSettingsServiceDraftDiscardedOnLeave(t *testing.T) {
 			if closeWindow {
 				v.DetachWindow()
 				v.SetActiveTab(TabServices)
-					// Reopening reloads credentials before the OpenAI row appears.
-					drainSettingsTasks(v)
+				// Reopening reloads credentials before the OpenAI row appears.
+				drainSettingsTasks(v)
 				tt = ui.NewTester(v.Render, 780, 660)
 				settingsClick(t, tt, "配置OpenAI")
 			} else {
