@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -192,6 +193,7 @@ var serviceCredentialFields = map[string][]serviceCredentialField{
 	"index-translate": nil,
 	"youdaoweb":       nil,
 	"dictionary":      nil,
+	"mdict":           nil,
 }
 
 var serviceNotes = map[string]string{
@@ -199,6 +201,7 @@ var serviceNotes = map[string]string{
 	"zhipu":       "费用及限流以平台为准",
 	"baidu":       "需开通「通用文本翻译」",
 	"volcengine":  "需开通「机器翻译」并授权 Access Key",
+	"mdict":       "仅支持未加密的 MDict 2.0 词典，配套 .mdd 资源会自动读取",
 }
 
 var defaultServiceSettings = config.Default().Services
@@ -510,6 +513,12 @@ func (v *View) renderServices(c *ui.Context, p settingsPalette) {
 			continue
 		case v.serviceOnLocked(svc):
 			enabledNames = append(enabledNames, svc)
+		case svc == "mdict":
+			if v.mdictConfiguredLocked() {
+				configured = append(configured, svc)
+			} else {
+				pending = append(pending, svc)
+			}
 		case svc == "magpie" && !v.magpieReadyLocked():
 			pending = append(pending, svc)
 		case len(fields) == 0:
@@ -643,8 +652,10 @@ func (v *View) renderServiceCard(c *ui.Context, p settingsPalette, svc string, e
 	magpieHint := ""
 	if svc == "magpie" {
 		isConfigured, magpieHint = v.magpieReadinessLocked()
+	} else if svc == "mdict" {
+		isConfigured = v.mdictConfiguredLocked()
 	}
-	editable := !keyless || svc == "openai" || v.settings.Services.Model(svc) != nil
+	editable := !keyless || svc == "openai" || svc == "mdict" || v.settings.Services.Model(svc) != nil
 	stored := v.credentials.Stored
 	isExpanded := v.expanded[svc]
 	_, dirty := v.serviceDrafts[svc]
@@ -668,6 +679,12 @@ func (v *View) renderServiceCard(c *ui.Context, p settingsPalette, svc string, e
 		stateHint, hintColor = "凭证状态待确认", p.warning
 	case svc == "magpie":
 		stateHint = magpieHint
+	case svc == "mdict":
+		if isConfigured {
+			stateHint = "已选择离线词典"
+		} else {
+			stateHint = "请选择 .mdx 词典文件"
+		}
 	case svc == "dictionary":
 		stateHint = "完整气泡可离线查音标和中文释义"
 	case svc == "youdaoweb":
@@ -831,7 +848,8 @@ func (v *View) renderServiceCard(c *ui.Context, p settingsPalette, svc string, e
 					Disabled(busy)
 				if sw.Changed() {
 					v.mu.Lock()
-					if on && (v.credentialErrors[svc] != "" || svc == "magpie" && !v.magpieReadyLocked()) {
+					if on && (v.credentialErrors[svc] != "" || svc == "magpie" && !v.magpieReadyLocked() ||
+						svc == "mdict" && !v.mdictConfiguredLocked()) {
 						v.mu.Unlock()
 						return
 					}
@@ -873,11 +891,19 @@ func (v *View) renderServiceDrawer(c *ui.Context, p settingsPalette, svc string,
 	deeplText := v.deeplUsageText
 	deeplPct := v.deeplUsagePct
 	magpie := v.magpie
+	mdictChoosing := v.mdictChoosing
 	v.mu.Unlock()
 
 	willDisable := enabled && slices.ContainsFunc(fields, func(field serviceCredentialField) bool {
 		return draft.credentials[field.name].remove && !slices.Contains(translate.WithoutCredential(cfg, field.name), svc)
 	})
+	if enabled && svc == "mdict" {
+		path := saved.MDict.Path
+		if draft.path != nil {
+			path = *draft.path
+		}
+		willDisable = strings.TrimSpace(path) == ""
+	}
 	ui.Box(c).FillWidth().Height(1).Background(p.border)
 	ui.Column(c).FillWidth().Background(p.card).Padding(14, 16).Gap(12).Children(func() {
 		if len(fields) != 0 {
@@ -912,6 +938,19 @@ func (v *View) renderServiceDrawer(c *ui.Context, p settingsPalette, svc string,
 				label: "Base URL", help: "兼容接口地址",
 				placeholder: defaultServiceSettings.OpenAI.BaseURL, value: value,
 			}, locked, func(value string) { v.editServiceBaseURL(svc, value) })
+		}
+		if svc == "mdict" {
+			value := saved.MDict.Path
+			if draft.path != nil {
+				value = *draft.path
+			}
+			v.renderServiceField(c.Key("path"), p, svc, serviceEditorField{
+				label: "词典文件", help: "选择 .mdx，配套 .mdd 会自动读取",
+				placeholder: "选择或输入 .mdx 文件路径", value: value,
+			}, locked, func(value string) { v.editServicePath(svc, value) })
+			ui.Row(c.Key("browse")).FillWidth().Justify(ui.End).Children(func() {
+				v.renderSecondaryButtonDisabled(c, p, "选择文件…", "选择 MDict 词典文件", locked || mdictChoosing, v.chooseMDictAsync)
+			})
 		}
 		if svc == "magpie" {
 			v.renderMagpieOptions(c.Key("magpie"), p, saved.Magpie, draft, magpie, locked)

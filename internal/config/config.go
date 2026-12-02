@@ -23,6 +23,7 @@ type ServiceSettings struct {
 	Order       []string      `json:"order"`
 	OpenAI      OpenAIOptions `json:"openai"`
 	Magpie      MagpieOptions `json:"magpie"`
+	MDict       MDictOptions  `json:"mdict"`
 	SiliconFlow ModelOptions  `json:"siliconflow"`
 	Zhipu       ModelOptions  `json:"zhipu"`
 }
@@ -65,6 +66,12 @@ type OpenAIOptions struct {
 type MagpieOptions struct {
 	Port  int    `json:"port,omitempty"`
 	Model string `json:"model,omitempty"`
+}
+
+// MDictOptions point at the imported MDX file. Its companion MDD resources
+// are discovered beside it.
+type MDictOptions struct {
+	Path string `json:"path,omitempty"`
 }
 
 // IdentifierSettings control how source text is prepared for translation.
@@ -140,7 +147,7 @@ func Default() Settings {
 	return Settings{
 		Services: ServiceSettings{
 			Enabled:     []string{"index-translate", "youdaoweb"},
-			Order:       []string{"index-translate", "google", "siliconflow", "zhipu", "baidu", "volcengine", "deepl", "openai", "tencent", "youdao", "youdaoweb", "azure", "dictionary", "magpie"},
+			Order:       []string{"index-translate", "google", "siliconflow", "zhipu", "baidu", "volcengine", "deepl", "openai", "tencent", "youdao", "youdaoweb", "azure", "dictionary", "mdict", "magpie"},
 			OpenAI:      OpenAIOptions{BaseURL: "https://api.openai.com/v1", Model: "gpt-4o-mini"},
 			SiliconFlow: ModelOptions{Model: DefaultSiliconFlowModel},
 			Zhipu:       ModelOptions{Model: DefaultZhipuModel},
@@ -244,6 +251,7 @@ func Normalize(s Settings) Settings {
 	if s.Services.Zhipu.Model == "" {
 		s.Services.Zhipu.Model = d.Services.Zhipu.Model
 	}
+	s.Services.MDict.Path = strings.TrimSpace(s.Services.MDict.Path)
 	if s.TargetLanguage != "auto" && !languages.Valid(s.TargetLanguage) {
 		s.TargetLanguage = d.TargetLanguage
 	}

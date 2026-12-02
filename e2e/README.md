@@ -85,6 +85,6 @@ go test -tags mygo_nowebview ./internal/ui/overlay -run '^TestOverlayAppearsNear
 Remove-Item Env:SOTTO_DESKTOP
 ```
 
-Regular Windows CI runs noninteractive tests, ONNX runtime/model preflight, repeated WinRT worker requests, e2e vet, and DPI initialization checks on x64. It builds both Windows architectures without installers, checks the OCR assets, and scans the executables for the WebView2 loader marker. Regular macOS CI runs noninteractive tests, native image conversion, Vision recognition, and isolated pasteboard tests. It builds and verifies an ad-hoc signed app and DMG and checks that Windows OCR assets are excluded. Full desktop acceptance requires an interactive session, the appropriate permissions, and hardware.
+Regular Windows CI runs noninteractive tests, ONNX runtime/model preflight, repeated WinRT worker requests, e2e vet, and DPI initialization checks on x64. It builds both Windows release architectures without installers, checks the OCR assets, and verifies the executables include the WebView2 loader used by imported MDict dictionaries. Regular macOS CI runs noninteractive tests, native image conversion, Vision recognition, and isolated pasteboard tests. It builds and verifies an ad-hoc signed app and DMG and checks that Windows OCR assets are excluded. Full desktop acceptance requires an interactive session, the appropriate permissions, and hardware.
 
 For POSIX shell examples on Windows, set each variable separately in PowerShell with `$env:NAME = "value"` before running the command.

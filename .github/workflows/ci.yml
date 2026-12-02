@@ -87,8 +87,8 @@ jobs:
               }
             }
             $exe = [IO.File]::ReadAllBytes((Resolve-Path "build/windows-$arch/Sotto.exe").Path)
-            if ([Text.Encoding]::ASCII.GetString($exe).Contains("CreateCoreWebView2EnvironmentWithOptions")) {
-              throw "Unexpected WebView2 loader in windows-$arch/Sotto.exe"
+            if (-not [Text.Encoding]::ASCII.GetString($exe).Contains("CreateCoreWebView2EnvironmentWithOptions")) {
+              throw "Missing WebView2 loader in windows-$arch/Sotto.exe"
             }
           }
 

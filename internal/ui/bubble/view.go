@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/config"
@@ -154,6 +155,7 @@ type bubbleViewActions struct {
 	// Completion callbacks run on the UI thread after background work.
 	replaceText        func(sessionID string, showID int64, text string)
 	discardReplacement func(sessionID string, showID int64)
+	newMDictView       func() (*mygo.WebView, error)
 	copyText           func(c *ui.Context, text string) error
 	speakText          func(text, lang string, onError func()) // onError runs on the UI thread
 	onHeightMeasured   func(bubbleHeightMeasurement)
@@ -167,6 +169,7 @@ type bubbleHeightMeasurement struct {
 
 type bubbleCard struct {
 	Dictionary *translate.DictionaryEntry
+	MDict      *translate.MDictEntry
 	Loading    bool
 	Streaming  bool
 	Text       string
@@ -224,6 +227,11 @@ type bubbleView struct {
 
 	speechAttempt uint64
 	speechError   bool
+
+	mdictView    *mygo.WebView
+	mdictAttempt string
+	mdictWord    string
+	mdictErr     string
 
 	replacementSource string
 	replacementReady  bool
@@ -413,6 +421,10 @@ func (v *bubbleView) applyResult(msg TranslationUpdateMsg) {
 		return
 	}
 	v.bumpContent()
+	if msg.MDict != nil {
+		// A new hit or a changed dictionary must reload its page.
+		v.mdictAttempt, v.mdictWord = "", ""
+	}
 	if v.sourceLang == "auto" && msg.DetectedLang != "" &&
 		msg.DetectedLang != "latin" && msg.DetectedLang != "unknown" {
 		if v.detected == "" {
@@ -420,12 +432,13 @@ func (v *bubbleView) applyResult(msg TranslationUpdateMsg) {
 		}
 	}
 	prev := v.cards[msg.Service]
-	card := &bubbleCard{Text: msg.Text, Streaming: msg.Streaming, Dictionary: msg.Dictionary}
+	card := &bubbleCard{Text: msg.Text, Streaming: msg.Streaming, Dictionary: msg.Dictionary, MDict: msg.MDict}
 	if !msg.Streaming && msg.Err != "" {
 		card.Err = msg.Err
 		if card.Text == "" && prev != nil {
 			card.Text = prev.Text
 			card.Dictionary = prev.Dictionary
+			card.MDict = prev.MDict
 		}
 	}
 	v.cards[msg.Service] = card
@@ -516,7 +529,7 @@ func (v *bubbleView) showingServices() []string {
 	nonEnglishSource := v.sourceLang == "auto" && v.detected != "" && v.detected != "en"
 	for _, name := range enabled {
 		card := v.cards[name]
-		if card == nil || (card.Dictionary != nil && nonEnglishSource) {
+		if card == nil || ((card.Dictionary != nil || card.MDict != nil) && nonEnglishSource) {
 			continue
 		}
 		out = append(out, name)
@@ -536,7 +549,7 @@ func (v *bubbleView) canSwapLanguages() bool {
 }
 
 func (v *bubbleView) setPendingCard(service string) {
-	if service == "dictionary" {
+	if service == "dictionary" || service == "mdict" {
 		// Skipped lookups publish no update, so a loading card would stay visible.
 		delete(v.cards, service)
 		return
@@ -1230,7 +1243,7 @@ func (v *bubbleView) renderResults(c *ui.Context, p bubblePalette) bool {
 			if card == nil {
 				continue
 			}
-			hasResult = hasResult || (card.Text != "" && !v.collapsed[svc])
+			hasResult = hasResult || ((card.Text != "" || card.MDict != nil) && !v.collapsed[svc])
 			v.renderCard(c.Key("card:"+svc), p, svc, card)
 		}
 	})
@@ -1281,6 +1294,8 @@ func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card
 			switch {
 			case card.Dictionary != nil:
 				renderDictionary(c, p, card.Dictionary)
+			case card.MDict != nil:
+				v.renderMDict(c, p, card.MDict)
 			case card.Loading && card.Text == "":
 				shimmer := p.pill
 				pulse := func(el ui.Element) float32 {

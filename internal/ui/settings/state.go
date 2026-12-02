@@ -42,6 +42,7 @@ type Actions struct {
 	SaveService            func(name string, changes ServiceChanges) (ServiceSaveResult, error)
 	TestService            func(ctx context.Context, name string) string
 	DiscoverMagpie         func(context.Context, int) (translate.MagpieGateway, error)
+	ChooseMDict            func(context.Context) (string, error)
 	OpenKeyPage            func(service string) error
 	DeeplUsage             func(context.Context) (DeeplUsage, error)
 	SaveHotkey             func(action, accel string) error
@@ -55,6 +56,7 @@ type ServiceChanges struct {
 	BaseURL     *string
 	Port        *string
 	Model       *string
+	Path        *string
 	Credentials map[string]string
 }
 
@@ -66,6 +68,7 @@ type serviceDraft struct {
 	baseURL     *string
 	port        *string
 	model       *string
+	path        *string
 	credentials map[string]credentialDraft
 }
 
@@ -117,6 +120,7 @@ type View struct {
 	credentialReads   map[string]bool
 	magpie            magpieStatus
 	magpieCancel      context.CancelFunc
+	mdictChoosing     bool
 
 	expanded       map[string]bool
 	serviceDrafts  map[string]serviceDraft
@@ -208,6 +212,7 @@ func (v *View) SetActiveTab(tab Tab) {
 			delete(v.testStatuses, name)
 		}
 		clear(v.serviceDrafts)
+		v.mdictChoosing = false
 		v.cancelMagpieLocked()
 	}
 	v.activeTab = tab
@@ -385,6 +390,7 @@ func (v *View) DetachWindow() {
 	v.windowGeneration++
 	v.historyPrompt = nil
 	clear(v.serviceDrafts)
+	v.mdictChoosing = false
 	v.resetUsageLocked()
 	v.cancelMagpieLocked()
 	v.magpie = magpieStatus{}
@@ -546,10 +552,17 @@ func (v *View) loadDeeplUsageAsync() {
 }
 
 func (v *View) serviceOnLocked(name string) bool {
+	if name == "mdict" {
+		return slices.Contains(v.settings.Services.Enabled, name) && v.mdictConfiguredLocked()
+	}
 	fields := serviceCredentialFields[name]
 	keyless := len(fields) == 0
 	return slices.Contains(v.settings.Services.Enabled, name) &&
 		(keyless || slices.Contains(v.credentials.Configured, name))
+}
+
+func (v *View) mdictConfiguredLocked() bool {
+	return strings.TrimSpace(v.settings.Services.MDict.Path) != ""
 }
 
 func (v *View) canEditServiceLocked(name string) bool {
@@ -557,7 +570,7 @@ func (v *View) canEditServiceLocked(name string) bool {
 }
 
 func (v *View) updateServiceDraftLocked(name string, draft serviceDraft) {
-	if draft.baseURL == nil && draft.port == nil && draft.model == nil && len(draft.credentials) == 0 {
+	if draft.baseURL == nil && draft.port == nil && draft.model == nil && draft.path == nil && len(draft.credentials) == 0 {
 		delete(v.serviceDrafts, name)
 	} else {
 		v.serviceDrafts[name] = draft
@@ -593,6 +606,49 @@ func (v *View) editServiceModel(name, value string) {
 	draft := v.serviceDrafts[name]
 	draft.model = changedOption(value, *saved)
 	v.updateServiceDraftLocked(name, draft)
+}
+
+func (v *View) editServicePath(name, value string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if !v.canEditServiceLocked(name) || name != "mdict" {
+		return
+	}
+	draft := v.serviceDrafts[name]
+	draft.path = changedOption(strings.TrimSpace(value), v.settings.Services.MDict.Path)
+	v.updateServiceDraftLocked(name, draft)
+}
+
+func (v *View) chooseMDictAsync() {
+	v.mu.Lock()
+	if v.disposed || v.mdictChoosing || v.actions.ChooseMDict == nil || !v.canEditServiceLocked("mdict") {
+		v.mu.Unlock()
+		return
+	}
+	v.mdictChoosing = true
+	generation := v.windowGeneration
+	v.mu.Unlock()
+	v.invalidate()
+
+	go func() {
+		path, err := v.actions.ChooseMDict(context.Background())
+		v.mu.Lock()
+		stale := v.disposed || generation != v.windowGeneration
+		if !stale {
+			v.mdictChoosing = false
+			if err != nil {
+				v.pendingToast = usermessage.Format("选择词典失败", err)
+			} else if path != "" && v.canEditServiceLocked("mdict") {
+				draft := v.serviceDrafts["mdict"]
+				draft.path = changedOption(strings.TrimSpace(path), v.settings.Services.MDict.Path)
+				v.updateServiceDraftLocked("mdict", draft)
+			}
+		}
+		v.mu.Unlock()
+		if !stale {
+			v.invalidate()
+		}
+	}()
 }
 
 func (v *View) editServiceCredential(name, field, value string) {
@@ -649,7 +705,7 @@ func (v *View) saveService(name string) {
 	if !v.canEditServiceLocked(name) || !dirty {
 		return
 	}
-	changes := ServiceChanges{BaseURL: draft.baseURL, Port: draft.port, Model: draft.model}
+	changes := ServiceChanges{BaseURL: draft.baseURL, Port: draft.port, Model: draft.model, Path: draft.path}
 	if len(draft.credentials) != 0 {
 		changes.Credentials = make(map[string]string, len(draft.credentials))
 		for field, edit := range draft.credentials {

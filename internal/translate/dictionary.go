@@ -109,7 +109,7 @@ func (r Request) allowsEnglishLookup() bool {
 	if r.TranslationOnly || (r.SourceLang != "" && r.SourceLang != "auto" && r.SourceLang != "en") {
 		return false
 	}
-	// The bundled and web English dictionaries share the bare-word rule.
+	// All single-word English dictionary providers share the bare-word rule.
 	if r.Text == "" || len(r.Text) > 45 {
 		return false
 	}

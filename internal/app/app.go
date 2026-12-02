@@ -20,6 +20,7 @@ import (
 	"sotto/internal/hotkey"
 	"sotto/internal/keys"
 	"sotto/internal/langdetect"
+	"sotto/internal/mdict"
 	"sotto/internal/naming"
 	"sotto/internal/platform"
 	"sotto/internal/selection"
@@ -108,6 +109,13 @@ func (a *application) ready() {
 	cfg.Hotkeys = canonicalHotkeys(cfg.Hotkeys)
 	a.cfg = cfg
 	a.startHistory(cfg.History)
+
+	// Protocol schemes must be registered before the first window is created.
+	if err := mygo.Protocol.Handle(mdict.Scheme, mdict.NewHandler(func() string {
+		return a.settings().Services.MDict.Path
+	})); err != nil {
+		log.Printf("register MDict protocol: %v", err)
+	}
 
 	// Restore checks without overwriting choices made in the update window.
 	platform.SetAutomaticUpdates(cfg.AutoUpdate)
@@ -751,6 +759,7 @@ func (a *application) createSettingsView(tab settings.Tab) *settings.View {
 		SaveService:            svc.SaveService,
 		TestService:            svc.TestService,
 		DiscoverMagpie:         translate.DiscoverMagpie,
+		ChooseMDict:            svc.ChooseMDict,
 		OpenKeyPage:            svc.OpenKeyPage,
 		DeeplUsage:             svc.DeeplUsage,
 		SaveHotkey:             a.updateHotkey,
@@ -844,9 +853,9 @@ func (a *application) bubbleResultHandler(ctx context.Context, record *history.R
 		}
 		accepted := push(bubble.TranslationUpdateMsg{
 			ReqID: reqID, Service: res.Service, Text: res.Text, DetectedLang: res.DetectedLang,
-			Err: res.Err, Streaming: res.Streaming, Dictionary: res.Dictionary,
+			Err: res.Err, Streaming: res.Streaming, Dictionary: res.Dictionary, MDict: res.MDict,
 		})
-		if accepted && record != nil && !res.Streaming && res.Err == "" {
+		if accepted && record != nil && !res.Streaming && res.Err == "" && res.MDict == nil {
 			// Once accepted, dismissing the bubble no longer owns the history write.
 			writes.Go(func() { a.recordTranslation(context.WithoutCancel(ctx), record, res) })
 		}

@@ -15,6 +15,7 @@ import (
 
 	"sotto/internal/config"
 	"sotto/internal/keys"
+	"sotto/internal/mdict"
 	"sotto/internal/usermessage"
 )
 
@@ -30,6 +31,7 @@ type Request struct {
 // UserMessage when the service failed.
 type Result struct {
 	Dictionary   *DictionaryEntry `json:"dictionary,omitempty"`
+	MDict        *MDictEntry      `json:"mdict,omitempty"`
 	Streaming    bool             `json:"streaming"` // true until the terminal result
 	Service      string           `json:"service"`
 	Text         string           `json:"text"`
@@ -84,6 +86,7 @@ func DefaultTranslators() []Translator {
 		YoudaoWeb{},
 		Azure{},
 		Dictionary{},
+		MDict{},
 		Magpie{},
 	}
 }
@@ -106,10 +109,11 @@ func Configured(cfg config.Settings, k KeyStore) []string {
 	return out
 }
 
-// EnabledProviders follows the configured card order, excluding the dictionary.
+// EnabledProviders follows the configured card order, excluding dictionary providers.
 func EnabledProviders(settings config.ServiceSettings) []Translator {
 	return slices.DeleteFunc(orderTranslators(DefaultTranslators(), settings.Order), func(service Translator) bool {
-		return service.Name() == "dictionary" || !contains(settings.Enabled, service.Name())
+		name := service.Name()
+		return name == "dictionary" || name == "mdict" || !contains(settings.Enabled, name)
 	})
 }
 
@@ -122,6 +126,9 @@ func Test(ctx context.Context, name string, cfg config.Settings, k KeyStore) err
 			}
 			if !t.Available(k, cfg) {
 				return ErrNotConfigured
+			}
+			if name == "mdict" {
+				return MDict{}.Validate(ctx, cfg)
 			}
 			probe := Request{Text: "Hello world", SourceLang: "en", TargetLang: "zh-HANS"}
 			if name == "dictionary" {
@@ -317,6 +324,9 @@ func translateParts(ctx context.Context, t Translator, req Request, k KeyStore, 
 		if res.Dictionary != nil {
 			result.Dictionary = res.Dictionary
 		}
+		if res.MDict != nil {
+			result.MDict = res.MDict
+		}
 		result.Text = completed.String()
 		if err != nil {
 			if len(parts) > 1 {
@@ -405,6 +415,14 @@ func UserMessage(err error) string {
 		return "未配置"
 	case errors.Is(err, ErrGenerationTimeout):
 		return "生成超时，译文未完成，请重试"
+	case errors.Is(err, mdict.ErrEncrypted):
+		return "该词典已加密，暂不支持"
+	case errors.Is(err, mdict.ErrUnsupportedCompression):
+		return "该词典使用 LZO 压缩，暂不支持"
+	case errors.Is(err, mdict.ErrUnsupportedVersion):
+		return "暂不支持 MDict 1.x 格式的词典"
+	case errors.Is(err, mdict.ErrUnsupportedEncoding):
+		return "暂不支持该词典的文本编码，请使用 UTF-8 或 UTF-16 词典"
 	case err == nil:
 		return ""
 	default:

@@ -209,7 +209,7 @@ func TestNormalizeFillsAndDrops(t *testing.T) {
 	if !reflect.DeepEqual(got.Services.Enabled, []string{"deepl", "potato"}) {
 		t.Errorf("enabled = %v", got.Services.Enabled)
 	}
-	if !reflect.DeepEqual(got.Services.Order, []string{"deepl", "potato", "index-translate", "google", "siliconflow", "zhipu", "baidu", "volcengine", "openai", "tencent", "youdao", "youdaoweb", "azure", "dictionary", "magpie"}) {
+	if !reflect.DeepEqual(got.Services.Order, []string{"deepl", "potato", "index-translate", "google", "siliconflow", "zhipu", "baidu", "volcengine", "openai", "tencent", "youdao", "youdaoweb", "azure", "dictionary", "mdict", "magpie"}) {
 		t.Errorf("order = %v, want enabled and built-in services appended", got.Services.Order)
 	}
 	if got.Hotkeys.Ocr != Default().Hotkeys.Ocr {
@@ -231,6 +231,14 @@ func TestNormalizePreservesExplicitHotkeys(t *testing.T) {
 				t.Errorf("explicit hotkeys were rewritten: got %+v, want %+v", s.Hotkeys, h)
 			}
 		}
+	}
+}
+
+func TestNormalizeTrimsMDictPath(t *testing.T) {
+	s := Default()
+	s.Services.MDict.Path = "  /tmp/oaldpex.mdx  "
+	if got := Normalize(s).Services.MDict.Path; got != "/tmp/oaldpex.mdx" {
+		t.Fatalf("MDict path = %q", got)
 	}
 }
 

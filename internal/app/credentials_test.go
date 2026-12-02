@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -10,6 +11,8 @@ import (
 
 	"sotto/internal/config"
 	"sotto/internal/keys"
+	"sotto/internal/mdict"
+	"sotto/internal/mdict/mdicttest"
 	"sotto/internal/ui/bubble"
 	"sotto/internal/ui/settings"
 )
@@ -194,6 +197,48 @@ func TestSaveMagpieServiceOptionsWithoutCredentials(t *testing.T) {
 	}
 	if got := a.settings().Services.Magpie; got != (config.MagpieOptions{}) {
 		t.Fatalf("clearing options did not restore discovery: %+v", got)
+	}
+}
+
+func TestSaveMDictServicePathValidatesAndDisablesOnClear(t *testing.T) {
+	// A broken import must fail before persistence, and clearing the path must
+	// not leave an enabled service without a dictionary.
+	cfg := config.Default()
+	cfg.Services.Enabled = append(cfg.Services.Enabled, "mdict")
+	a := &application{
+		cfg: cfg, cfgPath: filepath.Join(t.TempDir(), "settings.json"),
+		keys: &unusedKeyring{t: t}, bubbles: bubble.NewManager(nil, bubble.Actions{}),
+	}
+	t.Cleanup(mdict.CloseAll)
+	svc := ConfigSvc{a}
+
+	path := filepath.Join(t.TempDir(), "dict.mdx")
+	if err := mdicttest.WriteMDX(path, []mdicttest.Entry{{Key: "apple", Data: []byte("<p>apple</p>")}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SaveService("mdict", settings.ServiceChanges{Path: &path}); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := config.Load(a.cfgPath)
+	if err != nil || saved.Services.MDict.Path != path {
+		t.Fatalf("saved MDict path = %q, err = %v", saved.Services.MDict.Path, err)
+	}
+
+	bad := filepath.Join(t.TempDir(), "bad.mdx")
+	if err := os.WriteFile(bad, []byte("not an mdx file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SaveService("mdict", settings.ServiceChanges{Path: &bad}); err == nil {
+		t.Fatal("saved a corrupt MDict file")
+	}
+	if got := a.settings().Services.MDict.Path; got != path {
+		t.Fatalf("failed import replaced the path with %q", got)
+	}
+
+	empty := ""
+	result, err := svc.SaveService("mdict", settings.ServiceChanges{Path: &empty})
+	if err != nil || !result.Disabled || slices.Contains(a.settings().Services.Enabled, "mdict") {
+		t.Fatalf("clearing the path: result=%+v err=%v enabled=%v", result, err, a.settings().Services.Enabled)
 	}
 }
 

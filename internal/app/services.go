@@ -6,13 +6,17 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
+
 	"sotto/internal/config"
 	"sotto/internal/keys"
+	"sotto/internal/mdict"
 	"sotto/internal/platform"
 	"sotto/internal/translate"
 	"sotto/internal/ui/settings"
@@ -70,6 +74,26 @@ func (s ConfigSvc) SaveService(name string, changes settings.ServiceChanges) (se
 		}
 		*model = strings.TrimSpace(*changes.Model)
 	}
+	if changes.Path != nil {
+		if name != "mdict" {
+			return settings.ServiceSaveResult{}, errors.New("该服务不支持修改词典路径")
+		}
+		path := strings.TrimSpace(*changes.Path)
+		if path != "" {
+			if !strings.EqualFold(filepath.Ext(path), ".mdx") {
+				return settings.ServiceSaveResult{}, errors.New("请选择 .mdx 词典文件")
+			}
+			if err := mdict.Validate(path); err != nil {
+				return settings.ServiceSaveResult{}, usermessage.Explain(err, "无法读取该 MDict 词典")
+			}
+		}
+		next.Services.MDict.Path = path
+		if path == "" {
+			next.Services.Enabled = slices.DeleteFunc(slices.Clone(next.Services.Enabled), func(enabled string) bool {
+				return enabled == name
+			})
+		}
+	}
 	names := slices.Sorted(maps.Keys(changes.Credentials))
 	allowed := keys.ForServices(name)
 	for _, key := range names {
@@ -117,12 +141,30 @@ func (s ConfigSvc) SaveService(name string, changes settings.ServiceChanges) (se
 		written = append(written, key)
 	}
 	disabled := !slices.Equal(next.Services.Enabled, previous.Services.Enabled)
-	if changes.BaseURL != nil || changes.Port != nil || changes.Model != nil || disabled {
+	if changes.BaseURL != nil || changes.Port != nil || changes.Model != nil || changes.Path != nil || disabled {
 		if err := a.saveSettings(config.Normalize(next)); err != nil {
 			return settings.ServiceSaveResult{}, rollback(err)
 		}
 	}
 	return settings.ServiceSaveResult{Disabled: disabled}, nil
+}
+
+// ChooseMDict shows the native file picker for an imported .mdx dictionary.
+func (ConfigSvc) ChooseMDict(ctx context.Context) (string, error) {
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		Title:   "选择 MDict 词典",
+		Filters: []mygo.FileFilter{{Name: "MDict 词典", Extensions: []string{"mdx"}}},
+	})
+	if err != nil {
+		return "", err
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if len(paths) == 0 {
+		return "", nil
+	}
+	return paths[0], nil
 }
 
 // translationCredentials keeps the saved options and credentials in step for

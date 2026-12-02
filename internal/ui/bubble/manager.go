@@ -565,6 +565,15 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 			}
 			return nil
 		},
+		newMDictView: func() (*mygo.WebView, error) {
+			if b.win == nil {
+				return nil, fmt.Errorf("bubble window is not created")
+			}
+			return b.win.NewWebView(mygo.WebViewOptions{
+				Page:            mygo.PageOptions{Untrusted: true},
+				BackgroundColor: "#ffffff",
+			})
+		},
 		speakText: func(text, lang string, onError func()) {
 			if m.actions.Speak == nil {
 				onError()

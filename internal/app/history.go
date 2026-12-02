@@ -297,7 +297,8 @@ var knownHistoryProviders = config.Default().Services.Order
 
 func enabledHistoryProviders(services config.ServiceSettings) []string {
 	return slices.DeleteFunc(slices.Clone(services.Order), func(id string) bool {
-		return !slices.Contains(services.Enabled, id) || !slices.Contains(knownHistoryProviders, id)
+		// MDict pages render in a WebView and have no plain-text result to store.
+		return id == "mdict" || !slices.Contains(services.Enabled, id) || !slices.Contains(knownHistoryProviders, id)
 	})
 }
 
@@ -306,7 +307,7 @@ func prepareHistoryRequest(entry history.Entry, provider string, cfg config.Sett
 	if err != nil {
 		return translate.Request{}, errors.New(translate.UserMessage(err))
 	}
-	if provider == "dictionary" && !translate.AllowsEnglishLookup(request.Text, request.SourceLang) {
+	if (provider == "dictionary" || provider == "mdict") && !translate.AllowsEnglishLookup(request.Text, request.SourceLang) {
 		return translate.Request{}, errors.New("词典仅支持查询单个英文单词")
 	}
 	return request, nil

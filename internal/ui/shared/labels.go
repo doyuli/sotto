@@ -21,6 +21,7 @@ var serviceDisplayNames = map[string]string{
 	"google":          "Google",
 	"index-translate": "Bilibili",
 	"dictionary":      "词典",
+	"mdict":           "MDict 离线词典",
 }
 
 func ServiceName(service string) string {

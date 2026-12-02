@@ -261,8 +261,8 @@ func TestHistoryShortcutDoesNotTakeExistingBindingAtStartup(t *testing.T) {
 
 func TestHistoryProviderMenuFollowsEnabledServiceOrder(t *testing.T) {
 	cfg := config.ServiceSettings{
-		Order:   []string{"deepl", "google", "removed-provider", "dictionary", "openai"},
-		Enabled: []string{"openai", "dictionary", "removed-provider", "google"},
+		Order:   []string{"deepl", "google", "removed-provider", "dictionary", "mdict", "openai"},
+		Enabled: []string{"openai", "dictionary", "mdict", "removed-provider", "google"},
 	}
 	if got, want := enabledHistoryProviders(cfg), []string{"google", "dictionary", "openai"}; !slices.Equal(got, want) {
 		t.Fatalf("enabled history providers=%v, want %v", got, want)

@@ -756,6 +756,9 @@ func applyServiceTestOptions(current *config.Settings, name string, changes Serv
 	if changes.Model != nil {
 		*current.Services.Model(name) = *changes.Model
 	}
+	if changes.Path != nil {
+		current.Services.MDict.Path = *changes.Path
+	}
 	*current = config.Normalize(*current)
 }
 
