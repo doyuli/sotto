@@ -67,6 +67,9 @@ func (s *sapi) speak(r *request) {
 		return
 	}
 	if len(r.audio) != 0 {
+		// MCI can fail to open a valid MP3 (error 266) while SAPI's COM
+		// apartment is still initialized on this worker.
+		s.releaseVoice()
 		r.reportError(s.clip.play(r.audio))
 		return
 	}
@@ -196,9 +199,15 @@ func (s *sapi) stop() {
 
 func (s *sapi) close() {
 	s.stop()
-	if s.voice != nil {
-		s.defaultVoice.Clear()
-		s.voice.Release()
-		ole.CoUninitialize()
+	s.releaseVoice()
+}
+
+func (s *sapi) releaseVoice() {
+	if s.voice == nil {
+		return
 	}
+	s.defaultVoice.Clear()
+	s.voice.Release()
+	s.defaultVoice, s.voice = nil, nil
+	ole.CoUninitialize()
 }

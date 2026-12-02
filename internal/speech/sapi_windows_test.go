@@ -3,6 +3,7 @@
 package speech
 
 import (
+	"bytes"
 	"os"
 	"testing"
 )
@@ -26,5 +27,15 @@ func TestSAPIIntegration(t *testing.T) {
 		if _, err := e.(*sapi).playbackDone(); err != nil {
 			t.Fatal(err)
 		}
+
+		// MCI open returned 266 after system speech left COM initialized.
+		// Each silent MPEG-1 Layer III frame is 96 bytes at 32 kbps / 48 kHz.
+		frame := [96]byte{0xff, 0xfb, 0x14, 0xc0}
+		recording := bytes.Repeat(frame[:], 16)
+		for _, accent := range []string{"British", "American"} {
+			e.stop()
+			e.speak(&request{audio: recording, onError: func(err error) { t.Fatalf("%s recording after SAPI: %v", accent, err) }})
+		}
+		e.speak(&request{lang: "en", onError: func(err error) { t.Fatalf("SAPI after recordings: %v", err) }})
 	})
 }
