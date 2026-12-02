@@ -6,7 +6,7 @@ Sotto is a quiet, precise desktop utility: it stays out of the way, shows the an
 
 - **Mark**: the app icon is an ink rounded tile holding a blue speech bubble and a white S; the in-app mark repeats that bubble and S at 20 DIP. It is the only decorative brand element; do not pair it with a wordmark inside the panel. Icon colors: ink `#1B2436`, blue `#4C7DF0`, S `#F7FAFF`; the in-app mark uses the accent for the bubble and the panel color for the S.
 - **Color**: the blue accent belongs to the mark, the detected-language word, and focus rings. Everything else is a neutral: panel, recessed control, card title strip, card body. Never use flags, third-party service logos, or a browser-opening icon.
-- **Type**: one system sans. Compact steps only: 15 DIP result text, 14 DIP input, 13 DIP labels, 12 DIP metadata. Line height 1.55–1.65 for Chinese.
+- **Type**: one system sans. The reading size defaults to 14 DIP. Labels use 13 DIP and metadata uses 12 DIP. Body line height is 1.55–1.65 for Chinese.
 - **Shape**: panel 14 DIP, controls and cards 12 DIP, icon buttons 6 DIP. Elevation is one soft panel shadow; nested borders are not part of the language.
 - **Icons**: 2 DIP stroke, 16 DIP in controls, muted by default, stronger on hover. No emoji substitute for an icon.
 - **Voice**: direct Simplified Chinese; controls name their action; errors name the problem and the recovery.
@@ -68,7 +68,8 @@ Each service drawer has a draft for its configuration fields. “保存配置”
 
 ## Type and shape
 
-- System UI sans; input 14 DIP / 1.55, card text 15 DIP / 1.65, labels 13 DIP, badge 12 DIP.
+- At the default reading size, the composer uses 14.5 DIP / 1.55 and cards use 14 DIP / 1.65. The reading size ranges from 12 to 24 DIP and scales the composer, results, and dictionary text together.
+- The text-only overlay shares the reading size and reflows within its bounded window. Its line height scales from 23 DIP at the default size. With the bubble or overlay focused, hold Command on macOS or Ctrl on Windows. Press `+` or `=` to increase the saved size by 1 DIP, and `-` to decrease it by 1 DIP.
 - Radii: bubble 14 DIP, composer/language bar/cards 12 DIP, icons 6 DIP.
 - Elevation: one soft panel shadow; cards use the surface ladder instead of borders.
 - Icons: 2 DIP stroke, 16 DIP in controls, muted by default, `--icon-strong` on hover.

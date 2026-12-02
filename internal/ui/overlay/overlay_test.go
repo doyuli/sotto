@@ -8,6 +8,8 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+
+	"sotto/internal/config"
 )
 
 func TestLateMinimalOverlayCannotReplaceNewerPresentation(t *testing.T) {
@@ -188,6 +190,70 @@ func TestResultMeasuresBeforePainting(t *testing.T) {
 	tt.Frame()
 	if tt.Image().RGBAAt(20, 20).A != 0 || tt.Image().RGBAAt(20, 130).A == 0 {
 		t.Fatal("card did not paint at its final position")
+	}
+}
+
+func TestBodyFontZoomReflowsOverlayAndPreservesReadingPosition(t *testing.T) {
+	// Fixed line metrics or stale scroll bounds can clip text after zooming.
+	v := resultView{text: "一句简短的译文。", limit: size{320, 150}, measure: func() {}, bodyFontSize: config.MinBodyFontSize}
+	v.adjustBodyFontSize = func(step int) {
+		size := config.NormalizeBodyFontSize(v.bodyFontSize + step)
+		if size != v.bodyFontSize {
+			v.setBodyFontSize(size)
+		}
+	}
+	tt := ui.NewTester(v.render, v.limit.width, v.limit.height)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Frame()
+	short := v.bounds
+	tt.Key(ui.Cmd, ui.KeyMinus)
+	if v.bounds != short || v.bodyFontSize != config.MinBodyFontSize {
+		t.Fatal("minus changed the font size below the minimum")
+	}
+	tt.Key(0, ui.KeyEqual)
+	if v.bounds != short || v.bodyFontSize != config.MinBodyFontSize {
+		t.Fatal("equals without the shortcut modifier enlarged text")
+	}
+	tt.Key(ui.Cmd, ui.KeyEqual)
+	tt.Frame()
+	if v.bodyFontSize != config.MinBodyFontSize+1 {
+		t.Fatalf("equals from the minimum selected %d DIP", v.bodyFontSize)
+	}
+	if v.bounds.Width <= short.Width || v.bounds.Height <= short.Height {
+		t.Fatalf("short result did not reflow after increasing size: before=%+v after=%+v", short, v.bounds)
+	}
+	tt.KeyAt(ui.Cmd|ui.Shift, ui.KeyEqual)
+	if v.bodyFontSize != config.MinBodyFontSize+2 {
+		t.Fatalf("shifted plus selected %d DIP", v.bodyFontSize)
+	}
+
+	v.setText(strings.Repeat("这是一段需要重新换行的译文。", 20), false)
+	tt.Frame()
+	tt.Frame()
+	oldMax := v.scroll.MaxY
+	v.scroll.Y = oldMax / 2
+	tt.Frame()
+	v.setBodyFontSize(config.MaxBodyFontSize)
+	tt.Frame()
+	tt.Frame()
+	if oldMax <= 0 || v.scroll.MaxY <= oldMax || v.bounds.Height != v.limit.height {
+		t.Fatalf("long result did not become more scrollable within its limit: max=%v → %v, bounds=%+v", oldMax, v.scroll.MaxY, v.bounds)
+	}
+	if progress := v.scroll.Y / v.scroll.MaxY; progress < 0.45 || progress > 0.55 {
+		t.Fatalf("zoom changed the relative reading position to %v", progress)
+	}
+	tt.Key(ui.Cmd, ui.KeyMinus)
+	if v.bodyFontSize != config.MaxBodyFontSize-1 {
+		t.Fatalf("minus shortcut selected %d DIP", v.bodyFontSize)
+	}
+	// A stream can fail between the zoom and its next layout pass.
+	v.setText(v.text, true)
+	v.setBodyFontSize(config.DefaultBodyFontSize)
+	v.complete(v.text, "连接中断")
+	tt.Frame()
+	tt.Frame()
+	if v.scroll.MaxY <= 0 || v.scroll.Y != 0 {
+		t.Fatalf("stream error was scrolled out of view: offset=%v max=%v", v.scroll.Y, v.scroll.MaxY)
 	}
 }
 

@@ -41,6 +41,105 @@ func testSettingsConfig() config.Settings {
 	return cfg
 }
 
+func TestSettingsBodyFontSizeSlider(t *testing.T) {
+	// A pending settings write must preserve later shortcut and slider input.
+	cfg := testSettingsConfig()
+	var saved []int
+	started, release := make(chan struct{}), make(chan struct{})
+	v := NewView(TabGeneral, cfg, Actions{
+		GetSettings: func() config.Settings { return cfg },
+		SaveBodyFontSize: func(size int) error {
+			saved = append(saved, size)
+			if size == config.MaxBodyFontSize {
+				close(started)
+				<-release
+			}
+			cfg.BodyFontSize = size
+			return nil
+		},
+	})
+	defer v.Dispose()
+	tt := ui.NewTester(v.Render, 660, 600)
+	slider, ok := tt.Find("调整正文字号")
+	if !ok {
+		t.Fatal("font size slider missing")
+	}
+	initialPreview, ok := tt.Find("译文示例")
+	if !ok {
+		t.Fatal("font size preview missing")
+	}
+	y := slider.Y + slider.H/2
+	tt.ClickAt(slider.X+slider.W-2, y)
+	if !tt.HasText("24 DIP") || !tt.Focused("调整正文字号") {
+		close(release)
+		t.Fatal("click did not immediately select and focus 24 DIP")
+	}
+	<-started
+	preview, ok := tt.Find("译文示例")
+	if !ok || preview.H <= initialPreview.H {
+		close(release)
+		t.Fatal("the sample did not grow at 24 DIP")
+	}
+	v.AdjustBodyFontSize(-1)
+	v.AdjustBodyFontSize(-1)
+	tt.Frame()
+	if !tt.HasText("22 DIP") {
+		close(release)
+		t.Fatal("shortcuts lost the slider edit while its save was pending")
+	}
+	tt.Press(slider.X+slider.W/2, y)
+	tt.Move(slider.X+2, y)
+	draggedToMin := tt.HasText("12 DIP")
+	tt.Release(slider.X+2, y)
+	tt.Key(0, ui.KeyRight)
+	tt.Key(0, ui.KeyRight)
+	tt.Key(0, ui.KeyLeft)
+	close(release)
+	drainSettingsTasks(v)
+	tt.Frame()
+	if !draggedToMin {
+		t.Fatal("dragging the slider did not update the value before release")
+	}
+	if cfg.BodyFontSize != 13 || !tt.HasText("13 DIP") {
+		t.Fatalf("font size after interleaved edits = %d, texts = %v", cfg.BodyFontSize, tt.Texts())
+	}
+	if !slices.Equal(saved, []int{24, 13}) {
+		t.Fatalf("saved sizes = %v, want only the in-flight and final edits", saved)
+	}
+}
+
+func TestFontShortcutDefersCredentialReadUntilServicesOpen(t *testing.T) {
+	// A shortcut can create the settings controller before it has a window.
+	reads := 0
+	v := NewView(TabGeneral, testSettingsConfig(), Actions{
+		Credentials: func(string) (CredentialStatus, error) {
+			reads++
+			return CredentialStatus{}, nil
+		},
+	})
+	defer v.Dispose()
+	v.AdjustBodyFontSize(1)
+	drainSettingsTasks(v)
+	if reads != 0 {
+		t.Fatal("adjusting the font accessed service credentials")
+	}
+	tt := ui.NewTester(v.Render, 780, 600)
+	settingsClick(t, tt, "翻译服务")
+	drainSettingsTasks(v)
+	settingsClick(t, tt, "通用")
+	settingsClick(t, tt, "翻译服务")
+	drainSettingsTasks(v)
+	if reads != 1 {
+		t.Fatalf("opening the services tab twice read credentials %d times", reads)
+	}
+	v.DetachWindow()
+	v.SetActiveTab(TabServices)
+	drainSettingsTasks(v)
+	if reads != 2 {
+		t.Fatal("reopening settings did not refresh service credentials")
+	}
+}
+
 func TestSettingsViewGeneralTab(t *testing.T) {
 	var mu sync.Mutex
 	saved := []config.Settings{}
@@ -88,15 +187,13 @@ func TestSettingsViewGeneralTab(t *testing.T) {
 		t.Fatalf("missing general tab content: %v", tt.Texts())
 	}
 
-	if err := tt.Click("切换开机自启"); err != nil {
-		t.Fatalf("Click 切换开机自启: %v", err)
-	}
 	if err := tt.Click("切换简约翻译模式"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click("切换气泡失焦自动隐藏"); err != nil {
 		t.Fatalf("Click 切换气泡失焦自动隐藏: %v", err)
 	}
+	settingsScrollClick(t, tt, "切换开机自启", 780, 600)
 	settingsScrollClick(t, tt, "切换自动更新", 780, 600)
 
 	waitForCondition(t, time.Second, func() bool {
@@ -196,17 +293,13 @@ func TestSettingsOpenAtLoginReflectsSystemState(t *testing.T) {
 	if len(attempts) != 0 || !current.OpenAtLogin {
 		t.Fatal("reading system status changed the saved preference or requested a system write")
 	}
-	if err := tt.Click("切换开机自启"); err != nil {
-		t.Fatal(err)
-	}
+	settingsScrollClick(t, tt, "切换开机自启", 780, 600)
 	check(false)
 	if !slices.Equal(attempts, []bool{true}) {
 		t.Fatalf("one click should retry enabling the login item: %v", attempts)
 	}
 	reject = false
-	if err := tt.Click("切换开机自启"); err != nil {
-		t.Fatal(err)
-	}
+	settingsScrollClick(t, tt, "切换开机自启", 780, 600)
 	check(true)
 	systemEnabled = false
 	v.RefreshOpenAtLogin()
@@ -1137,7 +1230,7 @@ func waitSettingsIdle(t *testing.T, v *View) {
 	waitForCondition(t, time.Second, func() bool {
 		v.mu.Lock()
 		defer v.mu.Unlock()
-		if v.pendingWrites != 0 || (v.actions.Credentials != nil && !v.credentialsLoaded) {
+		if v.pendingWrites != 0 || len(v.credentialReads) != 0 {
 			return false
 		}
 		for _, busy := range v.serviceSaving {

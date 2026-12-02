@@ -15,7 +15,6 @@ import (
 	"sotto/internal/config"
 	"sotto/internal/hotkey"
 	"sotto/internal/ui/bubble"
-	"sotto/internal/ui/settings"
 	"sotto/resources"
 )
 
@@ -137,7 +136,7 @@ func TestSettingsViewReceivesModeToggleBeforeWindowCreation(t *testing.T) {
 		keys:    &serviceTestKeyring{},
 		bubbles: bubble.NewManager(nil, bubble.Actions{}),
 	}
-	view := a.createSettingsView(settings.TabGeneral)
+	view := a.settingsController()
 	defer view.Dispose()
 
 	if enabled, err := a.updateMinimalTranslation(func(current bool) bool { return !current }); err != nil || !enabled {

@@ -41,9 +41,7 @@ func TestHistoryRetentionConfirmationInSettings(t *testing.T) {
 	tt := ui.NewTester(v.Render, 780, 900)
 	click := func(label string) {
 		t.Helper()
-		if err := tt.Click(label); err != nil {
-			t.Fatal(err)
-		}
+		settingsScrollClick(t, tt, label, 780, 900)
 		drainSettingsTasks(v)
 		tt.Frame()
 	}

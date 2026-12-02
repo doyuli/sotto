@@ -290,6 +290,9 @@ func TestNormalizePartialFile(t *testing.T) {
 	if got.ProtectClipboard {
 		t.Error("legacy settings should allow simulated copy without a backup")
 	}
+	if got.BodyFontSize != DefaultBodyFontSize {
+		t.Errorf("legacy settings body font size = %d, want %d", got.BodyFontSize, DefaultBodyFontSize)
+	}
 	if got.SelectionButton {
 		t.Error("legacy settings should keep the selection button off")
 	}

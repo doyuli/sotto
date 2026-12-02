@@ -34,6 +34,7 @@ type Actions struct {
 	GetSettings            func() config.Settings
 	SaveSettings           func(config.Settings) error
 	SaveMinimalTranslation func(bool) error
+	SaveBodyFontSize       func(int) error
 	SaveHistory            func(config.HistorySettings, int64) error
 	ClearHistory           func() error
 	ReadOpenAtLogin        func() bool
@@ -91,6 +92,7 @@ type View struct {
 	activeTab        Tab
 	settings         config.Settings
 	pendingWrites    int
+	fontSaveQueued   bool
 	tasks            []func()
 	taskWake         chan struct{}
 	taskStop         chan struct{}
@@ -161,8 +163,10 @@ func NewView(initialTab Tab, cfg config.Settings, actions Actions) *View {
 		v.hotkeyRecorders[item.id] = &ui.Handle{}
 	}
 	go v.runTaskLoop()
-	v.RefreshCredentialsAsync()
-	v.RefreshMagpieAsync()
+	if initialTab == TabServices {
+		v.RefreshCredentialsAsync()
+		v.RefreshMagpieAsync()
+	}
 	return v
 }
 
@@ -211,10 +215,16 @@ func (v *View) SetActiveTab(tab Tab) {
 		v.cancelMagpieLocked()
 	}
 	v.activeTab = tab
+	loadCredentials := tab == TabServices && !v.credentialsLoaded
 	disposed := v.disposed
 	v.mu.Unlock()
 	if !disposed {
-		v.RefreshMagpieAsync()
+		if loadCredentials {
+			v.RefreshCredentialsAsync()
+		}
+		if tab == TabServices {
+			v.RefreshMagpieAsync()
+		}
 		v.invalidate()
 	}
 }
@@ -296,6 +306,47 @@ func (v *View) enqueueSaveLocked(next config.Settings) {
 			}
 		}
 		return v.actions.SaveSettings(snap)
+	})
+}
+
+// AdjustBodyFontSize applies a shortcut to the latest queued size.
+func (v *View) AdjustBodyFontSize(step int) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	current := config.NormalizeBodyFontSize(v.settings.BodyFontSize)
+	size := max(config.MinBodyFontSize, min(config.MaxBodyFontSize, current+step))
+	v.setBodyFontSizeLocked(size)
+}
+
+func (v *View) setBodyFontSize(size int) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.setBodyFontSizeLocked(config.NormalizeBodyFontSize(size))
+}
+
+func (v *View) setBodyFontSizeLocked(size int) {
+	next := v.settings
+	if v.disposed || size == config.NormalizeBodyFontSize(next.BodyFontSize) {
+		return
+	}
+	next.BodyFontSize = size
+	save := v.actions.SaveBodyFontSize
+	if save == nil {
+		v.enqueueSaveLocked(next)
+		return
+	}
+	// A drag or key repeat only needs one pending write behind any in-flight save.
+	if v.fontSaveQueued {
+		v.settings.BodyFontSize = size
+		return
+	}
+	v.fontSaveQueued = true
+	v.enqueueSettingsWriteLocked(next, func() error {
+		v.mu.Lock()
+		latest := v.settings.BodyFontSize
+		v.fontSaveQueued = false
+		v.mu.Unlock()
+		return save(latest)
 	})
 }
 
@@ -383,6 +434,7 @@ func (v *View) runTaskLoop() {
 func (v *View) DetachWindow() {
 	v.mu.Lock()
 	v.windowGeneration++
+	v.credentialsLoaded = false
 	v.historyPrompt = nil
 	clear(v.serviceDrafts)
 	v.resetUsageLocked()

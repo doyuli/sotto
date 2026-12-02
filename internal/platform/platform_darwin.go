@@ -25,6 +25,23 @@ func PermissionMessage(err error) string {
 func Init() {
 	// Set before Run: the first NSApplication initialization must be accessory.
 	mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
+	// AppKit handles menu equivalents before native views see keyDown. The
+	// default View menu's WebView zoom would consume the reading shortcuts.
+	mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
+		{Role: mygo.RoleAppMenu},
+		{Role: mygo.RoleFileMenu},
+		{Role: mygo.RoleEditMenu},
+		{Role: mygo.RoleViewMenu, Submenu: []*mygo.MenuItem{
+			{Role: mygo.RoleReload},
+			{Role: mygo.RoleForceReload},
+			{Role: mygo.RoleToggleDevTools},
+			mygo.Separator(),
+			{Role: mygo.RoleResetZoom},
+			mygo.Separator(),
+			{Role: mygo.RoleToggleFullScreen},
+		}},
+		{Role: mygo.RoleWindowMenu},
+	}))
 }
 
 func SettingsWindow(o mygo.WindowOptions) mygo.WindowOptions {

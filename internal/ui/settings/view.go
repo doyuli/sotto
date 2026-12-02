@@ -339,6 +339,20 @@ func (v *View) renderGeneral(c *ui.Context, p settingsPalette) {
 			})
 		})
 
+		v.renderSettingRow(c, p, "正文字号", "应用于气泡、词典和简约浮层", true, func() {
+			currentSize := config.NormalizeBodyFontSize(cfg.BodyFontSize)
+			size := float64(currentSize)
+			ui.Column(c).Width(176).Shrink(0).Children(func() {
+				ui.Row(c).FillWidth().Height(32).AlignItems(ui.Center).Gap(8).Children(func() {
+					ui.Text(c, "译文示例").Grow(1).FontSize(float32(currentSize)).TextColor(p.fg).SingleLine().AccessHidden(true)
+					ui.Text(c, fmt.Sprintf("%d DIP", currentSize)).FontSize(12).TextColor(p.muted).SingleLine().AccessHidden(true)
+				})
+				ui.StepSlider(c.Key("body-font-size"), &size, config.MinBodyFontSize, config.MaxBodyFontSize, 1).
+					FillWidth().Label("调整正文字号").Cursor(ui.CursorPointer).
+					OnChange(func() { v.setBodyFontSize(int(size)) })
+			})
+		})
+
 		minimalTranslation := cfg.MinimalTranslation
 		v.renderSettingRow(c, p, "简约翻译模式", "划词和截图时仅显示译文，使用排在首位的已启用服务", true, func() {
 			ui.Switch(c, &minimalTranslation).Label("切换简约翻译模式").OnClick(func() {

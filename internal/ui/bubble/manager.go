@@ -27,6 +27,7 @@ type Actions struct {
 	Settings            func() config.Settings
 	StartOCR            func()
 	OpenSettings        func(source *mygo.Window)
+	AdjustBodyFontSize  func(int)
 	OnInputAutoHide     func(selection.PrimaryPress)
 	ReplacementFeedback func(string)
 }
@@ -516,6 +517,9 @@ func (b *bubble) stopWindowLeave() {
 // createTransient fills the empty reuse slot on the main thread with a native
 // ui.View bubble window, avoiding WebView2 startup and per-bubble memory cost.
 func (m *Manager) createTransient(cfg config.Settings) *bubble {
+	if m.actions.Settings != nil {
+		cfg.BodyFontSize = m.actions.Settings().BodyFontSize
+	}
 	id := m.nextID
 	m.nextID++
 	b := &bubble{id: id, maxHeight: bubbleMaxHeight}
@@ -559,6 +563,7 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 				m.actions.OpenSettings(b.win)
 			}
 		},
+		adjustBodyFontSize: m.actions.AdjustBodyFontSize,
 		copyText: func(_ *ui.Context, text string) error {
 			if err := mygo.Clipboard.Write(transfer.TextData(text)); err != nil {
 				log.Printf("write clipboard: %v", err)

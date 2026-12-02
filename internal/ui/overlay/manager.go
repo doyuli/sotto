@@ -10,12 +10,16 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"sotto/internal/config"
 	"sotto/internal/platform"
 	"sotto/internal/selection"
 )
 
 // Manager and its windows belong to the main thread.
 type Manager struct {
+	AdjustBodyFontSize func(int)
+
+	bodyFontSize  int
 	windows       []*Result
 	autoHide      bool
 	latest        int64
@@ -67,6 +71,7 @@ func (m *Manager) show(source Source, text string, onCancel func()) *Result {
 	p := &Result{source: source, work: work, onCancel: onCancel}
 	p.view = resultView{
 		text: text, pending: onCancel != nil, measuring: true, limit: limit,
+		bodyFontSize: m.bodyFontSize, adjustBodyFontSize: m.AdjustBodyFontSize,
 		cursor: mygo.Screen.CursorScreenPoint,
 		position: func() mygo.Point {
 			r := p.visibleBounds(p.window.Bounds())
@@ -137,10 +142,7 @@ func (p *Result) Complete(text, message string) {
 		return
 	}
 	p.onCancel = nil
-	p.view.setText(resultText(text, message), false)
-	if message != "" {
-		p.view.scroll.Y = 0
-	}
+	p.view.complete(text, message)
 	// Retain a size for restoring a window during screenshot capture. A
 	// concealed native window may not lay out the new text until it is shown.
 	p.window.Invalidate()
@@ -235,6 +237,19 @@ func (m *Manager) update(p *Result) {
 		}
 	}
 	p.animateLoading(p.window.IsVisible())
+}
+
+// SetBodyFontSize reflows each live result in its reserved window frame.
+func (m *Manager) SetBodyFontSize(size int) {
+	size = config.NormalizeBodyFontSize(size)
+	if m.bodyFontSize == size {
+		return
+	}
+	m.bodyFontSize = size
+	for _, p := range m.windows {
+		p.view.setBodyFontSize(size)
+		p.window.Invalidate()
+	}
 }
 
 // SetAutoHide applies the preference to open results as well as future ones.

@@ -126,6 +126,7 @@ type Settings struct {
 	Hotkeys            HotkeySettings     `json:"hotkeys"`
 	History            HistorySettings    `json:"history"`
 	Bubble             BubbleSettings     `json:"bubble"`
+	BodyFontSize       int                `json:"bodyFontSize"`
 	TrayClickAction    string             `json:"trayClickAction"`
 	MinimalTranslation bool               `json:"minimalTranslation"`
 	SelectionButton    bool               `json:"selectionButton"`
@@ -133,6 +134,19 @@ type Settings struct {
 	MinimalAutoHide    bool               `json:"minimalAutoHide"`
 	OpenAtLogin        bool               `json:"openAtLogin"`
 	AutoUpdate         bool               `json:"autoUpdate"`
+}
+
+const (
+	MinBodyFontSize     = 12
+	DefaultBodyFontSize = 14
+	MaxBodyFontSize     = 24
+)
+
+func NormalizeBodyFontSize(size int) int {
+	if size == 0 {
+		return DefaultBodyFontSize
+	}
+	return max(MinBodyFontSize, min(MaxBodyFontSize, size))
 }
 
 // Default returns the settings a fresh install starts with.
@@ -151,6 +165,7 @@ func Default() Settings {
 		Hotkeys:         defaultHotkeys(runtime.GOOS),
 		History:         HistorySettings{Enabled: true, RetentionDays: 30},
 		Bubble:          BubbleSettings{AutoHide: true},
+		BodyFontSize:    DefaultBodyFontSize,
 		TrayClickAction: TrayActionPanel,
 	}
 }
@@ -206,6 +221,7 @@ func Save(path string, s Settings) error {
 // unknown copy formats dropped, duplicate service entries removed, every
 // enabled service given a position in the card order.
 func Normalize(s Settings) Settings {
+	s.BodyFontSize = NormalizeBodyFontSize(s.BodyFontSize)
 	switch s.History.RetentionDays {
 	case 0, 7, 14, 30:
 	default:

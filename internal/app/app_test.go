@@ -61,6 +61,52 @@ func TestOpenAtLoginSurvivesQueuedSettingsSave(t *testing.T) {
 	}
 }
 
+func TestBodyFontShortcutsSurviveStaleSettingsSave(t *testing.T) {
+	// A busy settings writer must neither drop shortcut steps nor replay its old size.
+	cfg := config.Default()
+	cfg.BodyFontSize = config.MaxBodyFontSize
+	a := &application{cfg: cfg, cfgPath: filepath.Join(t.TempDir(), "settings.json"), bubbles: bubble.NewManager(nil, bubble.Actions{})}
+	// The settings window has never been opened. Shortcuts still share its
+	// writer, including its existing quit-and-flush behavior.
+	a.configWriteMu.Lock()
+	a.adjustBodyFontSize(1)
+	a.adjustBodyFontSize(-1)
+	a.adjustBodyFontSize(-1)
+	retry := make(chan struct{})
+	ready := a.settingsController().PrepareQuit(func() { close(retry) })
+	a.configWriteMu.Unlock()
+	if !ready {
+		<-retry
+	}
+
+	cfg.ProtectClipboard = true
+	if err := a.updateSettings(cfg); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := config.Load(a.cfgPath)
+	if err != nil || !saved.ProtectClipboard || saved.BodyFontSize != config.MaxBodyFontSize-2 {
+		t.Fatalf("saved size = %d, clipboard protection = %t, err = %v", saved.BodyFontSize, saved.ProtectClipboard, err)
+	}
+}
+
+func TestBodyFontShortcutCanIncreaseFromMinimum(t *testing.T) {
+	// A decrease at the minimum must leave the next increase effective and saveable.
+	cfg := config.Default()
+	cfg.BodyFontSize = config.MinBodyFontSize
+	a := &application{cfg: cfg, cfgPath: filepath.Join(t.TempDir(), "settings.json"), bubbles: bubble.NewManager(nil, bubble.Actions{})}
+	a.adjustBodyFontSize(-1)
+	a.adjustBodyFontSize(-1)
+	a.adjustBodyFontSize(1)
+	done := make(chan struct{})
+	if !a.settingsController().PrepareQuit(func() { close(done) }) {
+		<-done
+	}
+	saved, err := config.Load(a.cfgPath)
+	if err != nil || saved.BodyFontSize != config.MinBodyFontSize+1 {
+		t.Fatalf("saved size after shrinking at minimum and increasing = %d, err = %v", saved.BodyFontSize, err)
+	}
+}
+
 func TestPresentSettingsWindowFitsAfterRestore(t *testing.T) {
 	// On Windows, fitting before Focus used to skip the minimized window's first reopen.
 	saved := mygo.Rectangle{X: 100, Y: 160, Width: 780, Height: 600}

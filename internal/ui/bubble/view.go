@@ -145,12 +145,13 @@ func bubbleDetectedName(code string) string {
 // bubbleViewActions wires native bubble UI events back into the manager and OS
 // integration hooks. Keeping callbacks explicit allows headless ui.NewTester tests.
 type bubbleViewActions struct {
-	run          func(req RunReq)
-	cancel       func(sessionID string, revision int64)
-	setPinned    func(sessionID string, showID int64, pinned bool) bool
-	close        func(sessionID string, showID, revision int64) bool
-	startOCR     func()
-	openSettings func()
+	run                func(req RunReq)
+	cancel             func(sessionID string, revision int64)
+	setPinned          func(sessionID string, showID int64, pinned bool) bool
+	close              func(sessionID string, showID, revision int64) bool
+	startOCR           func()
+	openSettings       func()
+	adjustBodyFontSize func(int)
 	// Completion callbacks run on the UI thread after background work.
 	replaceText        func(sessionID string, showID int64, text string)
 	discardReplacement func(sessionID string, showID int64)
@@ -208,6 +209,7 @@ type bubbleView struct {
 	composerHandle ui.Handle
 	scroll         ui.ScrollState
 	composerScroll ui.ScrollState
+	readingScroll  shared.ScrollProgress
 	bodyScrollbar  bubbleScrollbar
 	inputScrollbar bubbleScrollbar
 
@@ -265,6 +267,8 @@ func (v *bubbleView) applyState(st BubbleState, focus bool) {
 	v.phase = st.Phase
 	v.message = st.Message
 	v.pinned = st.Pinned
+	// Translation work may finish with a settings snapshot from before a zoom.
+	st.Settings.BodyFontSize = v.settings.BodyFontSize
 	v.settings = st.Settings
 
 	v.reqID = st.ReqID
@@ -433,6 +437,9 @@ func (v *bubbleView) applyResult(msg TranslationUpdateMsg) {
 }
 
 func (v *bubbleView) ApplySettings(s config.Settings) {
+	if v.settings.BodyFontSize != s.BodyFontSize {
+		v.readingScroll.Capture(&v.scroll)
+	}
 	v.settings = s
 	v.bumpContent()
 }
@@ -810,6 +817,7 @@ func (v *bubbleView) renderResultCopyButton(c *ui.Context, p bubblePalette, labe
 }
 
 func (v *bubbleView) render(c *ui.Context) {
+	shared.BodyFontShortcuts(c, v.actions.adjustBodyFontSize)
 	v.reduceMotion = c.Preferences().ReduceMotion
 	if v.speechError {
 		v.speechError = false
@@ -830,6 +838,7 @@ func (v *bubbleView) render(c *ui.Context) {
 	if v.pendingScrollTop {
 		v.pendingScrollTop = false
 		v.scroll.Y = 0
+		v.readingScroll = 0
 		v.bodyScrollbar.reset(&v.scroll)
 	}
 	if c.Shortcut(0, ui.KeyEscape) {
@@ -891,7 +900,7 @@ func (v *bubbleView) render(c *ui.Context) {
 		}
 		// Caret reveal can scroll the editor during layout, after the theme
 		// was chosen. Rebuild once to reveal its scrollbar without another input.
-		if v.measuredVersion != version ||
+		if v.readingScroll.Restore(&v.scroll) || v.measuredVersion != version ||
 			v.bodyScrollbar.x != v.scroll.X || v.bodyScrollbar.y != v.scroll.Y ||
 			v.inputScrollbar.x != v.composerScroll.X || v.inputScrollbar.y != v.composerScroll.Y {
 			services.Invalidate()
@@ -1045,7 +1054,7 @@ func (v *bubbleView) renderComposer(c *ui.Context, p bubblePalette) {
 				CaretColor(p.accent).
 				SelectionColor(p.selection).
 				ReadOnly(v.isRecognizing()).
-				FontSize(14.5).
+				FontSize(14.5 * shared.BodyFontScale(v.settings.BodyFontSize)).
 				LineHeight(1.55).
 				OnTextKey(func(k ui.TextKey) bool {
 					if k.Key == ui.KeyEscape && k.Mods == 0 {
@@ -1315,7 +1324,7 @@ func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card
 			case card.Text != "":
 				ui.Text(c, card.Text).
 					Selectable().
-					FontSize(15).
+					FontSize(float32(config.NormalizeBodyFontSize(v.settings.BodyFontSize))).
 					LineHeight(1.65).
 					TextColor(p.fg).
 					SelectionColor(p.selection)

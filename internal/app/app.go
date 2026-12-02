@@ -122,14 +122,12 @@ func (a *application) ready() {
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
 		a.mu.Lock()
 		a.quitting = true
+		sv := a.settingsView
 		a.mu.Unlock()
 		a.entry.cancel()
 		a.selectionButton.dismiss()
 		a.stopMinimalJobs()
 		a.snip.HideStale()
-		a.mu.Lock()
-		sv := a.settingsView
-		a.mu.Unlock()
 		if sv != nil && !sv.PrepareQuit(mygo.App.Quit) {
 			e.PreventDefault()
 		}
@@ -143,10 +141,13 @@ func (a *application) ready() {
 		Settings:            a.settings,
 		StartOCR:            func() { a.startEntry("ocr") },
 		OpenSettings:        func(source *mygo.Window) { a.showSettings(true, source) },
+		AdjustBodyFontSize:  a.adjustBodyFontSize,
 		OnInputAutoHide:     func(press selection.PrimaryPress) { a.recordTrayAutoDismiss(config.TrayActionPanel, press) },
 		ReplacementFeedback: a.overlays.ShowStatus,
 	})
 	mygo.Screen.OnDisplaysChanged(a.bubbles.RefreshDisplays)
+	a.overlays.AdjustBodyFontSize = a.adjustBodyFontSize
+	a.overlays.SetBodyFontSize(cfg.BodyFontSize)
 	a.overlays.SetAutoHide(cfg.MinimalAutoHide)
 	mygo.Screen.OnDisplaysChanged(a.overlays.RefreshDisplays)
 	a.snip.IsQuitting = a.isQuitting
@@ -187,6 +188,7 @@ func (a *application) updateSettings(s config.Settings) error {
 	s.OpenAtLogin = current.OpenAtLogin
 	s.History = current.History
 	s.Hotkeys = current.Hotkeys
+	s.BodyFontSize = current.BodyFontSize
 	return a.saveSettings(config.Normalize(s))
 }
 
@@ -231,6 +233,9 @@ func (a *application) applySettings(s config.Settings) {
 	}
 	if s.MinimalAutoHide != old.MinimalAutoHide && mygo.App.IsReady() {
 		mygo.RunOnMain(func() { a.overlays.SetAutoHide(s.MinimalAutoHide) })
+	}
+	if s.BodyFontSize != old.BodyFontSize && mygo.App.IsReady() {
+		mygo.RunOnMain(func() { a.overlays.SetBodyFontSize(s.BodyFontSize) })
 	}
 	if s.MinimalTranslation != old.MinimalTranslation && mygo.App.IsReady() {
 		mygo.RunOnMain(a.refreshTrayMode)
@@ -629,17 +634,15 @@ func (a *application) showSettings(services bool, source *mygo.Window) {
 	}
 	a.mu.Lock()
 	win := a.settingsWin
-	sv := a.settingsView
 	a.mu.Unlock()
+	sv := a.settingsController()
 	if win != nil {
-		if sv != nil {
-			if services {
-				sv.SetActiveTab(settings.TabServices)
-			} else {
-				sv.RefreshMagpieAsync()
-			}
-			sv.RefreshOpenAtLogin()
+		if services {
+			sv.SetActiveTab(settings.TabServices)
+		} else {
+			sv.RefreshMagpieAsync()
 		}
+		sv.RefreshOpenAtLogin()
 		presentSettingsWindow(win, work)
 		return
 	}
@@ -647,12 +650,7 @@ func (a *application) showSettings(services bool, source *mygo.Window) {
 	if services {
 		tab = settings.TabServices
 	}
-	if sv == nil {
-		sv = a.createSettingsView(tab)
-	} else {
-		sv.SetActiveTab(tab)
-		sv.RefreshCredentialsAsync()
-	}
+	sv.SetActiveTab(tab)
 	sv.RefreshOpenAtLogin()
 	w := mygo.NewWindow(platform.SettingsWindow(mygo.WindowOptions{
 		Title:           "Sotto 设置",
@@ -738,12 +736,46 @@ func windowBoundsForWorkArea(bounds, work mygo.Rectangle, minWidth, minHeight in
 	}
 }
 
-func (a *application) createSettingsView(tab settings.Tab) *settings.View {
+func (a *application) adjustBodyFontSize(step int) {
+	if !a.isQuitting() {
+		a.settingsController().AdjustBodyFontSize(step)
+	}
+}
+
+func (a *application) setBodyFontSize(size int) error {
+	a.configWriteMu.Lock()
+	cfg := a.settings()
+	if cfg.BodyFontSize == size {
+		a.configWriteMu.Unlock()
+		return nil
+	}
+	cfg.BodyFontSize = size
+	err := a.saveSettings(cfg)
+	a.configWriteMu.Unlock()
+	if err != nil && mygo.App.IsReady() {
+		a.mu.Lock()
+		hidden := a.settingsWin == nil && !a.quitting
+		a.mu.Unlock()
+		if hidden {
+			a.notify("Sotto", usermessage.Format("无法保存正文字号", err))
+		}
+	}
+	return err
+}
+
+// The settings writer outlives its window and also serves focused font shortcuts.
+func (a *application) settingsController() *settings.View {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.settingsView != nil {
+		return a.settingsView
+	}
 	svc := ConfigSvc{a}
 	actions := settings.Actions{
 		GetSettings:            svc.Get,
 		SaveSettings:           svc.Set,
 		SaveMinimalTranslation: a.setMinimalTranslation,
+		SaveBodyFontSize:       a.setBodyFontSize,
 		SaveHistory:            a.updateHistorySettings,
 		ClearHistory:           a.clearHistory,
 		ReadOpenAtLogin:        mygo.App.OpenAtLogin,
@@ -765,13 +797,8 @@ func (a *application) createSettingsView(tab settings.Tab) *settings.View {
 			}
 		},
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	// Seed and register the view together so a toggle during native window
-	// creation can publish to it.
-	view := settings.NewView(tab, a.cfg, actions)
-	a.settingsView = view
-	return view
+	a.settingsView = settings.NewView(settings.TabGeneral, a.cfg, actions)
+	return a.settingsView
 }
 
 // runTranslation resolves the languages, fans the request out to the

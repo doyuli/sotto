@@ -6,6 +6,9 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+
+	"sotto/internal/config"
+	"sotto/internal/ui/shared"
 )
 
 const (
@@ -41,9 +44,16 @@ type resultView struct {
 	origin        mygo.Point
 	dragging      bool
 	pressed       bool
+
+	bodyFontSize       int
+	adjustBodyFontSize func(int)
+	readingScroll      shared.ScrollProgress
 }
 
 func (v *resultView) render(c *ui.Context) {
+	if !v.measuring {
+		shared.BodyFontShortcuts(c, v.adjustBodyFontSize)
+	}
 	background, ink := ui.Hex("#e0ded8"), ui.Hex("#252522")
 	if c.Theme().Dark {
 		background, ink = ui.Hex("#41413e"), ui.Hex("#f0efe9")
@@ -60,6 +70,8 @@ func (v *resultView) render(c *ui.Context) {
 	}
 	root := c.Root().Background(ui.Transparent)
 	loading := v.pending && v.text == ""
+	fontSize := float32(config.NormalizeBodyFontSize(v.bodyFontSize))
+	resultLineHeight := float32(math.Round(float64(lineHeight * shared.BodyFontScale(v.bodyFontSize))))
 	boxWidth := v.limit.width
 	switch {
 	case loading:
@@ -67,7 +79,7 @@ func (v *resultView) render(c *ui.Context) {
 		boxWidth = min(boxWidth, int(math.Ceil(float64(width)))+loadingDotWidth+loadingDotGap+2*paddingX)
 		v.reportSize(boxWidth, lineHeight+2*paddingY)
 	case !v.pending:
-		width, _ := c.MeasureText(0, ui.Span{Text: v.text, Size: 15})
+		width, _ := c.MeasureText(0, ui.Span{Text: v.text, Size: fontSize})
 		boxWidth = min(boxWidth, int(math.Ceil(float64(width)))+2*paddingX)
 	}
 	height := v.measured.height
@@ -107,13 +119,21 @@ func (v *resultView) render(c *ui.Context) {
 		scrollHeight := max(1, min(viewHeight, float32(v.limit.height))-2*paddingY)
 		ui.Scroll(c).Size(textWidth, scrollHeight).Shrink(0).Scrollbars(false).TrackScroll(&v.scroll).Children(func() {
 			ui.Text(c, v.text).Width(textWidth).Shrink(0).
-				FontSize(15).FixedLineHeight(lineHeight).TextColor(ink).Draw(func(_ *ui.Painter, r ui.Rect) {
+				FontSize(fontSize).FixedLineHeight(resultLineHeight).TextColor(ink).Draw(func(_ *ui.Painter, r ui.Rect) {
 				if r.H > 0 {
 					v.reportSize(boxWidth, int(math.Ceil(float64(r.H)))+2*paddingY)
+					if v.readingScroll.Restore(&v.scroll) {
+						v.measure()
+					}
 				}
 			})
 		})
 	})
+}
+
+func (v *resultView) setBodyFontSize(size int) {
+	v.readingScroll.Capture(&v.scroll)
+	v.bodyFontSize = size
 }
 
 func (v *resultView) setText(text string, pending bool) {
@@ -122,6 +142,14 @@ func (v *resultView) setText(text string, pending bool) {
 		v.scroll.Y = math.MaxFloat32
 	}
 	v.text, v.pending, v.animate = text, pending, false
+}
+
+func (v *resultView) complete(text, message string) {
+	v.setText(resultText(text, message), false)
+	if message != "" {
+		// The error starts above the partial translation, even during a zoom.
+		v.scroll.Y, v.readingScroll = 0, 0
+	}
 }
 
 func (v *resultView) renderLoading(c *ui.Context, ink ui.Color) {

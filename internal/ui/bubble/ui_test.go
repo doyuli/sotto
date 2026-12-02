@@ -21,6 +21,66 @@ func testBubbleConfig() config.Settings {
 	return cfg
 }
 
+func TestBubbleBodyFontZoomScalesComposerTranslationAndDictionary(t *testing.T) {
+	// Zoom must reflow original text and every part of a dictionary result.
+	cfg := testBubbleConfig()
+	cfg.Services.Enabled = []string{"google", "dictionary"}
+	cfg.Services.Order = cfg.Services.Enabled
+	var v *bubbleView
+	v = newBubbleView(1, cfg, bubbleViewActions{
+		adjustBodyFontSize: func(step int) {
+			cfg.BodyFontSize = config.NormalizeBodyFontSize(cfg.BodyFontSize + step)
+			v.ApplySettings(cfg)
+		},
+	})
+	st := BubbleState{
+		ID: 1, ShowID: 1, Generation: 1, SessionID: "zoom", ReqID: "zoom",
+		Text: "classical", Trigger: "input", TargetLang: "zh-HANS", Settings: cfg,
+	}
+	v.applyState(st, true)
+	v.applyMeta(RunMetaMsg{ReqID: "zoom", Services: cfg.Services.Enabled})
+	v.applyResult(TranslationUpdateMsg{ReqID: "zoom", Service: "google", Text: "古典的"})
+	entry := translate.DictionaryEntry{
+		Word:           "classical",
+		Pronunciations: []translate.Pronunciation{{IPA: "ˈklæsikl"}},
+		Definitions:    []translate.Definition{{Label: "a.", Text: "古典的"}},
+		Examples:       []translate.Example{{Source: "A classical piece.", Translation: "一首古典乐曲。"}},
+	}
+	result := entry.Result("dictionary")
+	v.applyResult(TranslationUpdateMsg{ReqID: "zoom", Service: result.Service, Text: result.Text, Dictionary: result.Dictionary})
+	tt := ui.NewTester(v.render, 480, 760)
+	labels := []string{"要翻译的原文", "古典的", "/ˈklæsikl/", "A classical piece.", "一首古典乐曲。"}
+	heights := make(map[string]float32, len(labels))
+	for _, label := range labels {
+		bounds, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("missing %q: %v", label, tt.Texts())
+		}
+		heights[label] = bounds.H
+	}
+	tt.Key(ui.Cmd, ui.KeyEqual)
+	if cfg.BodyFontSize != config.DefaultBodyFontSize+1 {
+		t.Fatalf("equals shortcut selected %d DIP", cfg.BodyFontSize)
+	}
+	for range 5 {
+		tt.Key(ui.Cmd|ui.Shift, ui.KeyEqual)
+	}
+	tt.CodeDown(ui.Cmd, ui.CodeNumpadAdd)
+	tt.CodeUp(ui.Cmd, ui.CodeNumpadAdd)
+	if cfg.BodyFontSize != 21 || !tt.Focused("要翻译的原文") || v.composerText != st.Text {
+		t.Fatalf("size=%d, original text=%q, focused=%t", cfg.BodyFontSize, v.composerText, tt.Focused("要翻译的原文"))
+	}
+	for _, label := range labels {
+		if bounds, ok := tt.Find(label); !ok || bounds.H <= heights[label] {
+			t.Errorf("%q did not grow from %v DIP: bounds=%+v", label, heights[label], bounds)
+		}
+	}
+	v.applyState(st, false)
+	if v.settings.BodyFontSize != 21 {
+		t.Fatal("an older translation snapshot restored the previous font size")
+	}
+}
+
 func TestBubbleViewComposerSubmitAndClear(t *testing.T) {
 	var runs []RunReq
 	var canceled []int64
