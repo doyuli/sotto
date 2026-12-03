@@ -37,12 +37,12 @@ func TestMDictShowsLoadingUntilPreviewLoads(t *testing.T) {
 	if got := tt.Image().RGBAAt(100, 20).A; got != 255 {
 		t.Fatalf("the loading surface did not cover the WebView: alpha = %d", got)
 	}
-	v.applyMDictLayout(previous, 0, 52, -1)
+	v.applyMDictLayout(previous, 0, 52, -1, false)
 	tt.Frame()
 	if !tt.HasText("正在加载词条…") || tt.WebViewAt(100, 20) != nil {
 		t.Fatal("a finished load from a previous WebView replaced the indicator")
 	}
-	v.applyMDictLayout(current, 0, 52, -1)
+	v.applyMDictLayout(current, 0, 52, -1, false)
 	v.failMDictLoad(current) // A failed subsequent link must leave Back available.
 	tt.Frame()
 	if tt.HasText("正在加载词条…") || tt.HasText(hit.Definition) || tt.WebViewAt(100, 20) != current {
@@ -67,7 +67,7 @@ func TestMDictUsesBubbleScrollForLongEntriesAndLinks(t *testing.T) {
 	v.mdict.view = view
 	v.navigateMDict(false)
 	first := v.mdict.navigation
-	v.applyMDictLayout(view, first, 900, -1)
+	v.applyMDictLayout(view, first, 900, -1, false)
 	hit := translate.MDictHit{ID: "book", Title: "词典", Word: "water"}
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Scroll(c).Fill().TrackScroll(&v.scroll).Children(func() {
@@ -81,17 +81,28 @@ func TestMDictUsesBubbleScrollForLongEntriesAndLinks(t *testing.T) {
 			}
 		})
 	}, 480, 450)
+	// A headword anchor that is already visible should not pull the whole bubble up.
+	v.navigateMDict(false)
+	v.applyMDictLayout(view, v.mdict.navigation, 920, 8, true)
+	tt.Frame()
+	tt.Frame()
+	if v.scroll.Y != 0 {
+		t.Fatalf("the visible linked headword moved the viewport to %v", v.scroll.Y)
+	}
+	v.navigateMDict(true)
+	v.applyMDictLayout(view, v.mdict.navigation, 900, -1, false)
+	tt.Frame()
 	tt.Scroll(100, 30, 0, 2000)
 	if button, ok := tt.Find("复制 词典 词条"); !ok || button.Y+button.H > 450 || v.scroll.Y < 500 {
 		t.Fatalf("the outer scroll did not reach the end of the entry: button=%v, y=%v", button, v.scroll.Y)
 	}
 	position := v.scroll.Y
 	v.navigateMDict(false)
-	v.applyMDictLayout(view, first, 120, -1) // Old WebView work must not resize the new page.
+	v.applyMDictLayout(view, first, 120, -1, false) // Old WebView work must not resize the new page.
 	if v.mdict.height != 900 {
 		t.Fatal("a stale measurement resized the linked entry")
 	}
-	v.applyMDictLayout(view, v.mdict.navigation, 1100, 380)
+	v.applyMDictLayout(view, v.mdict.navigation, 1100, 380, true)
 	tt.Frame()
 	tt.Frame()
 	if v.scroll.Y != 440 {
@@ -99,18 +110,18 @@ func TestMDictUsesBubbleScrollForLongEntriesAndLinks(t *testing.T) {
 	}
 	// A link can revisit the first page before Back traverses both visits.
 	v.navigateMDict(false)
-	v.applyMDictLayout(view, v.mdict.navigation, 900, 110)
+	v.applyMDictLayout(view, v.mdict.navigation, 900, 110, true)
 	tt.Frame()
 	tt.Frame()
 	v.navigateMDict(true)
-	v.applyMDictLayout(view, v.mdict.navigation, 1100, -1)
+	v.applyMDictLayout(view, v.mdict.navigation, 1100, -1, false)
 	tt.Frame()
 	tt.Frame()
 	if v.scroll.Y != 440 {
 		t.Fatalf("first Back scrolled to %v, want 440", v.scroll.Y)
 	}
 	v.navigateMDict(true)
-	v.applyMDictLayout(view, v.mdict.navigation, 900, -1)
+	v.applyMDictLayout(view, v.mdict.navigation, 900, -1, false)
 	tt.Frame()
 	tt.Frame()
 	if v.scroll.Y != position {

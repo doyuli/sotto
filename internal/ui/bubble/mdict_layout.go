@@ -22,16 +22,21 @@ const nextMDictLayout = `((previousHeight, followFragment) => new Promise(resolv
     const height = Math.max(1, Math.ceil(top + Math.max(rect.height, body.scrollHeight) + bottomMargin + scrollbar));
     let target = window.sottoEntryAnchor;
     delete window.sottoEntryAnchor;
-    if (!target && followFragment && location.hash) {
-      let id = location.hash.slice(1);
-      try { id = decodeURIComponent(id); } catch (_) {}
-      target = document.getElementById(id) || document.getElementsByName(id)[0];
+    let linkedEntry = false;
+    if (!target && followFragment) {
+      let id = new URLSearchParams(location.search).get('anchor');
+      linkedEntry = Boolean(id);
+      if (!id && location.hash) {
+        id = location.hash.slice(1);
+        try { id = decodeURIComponent(id); } catch (_) {}
+      }
+      if (id) target = document.getElementById(id) || document.getElementsByName(id)[0];
     }
     if (!target && height === previousHeight) return;
     observer.disconnect();
     events.abort();
     const anchor = target ? target.getBoundingClientRect().top + window.scrollY : -1;
-    resolve([height, anchor]);
+    resolve([height, anchor, linkedEntry]);
   };
   const observer = new ResizeObserver(measure);
   observer.observe(body);
@@ -44,6 +49,11 @@ const nextMDictLayout = `((previousHeight, followFragment) => new Promise(resolv
 // Reject implausible viewport sizes from imported HTML before laying out a
 // native surface. Normal entries can extend well beyond the window height.
 const maxMDictHeight = 65536
+
+type mdictScrollTarget struct {
+	offset      float32
+	keepVisible bool
+}
 
 func (v *bubbleView) navigateMDict(back bool) {
 	p := &v.mdict
@@ -60,7 +70,7 @@ func (v *bubbleView) navigateMDict(back bool) {
 		} else if !back {
 			p.positions = append(p.positions, offset)
 		}
-		p.afterLoad = &position
+		p.afterLoad = &mdictScrollTarget{offset: position}
 	}
 	p.navigation++
 	p.pendingCopy = nil
@@ -83,7 +93,7 @@ func (v *bubbleView) watchMDictLayout(view *mygo.WebView, followFragment bool) {
 		for ctx.Err() == nil {
 			result, err := page.EvalContext(measurementCtx, fmt.Sprintf("%s(%g,%t)", nextMDictLayout, previousHeight, followFragment))
 			values, ok := result.([]any)
-			if err != nil || !ok || len(values) != 2 {
+			if err != nil || !ok || len(values) != 3 {
 				if ctx.Err() == nil {
 					window.Update(func() {
 						if v.mdict.navigation == navigation {
@@ -98,8 +108,9 @@ func (v *bubbleView) watchMDictLayout(view *mygo.WebView, followFragment bool) {
 			if !validAnchor {
 				anchor = -1
 			}
+			linkedEntry, _ := values[2].(bool)
 			window.Update(func() {
-				v.applyMDictLayout(view, navigation, height, anchor)
+				v.applyMDictLayout(view, navigation, height, anchor, linkedEntry)
 			})
 			if height <= 0 || height > maxMDictHeight {
 				return
@@ -110,7 +121,7 @@ func (v *bubbleView) watchMDictLayout(view *mygo.WebView, followFragment bool) {
 	}()
 }
 
-func (v *bubbleView) applyMDictLayout(view *mygo.WebView, navigation uint64, height, anchor float64) {
+func (v *bubbleView) applyMDictLayout(view *mygo.WebView, navigation uint64, height, anchor float64, linkedEntry bool) {
 	p := &v.mdict
 	if p.view != view || p.navigation != navigation {
 		return
@@ -131,8 +142,7 @@ func (v *bubbleView) applyMDictLayout(view *mygo.WebView, navigation uint64, hei
 		p.scrollTo, p.afterLoad = p.afterLoad, nil
 	}
 	if anchor >= 0 && anchor <= height {
-		offset := float32(anchor * v.mdictZoom())
-		p.scrollTo = &offset
+		p.scrollTo = &mdictScrollTarget{offset: float32(anchor * v.mdictZoom()), keepVisible: linkedEntry}
 	}
 }
 
@@ -148,11 +158,16 @@ func (v *bubbleView) applyMDictScroll(c *ui.Context) bool {
 		return false
 	}
 	p.top = v.scroll.Y + host.Y - viewport.Y
-	if p.scrollTo == nil {
+	target := p.scrollTo
+	if target == nil {
 		return false
 	}
-	y := min(max(0, p.top+*p.scrollTo), v.scroll.MaxY)
 	p.scrollTo = nil
+	y := p.top + target.offset
+	if target.keepVisible && y >= v.scroll.Y && y < v.scroll.Y+viewport.H {
+		return false
+	}
+	y = min(max(0, y), v.scroll.MaxY)
 	if y == v.scroll.Y {
 		return false
 	}

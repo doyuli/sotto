@@ -27,8 +27,8 @@ type mdictPreview struct {
 	cancelLayout context.CancelFunc
 	back         bool
 	positions    []float32
-	afterLoad    *float32
-	scrollTo     *float32
+	afterLoad    *mdictScrollTarget
+	scrollTo     *mdictScrollTarget
 }
 
 func (v *bubbleView) showMDict(hit translate.MDictHit) {

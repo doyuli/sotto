@@ -49,7 +49,7 @@ func TestLibraryServesOriginalEntriesAndSplitResources(t *testing.T) {
 	}
 	book := lib.Books()[0]
 	response := serve(t, lib, EntryURL(book.ID, "two words"), "")
-	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `href="/?word=another+entry#sense"`) ||
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `href="/?word=another+entry&anchor=sense"`) ||
 		!strings.Contains(response.Body.String(), `href="/__audio/clip%231.mp3"`) ||
 		!strings.Contains(response.Body.String(), `href="#sense"`) || !strings.Contains(response.Body.String(), `href="book.css"`) {
 		t.Fatalf("dictionary page response = %d %s", response.Code, response.Body.String())
@@ -97,7 +97,7 @@ func TestEntryLinksAndAudioWithParentheses(t *testing.T) {
 	}
 	origin := Scheme + "://" + lib.Books()[0].ID
 	lookup := "/?word=term+%28noun%29"
-	if page := serve(t, lib, origin+"/?word=start", ""); !strings.Contains(page.Body.String(), lookup+"#sense%202") {
+	if page := serve(t, lib, origin+"/?word=start", ""); !strings.Contains(page.Body.String(), lookup+"&anchor=sense+2") {
 		t.Fatal(page.Body.String())
 	}
 	audio := "/__audio/clip%20%28UK%29.mp3"
@@ -294,7 +294,7 @@ func TestLinkedEntryUsesSiblingVolumeOnMiss(t *testing.T) {
 		t.Fatal("explicit volume path escaped the dictionary folder")
 	}
 	page := serve(t, lib, EntryURL(host, "水"), "")
-	if !strings.Contains(page.Body.String(), `href="/?word=water#test"`) {
+	if !strings.Contains(page.Body.String(), `href="/?word=water&anchor=test"`) {
 		t.Fatalf("reverse link = %q", page.Body.String())
 	}
 	jump := serve(t, lib, Scheme+"://"+host+"/?word=water", "")

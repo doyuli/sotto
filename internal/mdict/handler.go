@@ -305,9 +305,11 @@ func dictionaryTarget(link, scope string) string {
 				fragment = decoded
 			}
 			if word == "" {
-				target = ""
+				return "#" + url.PathEscape(fragment)
 			}
-			target += "#" + url.PathEscape(fragment)
+			// The bubble reveals the target after layout. A URL fragment would
+			// also scroll the WebView before the bubble has measured the page.
+			target += "&anchor=" + url.QueryEscape(fragment)
 		}
 		return target
 	}
