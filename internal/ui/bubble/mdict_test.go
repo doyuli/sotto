@@ -36,7 +36,7 @@ func TestMDictCardsOpenOneBookAndCopyThatBook(t *testing.T) {
 	if len(opened) != 1 || opened[0] != mdict.EntryURL("oxford", "水") {
 		t.Fatalf("opened = %v", opened)
 	}
-	if err := tt.Click("折叠 日汉双解学习词典"); err != nil {
+	if err := tt.Click("展开 日汉双解学习词典"); err != nil {
 		t.Fatal(err)
 	}
 	if len(opened) != 2 || opened[1] != mdict.EntryURL("japanese", "水") {

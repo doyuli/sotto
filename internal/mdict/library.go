@@ -26,18 +26,13 @@ type Book struct {
 }
 
 func (b Book) DisplayName() string {
-	switch {
-	case strings.HasPrefix(b.Title, "OALDPEX En-Cn 精装版反查"):
-		return "牛津高阶 · 汉英反查"
-	case strings.HasPrefix(b.Title, "OALDPEX En-Cn 精装版"):
-		return "牛津高阶英汉双解词典"
-	case strings.HasPrefix(b.Title, "日汉双解学习词典"):
-		return "日汉双解学习词典"
-	case strings.HasPrefix(b.Title, "朗氏德汉双解大词典"):
-		return "朗氏德汉双解大词典"
-	default:
-		return b.Title
+	// A filename can distinguish editions that share the same metadata title.
+	filename := filepath.Base(b.Path)
+	stem := strings.TrimSuffix(filename, filepath.Ext(filename))
+	if b.Title == "" || strings.HasPrefix(stem, b.Title+"-") {
+		return stem
 	}
+	return b.Title
 }
 
 type Library struct {

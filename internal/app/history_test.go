@@ -21,6 +21,7 @@ import (
 	"sotto/internal/config"
 	"sotto/internal/history"
 	"sotto/internal/keys"
+	"sotto/internal/mdict"
 	"sotto/internal/translate"
 	"sotto/internal/ui/bubble"
 )
@@ -433,6 +434,27 @@ func TestHistoryPreparedDictionaryEligibility(t *testing.T) {
 		if (err == nil) != tc.eligible || tc.eligible && req.Text != tc.prepared {
 			t.Errorf("%s: %+v, %v", tc.source, req, err)
 		}
+	}
+}
+
+func TestHistoryImportedDictionaryAcceptsPhrases(t *testing.T) {
+	// Retrying an imported dictionary uses the same phrase limits as the bubble.
+	path := filepath.Join(t.TempDir(), "paths.json")
+	if err := os.WriteFile(path, []byte(`[{"title":"Phrases","path":"phrases.mdx"}]`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	lib, err := mdict.OpenLibrary(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lib.Close()
+	entry := history.Entry{Key: history.Key{Text: "take off", SourceLang: "en", TargetLang: "zh-HANS"}}
+	if _, err := prepareHistoryRequest(entry, "dictionary", config.Default(), lib); err != nil {
+		t.Fatal(err)
+	}
+	entry.Text = strings.Repeat("水", 101)
+	if _, err := prepareHistoryRequest(entry, "dictionary", config.Default(), lib); err == nil || !strings.Contains(err.Error(), "单行词条") {
+		t.Fatalf("oversized entry: %v", err)
 	}
 }
 

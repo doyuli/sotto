@@ -70,7 +70,10 @@ type StreamingTranslator interface {
 
 // DefaultTranslators lists the built-in services in default card order.
 // Baidu's free tier allows one query a second, so it gets a limiter.
-func DefaultTranslators() []Translator {
+func DefaultTranslators() []Translator { return Translators(Dictionary{}) }
+
+// Translators binds the active dictionary to the same services used by settings.
+func Translators(dictionary Dictionary) []Translator {
 	return []Translator{
 		IndexTranslate{},
 		Google{},
@@ -84,7 +87,7 @@ func DefaultTranslators() []Translator {
 		Youdao{},
 		YoudaoWeb{},
 		Azure{},
-		Dictionary{},
+		dictionary,
 		Magpie{},
 	}
 }

@@ -291,6 +291,25 @@ func TestHistorySpeaksCurrentOriginalTranslationAndHeadword(t *testing.T) {
 	}
 }
 
+func TestHistorySpeaksImportedHeadwordInSourceLanguage(t *testing.T) {
+	// Imported headwords used to be pronounced with the English voice even for an explicit source.
+	for _, tc := range []struct{ source, word, voice string }{{"de", "über", "de"}, {"ja", "水", "ja"}, {"auto", "みず", "ja"}} {
+		t.Run(tc.source, func(t *testing.T) {
+			h := newHarness(t)
+			r := h.store.Begin(history.Key{Text: tc.word, SourceLang: tc.source, TargetLang: "zh-HANS"}, []string{"dictionary"})
+			if ok, err := h.store.Record(t.Context(), r, "dictionary", tc.word+"\n\n本地词典\n释义", history.ResultDictionary); !ok || err != nil {
+				t.Fatalf("record = %t, %v", ok, err)
+			}
+			r.Done()
+			h.open()
+			h.click("朗读单词 · 词典")
+			if !slices.Equal(h.spoken, [][2]string{{tc.word, tc.voice}}) {
+				t.Fatalf("speech = %v", h.spoken)
+			}
+		})
+	}
+}
+
 func TestHistoryIgnoresSpeechErrorsFromOldRequests(t *testing.T) {
 	h := newHarness(t)
 	h.put("first original", "首条译文")

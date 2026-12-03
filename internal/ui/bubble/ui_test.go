@@ -320,7 +320,7 @@ func TestBubbleViewStreamingErrorRetryAndNamingChips(t *testing.T) {
 	if tt.HasText("user name") {
 		t.Fatal("collapsed Google card body still visible")
 	}
-	if err := tt.Click("折叠 Google"); err != nil {
+	if err := tt.Click("展开 Google"); err != nil {
 		t.Fatalf("expand Google: %v", err)
 	}
 	if !tt.HasText("user name") {
@@ -770,7 +770,7 @@ func TestBubbleViewCollapseAnimatesWithConcurrentStream(t *testing.T) {
 		t.Error("clicking to collapse did not animate the height")
 	}
 	beforeExpand := len(heights)
-	if err := tt.Click("折叠 Google"); err != nil {
+	if err := tt.Click("展开 Google"); err != nil {
 		t.Fatal(err)
 	}
 	for range 5 {

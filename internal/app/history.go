@@ -296,7 +296,10 @@ func prepareHistoryRequest(entry history.Entry, provider string, cfg config.Sett
 		return translate.Request{}, errors.New(translate.UserMessage(err))
 	}
 	if provider == "dictionary" && !translate.AllowsEnglishLookup(request.Text, request.SourceLang) && !translate.AllowsMDictLookup(request, library) {
-		return translate.Request{}, errors.New("词典仅支持查询单个英文单词")
+		if library.HasBooks() {
+			return translate.Request{}, errors.New("本地词典支持查询 100 个字符以内的单行词条")
+		}
+		return translate.Request{}, errors.New("内置词典仅支持查询单个英文单词")
 	}
 	return request, nil
 }

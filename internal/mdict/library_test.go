@@ -74,6 +74,68 @@ func TestLibraryServesOriginalEntriesAndSplitResources(t *testing.T) {
 	}
 }
 
+func TestEntryLinksAndAudioWithParentheses(t *testing.T) {
+	// Quoted URLs carry the entire headword and filename through navigation.
+	dir := t.TempDir()
+	source := filepath.Join(dir, "links.mdx")
+	writeMDictFixture(t, source, false, "Links", []string{"start", "term (noun)"},
+		[]string{`<a href="entry://term (noun)#sense%202">next</a>`, `<a id="sense 2" href='sound://clip (UK).mp3'>play</a>`})
+	writeMDictFixture(t, filepath.Join(dir, "links.mdd"), true, "Audio", []string{`\clip (UK).mp3`}, []string{"recording"})
+	lib, err := OpenLibrary(filepath.Join(dir, "paths.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lib.Close()
+	if err := lib.Add(t.Context(), source); err != nil {
+		t.Fatal(err)
+	}
+	origin := Scheme + "://" + lib.Books()[0].ID
+	lookup := "/?word=term+%28noun%29"
+	if page := serve(t, lib, origin+"/?word=start", ""); !strings.Contains(page.Body.String(), lookup+"#sense%202") {
+		t.Fatal(page.Body.String())
+	}
+	audio := "/__audio/clip%20%28UK%29.mp3"
+	if page := serve(t, lib, origin+lookup, ""); !strings.Contains(page.Body.String(), audio) {
+		t.Fatal(page.Body.String())
+	}
+	if res := serve(t, lib, origin+audio, ""); res.Body.String() != "recording" {
+		t.Fatal(res.Body.String())
+	}
+}
+
+func TestEditionNameFromFilename(t *testing.T) {
+	// Both Bing editions declare the same title. Keep the edition visible on cards and in history.
+	book := Book{Title: "简明英汉必应版", Path: "简明英汉必应版-去音标.mdx"}
+	if got := book.DisplayName(); got != "简明英汉必应版-去音标" {
+		t.Fatal(got)
+	}
+}
+
+func TestCaseSensitiveHeadwords(t *testing.T) {
+	// A case-sensitive dictionary must not resolve an absent spelling to its lowercase neighbor.
+	source := filepath.Join(t.TempDir(), "terms.mdx")
+	writeMDictFixture(t, source, false, "Terms", []string{"Go", "go"}, []string{"language", "verb"}, `KeyCaseSensitive="Yes"`)
+	a, err := Open(t.Context(), source, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	for word, want := range map[string]string{"Go": "language", "go": "verb", "GO": ""} {
+		entries, err := a.articles(t.Context(), word)
+		if err != nil || strings.Join(entries, ",") != want {
+			t.Errorf("lookup %q = %v, %v", word, entries, err)
+		}
+	}
+}
+
+func TestPlainTextPreservesDictionaryLayout(t *testing.T) {
+	// Copy and history should preserve headings, table cells and literal comparisons.
+	entry := `<h2 class="head">word</h2><p data-hint="x > y">2 < 3 and 4 > 1<br />another sense</p><table><tr><td>noun</td><td>water</td></tr></table><b>ü</b>ber<script>ignore()</script>`
+	if got, want := PlainText([]string{entry}), "word\n2 < 3 and 4 > 1\nanother sense\nnoun water\nüber"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
 func TestLibraryExpiresUnusedVolumesWhileLookingUpWords(t *testing.T) {
 	// Looking up words repeatedly must not keep audio archives open forever.
 	dir := t.TempDir()
@@ -162,34 +224,50 @@ func TestLibraryReimportAndRemoveReleaseOriginalFiles(t *testing.T) {
 	}
 }
 
-func TestOxfordReverseLinksAddressForwardDictionary(t *testing.T) {
+func TestLinkedEntryUsesSiblingVolumeOnMiss(t *testing.T) {
 	// An English link in the reverse dictionary belongs to the forward MDX.
 	// Its relative assets must resolve under the same mounted book.
 	dir := t.TempDir()
-	forward, reverse := filepath.Join(dir, "oaldpex.mdx"), filepath.Join(dir, "oaldZhEn.mdx")
-	writeMDictFixture(t, forward, false, "OALDPEX En-Cn 精装版 Vsample", []string{"water"}, []string{`<link href="book.css"><p id="test">Forward definition</p>`})
-	writeMDictFixture(t, reverse, false, "OALDPEX En-Cn 精装版反查 Vsample", []string{"水"}, []string{`<a href="entry://water#test">water</a>`})
+	forward, reverse := filepath.Join(dir, "definitions.mdx"), filepath.Join(dir, "index.mdx")
+	writeMDictFixture(t, forward, false, "Definitions", []string{"shared", "water"}, []string{"sibling definition", `<link href="book.css"><p id="test">Forward definition</p>`})
+	writeMDictFixture(t, filepath.Join(dir, "definitions.mdd"), true, "Resources", []string{`\book.css`}, []string{".entry{}"})
+	writeMDictFixture(t, reverse, false, "Index", []string{"shared", "水"}, []string{"local definition", `<a href="entry://water#test">water</a>`})
 	lib, err := OpenLibrary(filepath.Join(dir, "paths.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer lib.Close()
-	for _, path := range []string{reverse, forward} {
+	outside := filepath.Join(t.TempDir(), "other.mdx")
+	writeMDictFixture(t, outside, false, "Other", []string{"elsewhere"}, []string{"other definition"})
+	for _, path := range []string{reverse, forward, outside} {
 		if err := lib.Add(t.Context(), path); err != nil {
 			t.Fatal(err)
 		}
 	}
 	host := lib.Books()[0].ID
+	if page := serve(t, lib, EntryURL(host, "shared"), ""); !strings.Contains(page.Body.String(), "local definition") {
+		t.Fatal("a sibling shadowed the local entry")
+	}
+	if page := serve(t, lib, EntryURL(host, "elsewhere"), ""); page.Code != http.StatusNotFound {
+		t.Fatal("link resolved outside the current dictionary folder")
+	}
+	if page := serve(t, lib, Scheme+"://"+host+volumePrefix+bookID(outside)+"/?word=elsewhere", ""); page.Code != http.StatusNotFound {
+		t.Fatal("explicit volume path escaped the dictionary folder")
+	}
 	page := serve(t, lib, EntryURL(host, "水"), "")
-	if !strings.Contains(page.Body.String(), `href="/__forward/?word=water#test"`) {
+	if !strings.Contains(page.Body.String(), `href="/?word=water#test"`) {
 		t.Fatalf("reverse link = %q", page.Body.String())
 	}
-	jump := serve(t, lib, Scheme+"://"+host+"/__forward/?word=water", "")
+	jump := serve(t, lib, Scheme+"://"+host+"/?word=water", "")
 	if jump.Code != http.StatusOK || !strings.Contains(jump.Body.String(), "Forward definition") {
 		t.Fatalf("forward response = %d %q", jump.Code, jump.Body.String())
 	}
-	if response := serve(t, lib, Scheme+"://"+host+"/__forward/../oaldpex.mdx", ""); response.Code != http.StatusNotFound {
-		t.Fatalf("original archive exposed: %d", response.Code)
+	scope := volumePrefix + lib.Books()[1].ID
+	if !strings.Contains(jump.Body.String(), `<base href="`+scope+`/?word=water">`) {
+		t.Fatal("relative resources should resolve under the matching volume")
+	}
+	if response := serve(t, lib, Scheme+"://"+host+scope+"/book.css", ""); response.Body.String() != ".entry{}" {
+		t.Fatalf("sibling stylesheet: %d %q", response.Code, response.Body.String())
 	}
 }
 
@@ -272,7 +350,7 @@ func serve(t *testing.T, lib *Library, address, ranges string) *httptest.Respons
 	return w
 }
 
-func writeMDictFixture(t *testing.T, path string, wide bool, title string, keys, values []string) {
+func writeMDictFixture(t *testing.T, path string, wide bool, title string, keys, values []string, attributes ...string) {
 	t.Helper()
 	be := func(n uint64) []byte { return binary.BigEndian.AppendUint64(nil, n) }
 	number := func(b *bytes.Buffer, n int) { b.Write(be(uint64(n))) }
@@ -309,7 +387,7 @@ func writeMDictFixture(t *testing.T, path string, wide bool, title string, keys,
 	number(&index, len(keyBlock))
 	number(&index, keyData.Len())
 	keyIndex := checksummed(index.Bytes())
-	header := encode(`<Dictionary GeneratedByEngineVersion="2.0" Encrypted="No" Encoding="UTF-8" Title="`+title+`"/>`, true)
+	header := encode(`<Dictionary GeneratedByEngineVersion="2.0" Encrypted="No" Encoding="UTF-8" Title="`+title+`" `+strings.Join(attributes, " ")+`/>`, true)
 	out.Write(binary.BigEndian.AppendUint32(nil, uint32(len(header))))
 	out.Write(header)
 	out.Write(binary.LittleEndian.AppendUint32(nil, adler32.Checksum(header)))

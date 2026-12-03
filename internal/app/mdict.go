@@ -55,12 +55,6 @@ func (a *application) changeMDict(ctx context.Context, remove string) ([]transla
 }
 
 func (a *application) runServices(ctx context.Context, cfg config.Settings, credentials translate.KeyStore, request translate.Request, emit func(translate.Result)) {
-	services := translate.DefaultTranslators()
-	for i, service := range services {
-		if _, ok := service.(translate.Dictionary); ok {
-			services[i] = translate.Dictionary{MDict: a.mdict}
-			break
-		}
-	}
+	services := translate.Translators(translate.Dictionary{MDict: a.mdict})
 	translate.RunWith(ctx, services, cfg, credentials, request, emit)
 }

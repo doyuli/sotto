@@ -22,7 +22,7 @@ const Scheme = "sotto-mdict"
 
 const entryPrefix = "/?word="
 const audioPrefix = "/__audio/"
-const oxfordForwardScope = "/__forward"
+const volumePrefix = "/__volume/"
 
 func EntryURL(id, word string) string {
 	return Scheme + "://" + id + entryPrefix + url.QueryEscape(word)
@@ -45,13 +45,14 @@ func (s *Library) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resourcePath, scope := r.URL.Path, ""
-	if rest, ok := strings.CutPrefix(resourcePath, oxfordForwardScope+"/"); ok {
-		book = s.oxfordForward(book)
-		if book == nil {
+	if rest, ok := strings.CutPrefix(resourcePath, volumePrefix); ok {
+		id, name, ok := strings.Cut(rest, "/")
+		target := s.reader(id)
+		if !ok || target == nil || filepath.Dir(target.book.Path) != filepath.Dir(book.book.Path) {
 			http.NotFound(w, r)
 			return
 		}
-		resourcePath, scope = "/"+rest, oxfordForwardScope
+		book, resourcePath, scope = target, "/"+name, volumePrefix+id
 	}
 	if word := r.URL.Query().Get("word"); resourcePath == "/" && word != "" {
 		s.serveEntry(w, r, book, scope, word)
@@ -90,27 +91,32 @@ func (s *Library) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	serveAsset(w, r, name, typ, data, scope)
 }
 
-func (s *Library) oxfordForward(reverse *bookReader) *bookReader {
-	if !strings.HasPrefix(reverse.book.Title, "OALDPEX En-Cn 精装版反查") {
-		return nil
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, book := range s.books {
-		if filepath.Dir(book.book.Path) == filepath.Dir(reverse.book.Path) &&
-			strings.EqualFold(filepath.Base(book.book.Path), "oaldpex.mdx") {
-			return book
-		}
-	}
-	return nil
-}
-
 func (s *Library) serveEntry(w http.ResponseWriter, r *http.Request, book *bookReader, scope, word string) {
 	entries, err := s.Articles(r.Context(), book.book.ID, word)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		log.Printf("MDict article: %v", err)
 		http.Error(w, "无法读取词条", http.StatusInternalServerError)
 		return
+	}
+	// An entry link can point into another imported volume in the same folder.
+	// Try siblings only on a miss, preserving the current book on collisions.
+	base := ""
+	if len(entries) == 0 {
+		for _, candidate := range s.Books() {
+			if candidate.ID == book.book.ID || filepath.Dir(candidate.Path) != filepath.Dir(book.book.Path) {
+				continue
+			}
+			if r.Context().Err() != nil {
+				return
+			}
+			matches, err := s.Articles(r.Context(), candidate.ID, word)
+			if err == nil && len(matches) > 0 {
+				entries = matches
+				scope = volumePrefix + candidate.ID
+				base = `<base href="` + scope + entryPrefix + html.EscapeString(url.QueryEscape(word)) + `">`
+				break
+			}
+		}
 	}
 	if len(entries) == 0 {
 		http.Error(w, "没有找到词条", http.StatusNotFound)
@@ -120,18 +126,14 @@ func (s *Library) serveEntry(w http.ResponseWriter, r *http.Request, book *bookR
 	if r.Method == http.MethodHead {
 		return
 	}
-	if _, err := io.WriteString(w, dictionaryPageStart); err != nil {
+	if _, err := io.WriteString(w, documentHead+base+dictionaryPageStart); err != nil {
 		return
-	}
-	entryScope := scope
-	if s.oxfordForward(book) != nil {
-		entryScope = oxfordForwardScope
 	}
 	for _, entry := range entries {
 		if _, err := io.WriteString(w, "<section>"); err != nil {
 			return
 		}
-		if _, err := io.WriteString(w, rewriteLinks(entry, scope, entryScope)); err != nil {
+		if _, err := io.WriteString(w, rewriteLinks(entry, scope)); err != nil {
 			return
 		}
 		if _, err := io.WriteString(w, "</section>"); err != nil {
@@ -145,7 +147,7 @@ func serveAsset(w http.ResponseWriter, r *http.Request, name, typ string, data [
 	w.Header().Set("Content-Type", typ)
 	var content io.ReadSeeker = bytes.NewReader(data)
 	if rewriteAsset(typ) {
-		content = strings.NewReader(rewriteLinks(string(data), scope, scope))
+		content = strings.NewReader(rewriteLinks(string(data), scope))
 	}
 	http.ServeContent(w, r, path.Base(name), time.Time{}, content)
 }
@@ -184,7 +186,9 @@ func assetType(name string) string {
 // the dictionary origin. MyGo also disables its native bridge for these pages.
 const dictionaryContentPolicy = "default-src 'self' sotto-mdict:; script-src 'self' sotto-mdict: 'unsafe-inline' 'unsafe-eval'; style-src 'self' sotto-mdict: 'unsafe-inline'; img-src 'self' sotto-mdict: data: blob:; font-src 'self' sotto-mdict: data:; media-src 'self' sotto-mdict: blob: data:; connect-src 'self' sotto-mdict:; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'self' sotto-mdict:"
 
-const dictionaryPageStart = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+const documentHead = `<!doctype html><html><head>`
+
+const dictionaryPageStart = `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>html,body{margin:0;padding:0;background:#fff;color:#222}body{padding:8px 12px;overflow-wrap:break-word}img{max-width:100%}section+section{margin-top:1.25em}</style>
 <script>
 document.addEventListener('click',function(e){
@@ -198,10 +202,18 @@ document.addEventListener('click',function(e){
 });
 </script></head><body>`
 
-var dictionaryLink = regexp.MustCompile(`(?i)(?:entry|bword|sound|gdau)://[^\t\r\n"'<>)` + "`" + `]*`)
+// Quoted URLs may contain parentheses, including the last character of a
+// headword. An unquoted CSS url() instead ends at its closing parenthesis.
+const dictionaryScheme = `(?:entry|bword|sound|gdau)://`
+
+var dictionaryLink = regexp.MustCompile(`(?i)(?:` +
+	`"` + dictionaryScheme + `[^"\r\n]*"|` +
+	`'` + dictionaryScheme + `[^'\r\n]*'|` +
+	dictionaryScheme + `[^\t\r\n"'<>)\x60]*)`)
+
 var assetBase = regexp.MustCompile(`(?is)<base\b[^>]*>`)
 
-func rewriteLinks(source, scope, entryScope string) string {
+func rewriteLinks(source, scope string) string {
 	if assetBase.MatchString(source) {
 		source = assetBase.ReplaceAllString(source, "")
 	}
@@ -209,35 +221,47 @@ func rewriteLinks(source, scope, entryScope string) string {
 		return source
 	}
 	return dictionaryLink.ReplaceAllStringFunc(source, func(link string) string {
-		scheme, value, _ := strings.Cut(link, "://")
-		value = strings.TrimSpace(html.UnescapeString(value))
-		if strings.EqualFold(scheme, "entry") || strings.EqualFold(scheme, "bword") {
-			word, fragment, _ := strings.Cut(value, "#")
-			if decoded, err := url.PathUnescape(word); err == nil {
-				word = decoded
-			}
-			target := entryScope + entryPrefix + url.QueryEscape(word)
-			if fragment != "" {
-				target += "#" + url.PathEscape(fragment)
-				if word == "" {
-					target = "#" + url.PathEscape(fragment)
-				}
-			}
-			return target
+		if link[0] == '\'' || link[0] == '"' {
+			return link[:1] + dictionaryTarget(link[1:len(link)-1], scope) + link[:1]
 		}
-		if decoded, err := url.PathUnescape(value); err == nil {
-			value = decoded
-		}
-		parts := strings.Split(strings.ReplaceAll(value, "\\", "/"), "/")
-		for i, part := range parts {
-			parts[i] = url.PathEscape(part)
-		}
-		return scope + audioPrefix + strings.TrimLeft(strings.Join(parts, "/"), "/")
+		return dictionaryTarget(link, scope)
 	})
 }
 
+func dictionaryTarget(link, scope string) string {
+	scheme, value, _ := strings.Cut(link, "://")
+	value = strings.TrimSpace(html.UnescapeString(value))
+	if strings.EqualFold(scheme, "entry") || strings.EqualFold(scheme, "bword") {
+		word, fragment, _ := strings.Cut(value, "#")
+		if decoded, err := url.PathUnescape(word); err == nil {
+			word = decoded
+		}
+		target := scope + entryPrefix + url.QueryEscape(word)
+		if fragment != "" {
+			if decoded, err := url.PathUnescape(fragment); err == nil {
+				fragment = decoded
+			}
+			if word == "" {
+				target = ""
+			}
+			target += "#" + url.PathEscape(fragment)
+		}
+		return target
+	}
+	if decoded, err := url.PathUnescape(value); err == nil {
+		value = decoded
+	}
+	parts := strings.Split(strings.ReplaceAll(value, "\\", "/"), "/")
+	for i, part := range parts {
+		parts[i] = url.PathEscape(part)
+	}
+	return scope + audioPrefix + strings.TrimLeft(strings.Join(parts, "/"), "/")
+}
+
 var ignoredMarkup = regexp.MustCompile(`(?is)<!--.*?-->|<script\b[^>]*>.*?</script\s*>|<style\b[^>]*>.*?</style\s*>`)
-var markupTag = regexp.MustCompile(`(?s)<[^<>]+>`)
+
+// Keep comparisons such as "2 < 3" and quoted '>' in attributes intact.
+var markupTag = regexp.MustCompile(`(?is)</?[a-z][a-z0-9:.-]*\b(?:[^'"<>]|"[^"]*"|'[^']*')*>`)
 
 // PlainText supplies the standard copy/history text without sending the full
 // HTML, scripts and resources through the translation result.
@@ -246,9 +270,15 @@ func PlainText(articles []string) string {
 	for _, entry := range articles {
 		entry = ignoredMarkup.ReplaceAllString(entry, "")
 		entry = markupTag.ReplaceAllStringFunc(entry, func(tag string) string {
-			switch strings.TrimLeft(strings.ToLower(tag), "</") {
-			case "br>", "br/>", "p>", "div>", "li>", "tr>":
+			name := strings.TrimLeft(tag, "</")
+			if i := strings.IndexAny(name, " />\t\n\r"); i >= 0 {
+				name = name[:i]
+			}
+			switch strings.ToLower(name) {
+			case "br", "p", "div", "li", "tr", "section", "article", "header", "h1", "h2", "h3", "h4", "h5", "h6", "dt", "dd":
 				return "\n"
+			case "td", "th":
+				return " "
 			}
 			return ""
 		})

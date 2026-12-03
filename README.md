@@ -14,7 +14,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2B%20%7C%20macOS%2014%2B-blue" alt="Platform">
-  <img src="https://img.shields.io/badge/Pure%20Go-No%20Electron%20%2F%20WebView-00ADD8" alt="Pure Go Native">
+  <img src="https://img.shields.io/badge/Pure%20Go-CGO_ENABLED%3D0-00ADD8" alt="Pure Go Native">
   <img src="https://img.shields.io/badge/Privacy-Zero%20Telemetry-success" alt="Zero Telemetry">
   <img src="https://img.shields.io/badge/License-GPL--3.0-lightgrey" alt="License">
 </p>
@@ -39,7 +39,7 @@
 - Searchable Local History: Search saved originals and translations instantly, navigate with keyboard shortcuts to copy on `Enter`, play TTS, or re-translate with other engines.
 
 ### 3. Native, Lightweight & Private by Default
-- Pure-Go Desktop UI: Built with `CGO_ENABLED=0`. This comparison branch opens a WebView for imported MDict results and uses WebView2 on Windows. The macOS app runs as a menu-bar accessory with no Dock icon. Non-activating result overlays stay out of your focus and dismiss automatically on blur.
+- Pure-Go Desktop UI: Built with `CGO_ENABLED=0`. Import an MDX file under Settings → Translation Services → Dictionary. Sotto reads the original file and its companion MDD volumes locally. Each matching book gets a result card, with the expanded entry rendered in the system WebView (WebView2 on Windows). The macOS app runs as a menu-bar accessory with no Dock icon. Non-activating result overlays stay out of your focus and dismiss automatically on blur.
 - Clipboard-Friendly Selection: Reads selected text via OS accessibility APIs (Windows UIA / macOS AX) first, preserving your existing clipboard whenever possible; optional clipboard protection skips simulated copy when a full backup cannot be prepared.
 - Offline Screen OCR & Dictionary: Windows embeds PP-OCR (with WinRT fallback) and macOS uses native Apple Vision—screenshots never leave your machine. A bundled offline dictionary gives instant phonetics and Chinese definitions for single English words.
 - Zero Telemetry & OS Keyring: Zero analytics or tracking; API keys live securely in Windows Credential Manager or macOS Keychain.

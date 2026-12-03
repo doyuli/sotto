@@ -1295,13 +1295,17 @@ func (v *bubbleView) renderResults(c *ui.Context, p bubblePalette) bool {
 func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card *bubbleCard, hit *translate.MDictHit) bool {
 	collapsed := v.collapsed[svc]
 	title := shared.ServiceName(svc)
+	headerAction := "折叠 "
 	if hit != nil {
 		collapsed = v.mdict.bookID != hit.ID
 		title = hit.Title
 	}
+	if collapsed {
+		headerAction = "展开 "
+	}
 	ui.Column(c).Radius(12).Clip().Background(p.cardBody).Children(func() {
 		header := ui.ButtonBase(c.Key("header")).
-			Label("折叠 "+title).
+			Label(headerAction+title).
 			Expanded(!collapsed).
 			Padding(7, 10, 7, 14).
 			Background(p.cardHead).

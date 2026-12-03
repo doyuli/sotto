@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/history"
+	"sotto/internal/langdetect"
 	"sotto/internal/naming"
 	"sotto/internal/ui/shared"
 )
@@ -654,12 +655,21 @@ func (v *View) renderNamingChips(c *ui.Context, p palette, entry history.Entry, 
 }
 
 func (v *View) renderResultSpeakButton(c *ui.Context, p palette, entry history.Entry, transLabel, wordLabel string, resultType history.ResultType, text string) {
-	label, lang := transLabel, entry.TargetLang
+	label, tip, lang := transLabel, "朗读译文", entry.TargetLang
 	if resultType == history.ResultDictionary {
-		label, lang = wordLabel, "en"
 		text, _, _ = strings.Cut(text, "\n")
+		label, tip, lang = wordLabel, "朗读词头", entry.SourceLang
+		if lang == "" || lang == "auto" {
+			lang = langdetect.Detect(text)
+			switch lang {
+			case "latin":
+				lang = "en"
+			case "unknown":
+				lang = "auto"
+			}
+		}
 	}
-	v.renderSpeakButton(c, p, entry.ID, label, "朗读译文", text, lang)
+	v.renderSpeakButton(c, p, entry.ID, label, tip, text, lang)
 }
 
 func (v *View) renderSpeakButton(c *ui.Context, p palette, id int64, label, tip, text, lang string) {

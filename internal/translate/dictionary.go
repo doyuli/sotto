@@ -6,7 +6,6 @@ import (
 	"context"
 	_ "embed"
 	"encoding/csv"
-	"errors"
 	"fmt"
 	"io"
 	"regexp"
@@ -117,7 +116,7 @@ func (r Request) allowsEnglishLookup() bool {
 	return true
 }
 
-// Dictionary looks up single English words in the bundled ECDICT data.
+// Dictionary searches imported books, then the bundled English dictionary.
 type Dictionary struct{ MDict *mdict.Library }
 
 func (Dictionary) Name() string { return "dictionary" }
@@ -126,11 +125,12 @@ func (Dictionary) Name() string { return "dictionary" }
 func (Dictionary) Available(KeyStore, config.Settings) bool { return true }
 
 func (d Dictionary) Translate(ctx context.Context, req Request, _ KeyStore, _ config.Settings) (Result, error) {
-	if result, err := d.lookupMDict(ctx, req); !errors.Is(err, ErrSkip) {
-		return result, err
+	result, importedErr := d.lookupMDict(ctx, req)
+	if importedErr == nil {
+		return result, nil
 	}
 	if !req.allowsEnglishLookup() {
-		return Result{}, ErrSkip
+		return Result{}, importedErr
 	}
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
@@ -144,7 +144,7 @@ func (d Dictionary) Translate(ctx context.Context, req Request, _ KeyStore, _ co
 		return Result{}, err
 	}
 	if !ok {
-		return Result{}, ErrSkip
+		return Result{}, importedErr
 	}
 	// An English spelling match cannot identify the source language.
 	entry := DictionaryEntry{

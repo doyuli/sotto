@@ -7,7 +7,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"sotto/internal/langdetect"
 	"sotto/internal/mdict"
 	"sotto/internal/usermessage"
 )
@@ -43,9 +42,6 @@ func (d Dictionary) lookupMDict(ctx context.Context, req Request) (Result, error
 		if err := ctx.Err(); err != nil {
 			return Result{}, err
 		}
-		if !bookMatchesLanguage(book.Title, req) {
-			continue
-		}
 		articles, err := d.MDict.Articles(ctx, book.ID, word)
 		if err != nil {
 			lookupErr = errors.Join(lookupErr, fmt.Errorf("lookup %s: %w", book.Title, err))
@@ -77,39 +73,4 @@ func (d Dictionary) lookupMDict(ctx context.Context, req Request) (Result, error
 		return Result{}, usermessage.Explain(lookupErr, "无法读取词典，请检查文件路径")
 	}
 	return Result{}, ErrSkip
-}
-
-func bookMatchesLanguage(title string, req Request) bool {
-	// Known bilingual volumes can respect the source selector. Other MDX
-	// titles have no dependable language metadata, so use their actual keys.
-	target := ""
-	switch {
-	case strings.HasPrefix(title, "OALDPEX En-Cn 精装版反查"):
-		target = "zh"
-	case strings.HasPrefix(title, "OALDPEX En-Cn 精装版"):
-		target = "en"
-	case strings.Contains(title, "日汉双解学习词典"):
-		target = "ja"
-	case strings.Contains(title, "朗氏德汉双解大词典"):
-		target = "de"
-	default:
-		return true
-	}
-	switch lang := req.SourceLang; lang {
-	case "", "auto":
-		switch langdetect.Detect(req.Text) {
-		case "latin":
-			return target == "en" || target == "de"
-		case "zh":
-			return target == "zh" || target == "ja"
-		case "ja":
-			return target == "ja"
-		default:
-			return true
-		}
-	case "zh-HANS", "zh-HANT", "zh-Hans", "zh-Hant":
-		return target == "zh"
-	default:
-		return target == lang
-	}
 }

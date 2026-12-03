@@ -91,7 +91,11 @@ func TestBubbleCardWholeHeaderTogglesOnce(t *testing.T) {
 	tt := ui.NewTester(v.render, 480, 560)
 	for _, fraction := range []float32{0.06, 0.5, 0.96} {
 		for _, wantCollapsed := range []bool{true, false} {
-			header, ok := tt.Find("折叠 Google")
+			label := "折叠 Google"
+			if !wantCollapsed {
+				label = "展开 Google"
+			}
+			header, ok := tt.Find(label)
 			if !ok {
 				t.Fatal("card header missing")
 			}

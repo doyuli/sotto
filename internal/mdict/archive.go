@@ -41,6 +41,7 @@ type Archive struct {
 	indexEncrypted bool
 	resource       bool
 	stripKey       bool
+	caseSensitive  bool
 	plain          bool
 	styles         map[string][2]string
 	size           int64
@@ -112,13 +113,14 @@ func (a *Archive) readHeader(file *os.File) (int64, error) {
 		return 0, ErrFormat
 	}
 	var metadata struct {
-		StripKey  string `xml:"StripKey,attr"`
-		Version   string `xml:"GeneratedByEngineVersion,attr"`
-		Encrypted string `xml:"Encrypted,attr"`
-		Encoding  string `xml:"Encoding,attr"`
-		Title     string `xml:"Title,attr"`
-		Format    string `xml:"Format,attr"`
-		Style     string `xml:"StyleSheet,attr"`
+		StripKey      string `xml:"StripKey,attr"`
+		CaseSensitive string `xml:"KeyCaseSensitive,attr"`
+		Version       string `xml:"GeneratedByEngineVersion,attr"`
+		Encrypted     string `xml:"Encrypted,attr"`
+		Encoding      string `xml:"Encoding,attr"`
+		Title         string `xml:"Title,attr"`
+		Format        string `xml:"Format,attr"`
+		Style         string `xml:"StyleSheet,attr"`
 	}
 	text, err := decode(header[:size], true)
 	if err != nil {
@@ -143,6 +145,7 @@ func (a *Archive) readHeader(file *os.File) (int64, error) {
 	}
 	a.title = strings.TrimSpace(metadata.Title)
 	a.stripKey = !a.resource && strings.EqualFold(metadata.StripKey, "Yes")
+	a.caseSensitive = strings.EqualFold(metadata.CaseSensitive, "Yes")
 	a.plain = strings.EqualFold(metadata.Format, "Text")
 	lines := strings.Split(strings.ReplaceAll(metadata.Style, "\r\n", "\n"), "\n")
 	if len(lines) >= 3 {
@@ -548,6 +551,9 @@ func (a *Archive) fold(value string) string {
 			}
 			return r
 		}, value)
+	}
+	if a.caseSensitive {
+		return value
 	}
 	return strings.ToLower(value)
 }
