@@ -207,17 +207,13 @@ func TestLibraryExpiresUnusedVolumesWhileLookingUpWords(t *testing.T) {
 		lookup()
 		time.Sleep(indexIdle / 2)
 		synctest.Wait()
-		if _, err := volume.Stat(); !errors.Is(err, os.ErrClosed) {
-			t.Fatalf("idle volume still open: %v", err)
-		}
+		requireClosedFile(t, volume)
 		if _, err := index.Stat(); err != nil {
 			t.Fatalf("active dictionary closed: %v", err)
 		}
 		time.Sleep(indexIdle / 2)
 		synctest.Wait()
-		if _, err := index.Stat(); !errors.Is(err, os.ErrClosed) {
-			t.Fatalf("idle index still open: %v", err)
-		}
+		requireClosedFile(t, index)
 		lookup()
 		if response := serve(t, lib, audio, ""); response.Body.String() != "recording" {
 			t.Fatal("could not reopen audio after idle release")
@@ -245,19 +241,25 @@ func TestLibraryReimportAndRemoveReleaseOriginalFiles(t *testing.T) {
 	}
 	first := add()
 	second := add()
-	if _, err := first.Stat(); !errors.Is(err, os.ErrClosed) {
-		t.Fatalf("replaced file still open: %v", err)
-	}
+	requireClosedFile(t, first)
 	if err := lib.Remove(lib.Books()[0].ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := second.Stat(); !errors.Is(err, os.ErrClosed) {
-		t.Fatalf("removed file still open: %v", err)
-	}
+	requireClosedFile(t, second)
 	add()
 	lib.Close()
 	if err := lib.Add(t.Context(), source); !errors.Is(err, os.ErrClosed) || lib.HasBooks() {
 		t.Fatalf("closed library accepted a new reader: %v", err)
+	}
+}
+
+func requireClosedFile(t *testing.T, file *os.File) {
+	t.Helper()
+	// ReadAt reports os.ErrClosed on both platforms. On Windows, Stat
+	// calls GetFileType directly and reports an invalid handle instead.
+	var firstByte [1]byte
+	if _, err := file.ReadAt(firstByte[:], 0); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("read closed file %q: got %v, want %v", file.Name(), err, os.ErrClosed)
 	}
 }
 
