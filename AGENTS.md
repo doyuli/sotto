@@ -12,8 +12,6 @@ CGO_ENABLED=0 go test ./...     # Run unit and native UI Tester cases
 CGO_ENABLED=0 bunx mygo vet .   # Check Go code and MyGo UI lifetimes
 ```
 
-On Windows, set `GOFLAGS=-tags=mygo_nowebview` for the test and vet commands to match CI.
-
 For local validation of a production build, use the command for the target platform.
 
 ```bash

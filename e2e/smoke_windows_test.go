@@ -5,7 +5,7 @@
 // and the production build:
 //
 //	bun run build:win:x64 -skip-installer
-//	CGO_ENABLED=0 go test -tags e2e,mygo_nowebview ./e2e/ -v
+//	CGO_ENABLED=0 go test -tags e2e ./e2e/ -v
 //
 // What it covers:
 //   - the app comes up with all three hotkeys registered

@@ -2,7 +2,7 @@
 
 | Layer | Windows | macOS |
 | --- | --- | --- |
-| Shared logic and native UI Tester | `CGO_ENABLED=0 GOFLAGS=-tags=mygo_nowebview go test ./...` | `CGO_ENABLED=0 go test ./...` |
+| Shared logic and native UI Tester | `CGO_ENABLED=0 go test ./...` | `CGO_ENABLED=0 go test ./...` |
 | Native engines / isolated system objects | Explicitly enable OCR and capture probes | Explicitly enable Vision, isolated pasteboard, and SCK probes |
 | Desktop windows, focus, permissions, and multiple displays | [Windows acceptance](windows.md) | [macOS acceptance](macos.md) |
 
@@ -27,7 +27,7 @@ Run the SQLite acceptance cases and the native UI Tester on the host. The tests 
 CGO_ENABLED=0 go test ./internal/history ./internal/ui/history ./internal/ui/settings ./internal/app -run '^TestHistory' -count=5
 ```
 
-Set `GOFLAGS=-tags=mygo_nowebview` on Windows. On macOS, use the SQLite library from a production bundle to verify its actual load and database operations separately from window behavior.
+On macOS, use the SQLite library from a production bundle to verify its actual load and database operations separately from window behavior.
 
 ```bash
 CGO_ENABLED=0 bun run build:mac -skip-dmg -skip-notarize
@@ -81,10 +81,10 @@ On an interactive Windows desktop, the native first-frame regression test opens 
 ```powershell
 $env:SOTTO_DESKTOP = "1"
 $env:CGO_ENABLED = "0"
-go test -tags mygo_nowebview ./internal/ui/overlay -run '^TestOverlayAppearsNearWorkAreaBottom$' -v
+go test ./internal/ui/overlay -run '^TestOverlayAppearsNearWorkAreaBottom$' -v
 Remove-Item Env:SOTTO_DESKTOP
 ```
 
-Regular Windows CI runs noninteractive tests, ONNX runtime/model preflight, repeated WinRT worker requests, e2e vet, and DPI initialization checks on x64. It builds both Windows architectures without installers, checks the OCR assets, and scans the executables for the WebView2 loader marker. Regular macOS CI runs noninteractive tests, native image conversion, Vision recognition, and isolated pasteboard tests. It builds and verifies an ad-hoc signed app and DMG and checks that Windows OCR assets are excluded. Full desktop acceptance requires an interactive session, the appropriate permissions, and hardware.
+Regular Windows CI runs noninteractive tests, ONNX runtime/model preflight, repeated WinRT worker requests, e2e vet, and DPI initialization checks on x64. It builds both Windows architectures without installers and checks that each package contains the executable and OCR assets. Regular macOS CI runs noninteractive tests, native image conversion, Vision recognition, and isolated pasteboard tests. It builds and verifies an ad-hoc signed app and DMG and checks that Windows OCR assets are excluded. Full desktop acceptance requires an interactive session, the appropriate permissions, and hardware.
 
 For POSIX shell examples on Windows, set each variable separately in PowerShell with `$env:NAME = "value"` before running the command.

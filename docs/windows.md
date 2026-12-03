@@ -165,7 +165,7 @@ See the [runtime resource lifecycle](resource-lifecycle.md) for shared defaults 
 ## 7. Updates and Packaging
 
 - `internal/platform/updates_other.go` registers MyGo's native updater with `plugins/updater/native.New`. The tray menu opens the updater and settings control automatic checks.
-- The `build:win`, `build:win:x64`, and `build:win:arm64` scripts set `mygo_nowebview` for the packaged app. The generic `bun run build` and `bun run dev` scripts use the caller's build flags.
+- Windows packages can use the system WebView2 Runtime to display imported MDict entries. Native windows start without loading WebView2.
 - The two-architecture build emits `build/windows-amd64/Sotto.exe` and `build/windows-arm64/Sotto.exe` with their respective OCR assets. MyGo also produces NSIS installers when NSIS is available and `-skip-installer` is absent.
 
 ## 8. Desktop Verification and Acceptance

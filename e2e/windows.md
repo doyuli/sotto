@@ -11,7 +11,7 @@ Run from the repository root in an interactive Windows desktop session. The smok
 ```powershell
 $env:CGO_ENABLED = "0"
 bun run build:win:x64 -skip-installer
-go test -tags e2e,mygo_nowebview ./e2e/ -v
+go test -tags e2e ./e2e/ -v
 ```
 
 ## Coverage
@@ -27,7 +27,7 @@ Hotkey combinations are parsed from the app startup log's "hotkeys in force" lin
 ## Known Test Environment Limitations
 
 - At startup, tests confirm per-monitor DPI V2 mode. If it cannot be set and the current mode differs, fail explicitly rather than testing virtualized coordinates under mixed scaling.
-- The Windows CI job uses `mygo_nowebview` for ordinary tests, MyGo vet, and OCR preflight on x64. It also vets the `e2e` package with both `e2e` and `mygo_nowebview` and runs only `TestDPIAwarenessAlreadyInitialized` from that package. CI builds both Windows architectures without installers, checks their OCR assets, and checks both executables for the `CreateCoreWebView2EnvironmentWithOptions` loader marker. Desktop interaction and native ARM64 execution require separate validation.
+- The Windows CI job runs ordinary tests, MyGo vet, and OCR preflight on x64. It vets the desktop smoke tests and runs `TestDPIAwarenessAlreadyInitialized` from that package. CI builds both Windows architectures without installers and checks that each package contains the executable and OCR assets. Desktop interaction and native ARM64 execution require separate validation.
 - Hotkeys are synthesized with `SendInput`. The test process first grants the app foreground permission with `AllowSetForegroundWindow`, modeling the foreground rights of real keyboard hotkeys.
 - This smoke test covers screenshot-window opening, cancellation, and reopening after drag cancellation. Native Tester separately covers drag geometry and cancel input. The complete Windows drag-to-capture-to-OCR path is covered by the manual acceptance checklist below. `sotto --ocr <png>` can independently check image recognition.
 
