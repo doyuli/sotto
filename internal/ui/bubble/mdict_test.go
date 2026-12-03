@@ -12,6 +12,46 @@ import (
 	"sotto/internal/translate"
 )
 
+func TestMDictShowsLoadingUntilPreviewLoads(t *testing.T) {
+	// The WebView used to show a blank surface before its first page loaded.
+	v := newBubbleView(1, testBubbleConfig(), bubbleViewActions{})
+	v.visible = true
+	// The headless Tester uses these only as placement identities.
+	current, previous := new(mygo.WebView), new(mygo.WebView)
+	v.mdict.view = current
+	v.mdict.loading = true
+	hit := translate.MDictHit{Text: "みず"}
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Children(func() {
+			v.renderMDict(c, lightBubblePalette, &hit)
+			ui.Text(c, "下一本词典")
+		})
+	}, 480, 500)
+	belowLoading, ok := tt.Find("下一本词典")
+	if !ok {
+		t.Fatal("the next dictionary should be visible")
+	}
+	if !tt.HasText("正在加载词条…") || tt.HasText(hit.Text) || tt.WebViewAt(100, 20) != nil {
+		t.Fatal("the loading indicator should occupy the preview before the first page loads")
+	}
+	if got := tt.Image().RGBAAt(100, 20).A; got != 255 {
+		t.Fatalf("the loading surface did not cover the WebView: alpha = %d", got)
+	}
+	v.finishMDictLoad(previous)
+	tt.Frame()
+	if !tt.HasText("正在加载词条…") || tt.WebViewAt(100, 20) != nil {
+		t.Fatal("a finished load from a previous WebView replaced the indicator")
+	}
+	v.finishMDictLoad(current)
+	tt.Frame()
+	if tt.HasText("正在加载词条…") || tt.HasText(hit.Text) || tt.WebViewAt(100, 20) != current {
+		t.Fatal("the finished WebView did not replace the indicator")
+	}
+	if belowPage, ok := tt.Find("下一本词典"); !ok || belowPage.Y != belowLoading.Y {
+		t.Fatal("showing the page moved the next dictionary")
+	}
+}
+
 func TestMDictCardHeaderNavigatesWithoutCollapsing(t *testing.T) {
 	// The back button is a sibling of the collapse control and only appears
 	// once the embedded page has somewhere to go back to.

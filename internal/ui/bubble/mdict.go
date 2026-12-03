@@ -15,6 +15,7 @@ import (
 type mdictPreview struct {
 	bookID      string
 	view        *mygo.WebView
+	loading     bool
 	unsubscribe func()
 	navigation  uint64
 	pendingCopy *string // An empty completed copy reports that the page has no entry text.
@@ -34,6 +35,7 @@ func (v *bubbleView) showMDict(hit translate.MDictHit) {
 	page := view.Page()
 	page.SetZoomFactor(v.mdictZoom())
 	v.mdict.view = view
+	v.mdict.loading = true
 	// A link click runs inside the WebView. Redraw the native toolbar when
 	// navigation updates the browser history.
 	redraw := view.Window().Invalidate
@@ -42,10 +44,22 @@ func (v *bubbleView) showMDict(hit translate.MDictHit) {
 		v.mdict.pendingCopy = nil
 		redraw()
 	})
-	offFinish := page.OnDidFinishLoad(redraw)
+	finish := func() {
+		v.finishMDictLoad(view)
+		redraw()
+	}
+	offFinish := page.OnDidFinishLoad(finish)
+	offFail := page.OnDidFailLoad(func(*mygo.LoadError) { finish() })
 	v.mdict.unsubscribe = func() {
 		offNavigate()
 		offFinish()
+		offFail()
+	}
+}
+
+func (v *bubbleView) finishMDictLoad(view *mygo.WebView) {
+	if v.mdict.view == view {
+		v.mdict.loading = false
 	}
 }
 
@@ -69,6 +83,7 @@ func (v *bubbleView) setMDictVisible(visible bool) {
 }
 
 func (v *bubbleView) releaseMDict() {
+	v.mdict.loading = false
 	v.mdict.pendingCopy = nil
 	if v.mdict.unsubscribe != nil {
 		v.mdict.unsubscribe()
@@ -100,7 +115,18 @@ func (v *bubbleView) renderMDict(c *ui.Context, p bubblePalette, hit *translate.
 	}
 	if v.mdict.view != nil {
 		height := float32(min(max(v.maxHeight-280, 200), 400))
-		ui.WebView(c, v.mdict.view).Height(height).Radius(8)
+		preview := ui.WebView(c, v.mdict.view).Height(height).Radius(8)
+		if v.mdict.loading {
+			// Keep the preview in place so the page can lay itself out while covered.
+			preview.Children(func() {
+				ui.Row(c).Absolute().Top(0).Left(0).Fill().Background(p.cardBody).Center().Gap(8).Children(func() {
+					if !c.Preferences().ReduceMotion {
+						ui.Spinner(c).Size(14, 14).TextColor(p.muted).Role(ui.RoleNone)
+					}
+					ui.Text(c, "正在加载词条…").FontSize(13).TextColor(p.muted)
+				})
+			})
+		}
 	} else if v.visible {
 		ui.Text(c, hit.Text).Selectable().
 			FontSize(float32(config.NormalizeBodyFontSize(v.settings.BodyFontSize))).
