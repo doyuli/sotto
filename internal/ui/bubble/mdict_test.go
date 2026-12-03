@@ -37,19 +37,84 @@ func TestMDictShowsLoadingUntilPreviewLoads(t *testing.T) {
 	if got := tt.Image().RGBAAt(100, 20).A; got != 255 {
 		t.Fatalf("the loading surface did not cover the WebView: alpha = %d", got)
 	}
-	v.finishMDictLoad(previous)
+	v.applyMDictLayout(previous, 0, 52, -1)
 	tt.Frame()
 	if !tt.HasText("正在加载词条…") || tt.WebViewAt(100, 20) != nil {
 		t.Fatal("a finished load from a previous WebView replaced the indicator")
 	}
-	v.finishMDictLoad(current)
+	v.applyMDictLayout(current, 0, 52, -1)
 	v.failMDictLoad(current) // A failed subsequent link must leave Back available.
 	tt.Frame()
 	if tt.HasText("正在加载词条…") || tt.HasText(hit.Definition) || tt.WebViewAt(100, 20) != current {
 		t.Fatal("the finished WebView did not replace the indicator")
 	}
-	if belowPage, ok := tt.Find("下一本词典"); !ok || belowPage.Y != belowLoading.Y {
-		t.Fatal("showing the page moved the next dictionary")
+	if belowPage, ok := tt.Find("下一本词典"); !ok || belowPage.Y >= belowLoading.Y {
+		t.Fatal("a short word retained the loading placeholder's height")
+	}
+	// A font-size change can leave the measured CSS height unchanged.
+	v.settings.BodyFontSize = 24
+	tt.Frame()
+	if belowZoomed, ok := tt.Find("下一本词典"); !ok || belowZoomed.Y <= 52 {
+		t.Fatal("enlarging the text left the preview at its old height")
+	}
+}
+
+func TestMDictUsesBubbleScrollForLongEntriesAndLinks(t *testing.T) {
+	// The fixed inner viewport hid the rest of the article from the bubble's scroll.
+	v := newBubbleView(1, testBubbleConfig(), bubbleViewActions{})
+	v.visible = true
+	view := new(mygo.WebView)
+	v.mdict.view = view
+	v.navigateMDict(false)
+	first := v.mdict.navigation
+	v.applyMDictLayout(view, first, 900, -1)
+	hit := translate.MDictHit{ID: "book", Title: "词典", Word: "water"}
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Scroll(c).Fill().TrackScroll(&v.scroll).Children(func() {
+			ui.Text(c, "词典标题").Height(60)
+			v.renderMDict(c, lightBubblePalette, &hit)
+			v.renderMDictTools(c, lightBubblePalette, &hit, true)
+		})
+		c.Root().DrawOver(func(_ *ui.Painter, _ ui.Rect) {
+			if v.applyMDictScroll(c) {
+				c.Services().Invalidate()
+			}
+		})
+	}, 480, 450)
+	tt.Scroll(100, 30, 0, 2000)
+	if button, ok := tt.Find("复制 词典 词条"); !ok || button.Y+button.H > 450 || v.scroll.Y < 500 {
+		t.Fatalf("the outer scroll did not reach the end of the entry: button=%v, y=%v", button, v.scroll.Y)
+	}
+	position := v.scroll.Y
+	v.navigateMDict(false)
+	v.applyMDictLayout(view, first, 120, -1) // Old WebView work must not resize the new page.
+	if v.mdict.height != 900 {
+		t.Fatal("a stale measurement resized the linked entry")
+	}
+	v.applyMDictLayout(view, v.mdict.navigation, 1100, 380)
+	tt.Frame()
+	tt.Frame()
+	if v.scroll.Y != 440 {
+		t.Fatalf("linked fragment scrolled to %v, want 440", v.scroll.Y)
+	}
+	// A link can revisit the first page before Back traverses both visits.
+	v.navigateMDict(false)
+	v.applyMDictLayout(view, v.mdict.navigation, 900, 110)
+	tt.Frame()
+	tt.Frame()
+	v.navigateMDict(true)
+	v.applyMDictLayout(view, v.mdict.navigation, 1100, -1)
+	tt.Frame()
+	tt.Frame()
+	if v.scroll.Y != 440 {
+		t.Fatalf("first Back scrolled to %v, want 440", v.scroll.Y)
+	}
+	v.navigateMDict(true)
+	v.applyMDictLayout(view, v.mdict.navigation, 900, -1)
+	tt.Frame()
+	tt.Frame()
+	if v.scroll.Y != position {
+		t.Fatalf("Back scrolled to %v, want %v", v.scroll.Y, position)
 	}
 }
 

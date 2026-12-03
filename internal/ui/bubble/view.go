@@ -216,6 +216,7 @@ type bubbleView struct {
 	headerHandle   ui.Handle
 	bodyHandle     ui.Handle
 	composerHandle ui.Handle
+	mdictHost      ui.Handle
 	scroll         ui.ScrollState
 	composerScroll ui.ScrollState
 	readingScroll  shared.ScrollProgress
@@ -941,7 +942,9 @@ func (v *bubbleView) render(c *ui.Context) {
 		}
 		// Caret reveal can scroll the editor during layout, after the theme
 		// was chosen. Rebuild once to reveal its scrollbar without another input.
-		if v.readingScroll.Restore(&v.scroll) || v.measuredVersion != version ||
+		scrolledMDict := v.applyMDictScroll(c)
+		restored := v.readingScroll.Restore(&v.scroll)
+		if restored || scrolledMDict || v.measuredVersion != version ||
 			v.bodyScrollbar.x != v.scroll.X || v.bodyScrollbar.y != v.scroll.Y ||
 			v.inputScrollbar.x != v.composerScroll.X || v.inputScrollbar.y != v.composerScroll.Y {
 			services.Invalidate()
@@ -1356,7 +1359,10 @@ func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card
 		if !collapsed && v.mdict.view != nil {
 			page := v.mdict.view.Page()
 			if page.CanGoBack() {
-				goBack = page.GoBack
+				goBack = func() {
+					v.mdict.back = true
+					page.GoBack()
+				}
 			}
 		}
 	}

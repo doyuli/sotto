@@ -232,6 +232,7 @@ const dictionaryPageStart = `<meta charset="utf-8"><meta name="viewport" content
 :where(:root){background:#fff;color:#222}
 @media (prefers-color-scheme:dark){:where(:root){background:#303132;color:#f3f4f5}}
 html,body{margin:0;padding:0}
+html{overflow-y:hidden}
 body{padding:8px 12px;overflow-wrap:break-word}
 img{max-width:100%}
 section+section{margin-top:1.25em}
@@ -257,7 +258,10 @@ document.addEventListener('click',function(e){
  try{id=decodeURIComponent(id);}catch(_){}
  var target=document.getElementById(id)||document.getElementsByName(id)[0];
  e.preventDefault();
- if(target)target.scrollIntoView();
+ if(target){
+  window.sottoEntryAnchor=target;
+  window.dispatchEvent(new Event('sotto-entry-anchor'));
+ }
 });
 </script></head><body>`
 

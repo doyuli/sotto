@@ -2,6 +2,7 @@ package bubble
 
 import (
 	"context"
+	"math"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -20,6 +21,14 @@ type mdictPreview struct {
 	close       func()
 	navigation  uint64
 	pendingCopy *string // An empty completed copy reports that the page has no entry text.
+
+	height       float64 // Measured in CSS pixels, independent of the bubble's reading size.
+	top          float32 // Position of the preview in the bubble's scroll content.
+	cancelLayout context.CancelFunc
+	back         bool
+	positions    []float32
+	afterLoad    *float32
+	scrollTo     *float32
 }
 
 func (v *bubbleView) showMDict(hit translate.MDictHit) {
@@ -48,14 +57,17 @@ func (v *bubbleView) showMDict(hit translate.MDictHit) {
 	// A link click runs inside the WebView. Redraw the native toolbar when
 	// navigation updates the browser history.
 	window := view.Window()
+	followFragment := true
 	offNavigate := page.OnDidNavigate(func(string) {
-		v.mdict.navigation++
-		v.mdict.pendingCopy = nil
-		window.Invalidate()
+		if v.mdict.view == view {
+			followFragment = !v.mdict.back
+			v.navigateMDict(v.mdict.back)
+			v.mdict.back = false
+			window.Invalidate()
+		}
 	})
 	offFinish := page.OnDidFinishLoad(func() {
-		v.finishMDictLoad(view)
-		window.Invalidate()
+		v.watchMDictLayout(view, followFragment)
 	})
 	offFail := page.OnDidFailLoad(func(*mygo.LoadError) {
 		// Leave the native load callback before destroying the failed preview.
@@ -81,12 +93,6 @@ func (v *bubbleView) failMDictLoad(view *mygo.WebView) {
 	}
 }
 
-func (v *bubbleView) finishMDictLoad(view *mygo.WebView) {
-	if v.mdict.view == view {
-		v.mdict.loading = false
-	}
-}
-
 func (v *bubbleView) setMDictVisible(visible bool) {
 	v.visible = visible
 	if !visible && (v.mdict.view != nil || v.mdict.failed) {
@@ -98,6 +104,9 @@ func (v *bubbleView) setMDictVisible(visible bool) {
 }
 
 func (v *bubbleView) releaseMDict() {
+	if v.mdict.cancelLayout != nil {
+		v.mdict.cancelLayout()
+	}
 	closeView := v.mdict.close
 	v.mdict = mdictPreview{}
 	if closeView != nil {
@@ -140,8 +149,11 @@ func (v *bubbleView) renderMDict(c *ui.Context, p bubblePalette, hit *translate.
 		return
 	}
 
-	height := float32(min(max(v.maxHeight-280, 200), 400))
-	host := ui.Box(c.Key("mdict-preview")).Height(height).Radius(8).Clip()
+	height := float32(math.Ceil(v.mdict.height * v.mdictZoom()))
+	if height == 0 {
+		height = 96
+	}
+	host := ui.Box(c.Key("mdict-preview")).Height(height).Shrink(0).Radius(8).Clip().Bind(&v.mdictHost)
 	if host.InView() && v.mdict.view == nil {
 		v.showMDict(*hit)
 		if v.mdict.failed {

@@ -573,9 +573,10 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 				return nil, fmt.Errorf("system WebView is unavailable")
 			}
 			return b.win.NewWebView(mygo.WebViewOptions{
-				URL:             url,
-				Page:            mygo.PageOptions{Untrusted: true},
-				BackgroundColor: "light-dark(#ffffff, #303132)",
+				URL:               url,
+				Page:              mygo.PageOptions{Untrusted: true},
+				BackgroundColor:   "light-dark(#ffffff, #303132)",
+				ScrollToContainer: true,
 			})
 		},
 		copyText: func(_ *ui.Context, text string) error {
