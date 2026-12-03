@@ -172,7 +172,7 @@ func renderMDictLoading(c *ui.Context, p bubblePalette) {
 }
 
 func (v *bubbleView) renderMDictTools(c *ui.Context, p bubblePalette, hit *translate.MDictHit, ready bool) {
-	ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+	ui.Row(c).Padding(4, 0, 0, 0).AlignItems(ui.Center).Gap(6).Children(func() {
 		renderCopyButton(c.Key("copy"), p, "复制 "+hit.Title+" 词条", "复制词条", ready, func() {
 			v.copyMDict(c, hit)
 		})

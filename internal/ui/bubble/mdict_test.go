@@ -77,6 +77,12 @@ func TestMDictFailedOpeningPageShowsCopyableDefinition(t *testing.T) {
 	if closed != 1 || !tt.HasText("水") {
 		t.Fatal("the failed preview was not replaced by its local definition")
 	}
+	// MDict used to place the copy button above the entry, unlike other cards.
+	definition, foundDefinition := tt.Find(hit.Definition)
+	copyButton, foundCopy := tt.Find("复制 词典 词条")
+	if !foundDefinition || !foundCopy || copyButton.Y < definition.Y+definition.H {
+		t.Fatalf("copy button should be below the definition: definition=%v, copy=%v", definition, copyButton)
+	}
 	if err := tt.Click("复制 词典 词条"); err != nil || tt.Clipboard() != hit.CopyText() {
 		t.Fatalf("fallback copy = %q, %v", tt.Clipboard(), err)
 	}
@@ -166,6 +172,7 @@ func TestMDictCardsOpenVisibleOriginalAndCopySelectedBook(t *testing.T) {
 	if len(opened) != 2 || !tt.HasText("みず") {
 		t.Fatal("switching books should open its preview once and fall back on failure")
 	}
+	tt.Scroll(240, 400, 0, 2000) // A long definition puts the card actions below the viewport.
 	if err := tt.Click("重试原版"); err != nil {
 		t.Fatal(err)
 	}
@@ -178,6 +185,7 @@ func TestMDictCardsOpenVisibleOriginalAndCopySelectedBook(t *testing.T) {
 	if !tt.HasText("みず") {
 		t.Fatal("definition missing when the system WebView is unavailable")
 	}
+	tt.Scroll(240, 400, 0, 2000)
 	if err := tt.Click("复制 日汉双解学习词典 词条"); err != nil {
 		t.Fatal(err)
 	}

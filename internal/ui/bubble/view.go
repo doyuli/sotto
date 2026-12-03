@@ -1382,7 +1382,6 @@ func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card
 		ui.Column(c).Padding(12, 14, 10, 14).Gap(6).Children(func() {
 			switch {
 			case hit != nil:
-				v.renderMDictTools(c, p, hit, ready)
 				v.renderMDict(c, p, hit)
 			case card.Dictionary != nil:
 				v.renderDictionary(c, p, card.Dictionary, ready)
@@ -1422,7 +1421,9 @@ func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card
 				})
 			}
 
-			if hit == nil && card.Text != "" {
+			if hit != nil {
+				v.renderMDictTools(c, p, hit, ready)
+			} else if card.Text != "" {
 				ui.Row(c).Padding(4, 0, 0, 0).AlignItems(ui.Center).Wrap().Gap(2).Children(func() {
 					if card.Dictionary != nil {
 						v.renderResultCopyButton(c.Key("copy"), p, "复制词条", "复制词条", card.Text, ready)
