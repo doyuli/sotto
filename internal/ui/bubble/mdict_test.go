@@ -12,6 +12,61 @@ import (
 	"sotto/internal/translate"
 )
 
+func TestMDictCardHeaderNavigatesWithoutCollapsing(t *testing.T) {
+	// The back button is a sibling of the collapse control and only appears
+	// once the embedded page has somewhere to go back to.
+	title := "牛津高阶"
+	canGoBack := false
+	backs, toggles := 0, 0
+	tt := ui.NewTester(func(c *ui.Context) {
+		var back func()
+		if canGoBack {
+			back = func() {
+				backs++
+				canGoBack = false
+			}
+		}
+		renderCardHeader(c, lightBubblePalette, title, false, false, back, func() { toggles++ })
+	}, 480, 80)
+	root, ok := tt.Find("折叠 " + title)
+	if !ok {
+		t.Fatal("root card header is missing")
+	}
+	if _, ok := tt.Find("返回上一词条"); ok {
+		t.Fatal("opening entry showed a back button")
+	}
+	canGoBack = true
+	tt.Frame()
+	linked, ok := tt.Find("折叠 " + title)
+	if !ok {
+		t.Fatal("linked entry card header is missing")
+	}
+	back, ok := tt.Find("返回上一词条")
+	titleBounds, foundTitle := tt.Find(title)
+	if !ok || !foundTitle || back.X < titleBounds.X+titleBounds.W || back.X+back.W >= linked.X+linked.W-24 {
+		t.Fatalf("back control must sit beside the title and before the collapse icon: title=%v back=%v header=%v", titleBounds, back, linked)
+	}
+	if linked != root {
+		t.Fatalf("jumping moved the collapse control from %v to %v", root, linked)
+	}
+	tt.ClickAt(linked.X+linked.W-20, linked.Y+linked.H/2)
+	if toggles != 1 || backs != 0 {
+		t.Fatal("clicking the right edge must still toggle the card")
+	}
+	if err := tt.Click("返回上一词条"); err != nil {
+		t.Fatal(err)
+	}
+	if backs != 1 || toggles != 1 {
+		t.Fatalf("back click ran back %d times and toggled the card %d times", backs, toggles)
+	}
+	if _, ok := tt.Find("返回上一词条"); ok {
+		t.Fatal("back button remained visible at the opening entry")
+	}
+	if err := tt.Click("折叠 " + title); err != nil || toggles != 2 {
+		t.Fatalf("collapse control failed: toggles=%d, err=%v", toggles, err)
+	}
+}
+
 func TestMDictCardsOpenOneBookAndCopyThatBook(t *testing.T) {
 	// Listing additional matches must not allocate a second WebView until
 	// the user opens another card, and each copy action belongs to its book.

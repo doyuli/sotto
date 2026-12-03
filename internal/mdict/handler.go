@@ -130,7 +130,7 @@ func (s *Library) serveEntry(w http.ResponseWriter, r *http.Request, book *bookR
 		return
 	}
 	for _, entry := range entries {
-		if _, err := io.WriteString(w, "<section>"); err != nil {
+		if _, err := io.WriteString(w, "<section data-sotto-entry>"); err != nil {
 			return
 		}
 		if _, err := io.WriteString(w, rewriteLinks(entry, scope)); err != nil {
@@ -194,11 +194,24 @@ const dictionaryPageStart = `<meta charset="utf-8"><meta name="viewport" content
 document.addEventListener('click',function(e){
  if(e.defaultPrevented)return;
  var a=e.target.closest&&e.target.closest('a[href]');
- if(!a||!a.pathname.includes('/__audio/'))return;
+ if(!a)return;
+ if(a.pathname.includes('/__audio/')){
+  e.preventDefault();
+  if(window.sottoAudio)window.sottoAudio.pause();
+  window.sottoAudio=new Audio(a.href);
+  window.sottoAudio.play().catch(function(){});
+  return;
+ }
+ if(e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||!a.hash)return;
+ var href=a.getAttribute('href').trim();
+ // Treat fragment-only links as local even when a companion volume sets <base>.
+ if(href[0]!=='#'&&(a.protocol!==location.protocol||a.host!==location.host||
+    a.pathname!==location.pathname||a.search!==location.search))return;
+ var id=a.hash.slice(1);
+ try{id=decodeURIComponent(id);}catch(_){}
+ var target=document.getElementById(id)||document.getElementsByName(id)[0];
  e.preventDefault();
- if(window.sottoAudio)window.sottoAudio.pause();
- window.sottoAudio=new Audio(a.href);
- window.sottoAudio.play().catch(function(){});
+ if(target)target.scrollIntoView();
 });
 </script></head><body>`
 

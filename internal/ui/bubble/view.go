@@ -24,6 +24,7 @@ var (
 	pinFilledSVG   = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24"><path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1z" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`))
 	swapSVG        = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24"><path d="m16 3 4 4-4 4M20 7H4M8 21l-4-4 4-4M4 17h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`))
 	chevronLeftSVG = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`))
+	entryBackSVG   = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24"><path d="m10 5-5 5 5 5M5 10h9a5 5 0 0 1 0 10h-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`))
 )
 
 // bubblePalette mirrors the Sotto bubble tokens in DESIGN.md / style.css so the
@@ -827,13 +828,17 @@ func (v *bubbleView) renderPlaybackButton(c *ui.Context, p bubblePalette, label,
 }
 
 func (v *bubbleView) renderResultCopyButton(c *ui.Context, p bubblePalette, label, tip, text string, ready bool) {
+	renderCopyButton(c, p, label, tip, ready, func() { v.copyAndToast(c, text, "已复制") })
+}
+
+func renderCopyButton(c *ui.Context, p bubblePalette, label, tip string, ready bool, copyResult func()) {
 	btn := ui.ButtonBase(c).Label(label).Tooltip(tip).Disabled(!ready).
 		Cursor(ui.CursorPointer).Size(24, 24).Radius(6).Center()
 	if ready && btn.Hovered() {
 		btn.Background(p.hover)
 	}
 	if btn.Clicked() {
-		v.copyAndToast(c, text, "已复制")
+		copyResult()
 	}
 	btn.Children(func() {
 		color := p.icon
@@ -1292,55 +1297,74 @@ func (v *bubbleView) renderResults(c *ui.Context, p bubblePalette) bool {
 	return hasResult
 }
 
-func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card *bubbleCard, hit *translate.MDictHit) bool {
-	collapsed := v.collapsed[svc]
-	title := shared.ServiceName(svc)
-	headerAction := "折叠 "
-	if hit != nil {
-		collapsed = v.mdict.bookID != hit.ID
-		title = hit.Title
-	}
+func renderCardHeader(c *ui.Context, p bubblePalette, title string, collapsed, streaming bool, goBack, toggle func()) {
+	label := "折叠 " + title
 	if collapsed {
-		headerAction = "展开 "
+		label = "展开 " + title
 	}
-	ui.Column(c).Radius(12).Clip().Background(p.cardBody).Children(func() {
-		header := ui.ButtonBase(c.Key("header")).
-			Label(headerAction+title).
-			Expanded(!collapsed).
-			Padding(7, 10, 7, 14).
-			Background(p.cardHead).
-			AlignItems(ui.Center).
-			Gap(6).
-			Cursor(ui.CursorPointer).
-			OnClick(func() {
-				switch {
-				case hit == nil:
-					v.collapsed[svc] = !v.collapsed[svc]
-				case collapsed:
-					v.showMDict(*hit)
-				default:
-					v.resetMDict()
-				}
-				v.bumpContent()
-				v.animateHeight = true
-			})
-		header.Children(func() {
-			ui.Text(c, title).FontSize(13).FontWeight(500).TextColor(p.fg.Alpha(0.9)).SingleLine()
-			ui.Spacer(c)
-			if card.Streaming {
-				ui.Text(c, "生成中").FontSize(12).TextColor(p.muted).SingleLine()
+	ui.Box(c.Key("header-row")).Background(p.cardHead).Children(func() {
+		header := ui.ButtonBase(c.Key("header")).Label(label).Expanded(!collapsed).
+			Cursor(ui.CursorPointer).OnClick(toggle)
+		content := header
+		if goBack != nil {
+			// The Back button is a separate target above the full-width toggle.
+			header.Absolute().Top(0).Right(0).Bottom(0).Left(0)
+			content = ui.Row(c.Key("header-content")).FillWidth().ZIndex(1).PassThrough()
+		}
+		content.Padding(7, 10, 7, 14).AlignItems(ui.Center).Gap(6).Children(func() {
+			ui.Text(c, title).FontSize(13).FontWeight(500).TextColor(p.fg.Alpha(0.9)).
+				SingleLine().Ellipsis("…").MinWidth(0).PassThrough()
+			if goBack != nil {
+				const label = "返回上一词条"
+				renderHeaderAction(c, p, headerAction{
+					label: label, tooltip: label, icon: entryBackSVG, onClick: goBack,
+				})
 			}
-			ui.Box(c).Size(24, 24).Center().Children(func() {
+			ui.Spacer(c).PassThrough()
+			if streaming {
+				ui.Text(c, "生成中").FontSize(12).TextColor(p.muted).SingleLine().PassThrough()
+			}
+			ui.Box(c).Size(24, 24).Shrink(0).Center().IgnoreInput(true).Children(func() {
 				color := p.muted
 				if header.Hovered() {
 					color = p.fg
 				}
+				icon := shared.ChevronDown
 				if collapsed {
-					ui.Icon(c, chevronLeftSVG).Size(14, 14).TextColor(color)
-				} else {
-					ui.Icon(c, shared.ChevronDown).Size(14, 14).TextColor(color)
+					icon = chevronLeftSVG
 				}
+				ui.Icon(c, icon).Size(14, 14).TextColor(color)
 			})
+		})
+	})
+}
+
+func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card *bubbleCard, hit *translate.MDictHit) bool {
+	collapsed := v.collapsed[svc]
+	title := shared.ServiceName(svc)
+	var goBack func()
+	if hit != nil {
+		collapsed = v.mdict.bookID != hit.ID
+		title = hit.Title
+		if !collapsed && v.mdict.view != nil {
+			page := v.mdict.view.Page()
+			if page.CanGoBack() {
+				goBack = page.GoBack
+			}
+		}
+	}
+	ui.Column(c).Radius(12).Clip().Background(p.cardBody).Children(func() {
+		renderCardHeader(c, p, title, collapsed, card.Streaming, goBack, func() {
+			switch {
+			case hit == nil:
+				v.collapsed[svc] = !v.collapsed[svc]
+			case collapsed:
+				v.showMDict(*hit)
+			default:
+				v.resetMDict()
+			}
+			v.bumpContent()
+			v.animateHeight = true
 		})
 
 		if collapsed {
@@ -1393,7 +1417,9 @@ func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card
 			if card.Text != "" {
 				ui.Row(c).Padding(4, 0, 0, 0).AlignItems(ui.Center).Wrap().Gap(2).Children(func() {
 					if hit != nil {
-						v.renderResultCopyButton(c.Key("copy"), p, "复制 "+title+" 词条", "复制词条", hit.Text, ready)
+						renderCopyButton(c.Key("copy"), p, "复制 "+title+" 词条", "复制词条", ready, func() {
+							v.copyMDict(c, hit)
+						})
 						return
 					}
 					if card.Dictionary != nil {
