@@ -575,7 +575,7 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 			return b.win.NewWebView(mygo.WebViewOptions{
 				URL:             url,
 				Page:            mygo.PageOptions{Untrusted: true},
-				BackgroundColor: "#ffffff",
+				BackgroundColor: "light-dark(#ffffff, #303132)",
 			})
 		},
 		copyText: func(_ *ui.Context, text string) error {

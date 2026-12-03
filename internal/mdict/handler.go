@@ -189,7 +189,15 @@ const dictionaryContentPolicy = "default-src 'self' sotto-mdict:; script-src 'se
 const documentHead = `<!doctype html><html><head>`
 
 const dictionaryPageStart = `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>html,body{margin:0;padding:0;background:#fff;color:#222}body{padding:8px 12px;overflow-wrap:break-word}img{max-width:100%}section+section{margin-top:1.25em}</style>
+<meta name="color-scheme" content="light dark">
+<style>
+:where(:root){background:#fff;color:#222}
+@media (prefers-color-scheme:dark){:where(:root){background:#303132;color:#f3f4f5}}
+html,body{margin:0;padding:0}
+body{padding:8px 12px;overflow-wrap:break-word}
+img{max-width:100%}
+section+section{margin-top:1.25em}
+</style>
 <script>
 document.addEventListener('click',function(e){
  if(e.defaultPrevented)return;

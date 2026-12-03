@@ -53,6 +53,11 @@ func TestLibraryServesOriginalEntriesAndSplitResources(t *testing.T) {
 		!strings.Contains(response.Body.String(), `href="#sense"`) || !strings.Contains(response.Body.String(), `href="book.css"`) {
 		t.Fatalf("dictionary page response = %d %s", response.Code, response.Body.String())
 	}
+	// The page canvas and its defaults used to stay light in a dark bubble.
+	if body := response.Body.String(); !strings.Contains(body, `<meta name="color-scheme" content="light dark">`) ||
+		!strings.Contains(body, `@media (prefers-color-scheme:dark)`) {
+		t.Fatal("dictionary page did not opt into system appearance")
+	}
 	if policy := response.Header().Get("Content-Security-Policy"); !strings.Contains(policy, "object-src 'none'") || strings.Contains(policy, "https:") {
 		t.Fatalf("dictionary content policy = %q", policy)
 	}
