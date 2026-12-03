@@ -107,7 +107,10 @@ func (a *application) ready() {
 			log.Printf("initialize MDict: %v", err)
 		} else {
 			a.mdict = library
-			mygo.App.OnQuit(library.Close)
+			mygo.App.OnQuit(func() {
+				mygo.Protocol.Unhandle(mdict.Scheme)
+				library.Close()
+			})
 		}
 	}
 	a.cfgPath = filepath.Join(dir, "settings.json")

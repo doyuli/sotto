@@ -36,7 +36,7 @@ func (a *application) changeMDict(ctx context.Context, remove string) ([]transla
 	if len(paths) == 0 {
 		return a.mdict.Books(), nil
 	}
-	first := len(a.mdict.Books()) == 0
+	first := !a.mdict.HasBooks()
 	if err := a.mdict.Add(ctx, paths[0]); err != nil {
 		return a.mdict.Books(), usermessage.Explain(err, "无法读取 MDX 词典，请检查格式和编码")
 	}

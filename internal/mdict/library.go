@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -42,21 +41,21 @@ func (b Book) DisplayName() string {
 }
 
 type Library struct {
-	mu    sync.Mutex
-	path  string
-	books []*bookReader
+	mu     sync.Mutex
+	path   string
+	closed bool
+	books  []*bookReader
 }
 
 type bookReader struct {
 	book Book
 
-	mu       sync.Mutex
-	retired  bool
-	source   *Archive
-	volumes  []string
-	archives map[string]*Archive
-	timer    *time.Timer
-	deadline time.Time
+	mu                    sync.Mutex
+	retired               bool
+	source                *Archive
+	volumes               []string
+	archives              map[string]*Archive
+	indexIdle, assetsIdle idleTimer
 }
 
 func OpenLibrary(path string) (*Library, error) {
@@ -84,6 +83,15 @@ func bookID(path string) string {
 	return hex.EncodeToString(sum[:12])
 }
 
+func (s *Library) HasBooks() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.books) != 0
+}
+
 func (s *Library) Books() []Book {
 	if s == nil {
 		return nil
@@ -109,56 +117,74 @@ func (s *Library) Add(ctx context.Context, path string) error {
 	if err != nil {
 		return err
 	}
-	defer source.Close()
 	title := source.Title()
 	if title == "" {
 		title = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	}
 	id := bookID(path)
-	reader := &bookReader{book: Book{ID: id, Title: title, Path: path}}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	reader := &bookReader{book: Book{ID: id, Title: title, Path: path}, source: source}
+	if err := s.update(ctx, id, reader); err != nil {
+		source.Close()
 		return err
 	}
-	next := slices.Clone(s.books)
-	index := slices.IndexFunc(next, func(b *bookReader) bool { return b.book.ID == id })
-	if index == -1 {
-		next = append(next, reader)
-	} else {
-		next[index] = reader
-	}
-	if err := s.save(next); err != nil {
-		return err
-	}
-	if index != -1 {
-		s.books[index].retire()
-	}
-	s.books = next
 	return nil
 }
 
 func (s *Library) Remove(id string) error {
+	return s.update(context.Background(), id, nil)
+}
+
+func (s *Library) update(ctx context.Context, id string, replacement *bookReader) error {
+	var retired *bookReader
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	index := slices.IndexFunc(s.books, func(b *bookReader) bool { return b.book.ID == id })
-	if index == -1 {
-		return nil
+	defer func() {
+		s.mu.Unlock()
+		// Readers of other books need not wait for an in-flight lookup to finish.
+		if retired != nil {
+			retired.retire()
+		}
+	}()
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	next := slices.Delete(slices.Clone(s.books), index, index+1)
+	if s.closed {
+		return os.ErrClosed
+	}
+	index := slices.IndexFunc(s.books, func(b *bookReader) bool { return b.book.ID == id })
+	next := slices.Clone(s.books)
+	switch {
+	case index < 0 && replacement == nil:
+		return nil
+	case index < 0:
+		next = append(next, replacement)
+	case replacement == nil:
+		next = slices.Delete(next, index, index+1)
+	default:
+		next[index] = replacement
+	}
 	if err := s.save(next); err != nil {
 		return err
 	}
-	s.books[index].retire()
+	if index >= 0 {
+		retired = s.books[index]
+	}
+	if replacement != nil {
+		// The validation scan already built the exact index needed for lookup.
+		replacement.mu.Lock()
+		replacement.indexIdle.touch(&replacement.mu, replacement.closeSource)
+		replacement.mu.Unlock()
+	}
 	s.books = next
 	return nil
 }
 
 func (s *Library) Close() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, reader := range s.books {
+	readers := s.books
+	s.books = nil
+	s.closed = true
+	s.mu.Unlock()
+	for _, reader := range readers {
 		reader.retire()
 	}
 }
@@ -206,6 +232,9 @@ func (s *Library) Articles(ctx context.Context, id, word string) ([]string, erro
 	if b.retired {
 		return nil, os.ErrNotExist
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if b.source == nil {
 		source, err := Open(ctx, b.book.Path, false)
 		if err != nil {
@@ -213,7 +242,7 @@ func (s *Library) Articles(ctx context.Context, id, word string) ([]string, erro
 		}
 		b.source = source
 	}
-	defer b.touch()
+	defer b.indexIdle.touch(&b.mu, b.closeSource)
 	return b.source.articles(ctx, word)
 }
 
@@ -221,35 +250,50 @@ func (b *bookReader) retire() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.retired = true
-	b.closeArchives()
+	b.indexIdle.stop()
+	b.assetsIdle.stop()
+	b.closeSource()
+	b.closeAssets()
 }
 
-func (b *bookReader) touch() {
-	b.deadline = time.Now().Add(indexIdle)
-	if b.timer == nil {
-		b.timer = time.AfterFunc(indexIdle, b.expire)
-	} else {
-		b.timer.Reset(indexIdle)
+type idleTimer struct {
+	timer    *time.Timer
+	deadline time.Time
+}
+
+// The caller holds mu. A callback already queued before Reset must respect
+// the new deadline when it acquires the lock.
+func (t *idleTimer) touch(mu *sync.Mutex, release func()) {
+	t.deadline = time.Now().Add(indexIdle)
+	if t.timer != nil {
+		t.timer.Reset(indexIdle)
+		return
+	}
+	t.timer = time.AfterFunc(indexIdle, func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if t.timer != nil && !time.Now().Before(t.deadline) {
+			release()
+			t.timer = nil
+		}
+	})
+}
+
+func (t *idleTimer) stop() {
+	if t.timer != nil {
+		t.timer.Stop()
+		t.timer = nil
 	}
 }
 
-func (b *bookReader) expire() {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.timer != nil && !time.Now().Before(b.deadline) {
-		b.closeArchives()
-	}
-}
-
-func (b *bookReader) closeArchives() {
-	if b.timer != nil {
-		b.timer.Stop()
-		b.timer = nil
-	}
+func (b *bookReader) closeSource() {
 	if b.source != nil {
 		b.source.Close()
 		b.source = nil
 	}
+}
+
+func (b *bookReader) closeAssets() {
 	for _, archive := range b.archives {
 		archive.Close()
 	}
@@ -262,11 +306,14 @@ func (b *bookReader) asset(ctx context.Context, name string) ([]byte, error) {
 	if b.retired {
 		return nil, os.ErrNotExist
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if b.archives == nil {
 		b.archives = make(map[string]*Archive)
 		b.volumes = resourceVolumes(b.book.Path)
 	}
-	defer b.touch()
+	defer b.assetsIdle.touch(&b.mu, b.closeAssets)
 	for range 16 {
 		data, err := b.readAsset(ctx, name)
 		if err != nil {
@@ -300,7 +347,7 @@ func (b *bookReader) readAsset(ctx context.Context, name string) ([]byte, error)
 			}
 			b.archives[path] = archive
 		}
-		data, err := archive.asset(name)
+		data, err := archive.asset(ctx, name)
 		if err == nil {
 			return data, nil
 		}
@@ -353,8 +400,4 @@ func (b *bookReader) sidecar(name string) (*os.File, error) {
 		return nil, os.ErrNotExist
 	}
 	return file, nil
-}
-
-func readAssetText(r io.Reader) ([]byte, error) {
-	return io.ReadAll(io.LimitReader(r, maxBlock+1))
 }

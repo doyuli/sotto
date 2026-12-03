@@ -306,11 +306,14 @@ func translateParts(ctx context.Context, t Translator, req Request, k KeyStore, 
 			}
 			return result, ErrResultLimit
 		}
-		if res.Text != "" {
+		if len(parts) == 1 {
+			result.Text = res.Text
+		} else if res.Text != "" {
 			if completed.Len() != 0 {
 				completed.WriteByte('\n')
 			}
 			completed.WriteString(res.Text)
+			result.Text = completed.String()
 		}
 		if result.DetectedLang == "" {
 			result.DetectedLang = res.DetectedLang
@@ -321,7 +324,6 @@ func translateParts(ctx context.Context, t Translator, req Request, k KeyStore, 
 		if res.MDict != nil {
 			result.MDict = res.MDict
 		}
-		result.Text = completed.String()
 		if err != nil {
 			if len(parts) > 1 {
 				err = fmt.Errorf("第 %d/%d 段：%w", i+1, len(parts), err)

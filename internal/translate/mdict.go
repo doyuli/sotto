@@ -29,7 +29,7 @@ type MDictResult struct {
 func AllowsMDictLookup(req Request, library *mdict.Library) bool {
 	text := strings.TrimSpace(req.Text)
 	return !req.TranslationOnly && text != "" && !strings.ContainsAny(text, "\r\n") &&
-		utf8.RuneCountInString(text) <= 100 && len(library.Books()) != 0
+		utf8.RuneCountInString(text) <= 100 && library.HasBooks()
 }
 
 func (d Dictionary) lookupMDict(ctx context.Context, req Request) (Result, error) {
@@ -38,7 +38,6 @@ func (d Dictionary) lookupMDict(ctx context.Context, req Request) (Result, error
 	}
 	word := strings.TrimSpace(req.Text)
 	var hits []MDictHit
-	var text strings.Builder
 	var lookupErr error
 	for _, book := range d.MDict.Books() {
 		if err := ctx.Err(); err != nil {
@@ -56,18 +55,23 @@ func (d Dictionary) lookupMDict(ctx context.Context, req Request) (Result, error
 			continue
 		}
 		title := book.DisplayName()
-		section := title
+		text := word + "\n\n" + title
 		if content := mdict.PlainText(articles); content != "" {
-			section += "\n" + content
+			text += "\n" + content
 		}
-		if text.Len() == 0 {
-			text.WriteString(word)
-		}
-		text.WriteString("\n\n" + section)
-		hits = append(hits, MDictHit{ID: book.ID, Title: title, Word: word, Text: word + "\n\n" + section})
+		hits = append(hits, MDictHit{ID: book.ID, Title: title, Word: word, Text: text})
 	}
 	if len(hits) > 0 {
-		return Result{Service: d.Name(), Text: text.String(), MDict: &MDictResult{Hits: hits}}, nil
+		text := hits[0].Text
+		if len(hits) > 1 {
+			var combined strings.Builder
+			combined.WriteString(text)
+			for _, hit := range hits[1:] {
+				combined.WriteString(strings.TrimPrefix(hit.Text, word))
+			}
+			text = combined.String()
+		}
+		return Result{Service: d.Name(), Text: text, MDict: &MDictResult{Hits: hits}}, nil
 	}
 	if lookupErr != nil {
 		return Result{}, usermessage.Explain(lookupErr, "无法读取词典，请检查文件路径")

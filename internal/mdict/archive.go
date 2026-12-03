@@ -1,4 +1,4 @@
-// Package mdict reads version 2 MDX dictionaries and MDD resource archives.
+// Package mdict reads MDX dictionaries and MDD resource archives.
 package mdict
 
 import (
@@ -24,9 +24,9 @@ import (
 var ErrFormat = errors.New("unsupported or invalid MDict file")
 
 const (
-	maxBlock  = 32 << 20
-	maxHeader = 2 << 20
-	maxKeys   = 2_000_000
+	maxBlock         = 32 << 20
+	maxHeader        = 2 << 20
+	maxUnorderedKeys = 2_000_000
 )
 
 type block struct {
@@ -46,8 +46,16 @@ type Archive struct {
 	size           int64
 	wide           bool
 	title          string
-	keys           []key
+	keys           []key // Fallback for archives whose record offsets are not in order.
+	keyBlocks      []keyBlock
+	recordBytes    int64
 	blocks         []block
+}
+
+type keyBlock struct {
+	start, compressed, raw, count int64
+	low, high                     string
+	end                           int64
 }
 
 type key struct {
@@ -57,7 +65,7 @@ type key struct {
 	name   string
 }
 
-// Open reads the index of an unencrypted version 2 archive.
+// Open validates the archive and indexes the ranges of its key blocks.
 func Open(ctx context.Context, path string, resource bool) (*Archive, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -163,11 +171,14 @@ func (a *Archive) readIndex(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	keys, pos, err := a.readKeys(ctx, a.file, headerEnd)
+	pos, count, err := a.readKeyIndex(ctx, a.file, headerEnd)
 	if err != nil {
 		return err
 	}
-	return a.readRecords(a.file, pos, keys)
+	if err := a.readRecords(a.file, pos, count); err != nil {
+		return err
+	}
+	return a.indexKeys(ctx, count)
 }
 
 func (a *Archive) read(file *os.File, offset, size int64) ([]byte, error) {
@@ -211,9 +222,13 @@ func (a *Archive) unpackBlock(file *os.File, offset, size, expanded int64, encry
 			return nil, fmt.Errorf("open zlib block: %w", err)
 		}
 		defer reader.Close()
-		data, err = io.ReadAll(io.LimitReader(reader, expanded+1))
-		if err != nil {
+		data = make([]byte, expanded)
+		if _, err := io.ReadFull(reader, data); err != nil {
 			return nil, fmt.Errorf("decompress block: %w", err)
+		}
+		var extra [1]byte
+		if _, err := io.ReadFull(reader, extra[:]); err != io.EOF {
+			return nil, ErrFormat
 		}
 	default:
 		return nil, ErrFormat
@@ -238,7 +253,7 @@ func (a *Archive) number(data []byte) int64 {
 	return int64(binary.BigEndian.Uint64(data))
 }
 
-func (a *Archive) readKeys(ctx context.Context, file *os.File, pos int64) ([]key, int64, error) {
+func (a *Archive) readKeyIndex(ctx context.Context, file *os.File, pos int64) (int64, int64, error) {
 	widthNumber := a.numberSize()
 	headerSize := 44
 	if a.legacy {
@@ -246,14 +261,14 @@ func (a *Archive) readKeys(ctx context.Context, file *os.File, pos int64) ([]key
 	}
 	header, err := a.read(file, pos, int64(headerSize))
 	if err != nil {
-		return nil, 0, err
+		return 0, 0, err
 	}
 	if !a.legacy && adler32.Checksum(header[:40]) != binary.BigEndian.Uint32(header[40:]) {
-		return nil, 0, ErrFormat
+		return 0, 0, ErrFormat
 	}
 	blocks, count := a.number(header), a.number(header[widthNumber:])
-	if blocks <= 0 || count < blocks || count > maxKeys {
-		return nil, 0, ErrFormat
+	if blocks <= 0 || count < blocks {
+		return 0, 0, ErrFormat
 	}
 	pos += int64(headerSize)
 	var index []byte
@@ -270,26 +285,32 @@ func (a *Archive) readKeys(ctx context.Context, file *os.File, pos int64) ([]key
 		pos += size
 	}
 	if err != nil {
-		return nil, 0, err
+		return 0, 0, err
 	}
 	if packed < 0 {
-		return nil, 0, ErrFormat
+		return 0, 0, ErrFormat
 	}
 	if packed > a.size-pos {
-		return nil, 0, ErrFormat
+		return 0, 0, ErrFormat
 	}
 	end := pos + packed
-	width := 1
-	if a.wide {
-		width = 2
+	width := a.textWidth()
+	// Even a metadata entry with empty bounds must fit in the decoded index.
+	minimum := 3*widthNumber + 2
+	if !a.legacy {
+		minimum += 2 + 2*width
 	}
-	keys := make([]key, 0, count)
+	if blocks > int64(len(index)/minimum) {
+		return 0, 0, ErrFormat
+	}
+	a.keyBlocks = make([]keyBlock, 0, blocks)
+	var seen int64
 	for range blocks {
 		if err := ctx.Err(); err != nil {
-			return nil, 0, err
+			return 0, 0, err
 		}
 		if len(index) < widthNumber {
-			return nil, 0, ErrFormat
+			return 0, 0, ErrFormat
 		}
 		n := a.number(index)
 		index = index[widthNumber:]
@@ -297,68 +318,157 @@ func (a *Archive) readKeys(ctx context.Context, file *os.File, pos int64) ([]key
 			if a.legacy && len(index) > 0 {
 				skip := 1 + width*int(index[0])
 				if skip > len(index) {
-					return nil, 0, ErrFormat
+					return 0, 0, ErrFormat
 				}
 				index = index[skip:]
 				continue
 			}
 			if len(index) < 2 {
-				return nil, 0, ErrFormat
+				return 0, 0, ErrFormat
 			}
 			skip := 2 + width*(int(binary.BigEndian.Uint16(index))+1)
 			if skip > len(index) {
-				return nil, 0, ErrFormat
+				return 0, 0, ErrFormat
 			}
 			index = index[skip:]
 		}
-		if len(index) < widthNumber*2 || n <= 0 || n > count-int64(len(keys)) {
-			return nil, 0, ErrFormat
+		if len(index) < widthNumber*2 || n <= 0 || n > count-seen {
+			return 0, 0, ErrFormat
 		}
 		compressed, raw := a.number(index), a.number(index[widthNumber:])
 		index = index[widthNumber*2:]
-		if compressed > end-pos {
-			return nil, 0, ErrFormat
+		if compressed < 8 || compressed > end-pos || raw <= 0 || raw > maxBlock {
+			return 0, 0, ErrFormat
 		}
-		data, err := a.unpack(file, pos, compressed, raw)
-		if err != nil {
-			return nil, 0, err
-		}
+		a.keyBlocks = append(a.keyBlocks, keyBlock{start: pos, compressed: compressed, raw: raw, count: n})
 		pos += compressed
-		for range n {
-			if len(data) < widthNumber+width {
-				return nil, 0, ErrFormat
-			}
-			offset := a.number(data)
-			data = data[widthNumber:]
-			var term int
-			if width == 1 {
-				term = bytes.IndexByte(data, 0)
-			} else {
-				for term+1 < len(data) && (data[term] != 0 || data[term+1] != 0) {
-					term += 2
-				}
-			}
-			if term < 0 || term+width > len(data) {
-				return nil, 0, ErrFormat
-			}
-			name, err := a.decode(data[:term])
-			if err != nil {
-				return nil, 0, err
-			}
-			keys = append(keys, key{offset: offset, name: name, folded: a.fold(name)})
-			data = data[term+width:]
-		}
-		if len(data) != 0 {
-			return nil, 0, ErrFormat
-		}
+		seen += n
 	}
-	if int64(len(keys)) != count || len(index) != 0 || pos != end {
-		return nil, 0, ErrFormat
+	if seen != count || len(index) != 0 || pos != end {
+		return 0, 0, ErrFormat
 	}
-	return keys, pos, nil
+	return pos, count, nil
 }
 
-func (a *Archive) readRecords(file *os.File, pos int64, keys []key) error {
+func (a *Archive) textWidth() int {
+	if a.wide {
+		return 2
+	}
+	return 1
+}
+
+func (a *Archive) readKeyBlock(b keyBlock, keys []key) ([]key, error) {
+	data, err := a.unpack(a.file, b.start, b.compressed, b.raw)
+	if err != nil {
+		return nil, err
+	}
+	widthNumber, width := a.numberSize(), a.textWidth()
+	if b.count > int64(len(data)/(widthNumber+width)) {
+		return nil, ErrFormat
+	}
+	keys = keys[:0]
+	for range b.count {
+		if len(data) < widthNumber+width {
+			return nil, ErrFormat
+		}
+		offset := a.number(data)
+		if offset < 0 || offset > a.recordBytes {
+			return nil, ErrFormat
+		}
+		data = data[widthNumber:]
+		var term int
+		if width == 1 {
+			term = bytes.IndexByte(data, 0)
+		} else {
+			for term+1 < len(data) && (data[term] != 0 || data[term+1] != 0) {
+				term += 2
+			}
+		}
+		if term < 0 || term+width > len(data) {
+			return nil, ErrFormat
+		}
+		name, err := a.decode(data[:term])
+		if err != nil {
+			return nil, err
+		}
+		keys = append(keys, key{offset: offset, name: name, folded: a.fold(name)})
+		data = data[term+width:]
+	}
+	if len(data) != 0 {
+		return nil, ErrFormat
+	}
+	return keys, nil
+}
+
+// A dictionary's on-disk collation may differ from Go's string order. Read
+// each block once to measure its folded bounds, retaining only those bounds.
+func (a *Archive) indexKeys(ctx context.Context, count int64) error {
+	var keys []key
+	nextOffset, nextEnd := a.recordBytes, a.recordBytes
+	for i := len(a.keyBlocks) - 1; i >= 0; i-- {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		b := &a.keyBlocks[i]
+		var err error
+		keys, err = a.readKeyBlock(*b, keys)
+		if err != nil {
+			return err
+		}
+		b.low, b.high = keys[0].folded, keys[0].folded
+		for j := len(keys) - 1; j >= 0; j-- {
+			k := keys[j]
+			if k.offset > nextOffset {
+				return a.indexUnorderedKeys(ctx, count)
+			}
+			if k.offset < nextOffset {
+				nextEnd = nextOffset
+			}
+			if j == len(keys)-1 {
+				b.end = nextEnd
+			}
+			nextOffset = k.offset
+			b.low = min(b.low, k.folded)
+			b.high = max(b.high, k.folded)
+		}
+	}
+	return nil
+}
+
+func (a *Archive) indexUnorderedKeys(ctx context.Context, count int64) error {
+	if count > maxUnorderedKeys {
+		return fmt.Errorf("%w: %d keys have unordered record offsets", ErrFormat, count)
+	}
+	var scratch []key
+	keys := make([]key, 0, count)
+	for _, b := range a.keyBlocks {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		var err error
+		scratch, err = a.readKeyBlock(b, scratch)
+		if err != nil {
+			return err
+		}
+		keys = append(keys, scratch...)
+	}
+	sort.SliceStable(keys, func(i, j int) bool { return keys[i].offset < keys[j].offset })
+	setKeyEnds(keys, a.recordBytes)
+	sort.SliceStable(keys, func(i, j int) bool { return keys[i].folded < keys[j].folded })
+	a.keys, a.keyBlocks = keys, nil
+	return nil
+}
+
+func setKeyEnds(keys []key, end int64) {
+	for i := len(keys) - 1; i >= 0; i-- {
+		keys[i].end = end
+		if i > 0 && keys[i-1].offset < keys[i].offset {
+			end = keys[i].offset
+		}
+	}
+}
+
+func (a *Archive) readRecords(file *os.File, pos, keyCount int64) error {
 	width := a.numberSize()
 	headerSize := int64(width * 4)
 	header, err := a.read(file, pos, headerSize)
@@ -367,7 +477,7 @@ func (a *Archive) readRecords(file *os.File, pos int64, keys []key) error {
 	}
 	count, entries, size, packed := a.number(header), a.number(header[width:]), a.number(header[width*2:]), a.number(header[width*3:])
 	pair := int64(width * 2)
-	if count <= 0 || count > maxBlock/pair || entries != int64(len(keys)) || size != count*pair || packed < 0 {
+	if count <= 0 || count > maxBlock/pair || entries != keyCount || size != count*pair || packed < 0 {
 		return ErrFormat
 	}
 	index, err := a.read(file, pos+headerSize, size)
@@ -379,6 +489,7 @@ func (a *Archive) readRecords(file *os.File, pos int64, keys []key) error {
 		return ErrFormat
 	}
 	end := pos + packed
+	a.blocks = make([]block, 0, count)
 	var offset int64
 	for len(index) > 0 {
 		c, u := a.number(index), a.number(index[width:])
@@ -393,18 +504,7 @@ func (a *Archive) readRecords(file *os.File, pos int64, keys []key) error {
 	if pos != end {
 		return ErrFormat
 	}
-	sort.SliceStable(keys, func(i, j int) bool { return keys[i].offset < keys[j].offset })
-	if keys[0].offset < 0 || keys[len(keys)-1].offset > offset {
-		return ErrFormat
-	}
-	for i := len(keys) - 1; i >= 0; i-- {
-		keys[i].end = offset
-		if i > 0 && keys[i-1].offset < keys[i].offset {
-			offset = keys[i].offset
-		}
-	}
-	sort.SliceStable(keys, func(i, j int) bool { return keys[i].folded < keys[j].folded })
-	a.keys = keys
+	a.recordBytes = offset
 	return nil
 }
 
@@ -452,11 +552,37 @@ func (a *Archive) fold(value string) string {
 	return strings.ToLower(value)
 }
 
-func (a *Archive) find(word string) []key {
+func (a *Archive) find(ctx context.Context, word string) ([]key, error) {
 	folded := a.fold(word)
-	start := sort.Search(len(a.keys), func(i int) bool { return a.keys[i].folded >= folded })
-	end := sort.Search(len(a.keys), func(i int) bool { return a.keys[i].folded > folded })
-	matches := a.keys[start:end]
+	if a.keys != nil {
+		start := sort.Search(len(a.keys), func(i int) bool { return a.keys[i].folded >= folded })
+		end := sort.Search(len(a.keys), func(i int) bool { return a.keys[i].folded > folded })
+		return exactKeys(a.keys[start:end], word), nil
+	}
+	var matches, scratch []key
+	for _, b := range a.keyBlocks {
+		if folded < b.low || folded > b.high {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		var err error
+		scratch, err = a.readKeyBlock(b, scratch)
+		if err != nil {
+			return nil, err
+		}
+		setKeyEnds(scratch, b.end)
+		for _, candidate := range scratch {
+			if candidate.folded == folded {
+				matches = append(matches, candidate)
+			}
+		}
+	}
+	return exactKeys(matches, word), nil
+}
+
+func exactKeys(matches []key, word string) []key {
 	var exact []key
 	for _, entry := range matches {
 		if entry.name == word {
@@ -469,7 +595,7 @@ func (a *Archive) find(word string) []key {
 	return matches
 }
 
-func (a *Archive) record(entry key) ([]byte, error) {
+func (a *Archive) record(ctx context.Context, entry key) ([]byte, error) {
 	if entry.end-entry.offset > maxBlock {
 		return nil, ErrFormat
 	}
@@ -482,6 +608,9 @@ func (a *Archive) record(entry key) ([]byte, error) {
 		if b.uncompressed >= entry.end {
 			break
 		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		data, err := a.unpack(a.file, b.start, b.compressed, b.length)
 		if err != nil {
 			return nil, err
@@ -489,6 +618,9 @@ func (a *Archive) record(entry key) ([]byte, error) {
 		part := data[max(entry.offset-b.uncompressed, 0):min(entry.end-b.uncompressed, b.length)]
 		if len(part) == int(entry.end-entry.offset) {
 			return part, nil
+		}
+		if out == nil {
+			out = make([]byte, 0, entry.end-entry.offset)
 		}
 		out = append(out, part...)
 	}
@@ -511,11 +643,15 @@ func (a *Archive) articles(ctx context.Context, word string) ([]string, error) {
 			continue
 		}
 		seen[word] = true
-		for _, entry := range a.find(word) {
+		keys, err := a.find(ctx, word)
+		if err != nil {
+			return nil, err
+		}
+		for _, entry := range keys {
 			if len(result) >= 64 {
 				break
 			}
-			raw, err := a.record(entry)
+			raw, err := a.record(ctx, entry)
 			if err != nil {
 				return nil, err
 			}
@@ -564,10 +700,13 @@ func (a *Archive) renderBody(body string) string {
 	return body + closing
 }
 
-func (a *Archive) asset(name string) ([]byte, error) {
-	entries := a.find(name)
+func (a *Archive) asset(ctx context.Context, name string) ([]byte, error) {
+	entries, err := a.find(ctx, name)
+	if err != nil {
+		return nil, err
+	}
 	if len(entries) == 0 {
 		return nil, os.ErrNotExist
 	}
-	return a.record(entries[0])
+	return a.record(ctx, entries[0])
 }

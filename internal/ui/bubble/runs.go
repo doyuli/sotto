@@ -125,7 +125,7 @@ func (m *Manager) PushResult(win *mygo.Window, msg TranslationUpdateMsg) bool {
 			if view != nil {
 				win.Update(func() {
 					view.applyResult(msg)
-					if !msg.Streaming && msg.Err == "" && msg.Text != "" && msg.Dictionary == nil {
+					if !msg.Streaming && msg.Err == "" && msg.Text != "" && msg.Dictionary == nil && msg.MDict == nil {
 						m.checkReplacement(b, session, showID, msg)
 					}
 				})

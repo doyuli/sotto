@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"html"
+	"io"
 	"io/fs"
 	"log"
 	"mime"
@@ -73,7 +74,7 @@ func (s *Library) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.ServeContent(w, r, path.Base(name), time.Time{}, file)
 			return
 		}
-		data, err := readAssetText(file)
+		data, err := io.ReadAll(io.LimitReader(file, maxBlock+1))
 		if err != nil || len(data) > maxBlock {
 			http.NotFound(w, r)
 			return
@@ -119,27 +120,34 @@ func (s *Library) serveEntry(w http.ResponseWriter, r *http.Request, book *bookR
 	if r.Method == http.MethodHead {
 		return
 	}
-	var page strings.Builder
-	page.WriteString(dictionaryPageStart)
+	if _, err := io.WriteString(w, dictionaryPageStart); err != nil {
+		return
+	}
 	entryScope := scope
 	if s.oxfordForward(book) != nil {
 		entryScope = oxfordForwardScope
 	}
 	for _, entry := range entries {
-		page.WriteString("<section>")
-		page.WriteString(rewriteLinks(entry, scope, entryScope))
-		page.WriteString("</section>")
+		if _, err := io.WriteString(w, "<section>"); err != nil {
+			return
+		}
+		if _, err := io.WriteString(w, rewriteLinks(entry, scope, entryScope)); err != nil {
+			return
+		}
+		if _, err := io.WriteString(w, "</section>"); err != nil {
+			return
+		}
 	}
-	page.WriteString("</body></html>")
-	_, _ = w.Write([]byte(page.String()))
+	_, _ = io.WriteString(w, "</body></html>")
 }
 
 func serveAsset(w http.ResponseWriter, r *http.Request, name, typ string, data []byte, scope string) {
 	w.Header().Set("Content-Type", typ)
+	var content io.ReadSeeker = bytes.NewReader(data)
 	if rewriteAsset(typ) {
-		data = []byte(rewriteLinks(string(data), scope, scope))
+		content = strings.NewReader(rewriteLinks(string(data), scope, scope))
 	}
-	http.ServeContent(w, r, path.Base(name), time.Time{}, bytes.NewReader(data))
+	http.ServeContent(w, r, path.Base(name), time.Time{}, content)
 }
 
 func rewriteAsset(typ string) bool {
@@ -194,7 +202,12 @@ var dictionaryLink = regexp.MustCompile(`(?i)(?:entry|bword|sound|gdau)://[^\t\r
 var assetBase = regexp.MustCompile(`(?is)<base\b[^>]*>`)
 
 func rewriteLinks(source, scope, entryScope string) string {
-	source = assetBase.ReplaceAllString(source, "")
+	if assetBase.MatchString(source) {
+		source = assetBase.ReplaceAllString(source, "")
+	}
+	if !strings.Contains(source, "://") {
+		return source
+	}
 	return dictionaryLink.ReplaceAllStringFunc(source, func(link string) string {
 		scheme, value, _ := strings.Cut(link, "://")
 		value = strings.TrimSpace(html.UnescapeString(value))

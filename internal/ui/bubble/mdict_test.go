@@ -23,6 +23,7 @@ func TestMDictCardsOpenOneBookAndCopyThatBook(t *testing.T) {
 		opened = append(opened, url)
 		return nil, errors.New("no native WebView in the tester")
 	}})
+	v.setMDictVisible(true)
 	v.applyState(BubbleState{ID: 1, Generation: 1, ShowID: 1, SessionID: "word", ReqID: "r", Text: "水", Trigger: "selection", Settings: cfg}, false)
 	tt := ui.NewTester(v.render, 480, 600)
 	if len(opened) != 0 {
@@ -44,10 +45,57 @@ func TestMDictCardsOpenOneBookAndCopyThatBook(t *testing.T) {
 	if _, ok := tt.Find("复制 牛津高阶 · 汉英反查 词条"); ok {
 		t.Fatal("previous book remained expanded")
 	}
+	if !tt.HasText("みず") {
+		t.Fatal("definition missing when the system WebView is unavailable")
+	}
 	if err := tt.Click("复制 日汉双解学习词典 词条"); err != nil {
 		t.Fatal(err)
 	}
 	if got := tt.Clipboard(); !strings.Contains(got, "みず") || strings.Contains(got, "water") {
 		t.Fatalf("copy = %q", got)
+	}
+}
+
+func TestMDictHiddenResultWaitsForVisibleWindow(t *testing.T) {
+	// A pinned job may finish after its window has gone to another workspace.
+	cfg := testBubbleConfig()
+	cfg.Services.Enabled = []string{"dictionary"}
+	cfg.Services.Order = cfg.Services.Enabled
+	opens := 0
+	v := newBubbleView(1, cfg, bubbleViewActions{newMDictView: func(string) (*mygo.WebView, error) {
+		opens++
+		return nil, errors.New("no native WebView in the tester")
+	}})
+	v.applyState(BubbleState{ID: 1, SessionID: "word", ShowID: 1, Pinned: true, ReqID: "r", Text: "水", Settings: cfg}, false)
+	msg := TranslationUpdateMsg{ReqID: "r", Service: "dictionary", Text: "みず", MDict: &translate.MDictResult{
+		Hits: []translate.MDictHit{{ID: "ja", Title: "日汉词典", Word: "水", Text: "みず"}},
+	}}
+	v.setMDictVisible(false)
+	v.applyResult(msg)
+	if opens != 0 {
+		t.Fatal("hidden window created a WebView")
+	}
+	v.setMDictVisible(true)
+	tt := ui.NewTester(v.render, 480, 600)
+	if opens != 1 || !tt.HasText("みず") {
+		t.Fatal("restoring the window did not open the selected entry")
+	}
+	if err := tt.Click("折叠 日汉词典"); err != nil {
+		t.Fatal(err)
+	}
+	v.setMDictVisible(false)
+	v.setMDictVisible(true)
+	if opens != 1 {
+		t.Fatal("restoring a collapsed card opened a WebView")
+	}
+	cfg.Services.Enabled = nil
+	v.ApplySettings(cfg)
+	v.applyResult(msg)
+	if opens != 1 {
+		t.Fatal("late result opened a disabled dictionary")
+	}
+	v.onStopped(RunStoppedMsg{SessionID: "word", ShowID: 1, Revision: 2})
+	if card := v.cards["dictionary"]; card != nil {
+		t.Fatal("dismissed window retained the dictionary result")
 	}
 }

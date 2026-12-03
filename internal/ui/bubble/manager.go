@@ -676,7 +676,7 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 		}
 	})
 	b.win.OnHide(func() {
-		b.view.releaseMDict()
+		b.view.setMDictVisible(false)
 		if animation := b.heightAnimation; animation != nil {
 			b.stopHeightAnimation()
 			// A pinned bubble may be restored before its hidden view redraws.
@@ -684,7 +684,12 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 		}
 		b.stopWindowLeave()
 	})
-	b.win.OnShow(b.view.restoreMDict)
+	b.win.OnShow(func() {
+		b.view.setMDictVisible(true)
+		if b.view.mdict.bookID != "" {
+			b.win.Invalidate()
+		}
+	})
 	m.mu.Lock()
 	m.setBlurLocked(b, cfg.Bubble.AutoHide)
 	m.byID[id] = b

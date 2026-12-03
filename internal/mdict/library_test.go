@@ -3,6 +3,7 @@ package mdict
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"hash/adler32"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf16"
 )
@@ -61,20 +63,6 @@ func TestLibraryServesOriginalEntriesAndSplitResources(t *testing.T) {
 		t.Fatalf("stylesheet response = %d %q", css.Code, css.Body.String())
 	}
 
-	reader := lib.reader(book.ID)
-	reader.mu.Lock()
-	reader.deadline = time.Now().Add(-time.Second)
-	reader.mu.Unlock()
-	reader.expire()
-	reader.mu.Lock()
-	cleared := reader.source == nil && len(reader.archives) == 0
-	reader.mu.Unlock()
-	if !cleared {
-		t.Fatal("expired reader kept an archive open")
-	}
-	if response := serve(t, lib, EntryURL(book.ID, "word"), ""); response.Code != http.StatusOK {
-		t.Fatalf("lookup after idle expiry = %d", response.Code)
-	}
 	if err := lib.Remove(book.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -83,6 +71,94 @@ func TestLibraryServesOriginalEntriesAndSplitResources(t *testing.T) {
 	}
 	if response := serve(t, lib, EntryURL(book.ID, "word"), ""); response.Code != http.StatusNotFound {
 		t.Fatalf("lookup after removal = %d", response.Code)
+	}
+}
+
+func TestLibraryExpiresUnusedVolumesWhileLookingUpWords(t *testing.T) {
+	// Looking up words repeatedly must not keep audio archives open forever.
+	dir := t.TempDir()
+	source := filepath.Join(dir, "book.mdx")
+	writeMDictFixture(t, source, false, "Sample", []string{"word"}, []string{"definition"})
+	writeMDictFixture(t, filepath.Join(dir, "book.mdd"), true, "Audio", []string{`\word.mp3`}, []string{"recording"})
+	lib, err := OpenLibrary(filepath.Join(dir, "paths.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		defer lib.Close()
+		if err := lib.Add(t.Context(), source); err != nil {
+			t.Fatal(err)
+		}
+		id := lib.Books()[0].ID
+		b := lib.reader(id)
+		index := b.source.file
+		audio := Scheme + "://" + id + "/word.mp3"
+		if response := serve(t, lib, audio, ""); response.Body.String() != "recording" {
+			t.Fatal(response.Body.String())
+		}
+		volume := b.archives[b.volumes[0]].file
+		time.Sleep(indexIdle / 2)
+		lookup := func() {
+			t.Helper()
+			entries, err := lib.Articles(t.Context(), id, "word")
+			if err != nil || len(entries) != 1 || entries[0] != "definition" {
+				t.Fatalf("lookup = %v, %v", entries, err)
+			}
+		}
+		lookup()
+		time.Sleep(indexIdle / 2)
+		synctest.Wait()
+		if _, err := volume.Stat(); !errors.Is(err, os.ErrClosed) {
+			t.Fatalf("idle volume still open: %v", err)
+		}
+		if _, err := index.Stat(); err != nil {
+			t.Fatalf("active dictionary closed: %v", err)
+		}
+		time.Sleep(indexIdle / 2)
+		synctest.Wait()
+		if _, err := index.Stat(); !errors.Is(err, os.ErrClosed) {
+			t.Fatalf("idle index still open: %v", err)
+		}
+		lookup()
+		if response := serve(t, lib, audio, ""); response.Body.String() != "recording" {
+			t.Fatal("could not reopen audio after idle release")
+		}
+	})
+}
+
+func TestLibraryReimportAndRemoveReleaseOriginalFiles(t *testing.T) {
+	// Reimport replaces a warm index. Neither it nor a removed book should
+	// keep a handle that prevents the user's dictionary from being replaced.
+	dir := t.TempDir()
+	source := filepath.Join(dir, "book.mdx")
+	writeMDictFixture(t, source, false, "Sample", []string{"word"}, []string{"definition"})
+	lib, err := OpenLibrary(filepath.Join(dir, "paths.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lib.Close()
+	add := func() *os.File {
+		t.Helper()
+		if err := lib.Add(t.Context(), source); err != nil {
+			t.Fatal(err)
+		}
+		return lib.reader(bookID(source)).source.file
+	}
+	first := add()
+	second := add()
+	if _, err := first.Stat(); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("replaced file still open: %v", err)
+	}
+	if err := lib.Remove(bookID(source)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := second.Stat(); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("removed file still open: %v", err)
+	}
+	add()
+	lib.Close()
+	if err := lib.Add(t.Context(), source); !errors.Is(err, os.ErrClosed) || lib.HasBooks() {
+		t.Fatalf("closed library accepted a new reader: %v", err)
 	}
 }
 
@@ -125,6 +201,60 @@ func TestLZOBlockDecoding(t *testing.T) {
 	}
 	if _, err := decompressLZO(encoded, 5); err == nil {
 		t.Fatal("accepted a block that expands past its declared size")
+	}
+}
+
+func TestKeyBlockLookupJoinsRecordsAtBlockBoundaries(t *testing.T) {
+	// A record can have keys in consecutive blocks. Its length ends at the
+	// next distinct offset, even when the next block starts with an alias.
+	type item struct {
+		name   string
+		offset uint64
+	}
+	f, err := os.CreateTemp(t.TempDir(), "key-blocks-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	a := Archive{file: f, recordBytes: 24}
+	for _, items := range [][]item{
+		{{"zebra", 0}, {"term", 6}},
+		{{"term", 6}, {"alias", 6}},
+		{{"case", 18}, {"Case", 21}},
+	} {
+		var raw []byte
+		for _, item := range items {
+			raw = binary.BigEndian.AppendUint64(raw, item.offset)
+			raw = append(raw, item.name...)
+			raw = append(raw, 0)
+		}
+		block := append(binary.BigEndian.AppendUint32([]byte{0, 0, 0, 0}, adler32.Checksum(raw)), raw...)
+		if _, err := f.Write(block); err != nil {
+			t.Fatal(err)
+		}
+		a.keyBlocks = append(a.keyBlocks, keyBlock{start: a.size, compressed: int64(len(block)), raw: int64(len(raw)), count: int64(len(items))})
+		a.size += int64(len(block))
+	}
+	if err := a.indexKeys(t.Context(), 6); err != nil {
+		t.Fatal(err)
+	}
+	matches, err := a.find(t.Context(), "term")
+	if err != nil || len(matches) != 2 || matches[0].end != 18 || matches[1].end != 18 {
+		t.Fatalf("matches across blocks = %+v, %v", matches, err)
+	}
+	matches, err = a.find(t.Context(), "Case")
+	if err != nil || len(matches) != 1 || matches[0].offset != 21 || matches[0].end != 24 {
+		t.Fatalf("exact spelling match = %+v, %v", matches, err)
+	}
+
+	// Some editions list keys in a different order from the records.
+	a.keyBlocks[0], a.keyBlocks[2] = a.keyBlocks[2], a.keyBlocks[0]
+	if err := a.indexKeys(t.Context(), 6); err != nil {
+		t.Fatal(err)
+	}
+	matches, err = a.find(t.Context(), "term")
+	if err != nil || len(matches) != 2 || matches[0].end != 18 || matches[1].end != 18 {
+		t.Fatalf("unordered record aliases = %+v, %v", matches, err)
 	}
 }
 

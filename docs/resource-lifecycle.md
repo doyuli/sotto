@@ -12,6 +12,7 @@ Sotto releases runtime resources after idle intervals, at the end of a request, 
 | Unpinned translation bubble | Both | 90 seconds after dismissal | Destroy the hidden window. A new presentation can reuse it and cancel the old timer. A pinned bubble closes on dismissal or app quit. |
 | Speech engine | Both | 90 seconds after detecting playback completion | Retire the worker. Windows releases the SAPI voice and COM apartment on its owning thread. macOS releases `AVSpeechSynthesizer` on the main thread. Starting another utterance renews the worker's lifetime. On Windows, three consecutive playback-status errors for one utterance also retire the worker, with retries one minute apart. |
 | Offline dictionary index | Both | 5 minutes after the last eligible lookup | An eligible lookup renews the deadline even when the word is missing. At expiry the cache drops its reference to the index. The next eligible lookup rebuilds it from the bundled dictionary. |
+| Imported MDict files | Both | 90 seconds of inactivity | Each book releases its MDX index and MDD resource volumes on independent timers. Import reuses the validated index for the first lookup. Removal and quit close open archives immediately after active reads finish. |
 
 ### Windows OCR deadlines
 
@@ -33,6 +34,8 @@ See the [OCR coordinator](../internal/ocr/idle.go) and [Windows release implemen
 - **Vision calls.** macOS creates and releases `VNRecognizeTextRequest` and `VNImageRequestHandler` per call. Vision manages its internal resources. [Vision bridge](../internal/ocr/vision_darwin.go)
 
 ### Windows and translation tasks
+
+- An expanded MDict card owns one WebView per visible bubble. Switching books, collapsing the card, hiding the window, or starting a new full request destroys that view. A hidden pinned bubble keeps its selection and restores the page on show. The system browser manages its auxiliary processes. [MDict preview](../internal/ui/bubble/mdict.go)
 
 - Dismissing an unpinned translation bubble cancels its OCR and translation work and clears the current request identities. The window remains eligible for reuse until its idle deadline. On macOS, Space and sleep events cancel stale transient work and dismiss stale results. Pinned bubbles can be hidden by workspace changes and retain their independent jobs for explicit restoration. [Bubble manager](../internal/ui/bubble/manager.go) · [macOS workspace handling](../internal/app/app_darwin.go)
 - The minimal-mode status window closes two seconds after showing. Minimal translation results close on dismissal and, with auto-hide enabled, on focus loss or replacement. Closing a result also cancels its pending work and removes its listeners. [Status window](../internal/ui/overlay/status.go) · [Minimal results](../internal/ui/overlay/manager.go)

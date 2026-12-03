@@ -182,6 +182,7 @@ type bubbleCard struct {
 
 // bubbleView owns the native UI state for one bubble window on the UI thread.
 type bubbleView struct {
+	visible       bool
 	mdict         mdictPreview
 	id            int64
 	generation    int64
@@ -349,6 +350,12 @@ func (v *bubbleView) onStopped(msg RunStoppedMsg) {
 		v.showID = msg.ShowID
 	}
 	v.clearReplacement()
+	if msg.Revision >= v.revision {
+		v.resetMDict()
+		if card := v.cards["dictionary"]; card != nil && len(card.MDict) > 0 {
+			delete(v.cards, "dictionary")
+		}
+	}
 	if msg.Revision > v.revision {
 		v.stopRenderedRun(msg.Revision)
 		v.bumpContent()
@@ -445,7 +452,7 @@ func (v *bubbleView) applyResult(msg TranslationUpdateMsg) {
 		}
 	}
 	v.cards[msg.Service] = card
-	if msg.MDict != nil && len(card.MDict) > 0 {
+	if msg.MDict != nil && len(card.MDict) > 0 && slices.Contains(v.enabledServices(), "dictionary") {
 		v.showMDict(card.MDict[0])
 	}
 }
@@ -1340,7 +1347,7 @@ func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card
 		ui.Column(c).Padding(12, 14, 10, 14).Gap(6).Children(func() {
 			switch {
 			case hit != nil:
-				v.renderMDict(c, p)
+				v.renderMDict(c, p, hit)
 			case card.Dictionary != nil:
 				v.renderDictionary(c, p, card.Dictionary, ready)
 			case card.Loading && card.Text == "":
