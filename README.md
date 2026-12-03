@@ -14,7 +14,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2B%20%7C%20macOS%2014%2B-blue" alt="Platform">
-  <img src="https://img.shields.io/badge/Pure%20Go-CGO_ENABLED%3D0-00ADD8" alt="Pure Go Native">
+  <img src="https://img.shields.io/badge/Pure%20Go-Native%20UI-00ADD8" alt="Pure Go Native">
   <img src="https://img.shields.io/badge/Privacy-Zero%20Telemetry-success" alt="Zero Telemetry">
   <img src="https://img.shields.io/badge/License-GPL--3.0-lightgrey" alt="License">
 </p>
@@ -39,9 +39,9 @@
 - Searchable Local History: Search saved originals and translations instantly, navigate with keyboard shortcuts to copy on `Enter`, play TTS, or re-translate with other engines.
 
 ### 3. Native, Lightweight & Private by Default
-- Pure-Go Desktop UI: Built with `CGO_ENABLED=0`. Import an MDX file under Settings → Translation Services → Dictionary. Sotto reads the original file and its companion MDD volumes locally. Each matching book gets a result card, with the expanded entry rendered in the system WebView (WebView2 on Windows). The macOS app runs as a menu-bar accessory with no Dock icon. Non-activating result overlays stay out of your focus and dismiss automatically on blur.
+- Pure-Go Native UI: Built with `CGO_ENABLED=0` with no bundled browser runtime—the system WebView (WebView2 on Windows) is loaded only on demand when viewing an imported MDict entry. Runs as a menu-bar accessory with no Dock icon on macOS; non-activating result overlays stay out of your focus and dismiss automatically on blur.
 - Clipboard-Friendly Selection: Reads selected text via OS accessibility APIs (Windows UIA / macOS AX) first, preserving your existing clipboard whenever possible; optional clipboard protection skips simulated copy when a full backup cannot be prepared.
-- Offline Screen OCR & Dictionary: Windows embeds PP-OCR (with WinRT fallback) and macOS uses native Apple Vision—screenshots never leave your machine. A bundled offline dictionary gives instant phonetics and Chinese definitions for single English words.
+- Offline Screen OCR & Dictionaries: Windows embeds PP-OCR (with WinRT fallback) and macOS uses native Apple Vision—screenshots never leave your machine. A bundled offline dictionary gives instant phonetics and Chinese definitions for single English words, and you can import local MDX/MDD dictionaries under Settings → Translation Services → Dictionary to render full entries with companion styles and audio.
 - Zero Telemetry & OS Keyring: Zero analytics or tracking; API keys live securely in Windows Credential Manager or macOS Keychain.
 
 ## Translation Engines
@@ -50,7 +50,7 @@ Toggle engines, drag to reorder cards, or configure custom LLM endpoints right i
 
 | Category | Supported Services | Details |
 | :--- | :--- | :--- |
-| Keyless · Ready Out of the Box | Offline Dictionary, Youdao Dictionary & Translation, Bilibili (Index), Google Translate, Magpie | Offline dictionary works without network, while online lookups include UK/US pronunciations and bilingual examples; Magpie auto-discovers local gateway models and routes |
+| Keyless · Ready Out of the Box | Offline Dictionary, Youdao Dictionary & Translation, Bilibili (Index), Google Translate, Magpie | Offline dictionary (bundled + imported MDX/MDD) works without network, while online lookups include UK/US pronunciations and bilingual examples; Magpie auto-discovers local gateway models and routes |
 | AI LLMs | OpenAI-Compatible, SiliconFlow, Zhipu AI | Streaming responses with custom Base URLs and models (DeepSeek, Qwen, GLM, etc.) |
 | Machine Translation APIs | DeepL (Free / Pro), Volcengine (ByteDance), Baidu Translate, Tencent Cloud (TMT), Youdao, Microsoft Azure | Bring your own API keys for fast, reliable side-by-side comparison |
 

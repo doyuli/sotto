@@ -14,7 +14,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2B%20%7C%20macOS%2014%2B-blue" alt="Platform">
-  <img src="https://img.shields.io/badge/Pure%20Go-CGO_ENABLED%3D0-00ADD8" alt="Pure Go Native">
+  <img src="https://img.shields.io/badge/Pure%20Go-Native%20UI-00ADD8" alt="Pure Go Native">
   <img src="https://img.shields.io/badge/Privacy-Zero%20Telemetry-success" alt="Zero Telemetry">
   <img src="https://img.shields.io/badge/License-GPL--3.0-lightgrey" alt="License">
 </p>
@@ -39,9 +39,9 @@
 - 可检索的本地历史：按原文或译文秒搜历史记录，支持键盘上下选择回车即复制、发音与一键换源重译。
 
 ### 3. 原生轻量，隐私从不妥协
-- 纯 Go 桌面界面：全栈 `CGO_ENABLED=0` 构建。在「设置 → 翻译服务 → 词典」导入 MDX 后，Sotto 直接读取本地原文件及同目录配套的 MDD 资源卷。每本命中的词典单独显示一张卡片，展开后使用系统 WebView 展示原词条（Windows 使用 WebView2）。macOS 无 Dock 图标，菜单栏常驻。
+- 纯 Go 原生界面：全栈 `CGO_ENABLED=0` 构建，无需捆绑浏览器运行时，仅在查看导入的 MDict 词条时按需调用系统 WebView（Windows 为 WebView2）；macOS 无 Dock 图标、菜单栏常驻，译文浮窗默认不抢占当前窗口焦点，失焦即收。
 - 无感划词，守护剪贴板：优先通过系统无障碍接口（Windows UIA / macOS AX）直接读取选中文本，尽最大可能保持原剪贴板内容完整；也可开启「划词时保护剪贴板」，在无法完整备份时跳过模拟复制。
-- 完全离线的截图 OCR 与词典：Windows 内置 PP-OCR（及 WinRT 兜底），macOS 原生调用 Apple Vision，截图全程本地识别；内置离线英汉词典，单英文词秒查音标与释义。
+- 完全离线的截图 OCR 与词典：Windows 内置 PP-OCR（及 WinRT 兜底），macOS 原生调用 Apple Vision，截图全程本地识别；内置离线英汉词典可秒查单英文词的音标与释义，也支持在「设置 → 翻译服务 → 词典」导入本地 MDX/MDD 词典，离线展示原版排版与配套音频。
 - 零遥测与系统级密钥托管：无任何埋点上报，所有 API 密钥均加密存储在 Windows 凭据管理器或 macOS 钥匙串中。
 
 ## 翻译引擎与能力
@@ -50,7 +50,7 @@
 
 | 分类 | 支持服务 | 亮点说明 |
 | :--- | :--- | :--- |
-| 免密钥 · 即装即用 | 离线词典、有道查词与翻译、Bilibili (Index)、Google 翻译、Magpie | 离线词典免网秒查音标释义，在线查词支持英/美音发音与双语例句；Magpie 可自动发现本地网关模型与路由 |
+| 免密钥 · 即装即用 | 离线词典、有道查词与翻译、Bilibili (Index)、Google 翻译、Magpie | 离线词典（内置 + 导入 MDX/MDD）免网可查，在线查词支持英/美音发音与双语例句；Magpie 可自动发现本地网关模型与路由 |
 | AI 大模型 | OpenAI 兼容接口、硅基流动 (SiliconFlow)、智谱 AI (Zhipu) | 支持流式输出与自定义 Base URL / 模型名，轻松接入 DeepSeek、Qwen、GLM 等 |
 | 专业机翻 API | DeepL (Free / Pro)、火山引擎、百度翻译、腾讯云 TMT、网易有道、微软 Azure | 按需填写自有密钥，稳定高速对照 |
 
