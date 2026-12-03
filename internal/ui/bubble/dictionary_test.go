@@ -62,7 +62,7 @@ func TestDictionaryOnlyLeavesResultsEmptyWhenSkipped(t *testing.T) {
 			}, false)
 			v.applyMeta(RunMetaMsg{ReqID: "req-1", Services: cfg.Services.Enabled})
 			var results []translate.Result
-			translate.Run(t.Context(), cfg, nil, translate.Request{Text: text}, func(res translate.Result) {
+			translate.Run(t.Context(), cfg, nil, nil, translate.Request{Text: text}, func(res translate.Result) {
 				results = append(results, res)
 			})
 			for _, res := range results {

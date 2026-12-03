@@ -2,43 +2,50 @@ package app
 
 import (
 	"context"
+	"errors"
+	"os"
 	"slices"
 
 	"github.com/egoist/mygo"
 
-	"sotto/internal/config"
-	"sotto/internal/translate"
 	"sotto/internal/usermessage"
 )
 
-func (a *application) changeMDict(ctx context.Context, remove string) ([]translate.MDictBook, error) {
+func (a *application) importMDict(ctx context.Context, replaceID string) error {
 	if err := ctx.Err(); err != nil {
-		return a.mdict.Books(), err
-	}
-	if remove != "" {
-		err := a.mdict.Remove(remove)
-		return a.mdict.Books(), err
+		return err
 	}
 	a.mu.Lock()
 	parent := a.settingsWin
 	a.mu.Unlock()
 	if parent == nil {
-		return a.mdict.Books(), nil
+		return nil
+	}
+	title := "选择 MDX 词典"
+	if replaceID != "" {
+		title = "重新定位 MDX 词典"
 	}
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 		Parent:  parent,
-		Title:   "选择 MDX 词典",
+		Title:   title,
 		Filters: []mygo.FileFilter{{Name: "MDict", Extensions: []string{"mdx"}}},
 	})
 	if err != nil {
-		return a.mdict.Books(), usermessage.Explain(err, "无法打开词典文件选择器")
+		return usermessage.Explain(err, "无法打开词典文件选择器")
 	}
 	if len(paths) == 0 {
-		return a.mdict.Books(), nil
+		return nil
+	}
+	if replaceID != "" {
+		err := a.mdict.Relocate(ctx, replaceID, paths[0])
+		if errors.Is(err, os.ErrExist) {
+			return usermessage.Explain(err, "所选文件已用于另一部词典")
+		}
+		return usermessage.Explain(err, "无法使用所选词典，请检查文件格式和读取权限")
 	}
 	first := !a.mdict.HasBooks()
 	if err := a.mdict.Add(ctx, paths[0]); err != nil {
-		return a.mdict.Books(), usermessage.Explain(err, "无法读取 MDX 词典，请检查格式和编码")
+		return usermessage.Explain(err, "无法读取 MDX 词典，请检查格式和编码")
 	}
 	if first {
 		a.configWriteMu.Lock()
@@ -47,14 +54,9 @@ func (a *application) changeMDict(ctx context.Context, remove string) ([]transla
 		if !slices.Contains(cfg.Services.Enabled, "dictionary") {
 			cfg.Services.Enabled = append(slices.Clone(cfg.Services.Enabled), "dictionary")
 			if err := a.saveSettings(cfg); err != nil {
-				return a.mdict.Books(), usermessage.Explain(err, "词典已导入，自动启用失败")
+				return usermessage.Explain(err, "词典已导入，自动启用失败")
 			}
 		}
 	}
-	return a.mdict.Books(), nil
-}
-
-func (a *application) runServices(ctx context.Context, cfg config.Settings, credentials translate.KeyStore, request translate.Request, emit func(translate.Result)) {
-	services := translate.Translators(translate.Dictionary{MDict: a.mdict})
-	translate.RunWith(ctx, services, cfg, credentials, request, emit)
+	return nil
 }

@@ -533,7 +533,15 @@ func decode(b []byte, wide bool) (string, error) {
 	if len(b)%2 != 0 {
 		return "", ErrFormat
 	}
-	units := make([]uint16, len(b)/2)
+	// Most headwords and resource paths fit on the stack. Keep the returned
+	// strings right-sized since an unordered index can retain every key.
+	var short [64]uint16
+	units := short[:]
+	count := len(b) / 2
+	if count > len(short) {
+		units = make([]uint16, count)
+	}
+	units = units[:count]
 	for i := range units {
 		units[i] = binary.LittleEndian.Uint16(b[i*2:])
 	}

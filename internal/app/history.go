@@ -146,7 +146,11 @@ func (a *application) recordTranslation(ctx context.Context, request *history.Re
 		return
 	}
 	text, resultType := completedHistoryResult(result)
-	if _, err := a.history.Record(ctx, request, result.Service, text, resultType); err != nil &&
+	a.writeHistoryResult(ctx, request, result.Service, text, resultType)
+}
+
+func (a *application) writeHistoryResult(ctx context.Context, request *history.Request, service, text string, resultType history.ResultType) {
+	if _, err := a.history.Record(ctx, request, service, text, resultType); err != nil &&
 		!errors.Is(err, history.ErrUnavailable) && ctx.Err() == nil {
 		log.Print("translation history: could not save completed translation")
 	}
@@ -328,7 +332,7 @@ func (a *application) retranslateHistory(ctx context.Context, selected history.E
 	}
 	cfg.Services.Enabled = []string{provider}
 	var final translate.Result
-	a.runServices(ctx, cfg, credentials, request, func(result translate.Result) {
+	translate.Run(ctx, cfg, credentials, a.mdict, request, func(result translate.Result) {
 		if !result.Streaming {
 			final = result
 		}

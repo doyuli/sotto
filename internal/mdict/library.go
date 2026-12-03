@@ -3,11 +3,13 @@ package mdict
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,11 +20,12 @@ import (
 
 const indexIdle = 90 * time.Second
 
-// Book identifies one original MDX file. Only its path and display name persist.
+// Book identifies one original MDX file. Its ID keeps open entry links valid across relocation.
 type Book struct {
-	ID    string `json:"-"`
-	Title string `json:"title"`
-	Path  string `json:"path"`
+	ID          string `json:"id,omitempty"`
+	Unavailable bool   `json:"-"`
+	Title       string `json:"title"`
+	Path        string `json:"path"`
 }
 
 func (b Book) DisplayName() string {
@@ -36,10 +39,11 @@ func (b Book) DisplayName() string {
 }
 
 type Library struct {
-	mu     sync.Mutex
-	path   string
-	closed bool
-	books  []*bookReader
+	mu       sync.Mutex
+	path     string
+	closed   bool
+	books    []*bookReader
+	previews map[string]Entry // Only until the first GET or the preview closes.
 }
 
 type bookReader struct {
@@ -67,7 +71,10 @@ func OpenLibrary(path string) (*Library, error) {
 		return nil, fmt.Errorf("decode dictionary paths: %w", err)
 	}
 	for _, book := range books {
-		book.ID = bookID(book.Path)
+		if book.ID == "" {
+			// Older manifests used a path-derived origin.
+			book.ID = bookID(book.Path)
+		}
 		lib.books = append(lib.books, &bookReader{book: book})
 	}
 	return lib, nil
@@ -100,7 +107,28 @@ func (s *Library) Books() []Book {
 	return books
 }
 
+// BooksWithStatus checks the registered paths only when settings asks for them.
+func (s *Library) BooksWithStatus() []Book {
+	books := s.Books()
+	for i := range books {
+		info, err := os.Stat(books[i].Path)
+		books[i].Unavailable = err != nil || !info.Mode().IsRegular()
+	}
+	return books
+}
+
 func (s *Library) Add(ctx context.Context, path string) error {
+	return s.importBook(ctx, "", path)
+}
+
+func (s *Library) Relocate(ctx context.Context, id, path string) error {
+	if id == "" {
+		return os.ErrNotExist
+	}
+	return s.importBook(ctx, id, path)
+}
+
+func (s *Library) importBook(ctx context.Context, id, path string) error {
 	if !strings.EqualFold(filepath.Ext(path), ".mdx") {
 		return ErrFormat
 	}
@@ -116,8 +144,7 @@ func (s *Library) Add(ctx context.Context, path string) error {
 	if title == "" {
 		title = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	}
-	id := bookID(path)
-	reader := &bookReader{book: Book{ID: id, Title: title, Path: path}, source: source}
+	reader := &bookReader{book: Book{Title: title, Path: path}, source: source}
 	if err := s.update(ctx, id, reader); err != nil {
 		source.Close()
 		return err
@@ -146,6 +173,24 @@ func (s *Library) update(ctx context.Context, id string, replacement *bookReader
 		return os.ErrClosed
 	}
 	index := slices.IndexFunc(s.books, func(b *bookReader) bool { return b.book.ID == id })
+	if replacement != nil {
+		pathIndex := slices.IndexFunc(s.books, func(b *bookReader) bool {
+			relative, err := filepath.Rel(b.book.Path, replacement.book.Path)
+			return err == nil && relative == "."
+		})
+		if id == "" {
+			index = pathIndex // Reimporting the same file replaces its warm index.
+		} else if index < 0 {
+			return os.ErrNotExist
+		} else if pathIndex >= 0 && pathIndex != index {
+			return os.ErrExist
+		}
+		if index >= 0 {
+			replacement.book.ID = s.books[index].book.ID
+		} else {
+			replacement.book.ID = strings.ToLower(rand.Text())
+		}
+	}
 	next := slices.Clone(s.books)
 	switch {
 	case index < 0 && replacement == nil:
@@ -162,6 +207,7 @@ func (s *Library) update(ctx context.Context, id string, replacement *bookReader
 	}
 	if index >= 0 {
 		retired = s.books[index]
+		maps.DeleteFunc(s.previews, func(_ string, entry Entry) bool { return entry.reader == retired })
 	}
 	if replacement != nil {
 		// The validation scan already built the exact index needed for lookup.
@@ -178,6 +224,7 @@ func (s *Library) Close() {
 	readers := s.books
 	s.books = nil
 	s.closed = true
+	clear(s.previews)
 	s.mu.Unlock()
 	for _, reader := range readers {
 		reader.retire()
@@ -216,12 +263,28 @@ func (s *Library) reader(id string) *bookReader {
 	return nil
 }
 
-// Articles reads matching records from the selected book only.
-func (s *Library) Articles(ctx context.Context, id, word string) ([]string, error) {
+// Entry keeps the decoded articles with the reader that supplied them.
+// A relocation preserves the book ID, but replaces that reader and its resources.
+type Entry struct {
+	Articles []string
+	library  *Library
+	reader   *bookReader
+	word     string
+}
+
+func (s *Library) Lookup(ctx context.Context, id, word string) (Entry, error) {
 	b := s.reader(id)
 	if b == nil {
-		return nil, os.ErrNotExist
+		return Entry{}, os.ErrNotExist
 	}
+	articles, err := b.articles(ctx, word)
+	if err != nil {
+		return Entry{}, err
+	}
+	return Entry{Articles: articles, library: s, reader: b, word: word}, nil
+}
+
+func (b *bookReader) articles(ctx context.Context, word string) ([]string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.retired {

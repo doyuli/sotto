@@ -27,7 +27,7 @@ func TestBaiduSharesBudgetAcrossRuns(t *testing.T) {
 	}))
 	defer server.Close()
 	provider := func() Baidu {
-		for _, translator := range DefaultTranslators() {
+		for _, translator := range defaultTranslators(nil) {
 			if b, ok := translator.(Baidu); ok {
 				b.Client, b.Endpoint = server.Client(), server.URL
 				return b

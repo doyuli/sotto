@@ -8,7 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/config"
-	"sotto/internal/translate"
+	"sotto/internal/mdict"
 )
 
 func TestMDictSettingsImportsAndRemovesABook(t *testing.T) {
@@ -20,19 +20,23 @@ func TestMDictSettingsImportsAndRemovesABook(t *testing.T) {
 	started, release := make(chan struct{}), make(chan struct{})
 	removed := make(chan string, 1)
 	const source = "/tmp/原始词典.mdx"
+	var books []mdict.Book // Accessed only on the settings queue.
 	v := NewView(TabServices, cfg, Actions{
-		ChangeMDict: func(ctx context.Context, remove string) ([]translate.MDictBook, error) {
-			if remove != "" {
-				removed <- remove
-				return nil, nil
-			}
+		MDictBooks: func() []mdict.Book { return books },
+		ImportMDict: func(ctx context.Context, id string) error {
 			close(started)
 			select {
 			case <-release:
-				return []translate.MDictBook{{ID: "japanese", Title: "日汉双解学习词典", Path: source}}, nil
+				books = []mdict.Book{{ID: "japanese", Title: "日汉双解学习词典", Path: source}}
+				return nil
 			case <-ctx.Done():
-				return nil, ctx.Err()
+				return ctx.Err()
 			}
+		},
+		RemoveMDict: func(id string) error {
+			removed <- id
+			books = nil
+			return nil
 		},
 	})
 	t.Cleanup(v.Dispose)
@@ -61,5 +65,47 @@ func TestMDictSettingsImportsAndRemovesABook(t *testing.T) {
 	tt.Frame()
 	if got := <-removed; got != "japanese" || tt.HasText("日汉双解学习词典") {
 		t.Fatalf("removed %q, view = %v", got, tt.Texts())
+	}
+}
+
+func TestMDictSettingsRelocatesUnavailableBook(t *testing.T) {
+	// Losing a file outside Sotto used to leave a healthy-looking settings row.
+	cfg := config.Default()
+	cfg.Services.Order = []string{"dictionary"}
+	cfg.Services.Enabled = cfg.Services.Order
+	book := mdict.Book{ID: "book", Title: "英汉词典", Path: "/original/book.mdx"}
+	var selected []string
+	v := NewView(TabServices, cfg, Actions{
+		MDictBooks: func() []mdict.Book { return []mdict.Book{book} },
+		ImportMDict: func(ctx context.Context, id string) error {
+			selected = append(selected, id)
+			if len(selected) == 2 { // The first file picker was canceled.
+				book.Path, book.Unavailable = "/moved/book.mdx", false
+			}
+			return nil
+		},
+	})
+	t.Cleanup(v.Dispose)
+	drainSettingsTasks(v)
+	tt := ui.NewTester(v.Render, 780, 680)
+	settingsClick(t, tt, "词典")
+	drainSettingsTasks(v)
+	book.Unavailable = true
+	v.RefreshMDictBooks()
+	drainSettingsTasks(v)
+	tt.Frame()
+	if !tt.HasText("路径不可用 · /original/book.mdx") {
+		t.Fatal(tt.Texts())
+	}
+	for range 2 {
+		settingsClick(t, tt, "重新定位英汉词典")
+		drainSettingsTasks(v)
+		tt.Frame()
+	}
+	if len(selected) != 2 || selected[0] != book.ID || selected[1] != book.ID || tt.HasText("路径不可用 · /original/book.mdx") {
+		t.Fatalf("relocation = %v, view = %v", selected, tt.Texts())
+	}
+	if _, ok := tt.Find("重新定位英汉词典"); ok {
+		t.Fatal("relocated file still shown as missing")
 	}
 }

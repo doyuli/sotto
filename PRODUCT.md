@@ -6,7 +6,7 @@ Windows 10/11 (amd64 and arm64) and macOS 14+ on Apple silicon (arm64). Both pla
 
 ## Stack
 
-Both desktop apps use a pure-Go backend (`CGO_ENABLED=0`) and MyGo for native screenshot selection, translation bubbles, and settings. The Windows updater uses `mygo/ui`. Imported MDict entries use the system WebView inside native result cards, with WebView2 on Windows.
+Both desktop apps use a pure-Go backend (`CGO_ENABLED=0`) and MyGo for native screenshot selection, translation bubbles, and settings. The Windows updater uses `mygo/ui`. Expanded MDict entries show their original layout in a system WebView when visible, with WebView2 on Windows. If the preview fails, the card shows the native text definition.
 
 On macOS, `purego` and `purego/objc` bridge Accessibility selection with a guarded pasteboard
 fallback, ScreenCaptureKit capture, Vision OCR, and system speech. Sotto runs

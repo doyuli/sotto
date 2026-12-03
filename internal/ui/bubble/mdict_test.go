@@ -20,7 +20,7 @@ func TestMDictShowsLoadingUntilPreviewLoads(t *testing.T) {
 	current, previous := new(mygo.WebView), new(mygo.WebView)
 	v.mdict.view = current
 	v.mdict.loading = true
-	hit := translate.MDictHit{Text: "みず"}
+	hit := translate.MDictHit{Definition: "みず"}
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Column(c).Children(func() {
 			v.renderMDict(c, lightBubblePalette, &hit)
@@ -31,7 +31,7 @@ func TestMDictShowsLoadingUntilPreviewLoads(t *testing.T) {
 	if !ok {
 		t.Fatal("the next dictionary should be visible")
 	}
-	if !tt.HasText("正在加载词条…") || tt.HasText(hit.Text) || tt.WebViewAt(100, 20) != nil {
+	if !tt.HasText("正在加载词条…") || tt.HasText(hit.Definition) || tt.WebViewAt(100, 20) != nil {
 		t.Fatal("the loading indicator should occupy the preview before the first page loads")
 	}
 	if got := tt.Image().RGBAAt(100, 20).A; got != 255 {
@@ -43,12 +43,42 @@ func TestMDictShowsLoadingUntilPreviewLoads(t *testing.T) {
 		t.Fatal("a finished load from a previous WebView replaced the indicator")
 	}
 	v.finishMDictLoad(current)
+	v.failMDictLoad(current) // A failed subsequent link must leave Back available.
 	tt.Frame()
-	if tt.HasText("正在加载词条…") || tt.HasText(hit.Text) || tt.WebViewAt(100, 20) != current {
+	if tt.HasText("正在加载词条…") || tt.HasText(hit.Definition) || tt.WebViewAt(100, 20) != current {
 		t.Fatal("the finished WebView did not replace the indicator")
 	}
 	if belowPage, ok := tt.Find("下一本词典"); !ok || belowPage.Y != belowLoading.Y {
 		t.Fatal("showing the page moved the next dictionary")
+	}
+}
+
+func TestMDictFailedOpeningPageShowsCopyableDefinition(t *testing.T) {
+	// A native load failure used to uncover an empty page despite a local definition.
+	cfg := testBubbleConfig()
+	cfg.Services.Enabled = []string{"dictionary"}
+	cfg.Services.Order = cfg.Services.Enabled
+	v := newBubbleView(1, cfg, bubbleViewActions{})
+	v.setMDictVisible(true)
+	v.applyState(BubbleState{SessionID: "s", ReqID: "r", Text: "water", Settings: cfg}, false)
+	hit := translate.MDictHit{ID: "book", Title: "词典", Word: "water", Definition: "水"}
+	v.applyResult(TranslationUpdateMsg{ReqID: "r", Service: "dictionary", Text: hit.CopyText(),
+		MDict: &translate.MDictResult{Hits: []translate.MDictHit{hit}}})
+	view := new(mygo.WebView)
+	closed := 0
+	v.mdict.view, v.mdict.loading = view, true
+	v.mdict.close = func() { closed++ }
+	v.failMDictLoad(new(mygo.WebView))
+	if closed != 0 {
+		t.Fatal("a stale failure closed the current page")
+	}
+	v.failMDictLoad(view)
+	tt := ui.NewTester(v.render, 480, 600)
+	if closed != 1 || !tt.HasText("水") {
+		t.Fatal("the failed preview was not replaced by its local definition")
+	}
+	if err := tt.Click("复制 词典 词条"); err != nil || tt.Clipboard() != hit.CopyText() {
+		t.Fatalf("fallback copy = %q, %v", tt.Clipboard(), err)
 	}
 }
 
@@ -107,9 +137,8 @@ func TestMDictCardHeaderNavigatesWithoutCollapsing(t *testing.T) {
 	}
 }
 
-func TestMDictCardsOpenOneBookAndCopyThatBook(t *testing.T) {
-	// Listing additional matches must not allocate a second WebView until
-	// the user opens another card, and each copy action belongs to its book.
+func TestMDictCardsOpenVisibleOriginalAndCopySelectedBook(t *testing.T) {
+	// Only the expanded book opens, and a failed preview waits for an explicit retry.
 	cfg := testBubbleConfig()
 	cfg.Services.Enabled = []string{"dictionary"}
 	cfg.Services.Order = cfg.Services.Enabled
@@ -125,16 +154,22 @@ func TestMDictCardsOpenOneBookAndCopyThatBook(t *testing.T) {
 		t.Fatal("created dictionary WebView without a match")
 	}
 	v.applyResult(TranslationUpdateMsg{ReqID: "r", Service: "dictionary", Text: "水\nwater\nみず", MDict: &translate.MDictResult{
-		Hits: []translate.MDictHit{{ID: "oxford", Title: "牛津高阶 · 汉英反查", Word: "水", Text: "水\nwater"}, {ID: "japanese", Title: "日汉双解学习词典", Word: "水", Text: "水\nみず"}},
+		Hits: []translate.MDictHit{{ID: "oxford", Title: "牛津高阶 · 汉英反查", Word: "水", Definition: "water"}, {ID: "japanese", Title: "日汉双解学习词典", Word: "水", Definition: strings.Repeat("みず\n", 45)}},
 	}})
 	tt.Frame()
-	if len(opened) != 1 || opened[0] != mdict.EntryURL("oxford", "水") {
-		t.Fatalf("opened = %v", opened)
+	if len(opened) != 1 || opened[0] != mdict.EntryURL("oxford", "水") || !tt.HasText("water") {
+		t.Fatalf("initial preview: opened=%v, texts=%v", opened, tt.Texts())
 	}
 	if err := tt.Click("展开 日汉双解学习词典"); err != nil {
 		t.Fatal(err)
 	}
-	if len(opened) != 2 || opened[1] != mdict.EntryURL("japanese", "水") {
+	if len(opened) != 2 || !tt.HasText("みず") {
+		t.Fatal("switching books should open its preview once and fall back on failure")
+	}
+	if err := tt.Click("重试原版"); err != nil {
+		t.Fatal(err)
+	}
+	if len(opened) != 3 || opened[2] != mdict.EntryURL("japanese", "水") {
 		t.Fatalf("opened = %v", opened)
 	}
 	if _, ok := tt.Find("复制 牛津高阶 · 汉英反查 词条"); ok {
@@ -157,23 +192,40 @@ func TestMDictHiddenResultWaitsForVisibleWindow(t *testing.T) {
 	cfg.Services.Enabled = []string{"dictionary"}
 	cfg.Services.Order = cfg.Services.Enabled
 	opens := 0
-	v := newBubbleView(1, cfg, bubbleViewActions{newMDictView: func(string) (*mygo.WebView, error) {
+	var height float64
+	firstResults := 0
+	v := newBubbleView(1, cfg, bubbleViewActions{onHeightMeasured: func(m bubbleHeightMeasurement) {
+		height = m.height
+		if m.firstResult {
+			firstResults++
+		}
+	}, newMDictView: func(string) (*mygo.WebView, error) {
 		opens++
 		return nil, errors.New("no native WebView in the tester")
 	}})
 	v.applyState(BubbleState{ID: 1, SessionID: "word", ShowID: 1, Pinned: true, ReqID: "r", Text: "水", Settings: cfg}, false)
 	msg := TranslationUpdateMsg{ReqID: "r", Service: "dictionary", Text: "みず", MDict: &translate.MDictResult{
-		Hits: []translate.MDictHit{{ID: "ja", Title: "日汉词典", Word: "水", Text: "みず"}},
+		Hits: []translate.MDictHit{{ID: "ja", Title: "日汉词典", Word: "水", Definition: "みず"}},
 	}}
 	v.setMDictVisible(false)
 	v.applyResult(msg)
 	if opens != 0 {
 		t.Fatal("hidden window created a WebView")
 	}
-	v.setMDictVisible(true)
 	tt := ui.NewTester(v.render, 480, 600)
+	tt.Frame()
+	hiddenHeight := height
+	if firstResults != 0 {
+		t.Fatal("hidden content claimed first-result placement")
+	}
+	v.setMDictVisible(true)
+	tt.Frame()
+	tt.Frame()
+	if hiddenHeight == 0 || height <= hiddenHeight || firstResults != 1 {
+		t.Fatalf("restored entry placement: hidden %v, visible %v, first results %d", hiddenHeight, height, firstResults)
+	}
 	if opens != 1 || !tt.HasText("みず") {
-		t.Fatal("restoring the window did not open the selected entry")
+		t.Fatal("restoring the window should open the selected preview and fall back on failure")
 	}
 	if err := tt.Click("折叠 日汉词典"); err != nil {
 		t.Fatal(err)
@@ -192,5 +244,32 @@ func TestMDictHiddenResultWaitsForVisibleWindow(t *testing.T) {
 	v.onStopped(RunStoppedMsg{SessionID: "word", ShowID: 1, Revision: 2})
 	if card := v.cards["dictionary"]; card != nil {
 		t.Fatal("dismissed window retained the dictionary result")
+	}
+}
+
+func TestMDictPreviewWaitsForScroll(t *testing.T) {
+	// Slow or oversized results above the dictionary must not launch a WebView offscreen.
+	opens := 0
+	v := newBubbleView(1, testBubbleConfig(), bubbleViewActions{newMDictView: func(string) (*mygo.WebView, error) {
+		opens++
+		return nil, errors.New("native preview unavailable")
+	}})
+	hit := translate.MDictHit{ID: "book", Word: "water", Definition: "水"}
+	v.setMDictVisible(true)
+	v.selectMDict(hit.ID)
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Scroll(c).Size(480, 300).Children(func() {
+			ui.Box(c).Height(700)
+			v.renderMDict(c, lightBubblePalette, &hit)
+		})
+	}, 480, 300)
+	tt.Frame()
+	if opens != 0 {
+		t.Fatal("offscreen result opened a WebView")
+	}
+	tt.Scroll(100, 150, 0, 1000)
+	tt.Frame()
+	if opens != 1 || !tt.HasText("水") {
+		t.Fatalf("scroll: opens=%d, texts=%v", opens, tt.Texts())
 	}
 }

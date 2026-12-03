@@ -14,6 +14,7 @@ import (
 	"sotto/internal/config"
 	"sotto/internal/hotkey"
 	"sotto/internal/keys"
+	"sotto/internal/mdict"
 	"sotto/internal/translate"
 	"sotto/internal/ui/shared"
 	"sotto/internal/usermessage"
@@ -48,8 +49,9 @@ type Actions struct {
 	SaveHotkey             func(action, accel string) error
 	HotkeyErrors           func() map[string]string
 	Invalidate             func()
-	MDictBooks             []translate.MDictBook
-	ChangeMDict            func(context.Context, string) ([]translate.MDictBook, error)
+	MDictBooks             func() []mdict.Book
+	ImportMDict            func(context.Context, string) error
+	RemoveMDict            func(string) error
 }
 
 // ServiceChanges contains only edited fields. Nil options are unchanged,
@@ -114,7 +116,7 @@ type View struct {
 	savingOpenAtLogin bool
 	historyBusy       bool
 	historyPrompt     *historyConfirmation
-	mdictBooks        []translate.MDictBook
+	mdictBooks        []mdict.Book
 	mdictCancel       context.CancelFunc
 	mdictError        string
 
@@ -153,7 +155,6 @@ func NewView(initialTab Tab, cfg config.Settings, actions Actions) *View {
 		serviceHandles:   make(map[string]*serviceRowHandles),
 		activeTab:        initialTab,
 		settings:         cloneSettings(cfg),
-		mdictBooks:       slices.Clone(actions.MDictBooks),
 		taskWake:         make(chan struct{}, 1),
 		taskStop:         make(chan struct{}),
 		taskDone:         make(chan struct{}),
@@ -170,6 +171,7 @@ func NewView(initialTab Tab, cfg config.Settings, actions Actions) *View {
 	}
 	go v.runTaskLoop()
 	if initialTab == TabServices {
+		v.RefreshMDictBooks()
 		v.RefreshCredentialsAsync()
 		v.RefreshMagpieAsync()
 	}
@@ -232,6 +234,7 @@ func (v *View) SetActiveTab(tab Tab) {
 			v.RefreshCredentialsAsync()
 		}
 		if tab == TabServices {
+			v.RefreshMDictBooks()
 			v.RefreshMagpieAsync()
 		}
 		v.invalidate()

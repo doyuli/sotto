@@ -13,47 +13,71 @@ import (
 )
 
 type mdictPreview struct {
-	bookID      string
+	opening     *mdict.Entry // Kept until the selected first hit opens or is dismissed.
 	view        *mygo.WebView
 	loading     bool
-	unsubscribe func()
+	failed      bool
+	close       func()
 	navigation  uint64
 	pendingCopy *string // An empty completed copy reports that the page has no entry text.
 }
 
 func (v *bubbleView) showMDict(hit translate.MDictHit) {
-	// Navigating one WebView between books keeps old documents in browser history.
-	v.releaseMDict()
-	v.mdict.bookID = hit.ID
-	if !v.visible || v.actions.newMDictView == nil {
+	if !v.visible || v.expandedMDict != hit.ID || v.mdict.view != nil || v.actions.newMDictView == nil {
 		return
 	}
-	view, err := v.actions.newMDictView(mdict.EntryURL(hit.ID, hit.Word))
+	address := mdict.EntryURL(hit.ID, hit.Word)
+	var discard func()
+	if v.mdict.opening != nil {
+		address, discard = v.mdict.opening.PreparePreview()
+		v.mdict.opening = nil
+	}
+	view, err := v.actions.newMDictView(address)
 	if err != nil {
+		if discard != nil {
+			discard()
+		}
+		v.mdict.failed = true
 		return
 	}
 	page := view.Page()
 	page.SetZoomFactor(v.mdictZoom())
+	v.mdict.failed = false
 	v.mdict.view = view
 	v.mdict.loading = true
 	// A link click runs inside the WebView. Redraw the native toolbar when
 	// navigation updates the browser history.
-	redraw := view.Window().Invalidate
+	window := view.Window()
 	offNavigate := page.OnDidNavigate(func(string) {
 		v.mdict.navigation++
 		v.mdict.pendingCopy = nil
-		redraw()
+		window.Invalidate()
 	})
-	finish := func() {
+	offFinish := page.OnDidFinishLoad(func() {
 		v.finishMDictLoad(view)
-		redraw()
-	}
-	offFinish := page.OnDidFinishLoad(finish)
-	offFail := page.OnDidFailLoad(func(*mygo.LoadError) { finish() })
-	v.mdict.unsubscribe = func() {
+		window.Invalidate()
+	})
+	offFail := page.OnDidFailLoad(func(*mygo.LoadError) {
+		// Leave the native load callback before destroying the failed preview.
+		window.Update(func() { v.failMDictLoad(view) })
+	})
+	v.mdict.close = func() {
+		if discard != nil {
+			discard()
+		}
 		offNavigate()
 		offFinish()
 		offFail()
+		view.Destroy()
+	}
+}
+
+func (v *bubbleView) failMDictLoad(view *mygo.WebView) {
+	// Only replace a failed opening page. A later link still has Back.
+	if v.mdict.view == view && v.mdict.loading {
+		v.releaseMDict()
+		v.mdict.failed = true
+		v.bumpContent()
 	}
 }
 
@@ -65,39 +89,25 @@ func (v *bubbleView) finishMDictLoad(view *mygo.WebView) {
 
 func (v *bubbleView) setMDictVisible(visible bool) {
 	v.visible = visible
-	if !visible {
+	if !visible && (v.mdict.view != nil || v.mdict.failed) {
 		v.releaseMDict()
-		return
 	}
-	if v.mdict.bookID == "" || v.mdict.view != nil {
-		return
-	}
-	if card := v.cards["dictionary"]; card != nil {
-		for _, hit := range card.MDict {
-			if hit.ID == v.mdict.bookID {
-				v.showMDict(hit)
-				return
-			}
-		}
+	if v.expandedMDict != "" {
+		v.bumpContent()
 	}
 }
 
 func (v *bubbleView) releaseMDict() {
-	v.mdict.loading = false
-	v.mdict.pendingCopy = nil
-	if v.mdict.unsubscribe != nil {
-		v.mdict.unsubscribe()
-		v.mdict.unsubscribe = nil
-	}
-	if v.mdict.view != nil {
-		v.mdict.view.Destroy()
-		v.mdict.view = nil
+	closeView := v.mdict.close
+	v.mdict = mdictPreview{}
+	if closeView != nil {
+		closeView()
 	}
 }
 
-func (v *bubbleView) resetMDict() {
+func (v *bubbleView) selectMDict(id string) {
 	v.releaseMDict()
-	v.mdict = mdictPreview{}
+	v.expandedMDict = id
 }
 
 func (v *bubbleView) mdictZoom() float64 {
@@ -113,25 +123,67 @@ func (v *bubbleView) renderMDict(c *ui.Context, p bubblePalette, hit *translate.
 			v.copyAndToast(c, *text, "已复制")
 		}
 	}
-	if v.mdict.view != nil {
-		height := float32(min(max(v.maxHeight-280, 200), 400))
-		preview := ui.WebView(c, v.mdict.view).Height(height).Radius(8)
+	if !v.visible {
+		return
+	}
+	if v.mdict.failed || v.mdict.view == nil && v.actions.newMDictView == nil {
+		if hit.Definition == "" {
+			ui.Text(c, "此词条没有纯文本释义").FontSize(13).TextColor(p.muted)
+		} else {
+			ui.Text(c, hit.Definition).Selectable().
+				FontSize(float32(config.NormalizeBodyFontSize(v.settings.BodyFontSize))).
+				LineHeight(1.65).TextColor(p.fg).SelectionColor(p.selection)
+		}
+		if v.mdict.failed {
+			ui.Text(c, "原版加载失败，请重试").FontSize(12).TextColor(p.muted)
+		}
+		return
+	}
+
+	height := float32(min(max(v.maxHeight-280, 200), 400))
+	host := ui.Box(c.Key("mdict-preview")).Height(height).Radius(8).Clip()
+	if host.InView() && v.mdict.view == nil {
+		v.showMDict(*hit)
+		if v.mdict.failed {
+			v.bumpContent()
+			c.Services().Invalidate()
+			return
+		}
+	}
+	host.Children(func() {
+		if v.mdict.view == nil {
+			renderMDictLoading(c, p)
+			return
+		}
+		preview := ui.WebView(c, v.mdict.view).Fill().Radius(8)
 		if v.mdict.loading {
-			// Keep the preview in place so the page can lay itself out while covered.
-			preview.Children(func() {
-				ui.Row(c).Absolute().Top(0).Left(0).Fill().Background(p.cardBody).Center().Gap(8).Children(func() {
-					if !c.Preferences().ReduceMotion {
-						ui.Spinner(c).Size(14, 14).TextColor(p.muted).Role(ui.RoleNone)
-					}
-					ui.Text(c, "正在加载词条…").FontSize(13).TextColor(p.muted)
-				})
+			preview.Children(func() { renderMDictLoading(c, p) })
+		}
+	})
+}
+
+func renderMDictLoading(c *ui.Context, p bubblePalette) {
+	ui.Row(c).Absolute().Top(0).Left(0).Fill().Background(p.cardBody).Center().Gap(8).Children(func() {
+		if !c.Preferences().ReduceMotion {
+			ui.Spinner(c).Size(14, 14).TextColor(p.muted).Role(ui.RoleNone)
+		}
+		ui.Text(c, "正在加载词条…").FontSize(13).TextColor(p.muted)
+	})
+}
+
+func (v *bubbleView) renderMDictTools(c *ui.Context, p bubblePalette, hit *translate.MDictHit, ready bool) {
+	ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+		renderCopyButton(c.Key("copy"), p, "复制 "+hit.Title+" 词条", "复制词条", ready, func() {
+			v.copyMDict(c, hit)
+		})
+		if ready && v.mdict.failed {
+			ui.Spacer(c)
+			v.renderLinkButton(c.Key("retry"), p, "重试原版", func() {
+				v.mdict.failed = false
+				v.bumpContent()
 			})
 		}
-	} else if v.visible {
-		ui.Text(c, hit.Text).Selectable().
-			FontSize(float32(config.NormalizeBodyFontSize(v.settings.BodyFontSize))).
-			LineHeight(1.65).TextColor(p.fg).SelectionColor(p.selection)
-	}
+	})
 }
 
 func (v *bubbleView) copyMDict(c *ui.Context, hit *translate.MDictHit) {
@@ -141,7 +193,7 @@ func (v *bubbleView) copyMDict(c *ui.Context, hit *translate.MDictHit) {
 		page = view.Page()
 	}
 	if page == nil || !page.CanGoBack() {
-		v.copyAndToast(c, hit.Text, "已复制")
+		v.copyAndToast(c, hit.CopyText(), "已复制")
 		return
 	}
 	if page.IsLoading() {

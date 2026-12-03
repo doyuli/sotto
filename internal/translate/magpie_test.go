@@ -78,7 +78,7 @@ func TestMagpieDiscoversConfiguredPortAndStreams(t *testing.T) {
 	cfg.Services.Enabled = []string{"magpie"}
 	var final Result
 	parts := strings.Repeat("hello\n", maxChunkRunes/6+1)
-	Run(t.Context(), cfg, nil, Request{Text: parts, TargetLang: "zh-HANS"}, func(result Result) {
+	Run(t.Context(), cfg, nil, nil, Request{Text: parts, TargetLang: "zh-HANS"}, func(result Result) {
 		if !result.Streaming {
 			final = result
 		}

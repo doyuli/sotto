@@ -516,7 +516,7 @@ func (b *bubble) stopWindowLeave() {
 }
 
 // createTransient fills the empty reuse slot on the main thread. An embedded
-// dictionary view is created only when an imported book has a hit.
+// dictionary view is created when its expanded result enters the viewport.
 func (m *Manager) createTransient(cfg config.Settings) *bubble {
 	if m.actions.Settings != nil {
 		cfg.BodyFontSize = m.actions.Settings().BodyFontSize
@@ -686,7 +686,7 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 	})
 	b.win.OnShow(func() {
 		b.view.setMDictVisible(true)
-		if b.view.mdict.bookID != "" {
+		if b.view.expandedMDict != "" {
 			b.win.Invalidate()
 		}
 	})

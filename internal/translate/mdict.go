@@ -11,18 +11,16 @@ import (
 	"sotto/internal/usermessage"
 )
 
-// Keep the settings list tied to the original files.
-type MDictBook = mdict.Book
-
 type MDictHit struct {
-	ID    string `json:"id"`
-	Title string `json:"title"`
-	Word  string `json:"word"`
-	Text  string `json:"text"`
+	ID         string `json:"id"`
+	Title      string `json:"title"`
+	Word       string `json:"word"`
+	Definition string `json:"definition"`
 }
 
 type MDictResult struct {
-	Hits []MDictHit `json:"hits"`
+	Opening *mdict.Entry `json:"-"`
+	Hits    []MDictHit   `json:"hits"`
 }
 
 func AllowsMDictLookup(req Request, library *mdict.Library) bool {
@@ -36,41 +34,48 @@ func (d Dictionary) lookupMDict(ctx context.Context, req Request) (Result, error
 		return Result{}, ErrSkip
 	}
 	word := strings.TrimSpace(req.Text)
-	var hits []MDictHit
+	var result MDictResult
 	var lookupErr error
 	for _, book := range d.MDict.Books() {
 		if err := ctx.Err(); err != nil {
 			return Result{}, err
 		}
-		articles, err := d.MDict.Articles(ctx, book.ID, word)
+		entry, err := d.MDict.Lookup(ctx, book.ID, word)
 		if err != nil {
 			lookupErr = errors.Join(lookupErr, fmt.Errorf("lookup %s: %w", book.Title, err))
 			continue
 		}
-		if len(articles) == 0 {
+		if len(entry.Articles) == 0 {
 			continue
 		}
-		title := book.DisplayName()
-		text := word + "\n\n" + title
-		if content := mdict.PlainText(articles); content != "" {
-			text += "\n" + content
+		if req.PreviewMDict && len(result.Hits) == 0 {
+			result.Opening = &entry
 		}
-		hits = append(hits, MDictHit{ID: book.ID, Title: title, Word: word, Text: text})
+		result.Hits = append(result.Hits, MDictHit{ID: book.ID, Title: book.DisplayName(), Word: word, Definition: mdict.PlainText(entry.Articles)})
 	}
-	if len(hits) > 0 {
-		text := hits[0].Text
-		if len(hits) > 1 {
-			var combined strings.Builder
-			combined.WriteString(text)
-			for _, hit := range hits[1:] {
-				combined.WriteString(strings.TrimPrefix(hit.Text, word))
-			}
-			text = combined.String()
-		}
-		return Result{Service: d.Name(), Text: text, MDict: &MDictResult{Hits: hits}}, nil
+	if len(result.Hits) > 0 {
+		return Result{Service: d.Name(), Text: mdictText(result.Hits), MDict: &result}, nil
 	}
 	if lookupErr != nil {
 		return Result{}, usermessage.Explain(lookupErr, "无法读取词典，请检查文件路径")
 	}
 	return Result{}, ErrSkip
+}
+
+func (h MDictHit) CopyText() string { return mdictText([]MDictHit{h}) }
+
+// Copy and history include the query and source titles once. Native cards
+// already show these labels and can render just the definition.
+func mdictText(hits []MDictHit) string {
+	var text strings.Builder
+	text.WriteString(hits[0].Word)
+	for _, hit := range hits {
+		text.WriteString("\n\n")
+		text.WriteString(hit.Title)
+		if hit.Definition != "" {
+			text.WriteByte('\n')
+			text.WriteString(hit.Definition)
+		}
+	}
+	return text.String()
 }

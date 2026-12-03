@@ -17,11 +17,25 @@ func (v *View) renderMDict(c *ui.Context, p settingsPalette) {
 		for _, book := range books {
 			ui.Row(c.Key(book.ID)).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 				title := book.DisplayName()
-				ui.Text(c, title).Tooltip(book.Path).Grow(1).FontSize(13).TextColor(p.fg)
-				v.renderSecondaryButtonDisabled(c, p, "移除", "移除"+title, busy, func() { v.changeMDict(book.ID) })
+				ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+					ui.Text(c, title).Tooltip(book.Path).SingleLine().Ellipsis("…").FontSize(13).TextColor(p.fg)
+					if book.Unavailable {
+						ui.Text(c, "路径不可用 · "+book.Path).Tooltip(book.Path).SingleLine().Ellipsis("…").FontSize(12).TextColor(p.warning)
+					}
+				})
+				if book.Unavailable {
+					v.renderSecondaryButtonDisabled(c, p, "重新定位", "重新定位"+title, busy, func() {
+						v.changeMDict(func(ctx context.Context) error { return v.actions.ImportMDict(ctx, book.ID) })
+					})
+				}
+				v.renderSecondaryButtonDisabled(c, p, "移除", "移除"+title, busy, func() {
+					v.changeMDict(func(context.Context) error { return v.actions.RemoveMDict(book.ID) })
+				})
 			})
 		}
-		v.renderSecondaryButtonDisabled(c.Key("import"), p, "导入 MDX 词典", "导入 MDX 词典", busy, func() { v.changeMDict("") })
+		v.renderSecondaryButtonDisabled(c.Key("import"), p, "导入 MDX 词典", "导入 MDX 词典", busy, func() {
+			v.changeMDict(func(ctx context.Context) error { return v.actions.ImportMDict(ctx, "") })
+		})
 		if busy {
 			ui.Text(c, "正在处理词典…").FontSize(12).TextColor(p.muted)
 		} else if errText != "" {
@@ -30,11 +44,27 @@ func (v *View) renderMDict(c *ui.Context, p settingsPalette) {
 	})
 }
 
-func (v *View) changeMDict(remove string) {
+// Status checks share the settings queue with mutations, so an earlier check
+// cannot overwrite a completed relocation when the file picker returns focus.
+func (v *View) RefreshMDictBooks() {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	change := v.actions.ChangeMDict
-	if change == nil || v.disposed || v.mdictCancel != nil {
+	if v.activeTab != TabServices || v.actions.MDictBooks == nil || v.disposed || v.mdictCancel != nil {
+		return
+	}
+	v.enqueueTaskLocked(func() {
+		books := v.actions.MDictBooks()
+		v.mu.Lock()
+		v.mdictBooks = books
+		v.mu.Unlock()
+		v.invalidate()
+	})
+}
+
+func (v *View) changeMDict(change func(context.Context) error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.disposed || v.mdictCancel != nil {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -42,7 +72,11 @@ func (v *View) changeMDict(remove string) {
 	v.serviceSaving["dictionary"] = true
 	v.enqueueTaskLocked(func() {
 		defer cancel()
-		books, err := change(ctx, remove)
+		err := ctx.Err()
+		if err == nil {
+			err = change(ctx)
+		}
+		books := v.actions.MDictBooks()
 		v.mu.Lock()
 		v.mdictCancel = nil
 		delete(v.serviceSaving, "dictionary")

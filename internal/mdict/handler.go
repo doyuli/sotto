@@ -2,6 +2,7 @@ package mdict
 
 import (
 	"bytes"
+	"crypto/rand"
 	"errors"
 	"html"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -26,6 +28,28 @@ const volumePrefix = "/__volume/"
 
 func EntryURL(id, word string) string {
 	return Scheme + "://" + id + entryPrefix + url.QueryEscape(word)
+}
+
+// PreparePreview makes the opening GET consume this lookup. If its reader
+// was replaced, the normal entry URL loads the new text and resources together.
+func (entry Entry) PreparePreview() (string, func()) {
+	s := entry.library
+	address := EntryURL(entry.reader.book.ID, entry.word)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !slices.Contains(s.books, entry.reader) {
+		return address, nil
+	}
+	token := rand.Text()
+	if s.previews == nil {
+		s.previews = make(map[string]Entry)
+	}
+	s.previews[token] = entry
+	return address + "&preview=" + token, func() {
+		s.mu.Lock()
+		delete(s.previews, token)
+		s.mu.Unlock()
+	}
 }
 
 // ServeHTTP reads resources on behalf of the untrusted dictionary page.
@@ -92,7 +116,21 @@ func (s *Library) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Library) serveEntry(w http.ResponseWriter, r *http.Request, book *bookReader, scope, word string) {
-	entries, err := s.Articles(r.Context(), book.book.ID, word)
+	var entries []string
+	if token := r.URL.Query().Get("preview"); token != "" && scope == "" {
+		s.mu.Lock()
+		if opening, ok := s.previews[token]; ok && opening.reader == book && opening.word == word {
+			entries = opening.Articles
+			if r.Method == http.MethodGet {
+				delete(s.previews, token)
+			}
+		}
+		s.mu.Unlock()
+	}
+	var err error
+	if len(entries) == 0 {
+		entries, err = book.articles(r.Context(), word)
+	}
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		log.Printf("MDict article: %v", err)
 		http.Error(w, "无法读取词条", http.StatusInternalServerError)
@@ -109,9 +147,9 @@ func (s *Library) serveEntry(w http.ResponseWriter, r *http.Request, book *bookR
 			if r.Context().Err() != nil {
 				return
 			}
-			matches, err := s.Articles(r.Context(), candidate.ID, word)
-			if err == nil && len(matches) > 0 {
-				entries = matches
+			entry, err := s.Lookup(r.Context(), candidate.ID, word)
+			if err == nil && len(entry.Articles) > 0 {
+				entries = entry.Articles
 				scope = volumePrefix + candidate.ID
 				base = `<base href="` + scope + entryPrefix + html.EscapeString(url.QueryEscape(word)) + `">`
 				break
@@ -279,18 +317,21 @@ func dictionaryTarget(link, scope string) string {
 	return scope + audioPrefix + strings.TrimLeft(strings.Join(parts, "/"), "/")
 }
 
-var ignoredMarkup = regexp.MustCompile(`(?is)<!--.*?-->|<script\b[^>]*>.*?</script\s*>|<style\b[^>]*>.*?</style\s*>`)
+// Match comments and non-visible elements as a whole. The tag alternative
+// keeps literal comparisons and quoted '>' characters in attributes intact.
+var markupTag = regexp.MustCompile(`(?is)<!--.*?-->|<script\b[^>]*>.*?</script\s*>|<style\b[^>]*>.*?</style\s*>|</?[a-z][a-z0-9:.-]*\b(?:[^'"<>]|"[^"]*"|'[^']*')*>`)
 
-// Keep comparisons such as "2 < 3" and quoted '>' in attributes intact.
-var markupTag = regexp.MustCompile(`(?is)</?[a-z][a-z0-9:.-]*\b(?:[^'"<>]|"[^"]*"|'[^']*')*>`)
-
-// PlainText supplies the standard copy/history text without sending the full
-// HTML, scripts and resources through the translation result.
+// PlainText extracts definitions for native fallback, copying and history.
 func PlainText(articles []string) string {
-	var definitions []string
-	for _, entry := range articles {
-		entry = ignoredMarkup.ReplaceAllString(entry, "")
+	var text strings.Builder
+	for i, entry := range articles {
+		if i > 0 {
+			text.WriteString("\n\n")
+		}
 		entry = markupTag.ReplaceAllStringFunc(entry, func(tag string) string {
+			if strings.HasPrefix(tag, "<!--") {
+				return ""
+			}
 			name := strings.TrimLeft(tag, "</")
 			if i := strings.IndexAny(name, " />\t\n\r"); i >= 0 {
 				name = name[:i]
@@ -303,13 +344,17 @@ func PlainText(articles []string) string {
 			}
 			return ""
 		})
-		var lines []string
+		separator := ""
 		for line := range strings.SplitSeq(html.UnescapeString(entry), "\n") {
-			if line = strings.Join(strings.Fields(line), " "); line != "" {
-				lines = append(lines, line)
+			for word := range strings.FieldsSeq(line) {
+				text.WriteString(separator)
+				text.WriteString(word)
+				separator = " "
+			}
+			if separator != "" {
+				separator = "\n"
 			}
 		}
-		definitions = append(definitions, strings.Join(lines, "\n"))
 	}
-	return strings.TrimSpace(strings.Join(definitions, "\n\n"))
+	return strings.TrimSpace(text.String())
 }

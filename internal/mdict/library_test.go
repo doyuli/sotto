@@ -3,6 +3,7 @@ package mdict
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"hash/adler32"
 	"net/http"
@@ -18,7 +19,7 @@ import (
 )
 
 func TestLibraryServesOriginalEntriesAndSplitResources(t *testing.T) {
-	// A reader only stores selected paths. Word redirects and asset names
+	// The manifest references the original files. Redirects and asset names
 	// with literal hash characters must keep resolving after app restart.
 	dir := t.TempDir()
 	manifest := filepath.Join(dir, "paths.json")
@@ -141,6 +142,36 @@ func TestPlainTextPreservesDictionaryLayout(t *testing.T) {
 	}
 }
 
+func TestPlainTextMultipleArticles(t *testing.T) {
+	// Rich entries can split a word across markup and contain empty layout lines.
+	entries := []string{"<script>hidden()</script>", "  <b>日</b>本<br> a\u00a0 b <br><br>", "<p> A &amp; B </p>"}
+	if got, want := PlainText(entries), "日本\na b\n\nA & B"; got != want {
+		t.Fatalf("plain text = %q, want %q", got, want)
+	}
+}
+
+func TestDecodeWideDictionaryText(t *testing.T) {
+	// MDX entries and MDD paths can include supplementary characters or unpaired surrogates.
+	for _, tc := range []struct {
+		units []uint16
+		want  string
+	}{
+		{[]uint16{'本', 0xD83D, 0xDE42, 0, 'A', 0, 0}, "本🙂\x00A"},
+		{[]uint16{0xD800, '字', 0xDC00, 0xD800}, "�字��"},
+	} {
+		var data []byte
+		for _, unit := range tc.units {
+			data = binary.LittleEndian.AppendUint16(data, unit)
+		}
+		if got, err := decode(data, true); err != nil || got != tc.want {
+			t.Fatalf("decode %x = %q, %v", tc.units, got, err)
+		}
+	}
+	if _, err := decode([]byte{1}, true); !errors.Is(err, ErrFormat) {
+		t.Fatalf("incomplete code unit: %v", err)
+	}
+}
+
 func TestLibraryExpiresUnusedVolumesWhileLookingUpWords(t *testing.T) {
 	// Looking up words repeatedly must not keep audio archives open forever.
 	dir := t.TempDir()
@@ -167,7 +198,8 @@ func TestLibraryExpiresUnusedVolumesWhileLookingUpWords(t *testing.T) {
 		time.Sleep(indexIdle / 2)
 		lookup := func() {
 			t.Helper()
-			entries, err := lib.Articles(t.Context(), id, "word")
+			entry, err := lib.Lookup(t.Context(), id, "word")
+			entries := entry.Articles
 			if err != nil || len(entries) != 1 || entries[0] != "definition" {
 				t.Fatalf("lookup = %v, %v", entries, err)
 			}
@@ -209,14 +241,14 @@ func TestLibraryReimportAndRemoveReleaseOriginalFiles(t *testing.T) {
 		if err := lib.Add(t.Context(), source); err != nil {
 			t.Fatal(err)
 		}
-		return lib.reader(bookID(source)).source.file
+		return lib.reader(lib.Books()[0].ID).source.file
 	}
 	first := add()
 	second := add()
 	if _, err := first.Stat(); !errors.Is(err, os.ErrClosed) {
 		t.Fatalf("replaced file still open: %v", err)
 	}
-	if err := lib.Remove(bookID(source)); err != nil {
+	if err := lib.Remove(lib.Books()[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := second.Stat(); !errors.Is(err, os.ErrClosed) {
@@ -256,7 +288,7 @@ func TestLinkedEntryUsesSiblingVolumeOnMiss(t *testing.T) {
 	if page := serve(t, lib, EntryURL(host, "elsewhere"), ""); page.Code != http.StatusNotFound {
 		t.Fatal("link resolved outside the current dictionary folder")
 	}
-	if page := serve(t, lib, Scheme+"://"+host+volumePrefix+bookID(outside)+"/?word=elsewhere", ""); page.Code != http.StatusNotFound {
+	if page := serve(t, lib, Scheme+"://"+host+volumePrefix+lib.Books()[2].ID+"/?word=elsewhere", ""); page.Code != http.StatusNotFound {
 		t.Fatal("explicit volume path escaped the dictionary folder")
 	}
 	page := serve(t, lib, EntryURL(host, "水"), "")
@@ -419,4 +451,169 @@ func writeMDictFixture(t *testing.T, path string, wide bool, title string, keys,
 	if err := os.WriteFile(path, out.Bytes(), 0600); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func BenchmarkDecodeResourceKey(b *testing.B) {
+	data := utf16.Encode([]rune("\\audio\\日语\\dictionary-entry-1234.mp3\x00"))
+	var raw []byte
+	for _, unit := range data {
+		raw = binary.LittleEndian.AppendUint16(raw, unit)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		decode(raw, true)
+	}
+}
+
+func BenchmarkPlainTextRichEntry(b *testing.B) {
+	articles := []string{strings.Repeat("<div><b>word</b> &amp; other\u00a0words</div><p>another sense</p>\n", 100)}
+	b.ReportAllocs()
+	for b.Loop() {
+		PlainText(articles)
+	}
+}
+
+func TestRelocateMissingBookPreservesOrderAndOpenEntryLinks(t *testing.T) {
+	// A missing path can coexist with a healthy hit. Repair its original slot
+	// and origin so pinned bubbles and relative resources use the new file.
+	dir := t.TempDir()
+	old := filepath.Join(dir, "old.mdx")
+	other := filepath.Join(dir, "other.mdx")
+	manifest := filepath.Join(dir, "paths.json")
+	records, err := json.Marshal([]Book{{Path: old, Title: "Book"}, {Path: other, Title: "Other"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifest, records, 0600); err != nil {
+		t.Fatal(err)
+	}
+	writeMDictFixture(t, other, false, "Other", []string{"word"}, []string{"other definition"})
+	lib, err := OpenLibrary(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lib.Close()
+	books := lib.BooksWithStatus()
+	if len(books) != 2 || !books[0].Unavailable || books[1].Unavailable {
+		t.Fatal(books)
+	}
+	id := books[0].ID
+	if err := lib.Relocate(t.Context(), id, other); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("duplicate destination: %v", err)
+	}
+	if err := lib.Relocate(t.Context(), id, filepath.Join(dir, "invalid.txt")); !errors.Is(err, ErrFormat) {
+		t.Fatalf("invalid replacement: %v", err)
+	}
+	broken := filepath.Join(dir, "broken.mdx")
+	if err := os.WriteFile(broken, []byte("incomplete archive"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := lib.Relocate(t.Context(), id, broken); err == nil {
+		t.Fatal("accepted a broken replacement")
+	}
+	nextDir := t.TempDir()
+	next := filepath.Join(nextDir, "renamed.mdx")
+	writeMDictFixture(t, next, false, "Book", []string{"word"}, []string{"relocated definition"})
+	if err := lib.Relocate(t.Context(), "removed", next); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("revived removed book: %v", err)
+	}
+	if got := lib.Books(); len(got) != 2 || got[0].Path != old || got[1].Path != other {
+		t.Fatal(got)
+	}
+	// A failed manifest write must also preserve the old reader.
+	lib.path = nextDir
+	if err := lib.Relocate(t.Context(), id, next); err == nil || lib.Books()[0].Path != old {
+		t.Fatalf("failed persistence changed the book: %v", err)
+	}
+	lib.path = manifest
+	if err := lib.Relocate(t.Context(), id, next); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nextDir, "book.css"), []byte("new stylesheet"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if page := serve(t, lib, EntryURL(id, "word"), ""); !strings.Contains(page.Body.String(), "relocated definition") {
+		t.Fatal(page.Body.String())
+	}
+	if css := serve(t, lib, Scheme+"://"+id+"/book.css", ""); css.Body.String() != "new stylesheet" {
+		t.Fatal(css.Body.String())
+	}
+	// The original filename can later be used for an independent book.
+	writeMDictFixture(t, old, false, "Third", []string{"word"}, []string{"third definition"})
+	if err := lib.Add(t.Context(), old); err != nil {
+		t.Fatal(err)
+	}
+	lib.Close()
+	reopened, err := OpenLibrary(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	got := reopened.BooksWithStatus()
+	if len(got) != 3 || got[0].Unavailable || got[0].Path != next || got[0].ID != id || got[1].ID != books[1].ID || got[2].ID == id {
+		t.Fatal(got)
+	}
+}
+
+func TestOpeningPreviewConsumesOnlyItsLookup(t *testing.T) {
+	// Two pinned bubbles can open the same headword concurrently. Back and
+	// reload must still work through the archive after their first responses.
+	dir := t.TempDir()
+	path := filepath.Join(dir, "source.mdx")
+	writeMDictFixture(t, path, false, "Book", []string{"word"}, []string{"archive definition"})
+	lib, err := OpenLibrary(filepath.Join(dir, "paths.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lib.Close()
+	if err := lib.Add(t.Context(), path); err != nil {
+		t.Fatal(err)
+	}
+	id := lib.Books()[0].ID
+	lookup := func(body string) Entry {
+		t.Helper()
+		entry, err := lib.Lookup(t.Context(), id, "word")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Distinct bodies make a cached response distinguishable from a fresh read.
+		entry.Articles = []string{body}
+		return entry
+	}
+	first, closeFirst := lookup("first lookup").PreparePreview()
+	second, closeSecond := lookup("second lookup").PreparePreview()
+	check := func(address, want string) {
+		t.Helper()
+		res := serve(t, lib, address, "")
+		if res.Code != 200 || !strings.Contains(res.Body.String(), want) {
+			t.Fatalf("expected %s, got %d %s", want, res.Code, res.Body.String())
+		}
+	}
+	head := httptest.NewRecorder()
+	lib.ServeHTTP(head, httptest.NewRequest(http.MethodHead, first, nil))
+	if head.Code != 200 || head.Body.Len() != 0 {
+		t.Fatal("HEAD consumed or rendered a preview body")
+	}
+	check(second, "second lookup")
+	check(first, "first lookup")
+	check(first, "archive definition")
+	closeFirst()
+	closeSecond()
+	unopened, discard := lookup("closed lookup").PreparePreview()
+	discard()
+	check(unopened, "archive definition")
+
+	// Both a registered preview awaiting its GET and a card still offscreen
+	// must follow the replacement book, including when its ID is unchanged.
+	offscreen := lookup("obsolete lookup")
+	pending, discardPending := offscreen.PreparePreview()
+	defer discardPending()
+	path = filepath.Join(dir, "replacement.mdx")
+	writeMDictFixture(t, path, false, "Book", []string{"word"}, []string{"replacement definition"})
+	if err := lib.Relocate(t.Context(), id, path); err != nil {
+		t.Fatal(err)
+	}
+	check(pending, "replacement definition")
+	reopened, _ := offscreen.PreparePreview()
+	check(reopened, "replacement definition")
 }

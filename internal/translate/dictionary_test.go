@@ -29,7 +29,7 @@ func TestDictionaryWord(t *testing.T) {
 	} {
 		t.Run(tc.word, func(t *testing.T) {
 			var results []Result
-			Run(t.Context(), cfg, nil, Request{Text: tc.word, TargetLang: tc.target}, func(r Result) {
+			Run(t.Context(), cfg, nil, nil, Request{Text: tc.word, TargetLang: tc.target}, func(r Result) {
 				results = append(results, r)
 			})
 			if len(results) != 1 || results[0].Service != "dictionary" || results[0].DetectedLang != "" || results[0].Err != "" {
@@ -181,5 +181,16 @@ func TestDictionaryWithMissingImportStillUsesBundledWords(t *testing.T) {
 	_, err = d.Translate(t.Context(), Request{Text: "zzznodictionaryentry"}, nil, config.Settings{})
 	if !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("missing file diagnostic = %v", err)
+	}
+}
+
+func TestMDictCopyAndHistoryKeepSourceTitles(t *testing.T) {
+	// Native cards only need the definition, while copied and stored results identify the source.
+	hits := []MDictHit{{Word: "水", Title: "汉英", Definition: "water"}, {Word: "水", Title: "日汉", Definition: "みず"}}
+	if got := mdictText(hits); got != "水\n\n汉英\nwater\n\n日汉\nみず" {
+		t.Fatal(got)
+	}
+	if got := hits[1].CopyText(); got != "水\n\n日汉\nみず" {
+		t.Fatal(got)
 	}
 }
