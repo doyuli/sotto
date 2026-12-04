@@ -54,6 +54,12 @@ On Windows, verify the architecture-specific package includes `Sqlitecore.dll` b
 - On Windows, repeat with the **托盘菜单** action. Verify that left-click closes the menu whether it was opened by left-click or right-click. The next left-click opens it again. Check all three actions with the icon on the taskbar and in the notification-area overflow.
 - With the pointer over the icon, switch away from the window via keyboard, then immediately left-click the icon. It should reopen on the first click. Repeat after opening and dismissing the tray context menu (right-click on Windows; right-click or Control-click on macOS).
 
+## Clearing Global Shortcuts
+
+On Windows and macOS, assign an available combination to a shortcut. Verify another application cannot register it as an exclusive global shortcut while Sotto holds it. Click **清除** in **设置 → 快捷键** and verify the row shows **未绑定**. While Sotto is still running, register the same combination in the other application and confirm it receives the shortcut. Restart Sotto with the other application still holding it. Verify the row stays unbound without a registration error. Release the combination in the other application and rebind it in Sotto.
+
+Clear the selection shortcut and verify the tray or menu-bar hint shows **快捷键未绑定**. With **划词后显示翻译按钮** enabled, select text with the mouse and use the button to translate.
+
 ## Settings Window on Multiple Displays
 
 - Minimize Settings on one display, then open it from the tray/menu bar on another. A normally sized window should fit the second display on the first click. A window that was maximized before minimizing should stay maximized; opening a full-screen Settings window should not resize it.

@@ -232,7 +232,19 @@ func (a *application) updateMinimalTranslation(update func(bool) bool) (bool, er
 
 // saveSettings commits settings while the caller holds configWriteMu.
 func (a *application) saveSettings(s config.Settings) error {
-	return a.saveSettingsWithHotkeys(s, "")
+	if err := a.persistSettings(s); err != nil {
+		return err
+	}
+	a.applySettings(s)
+	return nil
+}
+
+func (a *application) persistSettings(s config.Settings) error {
+	if err := config.Save(a.cfgPath, s); err != nil {
+		log.Printf("save settings: %v", err)
+		return fmt.Errorf("save settings: %w", err)
+	}
+	return nil
 }
 
 // applySettings publishes committed preferences to the updater and open views.
@@ -583,13 +595,16 @@ func (a *application) trayMenu() *mygo.Menu {
 func (a *application) trayTranslationItems() []*mygo.MenuItem {
 	a.mu.Lock()
 	panelKey, ocrKey, selectionKey := a.hotkeys["panel"], a.hotkeys["ocr"], a.hotkeys["selection"]
+	selectionConfigured := a.cfg.Hotkeys.Selection != ""
 	modeKey, minimal := a.hotkeys["minimalTranslation"], a.cfg.MinimalTranslation
 	historyKey := a.hotkeys["history"]
 	a.mu.Unlock()
 
 	// Hint at the shortcut without taking focus from the source application.
 	selectionHint := &mygo.MenuItem{ID: "selection", Label: hotkeyLabels["selection"], Accelerator: selectionKey, Disabled: true}
-	if selectionKey == "" {
+	if !selectionConfigured {
+		selectionHint.Label += "（快捷键未绑定）"
+	} else if selectionKey == "" {
 		selectionHint.Label += "（快捷键未生效）"
 	}
 

@@ -31,6 +31,86 @@ func (b failingShortcutBackend) Register(shortcut string, _ func()) error {
 	return nil
 }
 
+type testShortcutRegistry struct {
+	hotkey.Backend
+	held map[string]bool
+}
+
+func (b testShortcutRegistry) Register(shortcut string, _ func()) error {
+	if shortcut == "" || b.held[shortcut] {
+		return hotkey.ErrSystemRegistration
+	}
+	b.held[shortcut] = true
+	return nil
+}
+
+func (b testShortcutRegistry) Unregister(shortcut string) { delete(b.held, shortcut) }
+
+func TestClearHotkeyReleasesRegistrationAndSurvivesSettingsSave(t *testing.T) {
+	// Clearing a field must release the reservation immediately and keep it
+	// released across an ordinary settings save and the next startup.
+	cfg := config.Default()
+	backend := testShortcutRegistry{held: map[string]bool{}}
+	a := &application{
+		cfg: cfg, cfgPath: filepath.Join(t.TempDir(), "settings.json"),
+		bubbles: bubble.NewManager(nil, bubble.Actions{}), shortcutBackend: backend,
+	}
+	if err := a.applyHotkeys(cfg.Hotkeys); err != nil {
+		t.Fatal(err)
+	}
+	key := cfg.Hotkeys.Selection
+	if err := backend.Register(key, nil); err == nil {
+		t.Fatal("selection shortcut was not reserved at startup")
+	}
+	if err := a.updateHotkey("selection", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.Register(key, nil); err != nil {
+		t.Fatalf("old shortcut is still reserved: %v", err)
+	}
+	if !backend.held[cfg.Hotkeys.Panel] {
+		t.Fatal("clearing selection released the panel shortcut")
+	}
+	item := mygo.NewMenu(a.trayTranslationItems()).ItemByID("selection")
+	if item == nil || item.Label != "划词翻译（快捷键未绑定）" || item.Accelerator != "" {
+		t.Fatalf("tray selection item = %+v", item)
+	}
+	cfg.TargetLanguage = "ja"
+	if err := a.updateSettings(cfg); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := config.Load(a.cfgPath)
+	if err != nil || saved.Hotkeys.Selection != "" || saved.TargetLanguage != "ja" {
+		t.Fatalf("saved shortcut = %q, language = %q, error = %v", saved.Hotkeys.Selection, saved.TargetLanguage, err)
+	}
+	backend = testShortcutRegistry{held: map[string]bool{key: true}}
+	restarted := &application{
+		cfg: saved, cfgPath: a.cfgPath, bubbles: bubble.NewManager(nil, bubble.Actions{}), shortcutBackend: backend,
+	}
+	if err := restarted.applyHotkeys(saved.Hotkeys); err != nil {
+		t.Fatalf("startup tried to register an unbound action: %v", err)
+	}
+	backend.Unregister(key)
+	if err := restarted.updateHotkey("selection", key); err != nil || !backend.held[key] || restarted.settings().Hotkeys.Selection != key {
+		t.Fatalf("could not rebind selection: held = %v, error = %v", backend.held, err)
+	}
+}
+
+func TestClearHotkeyKeepsRegistrationOnSaveFailure(t *testing.T) {
+	// Clearing must wait for a successful write before releasing the old key.
+	cfg := config.Default()
+	backend := testShortcutRegistry{held: map[string]bool{}}
+	a := &application{
+		cfg: cfg, cfgPath: filepath.Join(t.TempDir(), "missing", "settings.json"), shortcutBackend: backend,
+	}
+	if err := a.applyHotkeys(cfg.Hotkeys); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.updateHotkey("panel", ""); err == nil || a.settings().Hotkeys.Panel != cfg.Hotkeys.Panel || !backend.held[cfg.Hotkeys.Panel] {
+		t.Fatalf("failed clear changed the panel binding: config = %q, held = %v, error = %v", a.settings().Hotkeys.Panel, backend.held, err)
+	}
+}
+
 func TestHotkeyRegistrationFailureShowsOnlyUserMessage(t *testing.T) {
 	// MyGo's error used to appear after the Chinese hint in settings and startup notifications.
 	cfg := config.Default()

@@ -4,8 +4,10 @@
 package config
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -79,13 +81,85 @@ type IdentifierSettings struct {
 	StripMarkdown     bool `json:"stripMarkdown"`
 }
 
-// HotkeySettings use platform modifier names in accelerator syntax.
+// HotkeySettings use platform modifier names in accelerator syntax. An empty
+// string represents an unbound action in memory.
 type HotkeySettings struct {
-	Panel              string `json:"panel"`
-	Ocr                string `json:"ocr"`
-	Selection          string `json:"selection"`
-	MinimalTranslation string `json:"minimalTranslation"`
-	History            string `json:"history"`
+	Panel              string
+	Ocr                string
+	Selection          string
+	MinimalTranslation string
+	History            string
+}
+
+// Set updates a known action and reports whether the action exists.
+func (h *HotkeySettings) Set(id, value string) bool {
+	switch id {
+	case "panel":
+		h.Panel = value
+	case "selection":
+		h.Selection = value
+	case "ocr":
+		h.Ocr = value
+	case "minimalTranslation":
+		h.MinimalTranslation = value
+	case "history":
+		h.History = value
+	default:
+		return false
+	}
+	return true
+}
+
+type hotkeySettingsJSON struct {
+	Panel              *string `json:"panel"`
+	Ocr                *string `json:"ocr"`
+	Selection          *string `json:"selection"`
+	MinimalTranslation *string `json:"minimalTranslation"`
+	History            *string `json:"history"`
+}
+
+func (h HotkeySettings) jsonValues() hotkeySettingsJSON {
+	encode := func(value string) *string {
+		if value == "" {
+			return nil
+		}
+		return &value
+	}
+	return hotkeySettingsJSON{
+		Panel:              encode(h.Panel),
+		Ocr:                encode(h.Ocr),
+		Selection:          encode(h.Selection),
+		MinimalTranslation: encode(h.MinimalTranslation),
+		History:            encode(h.History),
+	}
+}
+
+func (h HotkeySettings) MarshalJSON() ([]byte, error) {
+	return json.Marshal(h.jsonValues())
+}
+
+func (h *HotkeySettings) UnmarshalJSON(data []byte) error {
+	// Missing keys and legacy empty strings use defaults. Only an explicit
+	// null clears a binding, so upgrades keep the previous behavior.
+	defaults := defaultHotkeys(runtime.GOOS)
+	stored := defaults.jsonValues()
+	if err := json.Unmarshal(data, &stored); err != nil {
+		return fmt.Errorf("decode hotkeys: %w", err)
+	}
+	decode := func(value *string, fallback string) string {
+		if value == nil {
+			return ""
+		}
+		return cmp.Or(*value, fallback)
+	}
+	*h = HotkeySettings{
+		Panel:              decode(stored.Panel, defaults.Panel),
+		Ocr:                decode(stored.Ocr, defaults.Ocr),
+		Selection:          decode(stored.Selection, defaults.Selection),
+		MinimalTranslation: decode(stored.MinimalTranslation, defaults.MinimalTranslation),
+		History:            decode(stored.History, defaults.History),
+	}
+	return nil
 }
 
 // HistorySettings controls local recording and retention. Zero days is unlimited.
@@ -269,21 +343,6 @@ func Normalize(s Settings) Settings {
 	s.CopyFormats = validFormats(s.CopyFormats)
 	if s.CopyFormats == nil {
 		s.CopyFormats = d.CopyFormats
-	}
-	if s.Hotkeys.Panel == "" {
-		s.Hotkeys.Panel = d.Hotkeys.Panel
-	}
-	if s.Hotkeys.Ocr == "" {
-		s.Hotkeys.Ocr = d.Hotkeys.Ocr
-	}
-	if s.Hotkeys.Selection == "" {
-		s.Hotkeys.Selection = d.Hotkeys.Selection
-	}
-	if s.Hotkeys.MinimalTranslation == "" {
-		s.Hotkeys.MinimalTranslation = d.Hotkeys.MinimalTranslation
-	}
-	if s.Hotkeys.History == "" {
-		s.Hotkeys.History = d.Hotkeys.History
 	}
 	return s
 }

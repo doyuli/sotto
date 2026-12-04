@@ -58,6 +58,12 @@ func TestSettingsPlatformShortcutPresentation(t *testing.T) {
 					v.CaptureGlobalHotkey(config.Default().Hotkeys.Selection)
 					tt.Frame()
 					save("conflict")
+					if err := tt.Click("清除划词翻译快捷键"); err != nil {
+						t.Fatal(err)
+					}
+					drainSettingsTasks(v)
+					tt.Frame()
+					save("unbound")
 				}
 			})
 		}

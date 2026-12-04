@@ -196,7 +196,6 @@ func TestNormalizeFillsAndDrops(t *testing.T) {
 	s.CopyFormats = []string{"snake", "bogus", "snake", ""}
 	s.Services.Enabled = []string{"deepl", "deepl", "potato"}
 	s.Services.Order = []string{"deepl"}
-	s.Hotkeys.Ocr = ""
 	got := Normalize(s)
 	if got.TargetLanguage != "zh-HANS" {
 		t.Errorf("target = %q, want default", got.TargetLanguage)
@@ -211,9 +210,6 @@ func TestNormalizeFillsAndDrops(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got.Services.Order, []string{"deepl", "potato", "index-translate", "google", "siliconflow", "zhipu", "baidu", "volcengine", "openai", "tencent", "youdao", "youdaoweb", "azure", "dictionary", "magpie"}) {
 		t.Errorf("order = %v, want enabled and built-in services appended", got.Services.Order)
-	}
-	if got.Hotkeys.Ocr != Default().Hotkeys.Ocr {
-		t.Errorf("ocr hotkey = %q, want default", got.Hotkeys.Ocr)
 	}
 }
 
@@ -396,7 +392,7 @@ func TestHistorySettingsMigration(t *testing.T) {
 	}
 }
 
-func TestHistoryShortcutLoadsDefaultFromUnboundSettings(t *testing.T) {
+func TestHistoryShortcutLoadsDefaultFromLegacyEmptyString(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
 	if err := os.WriteFile(path, []byte(`{"hotkeys":{"panel":"Alt+Q","history":""}}`), 0600); err != nil {
 		t.Fatal(err)
@@ -404,6 +400,31 @@ func TestHistoryShortcutLoadsDefaultFromUnboundSettings(t *testing.T) {
 	cfg, err := Load(path)
 	if err != nil || cfg.Hotkeys.History != defaultHotkeys(runtime.GOOS).History || cfg.Hotkeys.Panel != "Alt+Q" {
 		t.Fatalf("previously unbound settings: %+v, %v", cfg.Hotkeys, err)
+	}
+}
+
+func TestClearedHotkeysSurviveLoadNormalizeAndSave(t *testing.T) {
+	// Defaulting every empty string used to restore shortcuts on restart.
+	path := filepath.Join(t.TempDir(), "settings.json")
+	const settings = `{"hotkeys":{"panel":null,"ocr":"","selection":null,"history":"Alt+Q"}}`
+	if err := os.WriteFile(path, []byte(settings), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	want := Default().Hotkeys
+	want.Panel, want.Selection, want.History = "", "", "Alt+Q"
+	if err != nil || cfg.Hotkeys != want {
+		t.Fatalf("loaded hotkeys = %+v, want %+v, error = %v", cfg.Hotkeys, want, err)
+	}
+	for _, keys := range []HotkeySettings{want, {}} {
+		cfg.Hotkeys = keys
+		if err := Save(path, Normalize(cfg)); err != nil {
+			t.Fatal(err)
+		}
+		got, err := Load(path)
+		if err != nil || got.Hotkeys != keys {
+			t.Fatalf("saved hotkeys = %+v, want %+v, error = %v", got.Hotkeys, keys, err)
+		}
 	}
 }
 

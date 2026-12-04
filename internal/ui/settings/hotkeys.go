@@ -23,6 +23,9 @@ var settingsHotkeys = []hotkeyItem{
 
 func displayHotkey(value string) string { return hotkeyDisplayForPlatform(value, runtime.GOOS) }
 func hotkeyDisplayForPlatform(value, goos string) string {
+	if value == "" {
+		return "未绑定"
+	}
 	value = hotkey.Canonical(value, goos)
 	if goos != "darwin" {
 		return value
@@ -68,7 +71,7 @@ func (v *View) CancelHotkeyRecording() {
 // events into the same recorder so conflicts never trigger a translation.
 func (v *View) CaptureGlobalHotkey(value string) bool {
 	v.mu.Lock()
-	if v.disposed || v.activeTab != TabHotkeys || v.hotkeyListening == "" {
+	if value == "" || v.disposed || v.activeTab != TabHotkeys || v.hotkeyListening == "" {
 		v.mu.Unlock()
 		return false
 	}
@@ -145,18 +148,21 @@ func (v *View) submitHotkeyLocked(id, value string) {
 	if v.disposed || v.hotkeyPending != "" {
 		return
 	}
-	parsed, err := hotkey.Parse(value, runtime.GOOS)
-	if err != nil {
-		v.hotkeyConflicts[id] = usermessage.Text(err)
-		return
-	}
-	value = parsed.String()
-	for _, item := range settingsHotkeys {
-		if item.id != id && hotkey.Canonical(hotkeyValue(v.settings.Hotkeys, item.id), runtime.GOOS) == value {
-			v.hotkeyConflicts[id] = "该组合键已用于" + item.label + "，请换一个组合键"
+	if value != "" {
+		parsed, err := hotkey.Parse(value, runtime.GOOS)
+		if err != nil {
+			v.hotkeyConflicts[id] = usermessage.Text(err)
 			return
 		}
+		value = parsed.String()
+		for _, item := range settingsHotkeys {
+			if item.id != id && hotkey.Canonical(hotkeyValue(v.settings.Hotkeys, item.id), runtime.GOOS) == value {
+				v.hotkeyConflicts[id] = "该组合键已用于" + item.label + "，请换一个组合键"
+				return
+			}
+		}
 	}
+	delete(v.hotkeyConflicts, v.hotkeyListening)
 	v.hotkeyListening = ""
 	v.hotkeyConflicts[id] = ""
 	v.hotkeyPending = id
@@ -173,7 +179,7 @@ func (v *View) submitHotkeyLocked(id, value string) {
 			if v.actions.GetSettings != nil {
 				next = v.actions.GetSettings()
 			}
-			setHotkeyValue(&next.Hotkeys, id, value)
+			next.Hotkeys.Set(id, value)
 			err = v.actions.SaveSettings(next)
 		}
 		v.mu.Lock()
@@ -189,7 +195,7 @@ func (v *View) submitHotkeyLocked(id, value string) {
 				v.settings.Hotkeys = current.Hotkeys
 			}
 		} else if err == nil {
-			setHotkeyValue(&v.settings.Hotkeys, id, value)
+			v.settings.Hotkeys.Set(id, value)
 		}
 		if !v.disposed && generation == v.windowGeneration {
 			if err != nil {
@@ -198,7 +204,8 @@ func (v *View) submitHotkeyLocked(id, value string) {
 					v.hotkeyConflicts[id] = "保存快捷键失败，请重试"
 				}
 			} else {
-				v.hotkeyConflicts[id] = ""
+				delete(v.hotkeyConflicts, id)
+				delete(v.hotkeyConflicts, v.hotkeyEditor)
 				v.hotkeyEditor = ""
 			}
 		}
@@ -224,20 +231,6 @@ func hotkeyValue(h config.HotkeySettings, id string) string {
 		return h.History
 	}
 	return ""
-}
-func setHotkeyValue(h *config.HotkeySettings, id, value string) {
-	switch id {
-	case "panel":
-		h.Panel = value
-	case "selection":
-		h.Selection = value
-	case "ocr":
-		h.Ocr = value
-	case "minimalTranslation":
-		h.MinimalTranslation = value
-	case "history":
-		h.History = value
-	}
 }
 func formatHotkeyKey(key ui.Key) string {
 	switch {

@@ -38,7 +38,16 @@ func TestMain(m *testing.M) {
 		}
 		_ = json.NewEncoder(os.Stdout).Encode(result)
 		if mode == "hold" && result["error"] == "" {
-			go func() { _, _ = bufio.NewReader(os.Stdin).ReadString('\n'); mygo.App.Quit() }()
+			go func() {
+				input := bufio.NewScanner(os.Stdin)
+				if input.Scan() {
+					b.Unregister(nativeTestShortcut)
+					_ = json.NewEncoder(os.Stdout).Encode("released")
+					// Stay alive so the second process tests release during use.
+					input.Scan()
+				}
+				mygo.App.Quit()
+			}()
 		} else {
 			mygo.App.Quit()
 		}
@@ -112,8 +121,9 @@ func TestMacExclusiveShortcutRegistration(t *testing.T) {
 			_ = holder.Wait()
 		}
 	}()
+	decoder := json.NewDecoder(stdout)
 	var held map[string]string
-	if err := json.NewDecoder(stdout).Decode(&held); err != nil {
+	if err := decoder.Decode(&held); err != nil {
 		t.Fatal(err)
 	}
 	if held["error"] != "" {
@@ -133,12 +143,22 @@ func TestMacExclusiveShortcutRegistration(t *testing.T) {
 	if message := attempt(); !strings.Contains(message, "已被其他应用占用") {
 		t.Fatalf("exclusive conflict was not reported: %q", message)
 	}
-	_, _ = fmt.Fprintln(stdin, "release")
-	if err := holder.Wait(); err != nil {
+	if _, err := fmt.Fprintln(stdin, "release"); err != nil {
 		t.Fatal(err)
 	}
-	waited = true
+	var status string
+	if err := decoder.Decode(&status); err != nil || status != "released" {
+		t.Fatalf("holder release = %q, error = %v", status, err)
+	}
 	if message := attempt(); message != "" {
-		t.Fatalf("released shortcut could not be registered: %s", message)
+		t.Fatalf("released shortcut could not be registered while the holder was running: %s", message)
+	}
+	if err := stdin.Close(); err != nil {
+		t.Fatal(err)
+	}
+	err = holder.Wait()
+	waited = true
+	if err != nil {
+		t.Fatal(err)
 	}
 }

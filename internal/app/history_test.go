@@ -258,13 +258,22 @@ func TestHistoryShortcutConflictPreservesConfiguration(t *testing.T) {
 func TestHistoryShortcutDoesNotTakeExistingBindingAtStartup(t *testing.T) {
 	cfg := config.Default()
 	cfg.Hotkeys.Panel = cfg.Hotkeys.History
-	a := &application{cfg: cfg, shortcutBackend: failingShortcutBackend{}}
+	backend := testShortcutRegistry{held: map[string]bool{}}
+	a := &application{cfg: cfg, cfgPath: filepath.Join(t.TempDir(), "settings.json"),
+		shortcutBackend: backend, bubbles: bubble.NewManager(nil, bubble.Actions{})}
 	if err := a.applyHotkeys(cfg.Hotkeys); err == nil {
 		t.Fatal("accepted a history shortcut already owned by the panel")
 	}
 	if a.hotkeys["history"] != "" || a.hotkeys["panel"] == "" ||
 		a.shortcutErrors()["history"] == "" {
 		t.Fatalf("startup history conflict: %v, %v", a.hotkeys, a.shortcutErrors())
+	}
+	// Clearing the failed binding must leave the registered owner in place.
+	if err := a.updateHotkey("history", ""); err != nil {
+		t.Fatal(err)
+	}
+	if !backend.held[cfg.Hotkeys.Panel] || a.shortcutErrors()["history"] != "" || a.settings().Hotkeys.History != "" {
+		t.Fatalf("cleared conflict: held=%v, errors=%v, settings=%+v", backend.held, a.shortcutErrors(), a.settings().Hotkeys)
 	}
 }
 

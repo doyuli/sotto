@@ -154,7 +154,7 @@ func TestRecorderFailureKeepsOldValueAndAllowsRetry(t *testing.T) {
 					<-release
 					return errors.New("该组合键已被其他应用占用，请更换组合键")
 				}
-				setHotkeyValue(&current.Hotkeys, id, value)
+				current.Hotkeys.Set(id, value)
 				return nil
 			},
 		})
@@ -185,6 +185,116 @@ func TestRecorderFailureKeepsOldValueAndAllowsRetry(t *testing.T) {
 			t.Fatal(v.settings.Hotkeys)
 		}
 	}()
+}
+
+func TestClearShortcutKeepsBindingOnFailureAndCanBeRecordedAgain(t *testing.T) {
+	// An unsuccessful clear must leave the original binding in place. After
+	// clearing successfully, the same control must still accept a recording.
+	cfg := testSettingsConfig()
+	failNextClear := true
+	v := NewView(TabHotkeys, cfg, Actions{SaveHotkey: func(id, value string) error {
+		if id == "selection" && value == "" && failNextClear {
+			failNextClear = false
+			return errors.New("保存快捷键失败，请重试")
+		}
+		return nil
+	}})
+	defer v.Dispose()
+	tt := ui.NewTester(v.Render, 660, 600)
+	const clearButton = "清除划词翻译快捷键"
+	if err := tt.Click(clearButton); err != nil {
+		t.Fatal(err)
+	}
+	drainSettingsTasks(v)
+	tt.Frame()
+	if !tt.HasText(displayHotkey(cfg.Hotkeys.Selection)) || !tt.HasText("保存快捷键失败，请重试") {
+		t.Fatal(tt.Texts())
+	}
+	if err := tt.Click(clearButton); err != nil {
+		t.Fatal(err)
+	}
+	drainSettingsTasks(v)
+	tt.Frame()
+	if clear, ok := tt.Access(clearButton); !ok || !clear.Disabled {
+		t.Fatal("clear should be disabled for an unbound shortcut")
+	}
+	const hint = "可在「通用」中开启「划词后显示翻译按钮」"
+	if !tt.HasText("未绑定") || !tt.HasText(hint) || v.settings.Hotkeys.Selection != "" {
+		t.Fatal(tt.Texts())
+	}
+	if err := tt.Click("划词翻译快捷键"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyEscape)
+	if !tt.HasText("未绑定") {
+		t.Fatal("canceling a recording changed the unbound shortcut")
+	}
+	if err := tt.Click("划词翻译快捷键"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(ui.Ctrl|ui.Shift, ui.KeyK)
+	drainSettingsTasks(v)
+	tt.Frame()
+	if v.settings.Hotkeys.Selection != "Ctrl+Shift+K" || tt.HasText(hint) {
+		t.Fatal(tt.Texts())
+	}
+}
+
+func TestClearingConflictingShortcutDismissesManualDraftError(t *testing.T) {
+	// Closing a conflicting draft used to leave its error under the saved shortcut.
+	cfg := testSettingsConfig()
+	cfg.Hotkeys.Panel, cfg.Hotkeys.Ocr = "Ctrl+Shift+A", "Ctrl+A"
+	v := NewView(TabHotkeys, cfg, Actions{})
+	defer v.Dispose()
+	tt := ui.NewTester(v.Render, 780, 600)
+	for _, label := range []string{"翻译面板手动设置", "翻译面板修饰键Shift", "翻译面板保存快捷键"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const conflict = "该组合键已用于截图翻译，请换一个组合键"
+	if !tt.HasText(conflict) {
+		t.Fatal(tt.Texts())
+	}
+	if err := tt.Click("清除截图翻译快捷键"); err != nil {
+		t.Fatal(err)
+	}
+	drainSettingsTasks(v)
+	tt.Frame()
+	if tt.HasText(conflict) || v.settings.Hotkeys.Ocr != "" || v.settings.Hotkeys.Panel != cfg.Hotkeys.Panel {
+		t.Fatalf("after clearing: bindings=%+v, texts=%v", v.settings.Hotkeys, tt.Texts())
+	}
+}
+
+func TestManualPickerRequiresACompleteShortcut(t *testing.T) {
+	// A missing or unreadable binding must not preselect an unrelated key.
+	for _, tc := range []struct{ name, stored string }{{"unbound", ""}, {"invalid", "Ctrl+Unknown"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := testSettingsConfig()
+			cfg.Hotkeys.Panel = tc.stored
+			v := NewView(TabHotkeys, cfg, Actions{})
+			defer v.Dispose()
+			tt := ui.NewTester(v.Render, 660, 600)
+			for _, button := range []string{"翻译面板手动设置", "翻译面板修饰键Shift", "翻译面板主键"} {
+				if err := tt.Click(button); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if save, ok := tt.Access("翻译面板保存快捷键"); !ok || !save.Disabled {
+				t.Fatal("manual picker allowed saving without a main key")
+			}
+			tt.Key(0, ui.KeyDown)
+			tt.Key(0, ui.KeyEnter)
+			if err := tt.Click("翻译面板保存快捷键"); err != nil {
+				t.Fatal(err)
+			}
+			drainSettingsTasks(v)
+			tt.Frame()
+			if got := v.settings.Hotkeys.Panel; got == "" || !tt.HasText(displayHotkey(got)) {
+				t.Fatalf("manual shortcut = %q, texts = %v", got, tt.Texts())
+			}
+		})
+	}
 }
 
 func TestRecorderCancelsOnBlurAndWindowDetach(t *testing.T) {
@@ -254,7 +364,7 @@ func TestHotkeySaveAndFollowingSettingsEditPreserveBothChanges(t *testing.T) {
 			close(started)
 			<-release
 			mu.Lock()
-			setHotkeyValue(&current.Hotkeys, id, value)
+			current.Hotkeys.Set(id, value)
 			mu.Unlock()
 			return nil
 		},
@@ -433,7 +543,7 @@ func TestHotkeySaveReconcilesEarlierFailedSettingsWrite(t *testing.T) {
 		SaveSettings: func(config.Settings) error { close(started); <-release; return errors.New("disk full") },
 		SaveHotkey: func(id, value string) error {
 			mu.Lock()
-			setHotkeyValue(&current.Hotkeys, id, value)
+			current.Hotkeys.Set(id, value)
 			mu.Unlock()
 			return nil
 		},

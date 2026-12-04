@@ -53,6 +53,9 @@ func (a *application) onShortcut(accel string) func() {
 			}
 		}
 		a.mu.Unlock()
+		if action == "" {
+			return
+		}
 		if view != nil && view.CaptureGlobalHotkey(accel) {
 			return
 		}
@@ -106,6 +109,9 @@ func (a *application) applyHotkeys(cfg config.HotkeySettings) error {
 	owners := map[string]string{}
 	for _, action := range hotkeyActions {
 		accel := values[action]
+		if accel == "" {
+			continue
+		}
 		var err error
 		if owner := owners[accel]; owner != "" {
 			err = fmt.Errorf("该组合键已用于%s，请更换组合键", hotkeyLabels[owner])
@@ -145,22 +151,47 @@ func (a *application) updateHotkey(action, value string) error {
 	a.configWriteMu.Lock()
 	defer a.configWriteMu.Unlock()
 	s := a.settings()
-	switch action {
-	case "panel":
-		s.Hotkeys.Panel = value
-	case "selection":
-		s.Hotkeys.Selection = value
-	case "ocr":
-		s.Hotkeys.Ocr = value
-	case "minimalTranslation":
-		s.Hotkeys.MinimalTranslation = value
-	case "history":
-		s.Hotkeys.History = value
-	default:
+	if value != "" {
+		parsed, err := hotkey.Parse(value, runtime.GOOS)
+		if err != nil {
+			return err
+		}
+		value = parsed.String()
+		for other, configured := range hotkeyValues(s.Hotkeys) {
+			if other != action && configured == value {
+				return fmt.Errorf("该组合键已用于%s，请更换组合键", hotkeyLabels[other])
+			}
+		}
+	}
+	if !s.Hotkeys.Set(action, value) {
 		return fmt.Errorf("未知快捷键操作")
 	}
-	// Retrying an inactive startup binding must work even if its value is unchanged.
-	return a.saveSettingsWithHotkeys(s, action)
+	a.mu.Lock()
+	old := a.hotkeys // Published maps are replaced as a whole.
+	a.mu.Unlock()
+	desired := make(map[string]string, len(old))
+	maps.Copy(desired, old)
+	if value == "" {
+		delete(desired, action)
+	} else {
+		desired[action] = value
+	}
+
+	// Build from active registrations so unrelated startup failures stay inactive.
+	register := func(key string) error { return a.shortcutBackend.Register(key, a.onShortcut(key)) }
+	publish := func(active map[string]string) {
+		a.mu.Lock()
+		a.hotkeys = active
+		delete(a.hotkeyErrors, action)
+		a.mu.Unlock()
+	}
+	if err := commitHotkeys(old, desired, register, a.shortcutBackend.Unregister, func() error { return a.persistSettings(s) }, publish); err != nil {
+		log.Printf("save hotkey: %v", err)
+		return hotkey.UserError(err)
+	}
+	a.applySettings(s)
+	a.refreshTrayMenu()
+	return nil
 }
 
 // commitHotkeys leaves old registrations intact until persistence succeeds.
@@ -206,64 +237,6 @@ func commitHotkeys(old, desired map[string]string, register func(string) error, 
 		if _, keep := seen[value]; !keep {
 			unregister(value)
 		}
-	}
-	return nil
-}
-
-func (a *application) saveSettingsWithHotkeys(s config.Settings, retry string) error {
-	s.Hotkeys = canonicalHotkeys(s.Hotkeys)
-	oldCfg := a.settings()
-	previous, requested := hotkeyValues(canonicalHotkeys(oldCfg.Hotkeys)), hotkeyValues(s.Hotkeys)
-	a.mu.Lock()
-	old := maps.Clone(a.hotkeys)
-	a.mu.Unlock()
-	desired := maps.Clone(old)
-	if desired == nil {
-		desired = map[string]string{}
-	}
-	changed := map[string]bool{}
-	for _, action := range hotkeyActions {
-		if requested[action] == previous[action] && action != retry {
-			continue
-		}
-		parsed, err := hotkey.Parse(requested[action], runtime.GOOS)
-		if err != nil {
-			return err
-		}
-		for other, value := range requested {
-			if other != action && value == parsed.String() {
-				return fmt.Errorf("该组合键已用于%s，请更换组合键", hotkeyLabels[other])
-			}
-		}
-		desired[action] = parsed.String()
-		changed[action] = true
-	}
-	persist := func() error {
-		if err := config.Save(a.cfgPath, s); err != nil {
-			log.Printf("save settings: %v", err)
-			return fmt.Errorf("save settings: %w", err)
-		}
-		return nil
-	}
-	if len(changed) != 0 {
-		err := commitHotkeys(old, desired, func(value string) error { return a.shortcutBackend.Register(value, a.onShortcut(value)) }, a.shortcutBackend.Unregister, persist, func(active map[string]string) {
-			a.mu.Lock()
-			a.hotkeys = active
-			for action := range changed {
-				delete(a.hotkeyErrors, action)
-			}
-			a.mu.Unlock()
-		})
-		if err != nil {
-			log.Printf("save hotkey: %v", err)
-			return hotkey.UserError(err)
-		}
-	} else if err := persist(); err != nil {
-		return err
-	}
-	a.applySettings(s)
-	if len(changed) != 0 {
-		a.refreshTrayMenu()
 	}
 	return nil
 }
