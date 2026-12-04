@@ -123,6 +123,13 @@ func TestBubbleReplacementDismissesBeforeWriting(t *testing.T) {
 	}
 }
 
+func TestReplacementFeedbackWhenPasteIsUnavailable(t *testing.T) {
+	// A disabled Paste command never dispatched a write to the editor.
+	if got := replacementErrorMessage(selection.ErrPasteUnavailable); got != "当前位置无法粘贴译文" {
+		t.Fatalf("disabled paste reported %q", got)
+	}
+}
+
 func TestReplacementFeedbackAvoidsRetryForUnconfirmedWrite(t *testing.T) {
 	if got := replacementErrorMessage(selection.ErrSourceChanged); got != "原选区已变化，请重新划词" {
 		t.Fatalf("changed selection reported %q", got)

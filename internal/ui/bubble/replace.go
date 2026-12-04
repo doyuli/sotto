@@ -114,6 +114,8 @@ func replacementErrorMessage(err error) string {
 	switch {
 	case errors.Is(err, selection.ErrReplacementUnconfirmed):
 		return "未能确认替换结果，请检查原应用"
+	case errors.Is(err, selection.ErrPasteUnavailable):
+		return "当前位置无法粘贴译文"
 	case errors.Is(err, selection.ErrClipboardVerification):
 		return "无法核实剪贴板来源或内容，已取消替换"
 	case errors.Is(err, selection.ErrSourceChanged):

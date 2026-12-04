@@ -68,6 +68,7 @@ var (
 	// ignored the simulated copy.
 	ErrNoSelection            = errors.New("no text selected")
 	ErrSourceChanged          = errors.New("selection source changed")
+	ErrPasteUnavailable       = errors.New("paste is unavailable at the current selection")
 	ErrReplacementUnconfirmed = errors.New("replacement could not be confirmed")
 	ErrShortcutHeld           = errors.New("keys or mouse buttons still held")
 	ErrClipboardVerification  = errors.New("could not verify clipboard for replacement")

@@ -215,9 +215,6 @@ func (target *macReplacementTarget) replaceSelection(ctx context.Context, source
 		return pasteMacReplacement(ctx, source, 0, original, replacement, checkSelection, nil)
 	}
 
-	var writable bool
-	canSetSelection := axIsSettable(focus, macnative.String("AXSelectedText"), &writable) == 0 && writable
-	canUseMenu := canSetSelection || axIsSettable(focus, macnative.String("AXValue"), &writable) == 0 && writable
 	value := macnative.String(replacement)
 	if value == 0 {
 		return fmt.Errorf("encode replacement text")
@@ -240,19 +237,18 @@ func (target *macReplacementTarget) replaceSelection(ctx context.Context, source
 	paste := func() error {
 		return pasteMacReplacement(ctx, source, 0, original, replacement, checkSelection, verify)
 	}
-	// Prefer the native menu for editors with AX text support. Some
-	// acknowledge the setter without committing an actual document edit.
-	if canUseMenu {
-		if menu := findMacPasteMenu(ctx, app); menu != 0 {
-			defer cfRelease(menu)
-			menuErr := pasteMacReplacement(ctx, source, menu, original, replacement, checkSelection, verify)
-			if menuErr != errMacPasteMenuDisabled && !errors.Is(menuErr, ErrClipboardUnsafe) {
-				return menuErr
-			}
-			paste = func() error { return menuErr }
+	// A control can support Paste even if neither AX text attribute is writable.
+	if menu := findMacPasteMenu(ctx, app); menu != 0 {
+		defer cfRelease(menu)
+		menuErr := pasteMacReplacement(ctx, source, menu, original, replacement, checkSelection, verify)
+		if menuErr != ErrPasteUnavailable && !errors.Is(menuErr, ErrClipboardUnsafe) {
+			return menuErr
 		}
+		// The menu could not dispatch. Only a direct setter can still help.
+		paste = func() error { return menuErr }
 	}
-	if !canSetSelection {
+	var writable bool
+	if axIsSettable(focus, macnative.String("AXSelectedText"), &writable) != 0 || !writable {
 		return paste()
 	}
 	next, node, readErr := readSelection()

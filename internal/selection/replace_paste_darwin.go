@@ -133,17 +133,18 @@ func pasteMacReplacement(ctx context.Context, source macSource, menu uintptr, or
 			if err := setAXSelectionTimeout(ctx, menu); err != nil {
 				return 0, err
 			}
-			enabled, err := macPasteMenuEnabled(menu)
-			if err != nil {
-				return 0, err
+			// Paste availability can depend on the staged text.
+			enabled, known := macAXEnabled(menu)
+			if !known {
+				return 0, errors.New("could not read paste menu availability")
 			}
 			if !enabled {
-				return 0, errMacPasteMenuDisabled
+				return 0, ErrPasteUnavailable
 			}
 			if err := checkBeforeDispatch(); err != nil {
 				return 0, err
 			}
-			err = ErrSourceChanged
+			err := ErrSourceChanged
 			pasteboardOnMain(func() { err = checkStaged() })
 			if err != nil {
 				return 0, err

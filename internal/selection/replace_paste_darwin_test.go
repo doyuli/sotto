@@ -54,7 +54,7 @@ func TestMacPasteDoesNotSendShortcutAfterMenuDispatch(t *testing.T) {
 		{name: "menu confirmed", press: func() (int32, error) { return 0, nil }, dispatched: true},
 		{name: "menu result unknown", press: func() (int32, error) { return axCannotComplete, nil }, dispatched: true, wantErr: true},
 		{name: "menu unsupported", press: func() (int32, error) { return axActionUnsupported, nil }, wantKey: true, dispatched: true},
-		{name: "menu disabled", press: func() (int32, error) { return 0, errMacPasteMenuDisabled }, wantErr: true},
+		{name: "menu disabled", press: func() (int32, error) { return 0, ErrPasteUnavailable }, wantErr: true},
 		{name: "no menu", wantKey: true, dispatched: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
