@@ -4,6 +4,7 @@ package selection
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime"
 )
@@ -82,8 +83,7 @@ func grabClipboardFrom(ctx context.Context, hwnd uintptr, pid uint32, class stri
 	}
 	stage = "restore"
 	err = prepared.restore(func() bool {
-		owned, _ := checkClipboardOwner(pid)
-		return owned && clipboardSeq() == seq && sameForeground(hwnd, pid) && watch.unchanged()
+		return sameForeground(hwnd, pid) && watch.unchanged() && checkCopiedClipboard(pid, seq, true) == nil
 	})
 	return watch.finishAfterRestore(ctx, text, err, sameForeground(hwnd, pid))
 }
@@ -95,7 +95,10 @@ func readWindowsCopy(ctx context.Context, pid uint32, chord copyChord, before ui
 	if err := ctx.Err(); err != nil {
 		return "", 0, false, err
 	}
-	if !sourceValid() || clipboardSeq() != before || !watch.unchanged() || copyControlsDown(keyDown) {
+	if clipboardSeq() != before {
+		return "", 0, false, errors.Join(ErrClipboardVerification, ErrSourceChanged)
+	}
+	if !sourceValid() || !watch.unchanged() || copyControlsDown(keyDown) {
 		return "", 0, false, ErrSourceChanged
 	}
 	if !sendCopy(chord, watch.marker) {
@@ -128,8 +131,11 @@ func readWindowsCopy(ctx context.Context, pid uint32, chord copyChord, before ui
 	if err := watch.check("reading copy"); err != nil {
 		return "", 0, false, err
 	}
-	if clipboardSeq() != seq || !sourceValid() {
-		return "", 0, false, fmt.Errorf("clipboard or foreground while reading: %w", ErrSourceChanged)
+	if clipboardSeq() != seq {
+		return "", 0, false, errors.Join(ErrClipboardVerification, ErrSourceChanged)
+	}
+	if !sourceValid() {
+		return "", 0, false, fmt.Errorf("foreground while reading: %w", ErrSourceChanged)
 	}
 	stillOwned, err := checkClipboardOwner(pid)
 	return text, seq, owned && stillOwned, err

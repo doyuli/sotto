@@ -58,12 +58,13 @@ func (e winEdit) paste(ctx context.Context, original Selection, text string) (er
 	if err != nil {
 		return fmt.Errorf("prepare clipboard backup: %w", err)
 	}
-	defer saved.free()
+	defer func() { saved.free() }()
 	staged, err := prepareClipboardRestore(&clipboardSnapshot{formats: []clipboardFormat{{id: cfUnicodeText, data: data}}})
 	if err != nil {
 		return fmt.Errorf("prepare clipboard text: %w", err)
 	}
 	defer staged.free()
+
 	// Check UIA only when the user commits the action. A stalled provider
 	// must leave time for the copy-based path to run in this transaction.
 	readCtx, cancelRead := context.WithTimeout(ctx, 300*time.Millisecond)
@@ -91,6 +92,7 @@ func (e winEdit) paste(ctx context.Context, original Selection, text string) (er
 		}
 	}()
 
+	var copyOwned bool
 	if needsCopy {
 		chord, ok := copyChordFor(windowClass(e.window))
 		if !ok {
@@ -99,23 +101,41 @@ func (e winEdit) paste(ctx context.Context, original Selection, text string) (er
 		var stage string
 		copied, sequence, owned, err := readWindowsCopy(ctx, e.pid, chord, before, watch, sourceValid, &stage)
 		if err != nil {
-			return fmt.Errorf("verify selection (%s): %w", stage, errors.Join(ErrSourceChanged, err))
-		}
-		if !owned {
-			return fmt.Errorf("verify ownership of copied selection: %w", ErrSourceChanged)
+			if !errors.Is(err, ErrSourceChanged) {
+				err = errors.Join(ErrClipboardVerification, err)
+			}
+			return fmt.Errorf("verify selection (%s): %w", stage, err)
 		}
 		before = sequence
-		restoreGuard = func() bool {
-			owned, err := checkClipboardOwner(e.pid)
-			return owned && err == nil && clipboardSeq() == sequence
+		copyOwned = owned
+		if owned {
+			restoreGuard = func() bool { return checkCopiedClipboard(e.pid, sequence, true) == nil }
 		}
-		if !sameWindowsText(copied, original.Text) {
-			return fmt.Errorf("copied text changed: %w", ErrSourceChanged)
+		backup, err := windowsCopyBackup(original.Text, copied, owned, sequence, saveClipboard)
+		if err != nil {
+			return fmt.Errorf("verify copied selection: %w", err)
+		}
+		if backup != nil {
+			verified, err := prepareClipboardRestore(backup)
+			if err != nil {
+				return fmt.Errorf("preserve verified copy: %w: %w", ErrClipboardVerification, err)
+			}
+			saved.free()
+			saved = verified
 		}
 	}
 
-	sequence, changed, writeErr := staged.write(func() bool {
-		return check() && clipboardSeq() == before && (restoreGuard == nil || restoreGuard())
+	sequence, changed, writeErr := staged.write(func() error {
+		if !check() {
+			return ErrSourceChanged
+		}
+		if needsCopy {
+			return checkCopiedClipboard(e.pid, before, copyOwned)
+		}
+		if clipboardSeq() != before {
+			return ErrClipboardVerification
+		}
+		return nil
 	})
 	if !changed {
 		return writeErr
@@ -131,9 +151,12 @@ func (e winEdit) paste(ctx context.Context, original Selection, text string) (er
 		return ownsClipboard() && (writeErr != nil || readOpenClipboardText() == text)
 	}
 	if err != nil {
-		return fmt.Errorf("publish replacement clipboard: %w", err)
+		return fmt.Errorf("publish replacement clipboard: %w: %w", ErrClipboardVerification, err)
 	}
-	if readClipboardText() != text || !ownsClipboard() || !check() {
+	if readClipboardText() != text || !ownsClipboard() {
+		return ErrClipboardVerification
+	}
+	if !check() {
 		return ErrSourceChanged
 	}
 

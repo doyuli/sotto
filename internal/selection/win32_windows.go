@@ -187,7 +187,12 @@ func clipboardSeq() uint32 {
 
 // A missing owner window permits reading a stable copy, but cannot authorize restoration.
 func checkClipboardOwner(sourcePID uint32) (bool, error) {
-	hwnd, _, _ := procGetClipboardOwner.Call()
+	// A null HWND can also signal an API error. Callers hold the OS thread.
+	procSetLastError.Call(0)
+	hwnd, _, callErr := procGetClipboardOwner.Call()
+	if hwnd == 0 && callErr != syscall.Errno(0) {
+		return false, fmt.Errorf("get clipboard owner: %w: %w", ErrClipboardVerification, callErr)
+	}
 	var pid uint32
 	if hwnd != 0 {
 		procGetWindowThreadProcessId.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
@@ -200,9 +205,24 @@ func classifyClipboardOwner(sourcePID uint32, hwnd uintptr, pid uint32) (bool, e
 		return false, nil
 	}
 	if pid == 0 || pid != sourcePID {
-		return false, fmt.Errorf("clipboard owner hwnd=%x pid=%d source_pid=%d: %w", hwnd, pid, sourcePID, ErrSourceChanged)
+		return false, fmt.Errorf("clipboard owner hwnd=%x pid=%d source_pid=%d: %w: %w", hwnd, pid, sourcePID, ErrClipboardVerification, ErrSourceChanged)
 	}
 	return true, nil
+}
+
+// Called with the clipboard open immediately before replacing its contents.
+func checkCopiedClipboard(pid uint32, sequence uint32, wasOwned bool) error {
+	if clipboardSeq() != sequence {
+		return ErrClipboardVerification
+	}
+	owned, err := checkClipboardOwner(pid)
+	if err != nil {
+		return err
+	}
+	if owned != wasOwned {
+		return ErrClipboardVerification
+	}
+	return nil
 }
 
 // openClipboard opens the clipboard, retrying: another process can hold
@@ -307,18 +327,23 @@ func (p *preparedClipboard) ownedSequence() (uint32, error) {
 // Caller pins the OS thread through Open/CloseClipboard and owns a real HWND.
 // A changed clipboard is deliberately untouched; all other failures are surfaced.
 func (p *preparedClipboard) restore(unchanged func() bool) error {
-	_, _, err := p.write(unchanged)
+	_, _, err := p.write(func() error {
+		if !unchanged() {
+			return ErrSourceChanged
+		}
+		return nil
+	})
 	return err
 }
 
 // Keep the last known owned sequence for cleanup if publishing fails. A
 // paste waits for publication to settle after CloseClipboard before dispatch.
-func (p *preparedClipboard) write(unchanged func() bool) (sequence uint32, changed bool, err error) {
+func (p *preparedClipboard) write(check func() error) (sequence uint32, changed bool, err error) {
 	if !openClipboardFor(p.owner) {
 		return 0, false, fmt.Errorf("open clipboard for write: clipboard remained unavailable")
 	}
 	defer closeClipboard()
-	err = restoreClipboardFormats(len(p.formats), 3, unchanged, func() error {
+	err = restoreClipboardFormats(len(p.formats), 3, check, func() error {
 		if ok, _, err := procEmptyClipboard.Call(); ok == 0 {
 			return fmt.Errorf("empty clipboard: %w", err)
 		}

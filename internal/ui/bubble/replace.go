@@ -111,7 +111,12 @@ func (m *Manager) replaceSelection(b *bubble, session string, showID int64, text
 }
 
 func replacementErrorMessage(err error) string {
-	if errors.Is(err, selection.ErrSourceChanged) && !errors.Is(err, selection.ErrReplacementUnconfirmed) {
+	switch {
+	case errors.Is(err, selection.ErrReplacementUnconfirmed):
+		return "未能确认替换结果，请检查原应用"
+	case errors.Is(err, selection.ErrClipboardVerification):
+		return "无法核实剪贴板来源或内容，已取消替换"
+	case errors.Is(err, selection.ErrSourceChanged):
 		return "原选区已变化，请重新划词"
 	}
 	return "未能确认替换结果，请检查原应用"

@@ -7,17 +7,17 @@ import (
 )
 
 func TestRestoreDoesNotTouchChangedClipboard(t *testing.T) {
-	err := restoreClipboardFormats(6, 3, func() bool { return false },
+	err := restoreClipboardFormats(6, 3, func() error { return ErrClipboardVerification },
 		func() error { t.Fatal("cleared newer clipboard"); return nil },
 		func(int) error { t.Fatal("overwrote newer clipboard"); return nil })
-	if !errors.Is(err, ErrSourceChanged) {
+	if !errors.Is(err, ErrClipboardVerification) {
 		t.Fatalf("unexpected restore error: %v", err)
 	}
 }
 
 func TestRestoreEmptyFailureDoesNotWrite(t *testing.T) {
 	failure := errors.New("empty failed")
-	err := restoreClipboardFormats(6, 3, func() bool { return true },
+	err := restoreClipboardFormats(6, 3, func() error { return nil },
 		func() error { return failure },
 		func(int) error { t.Fatal("wrote after empty failed"); return nil })
 	if !errors.Is(err, failure) {
@@ -75,7 +75,7 @@ func TestProtectionFailureNeverWritesPayload(t *testing.T) {
 func TestPayloadFailurePreservesOtherFormats(t *testing.T) {
 	calls := make([]int, 6)
 	clears := 0
-	err := restoreClipboardFormats(6, 3, func() bool { return true }, func() error { clears++; return nil }, func(i int) error {
+	err := restoreClipboardFormats(6, 3, func() error { return nil }, func() error { clears++; return nil }, func(i int) error {
 		calls[i]++
 		if i == 4 {
 			return errors.New("format failure")

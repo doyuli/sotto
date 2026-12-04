@@ -127,7 +127,12 @@ func TestReplacementFeedbackAvoidsRetryForUnconfirmedWrite(t *testing.T) {
 	if got := replacementErrorMessage(selection.ErrSourceChanged); got != "原选区已变化，请重新划词" {
 		t.Fatalf("changed selection reported %q", got)
 	}
-	err := errors.Join(selection.ErrReplacementUnconfirmed, selection.ErrSourceChanged)
+	// Clipboard ownership can change while the editor still selects the same word.
+	clipboardErr := errors.Join(selection.ErrClipboardVerification, selection.ErrSourceChanged)
+	if got := replacementErrorMessage(clipboardErr); got != "无法核实剪贴板来源或内容，已取消替换" {
+		t.Fatalf("clipboard verification failure reported %q", got)
+	}
+	err := errors.Join(selection.ErrReplacementUnconfirmed, clipboardErr)
 	if got := replacementErrorMessage(err); got != "未能确认替换结果，请检查原应用" {
 		t.Fatalf("unconfirmed write reported %q", got)
 	}

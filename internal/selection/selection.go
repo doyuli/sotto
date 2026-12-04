@@ -70,6 +70,7 @@ var (
 	ErrSourceChanged          = errors.New("selection source changed")
 	ErrReplacementUnconfirmed = errors.New("replacement could not be confirmed")
 	ErrShortcutHeld           = errors.New("keys or mouse buttons still held")
+	ErrClipboardVerification  = errors.New("could not verify clipboard for replacement")
 	ErrClipboardUnsafe        = errors.New("clipboard cannot be safely preserved")
 	ErrClipboardCopySkipped   = errors.New("simulated copy skipped to preserve clipboard")
 	ErrProtectedSelection     = errors.New("当前输入受保护，无法读取选中的文字")

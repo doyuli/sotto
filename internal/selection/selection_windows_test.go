@@ -218,7 +218,7 @@ func TestUIALogsMissingRangesSeparatelyFromEmptyText(t *testing.T) {
 }
 
 // Some foreground apps publish usable text without assigning an owner window.
-func TestCopyWithMissingOwnerIsReadOnly(t *testing.T) {
+func TestCopyWithMissingOwnerCannotRestoreEarlierClipboard(t *testing.T) {
 	for _, tc := range []struct {
 		hwnd       uintptr
 		pid        uint32
@@ -231,7 +231,7 @@ func TestCopyWithMissingOwnerIsReadOnly(t *testing.T) {
 		{1, 0, false, ErrSourceChanged},
 	} {
 		restore, err := classifyClipboardOwner(7, tc.hwnd, tc.pid)
-		if restore != tc.canRestore || !errors.Is(err, tc.wantErr) {
+		if restore != tc.canRestore || !errors.Is(err, tc.wantErr) || errors.Is(err, ErrClipboardVerification) != (tc.wantErr != nil) {
 			t.Errorf("owner (%d, %d): restore=%t err=%v", tc.hwnd, tc.pid, restore, err)
 		}
 	}

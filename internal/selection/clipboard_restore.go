@@ -22,9 +22,9 @@ type clipboardSnapshot struct {
 }
 
 // The caller holds the native clipboard open across the guard and all writes.
-func restoreClipboardFormats(count, markers int, unchanged func() bool, clear func() error, write func(int) error) error {
-	if !unchanged() {
-		return ErrSourceChanged
+func restoreClipboardFormats(count, markers int, check func() error, clear func() error, write func(int) error) error {
+	if err := check(); err != nil {
+		return err
 	}
 	if err := clear(); err != nil {
 		return err

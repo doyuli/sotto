@@ -151,6 +151,32 @@ func settleWindowsPaste(ctx context.Context, before, written uint32, writeErr er
 	return stable, writeErr
 }
 
+// A fresh, stable copy can confirm the selected text even when the editor
+// publishes no owner HWND. In that case preserve the verified copy itself:
+// its publication cannot authorize rolling back to the pre-copy clipboard.
+func windowsCopyBackup(original, copied string, owned bool, sequence uint32, snapshot func() (*clipboardSnapshot, uint32, error)) (*clipboardSnapshot, error) {
+	if copied == "" {
+		return nil, ErrClipboardVerification
+	}
+	if !sameWindowsText(original, copied) {
+		return nil, ErrSourceChanged
+	}
+	if owned {
+		return nil, nil
+	}
+	if sequence == 0 {
+		return nil, ErrClipboardVerification
+	}
+	current, seq, err := snapshot()
+	if err != nil {
+		return nil, errors.Join(ErrClipboardVerification, err)
+	}
+	if seq != sequence {
+		return nil, ErrClipboardVerification
+	}
+	return current, nil
+}
+
 // Compare each piece of evidence exposed by UIA. Missing text requires a
 // fresh copy unless the provider supplies a digest of the selected range.
 func confirmWindowsPasteSelection(original, current Selection) (needsCopy bool, err error) {
