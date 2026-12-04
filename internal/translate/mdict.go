@@ -35,6 +35,7 @@ func (d Dictionary) lookupMDict(ctx context.Context, req Request) (Result, error
 	}
 	word := strings.TrimSpace(req.Text)
 	var result MDictResult
+	textBytes := len(word)
 	var lookupErr error
 	for _, book := range d.MDict.Books() {
 		if err := ctx.Err(); err != nil {
@@ -48,13 +49,26 @@ func (d Dictionary) lookupMDict(ctx context.Context, req Request) (Result, error
 		if len(entry.Articles) == 0 {
 			continue
 		}
-		if req.PreviewMDict && len(result.Hits) == 0 {
-			result.Opening = &entry
+		hit := MDictHit{ID: book.ID, Title: book.DisplayName(), Word: word}
+		// Charge the shared headword once and each book's copyable text without
+		// allocating a combined definition that no caller displays.
+		textBytes += len("\n\n") + len(hit.Title)
+		if req.PreviewMDict {
+			if len(result.Hits) == 0 {
+				result.Opening = &entry
+			}
+			hit.Definition = mdict.PlainText(entry.Articles)
+			if hit.Definition != "" {
+				textBytes += len("\n") + len(hit.Definition)
+			}
 		}
-		result.Hits = append(result.Hits, MDictHit{ID: book.ID, Title: book.DisplayName(), Word: word, Definition: mdict.PlainText(entry.Articles)})
+		if textBytes > maxResultBytes {
+			return Result{}, ErrResultLimit
+		}
+		result.Hits = append(result.Hits, hit)
 	}
 	if len(result.Hits) > 0 {
-		return Result{Service: d.Name(), Text: mdictText(result.Hits), MDict: &result}, nil
+		return Result{Service: d.Name(), MDict: &result}, nil
 	}
 	if lookupErr != nil {
 		return Result{}, usermessage.Explain(lookupErr, "无法读取词典，请检查文件路径")
@@ -62,20 +76,10 @@ func (d Dictionary) lookupMDict(ctx context.Context, req Request) (Result, error
 	return Result{}, ErrSkip
 }
 
-func (h MDictHit) CopyText() string { return mdictText([]MDictHit{h}) }
-
-// Copy and history include the query and source titles once. Native cards
-// already show these labels and can render just the definition.
-func mdictText(hits []MDictHit) string {
-	var text strings.Builder
-	text.WriteString(hits[0].Word)
-	for _, hit := range hits {
-		text.WriteString("\n\n")
-		text.WriteString(hit.Title)
-		if hit.Definition != "" {
-			text.WriteByte('\n')
-			text.WriteString(hit.Definition)
-		}
+func (h MDictHit) CopyText() string {
+	text := h.Word + "\n\n" + h.Title
+	if h.Definition != "" {
+		text += "\n" + h.Definition
 	}
-	return text.String()
+	return text
 }

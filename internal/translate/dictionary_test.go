@@ -184,13 +184,13 @@ func TestDictionaryWithMissingImportStillUsesBundledWords(t *testing.T) {
 	}
 }
 
-func TestMDictCopyAndHistoryKeepSourceTitles(t *testing.T) {
-	// Native cards only need the definition, while copied and stored results identify the source.
-	hits := []MDictHit{{Word: "水", Title: "汉英", Definition: "water"}, {Word: "水", Title: "日汉", Definition: "みず"}}
-	if got := mdictText(hits); got != "水\n\n汉英\nwater\n\n日汉\nみず" {
+func TestMDictCopyKeepsSourceTitle(t *testing.T) {
+	hit := MDictHit{Word: "水", Title: "日汉", Definition: "みず"}
+	if got := hit.CopyText(); got != "水\n\n日汉\nみず" {
 		t.Fatal(got)
 	}
-	if got := hits[1].CopyText(); got != "水\n\n日汉\nみず" {
+	hit.Definition = ""
+	if got := hit.CopyText(); got != "水\n\n日汉" {
 		t.Fatal(got)
 	}
 }

@@ -24,7 +24,7 @@ type Request struct {
 	Text            string
 	SourceLang      string // app-internal code, "auto" to detect
 	TargetLang      string // app-internal code
-	PreviewMDict    bool   // keep the first original for a result bubble
+	PreviewMDict    bool   // include copyable definitions and the first original for a result bubble
 	TranslationOnly bool   // require translation without dictionary lookup
 }
 

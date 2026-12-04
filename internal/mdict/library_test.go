@@ -24,9 +24,9 @@ func TestLibraryServesOriginalEntriesAndSplitResources(t *testing.T) {
 	dir := t.TempDir()
 	manifest := filepath.Join(dir, "paths.json")
 	source := filepath.Join(dir, "book.mdx")
-	writeMDictFixture(t, source, false, "Sample Book", []string{"two words", "word"},
+	WriteTestFixture(t, source, false, "Sample Book", []string{"two words", "word"},
 		[]string{"@@@LINK=word", `<link href="book.css"><p>definition<a href="entry://another entry#sense">link</a><a href="sound://clip#1.mp3">play</a><a href="#sense">on page</a></p>`})
-	writeMDictFixture(t, filepath.Join(dir, "book.2.mdd"), true, "Resources",
+	WriteTestFixture(t, filepath.Join(dir, "book.2.mdd"), true, "Resources",
 		[]string{`\clip#1.mp3`}, []string{"ID3 audio bytes"})
 	if err := os.WriteFile(filepath.Join(dir, "book.css"), []byte(".definition{color:red}"), 0600); err != nil {
 		t.Fatal(err)
@@ -84,9 +84,9 @@ func TestEntryLinksAndAudioWithParentheses(t *testing.T) {
 	// Quoted URLs carry the entire headword and filename through navigation.
 	dir := t.TempDir()
 	source := filepath.Join(dir, "links.mdx")
-	writeMDictFixture(t, source, false, "Links", []string{"start", "term (noun)"},
+	WriteTestFixture(t, source, false, "Links", []string{"start", "term (noun)"},
 		[]string{`<a href="entry://term (noun)#sense%202">next</a>`, `<a id="sense 2" href='sound://clip (UK).mp3'>play</a>`})
-	writeMDictFixture(t, filepath.Join(dir, "links.mdd"), true, "Audio", []string{`\clip (UK).mp3`}, []string{"recording"})
+	WriteTestFixture(t, filepath.Join(dir, "links.mdd"), true, "Audio", []string{`\clip (UK).mp3`}, []string{"recording"})
 	lib, err := OpenLibrary(filepath.Join(dir, "paths.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -120,7 +120,7 @@ func TestEditionNameFromFilename(t *testing.T) {
 func TestCaseSensitiveHeadwords(t *testing.T) {
 	// A case-sensitive dictionary must not resolve an absent spelling to its lowercase neighbor.
 	source := filepath.Join(t.TempDir(), "terms.mdx")
-	writeMDictFixture(t, source, false, "Terms", []string{"Go", "go"}, []string{"language", "verb"}, `KeyCaseSensitive="Yes"`)
+	WriteTestFixture(t, source, false, "Terms", []string{"Go", "go"}, []string{"language", "verb"}, `KeyCaseSensitive="Yes"`)
 	a, err := Open(t.Context(), source, false)
 	if err != nil {
 		t.Fatal(err)
@@ -135,7 +135,7 @@ func TestCaseSensitiveHeadwords(t *testing.T) {
 }
 
 func TestPlainTextPreservesDictionaryLayout(t *testing.T) {
-	// Copy and history should preserve headings, table cells and literal comparisons.
+	// Copied definitions should preserve headings, table cells and literal comparisons.
 	entry := `<h2 class="head">word</h2><p data-hint="x > y">2 < 3 and 4 > 1<br />another sense</p><table><tr><td>noun</td><td>water</td></tr></table><b>ü</b>ber<script>ignore()</script>`
 	if got, want := PlainText([]string{entry}), "word\n2 < 3 and 4 > 1\nanother sense\nnoun water\nüber"; got != want {
 		t.Fatalf("got %q, want %q", got, want)
@@ -176,8 +176,8 @@ func TestLibraryExpiresUnusedVolumesWhileLookingUpWords(t *testing.T) {
 	// Looking up words repeatedly must not keep audio archives open forever.
 	dir := t.TempDir()
 	source := filepath.Join(dir, "book.mdx")
-	writeMDictFixture(t, source, false, "Sample", []string{"word"}, []string{"definition"})
-	writeMDictFixture(t, filepath.Join(dir, "book.mdd"), true, "Audio", []string{`\word.mp3`}, []string{"recording"})
+	WriteTestFixture(t, source, false, "Sample", []string{"word"}, []string{"definition"})
+	WriteTestFixture(t, filepath.Join(dir, "book.mdd"), true, "Audio", []string{`\word.mp3`}, []string{"recording"})
 	lib, err := OpenLibrary(filepath.Join(dir, "paths.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -226,7 +226,7 @@ func TestLibraryReimportAndRemoveReleaseOriginalFiles(t *testing.T) {
 	// keep a handle that prevents the user's dictionary from being replaced.
 	dir := t.TempDir()
 	source := filepath.Join(dir, "book.mdx")
-	writeMDictFixture(t, source, false, "Sample", []string{"word"}, []string{"definition"})
+	WriteTestFixture(t, source, false, "Sample", []string{"word"}, []string{"definition"})
 	lib, err := OpenLibrary(filepath.Join(dir, "paths.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -268,16 +268,16 @@ func TestLinkedEntryUsesSiblingVolumeOnMiss(t *testing.T) {
 	// Its relative assets must resolve under the same mounted book.
 	dir := t.TempDir()
 	forward, reverse := filepath.Join(dir, "definitions.mdx"), filepath.Join(dir, "index.mdx")
-	writeMDictFixture(t, forward, false, "Definitions", []string{"shared", "water"}, []string{"sibling definition", `<link href="book.css"><p id="test">Forward definition</p>`})
-	writeMDictFixture(t, filepath.Join(dir, "definitions.mdd"), true, "Resources", []string{`\book.css`}, []string{".entry{}"})
-	writeMDictFixture(t, reverse, false, "Index", []string{"shared", "水"}, []string{"local definition", `<a href="entry://water#test">water</a>`})
+	WriteTestFixture(t, forward, false, "Definitions", []string{"shared", "water"}, []string{"sibling definition", `<link href="book.css"><p id="test">Forward definition</p>`})
+	WriteTestFixture(t, filepath.Join(dir, "definitions.mdd"), true, "Resources", []string{`\book.css`}, []string{".entry{}"})
+	WriteTestFixture(t, reverse, false, "Index", []string{"shared", "水"}, []string{"local definition", `<a href="entry://water#test">water</a>`})
 	lib, err := OpenLibrary(filepath.Join(dir, "paths.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer lib.Close()
 	outside := filepath.Join(t.TempDir(), "other.mdx")
-	writeMDictFixture(t, outside, false, "Other", []string{"elsewhere"}, []string{"other definition"})
+	WriteTestFixture(t, outside, false, "Other", []string{"elsewhere"}, []string{"other definition"})
 	for _, path := range []string{reverse, forward, outside} {
 		if err := lib.Add(t.Context(), path); err != nil {
 			t.Fatal(err)
@@ -389,7 +389,7 @@ func serve(t *testing.T, lib *Library, address, ranges string) *httptest.Respons
 	return w
 }
 
-func writeMDictFixture(t *testing.T, path string, wide bool, title string, keys, values []string, attributes ...string) {
+func WriteTestFixture(t *testing.T, path string, wide bool, title string, keys, values []string, attributes ...string) {
 	t.Helper()
 	be := func(n uint64) []byte { return binary.BigEndian.AppendUint64(nil, n) }
 	number := func(b *bytes.Buffer, n int) { b.Write(be(uint64(n))) }
@@ -489,7 +489,7 @@ func TestRelocateMissingBookPreservesOrderAndOpenEntryLinks(t *testing.T) {
 	if err := os.WriteFile(manifest, records, 0600); err != nil {
 		t.Fatal(err)
 	}
-	writeMDictFixture(t, other, false, "Other", []string{"word"}, []string{"other definition"})
+	WriteTestFixture(t, other, false, "Other", []string{"word"}, []string{"other definition"})
 	lib, err := OpenLibrary(manifest)
 	if err != nil {
 		t.Fatal(err)
@@ -515,7 +515,7 @@ func TestRelocateMissingBookPreservesOrderAndOpenEntryLinks(t *testing.T) {
 	}
 	nextDir := t.TempDir()
 	next := filepath.Join(nextDir, "renamed.mdx")
-	writeMDictFixture(t, next, false, "Book", []string{"word"}, []string{"relocated definition"})
+	WriteTestFixture(t, next, false, "Book", []string{"word"}, []string{"relocated definition"})
 	if err := lib.Relocate(t.Context(), "removed", next); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("revived removed book: %v", err)
 	}
@@ -541,7 +541,7 @@ func TestRelocateMissingBookPreservesOrderAndOpenEntryLinks(t *testing.T) {
 		t.Fatal(css.Body.String())
 	}
 	// The original filename can later be used for an independent book.
-	writeMDictFixture(t, old, false, "Third", []string{"word"}, []string{"third definition"})
+	WriteTestFixture(t, old, false, "Third", []string{"word"}, []string{"third definition"})
 	if err := lib.Add(t.Context(), old); err != nil {
 		t.Fatal(err)
 	}
@@ -562,7 +562,7 @@ func TestOpeningPreviewConsumesOnlyItsLookup(t *testing.T) {
 	// reload must still work through the archive after their first responses.
 	dir := t.TempDir()
 	path := filepath.Join(dir, "source.mdx")
-	writeMDictFixture(t, path, false, "Book", []string{"word"}, []string{"archive definition"})
+	WriteTestFixture(t, path, false, "Book", []string{"word"}, []string{"archive definition"})
 	lib, err := OpenLibrary(filepath.Join(dir, "paths.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -611,7 +611,7 @@ func TestOpeningPreviewConsumesOnlyItsLookup(t *testing.T) {
 	pending, discardPending := offscreen.PreparePreview()
 	defer discardPending()
 	path = filepath.Join(dir, "replacement.mdx")
-	writeMDictFixture(t, path, false, "Book", []string{"word"}, []string{"replacement definition"})
+	WriteTestFixture(t, path, false, "Book", []string{"word"}, []string{"replacement definition"})
 	if err := lib.Relocate(t.Context(), id, path); err != nil {
 		t.Fatal(err)
 	}

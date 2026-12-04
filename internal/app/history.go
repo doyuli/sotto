@@ -157,13 +157,45 @@ func (a *application) writeHistoryResult(ctx context.Context, request *history.R
 }
 
 func completedHistoryResult(result translate.Result) (string, history.ResultType) {
-	if result.Streaming || result.Err != "" || strings.TrimSpace(result.Text) == "" {
+	if result.Streaming || result.Err != "" {
 		return "", 0
 	}
-	if result.Dictionary != nil || result.MDict != nil {
+	if result.MDict != nil {
+		return mdictHistoryText(result.MDict.Hits), history.ResultDictionary
+	}
+	if strings.TrimSpace(result.Text) == "" {
+		return "", 0
+	}
+	if result.Dictionary != nil {
 		return result.Text, history.ResultDictionary
 	}
 	return result.Text, history.ResultTranslation
+}
+
+// Imported entries keep their full definitions in the bubble. History only needs
+// the shared headword and the display names of the matching books, in lookup order.
+func mdictHistoryText(hits []translate.MDictHit) string {
+	if len(hits) == 0 {
+		return ""
+	}
+	word := strings.TrimSpace(hits[0].Word)
+	if word == "" {
+		return ""
+	}
+	var titles []string
+	seen := make(map[string]bool, len(hits))
+	for _, hit := range hits {
+		title := strings.Join(strings.Fields(hit.Title), " ")
+		if title != "" && !seen[title] {
+			titles = append(titles, title)
+			seen[title] = true
+		}
+	}
+	summary := word + "\n" + history.LocalDictionaryLabel
+	if len(titles) > 0 {
+		summary += "：" + strings.Join(titles, "、")
+	}
+	return summary
 }
 
 func (a *application) toggleHistory() {

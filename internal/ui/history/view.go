@@ -758,17 +758,19 @@ func resultSpans(resultType history.ResultType, text, query string, p palette) [
 	if resultType != history.ResultDictionary {
 		return searchSpans(text, query, p.mark, ui.Span{})
 	}
-	// History stores the complete plain-text dictionary entry. Style its
-	// headword and optional pronunciation without changing copy or selection.
 	word, definition, multiline := strings.Cut(text, "\n")
 	if !multiline {
 		return searchSpans(word, query, p.mark, ui.Span{Weight: 600})
 	}
 	spans := searchSpans(word+"\n", query, p.mark, ui.Span{Weight: 600})
-	ipa, rest, separate := strings.Cut(definition, "\n")
-	unlabeled := strings.TrimPrefix(strings.TrimPrefix(ipa, "英 "), "美 ")
+	meta, rest, separate := strings.Cut(definition, "\n")
+	muted := ui.Span{Color: p.muted, Size: 13}
+	if !separate && (meta == history.LocalDictionaryLabel || strings.HasPrefix(meta, history.LocalDictionaryLabel+"：")) {
+		return append(spans, searchSpans(meta, query, p.mark, muted)...)
+	}
+	unlabeled := strings.TrimPrefix(strings.TrimPrefix(meta, "英 "), "美 ")
 	if separate && strings.HasPrefix(unlabeled, "/") && strings.HasSuffix(unlabeled, "/") {
-		spans = append(spans, searchSpans(ipa+"\n", query, p.mark, ui.Span{Color: p.muted, Size: 13})...)
+		spans = append(spans, searchSpans(meta+"\n", query, p.mark, muted)...)
 		definition = rest
 	}
 	return append(spans, searchSpans(definition, query, p.mark, ui.Span{})...)

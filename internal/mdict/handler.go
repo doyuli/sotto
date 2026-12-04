@@ -327,7 +327,7 @@ func dictionaryTarget(link, scope string) string {
 // keeps literal comparisons and quoted '>' characters in attributes intact.
 var markupTag = regexp.MustCompile(`(?is)<!--.*?-->|<script\b[^>]*>.*?</script\s*>|<style\b[^>]*>.*?</style\s*>|</?[a-z][a-z0-9:.-]*\b(?:[^'"<>]|"[^"]*"|'[^']*')*>`)
 
-// PlainText extracts definitions for native fallback, copying and history.
+// PlainText extracts definitions for native fallback and copying.
 func PlainText(articles []string) string {
 	var text strings.Builder
 	for i, entry := range articles {

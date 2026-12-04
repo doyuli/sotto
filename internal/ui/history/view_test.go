@@ -297,7 +297,7 @@ func TestHistorySpeaksImportedHeadwordInSourceLanguage(t *testing.T) {
 		t.Run(tc.source, func(t *testing.T) {
 			h := newHarness(t)
 			r := h.store.Begin(history.Key{Text: tc.word, SourceLang: tc.source, TargetLang: "zh-HANS"}, []string{"dictionary"})
-			if ok, err := h.store.Record(t.Context(), r, "dictionary", tc.word+"\n\n本地词典\n释义", history.ResultDictionary); !ok || err != nil {
+			if ok, err := h.store.Record(t.Context(), r, "dictionary", tc.word+"\n本地词典：双语词典", history.ResultDictionary); !ok || err != nil {
 				t.Fatalf("record = %t, %v", ok, err)
 			}
 			r.Done()
@@ -923,6 +923,33 @@ func TestHistoryResultTypeControlsFormattingWithoutChangingText(t *testing.T) {
 		}
 		if bold := spans[0].Weight == 600; bold != (resultType == history.ResultDictionary) {
 			t.Fatalf("type %d: headword bold=%v", resultType, bold)
+		}
+	}
+}
+
+func TestHistoryDictionaryBookSummaryFormatting(t *testing.T) {
+	// A multiline definition can start with the same words as a book summary.
+	for _, tc := range []struct {
+		text    string
+		summary bool
+	}{
+		{"water\n本地词典：牛津高阶、柯林斯", true},
+		{"water\n本地词典：牛津高阶\n第二义项", false},
+	} {
+		p := palette{muted: ui.Hex("#5f5f5f"), mark: ui.Hex("#d4e6fe")}
+		var displayed strings.Builder
+		var matches []string
+		for _, span := range resultSpans(history.ResultDictionary, tc.text, "牛津", p) {
+			displayed.WriteString(span.Text)
+			if span.Background == p.mark {
+				matches = append(matches, span.Text)
+				if (span.Color == p.muted) != tc.summary {
+					t.Errorf("%q: highlighted book title has the wrong color", tc.text)
+				}
+			}
+		}
+		if displayed.String() != tc.text || !slices.Equal(matches, []string{"牛津"}) {
+			t.Errorf("display=%q, matches=%q", displayed.String(), matches)
 		}
 	}
 }

@@ -47,6 +47,9 @@ const (
 	ResultDictionary  ResultType = 2
 )
 
+// LocalDictionaryLabel starts the second line of an imported dictionary summary.
+const LocalDictionaryLabel = "本地词典"
+
 type Result struct {
 	Provider, Text     string
 	TranslatedMS, Rank int64

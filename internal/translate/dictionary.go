@@ -126,11 +126,8 @@ func (Dictionary) Available(KeyStore, config.Settings) bool { return true }
 
 func (d Dictionary) Translate(ctx context.Context, req Request, _ KeyStore, _ config.Settings) (Result, error) {
 	result, importedErr := d.lookupMDict(ctx, req)
-	if importedErr == nil {
-		return result, nil
-	}
-	if !req.allowsEnglishLookup() {
-		return Result{}, importedErr
+	if importedErr == nil || importedErr == ErrResultLimit || !req.allowsEnglishLookup() {
+		return result, importedErr
 	}
 	if err := ctx.Err(); err != nil {
 		return Result{}, err

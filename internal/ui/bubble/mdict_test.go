@@ -138,7 +138,7 @@ func TestMDictFailedOpeningPageShowsCopyableDefinition(t *testing.T) {
 	v.setMDictVisible(true)
 	v.applyState(BubbleState{SessionID: "s", ReqID: "r", Text: "water", Settings: cfg}, false)
 	hit := translate.MDictHit{ID: "book", Title: "词典", Word: "water", Definition: "水"}
-	v.applyResult(TranslationUpdateMsg{ReqID: "r", Service: "dictionary", Text: hit.CopyText(),
+	v.applyResult(TranslationUpdateMsg{ReqID: "r", Service: "dictionary",
 		MDict: &translate.MDictResult{Hits: []translate.MDictHit{hit}}})
 	view := new(mygo.WebView)
 	closed := 0
@@ -235,7 +235,7 @@ func TestMDictCardsOpenVisibleOriginalAndCopySelectedBook(t *testing.T) {
 	if len(opened) != 0 {
 		t.Fatal("created dictionary WebView without a match")
 	}
-	v.applyResult(TranslationUpdateMsg{ReqID: "r", Service: "dictionary", Text: "水\nwater\nみず", MDict: &translate.MDictResult{
+	v.applyResult(TranslationUpdateMsg{ReqID: "r", Service: "dictionary", MDict: &translate.MDictResult{
 		Hits: []translate.MDictHit{{ID: "oxford", Title: "牛津高阶 · 汉英反查", Word: "水", Definition: "water"}, {ID: "japanese", Title: "日汉双解学习词典", Word: "水", Definition: strings.Repeat("みず\n", 45)}},
 	}})
 	tt.Frame()
@@ -288,7 +288,7 @@ func TestMDictHiddenResultWaitsForVisibleWindow(t *testing.T) {
 		return nil, errors.New("no native WebView in the tester")
 	}})
 	v.applyState(BubbleState{ID: 1, SessionID: "word", ShowID: 1, Pinned: true, ReqID: "r", Text: "水", Settings: cfg}, false)
-	msg := TranslationUpdateMsg{ReqID: "r", Service: "dictionary", Text: "みず", MDict: &translate.MDictResult{
+	msg := TranslationUpdateMsg{ReqID: "r", Service: "dictionary", MDict: &translate.MDictResult{
 		Hits: []translate.MDictHit{{ID: "ja", Title: "日汉词典", Word: "水", Definition: "みず"}},
 	}}
 	v.setMDictVisible(false)

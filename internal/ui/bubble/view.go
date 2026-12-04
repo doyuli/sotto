@@ -442,13 +442,9 @@ func (v *bubbleView) applyResult(msg TranslationUpdateMsg) {
 		}
 	}
 	prev := v.cards[msg.Service]
-	card := &bubbleCard{Streaming: msg.Streaming, Dictionary: msg.Dictionary}
+	card := &bubbleCard{Text: msg.Text, Streaming: msg.Streaming, Dictionary: msg.Dictionary}
 	if msg.MDict != nil {
-		// The combined source-labelled text is for history. Retained bubbles
-		// only need the individual definitions for display and copy.
 		card.MDict = msg.MDict.Hits
-	} else {
-		card.Text = msg.Text
 	}
 	if !msg.Streaming && msg.Err != "" {
 		card.Err = msg.Err
