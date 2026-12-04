@@ -29,6 +29,7 @@ import (
 	"sotto/internal/ui/bubble"
 	"sotto/internal/ui/overlay"
 	"sotto/internal/ui/settings"
+	"sotto/internal/ui/shared"
 	"sotto/internal/ui/snip"
 	"sotto/internal/usermessage"
 )
@@ -702,7 +703,7 @@ func (a *application) showSettingsWindow(source *mygo.Window, tab settings.Tab) 
 		MinHeight:       settingsMinHeight,
 		Hidden:          true,
 		StateKey:        "settings",
-		BackgroundColor: "light-dark(#ffffff, #222325)",
+		BackgroundColor: shared.AppPanelBackground,
 	}))
 	a.mu.Lock()
 	a.settingsWin = w

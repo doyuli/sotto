@@ -105,7 +105,7 @@ func dialogButtonStyle(colors ConfirmDialogColors) buttonColors {
 		bg:      GrayscaleSurface(ui.Hex("#f3f4f6")),
 		hover:   GrayscaleSurface(ui.Hex("#ebedf0")),
 		pressed: GrayscaleSurface(ui.Hex("#e2e5ea")),
-		border:  ui.Hex("#e2e5ea"),
+		border:  ui.Hex(BorderLight),
 		text:    colors.Text,
 	}
 }

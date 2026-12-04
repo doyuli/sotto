@@ -27,7 +27,7 @@ func (v *View) renderHotkeys(c *ui.Context, p settingsPalette) {
 
 	ui.Text(c, "快捷键").FontSize(18).FontWeight(600).TextColor(p.fg)
 	ui.Text(c, "点击组合键开始录制，按 Esc 取消。设置成功后立即生效，失败时保留原快捷键").FontSize(12).LineHeight(1.6).TextColor(p.muted)
-	ui.Column(c).FillWidth().Radius(12).Background(p.card).Border(1, p.border).Children(func() {
+	ui.Column(c).FillWidth().Radius(shared.CardRadius).Background(p.card).Border(1, p.border).Children(func() {
 		for i, item := range settingsHotkeys {
 			current := hotkeyValue(cfg, item.id)
 			recording := listening == item.id

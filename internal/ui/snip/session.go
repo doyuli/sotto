@@ -13,6 +13,7 @@ import (
 
 	"sotto/internal/capture"
 	"sotto/internal/platform"
+	"sotto/internal/ui/shared"
 )
 
 // Task ties a selection to the app entry that requested it. Late input and
@@ -192,7 +193,7 @@ func (s *Manager) newScreen(display mygo.Display, round *snipRound) (*snipScreen
 	w := mygo.NewWindow(mygo.WindowOptions{
 		Title: "Sotto 截图", Hidden: true, Frameless: true,
 		Panel: true, SkipTaskbar: true, AlwaysOnTop: true, DisableResize: true,
-		Transparent: true, BackgroundColor: snipBackground,
+		Transparent: true, BackgroundColor: shared.SnipVeil,
 		X: display.Bounds.X, Y: display.Bounds.Y,
 		Width: display.Bounds.Width, Height: display.Bounds.Height,
 		Content: ui.View(screen.view),

@@ -4,11 +4,13 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"sotto/internal/ui/shared"
 )
 
 const (
-	bubbleScrollbarDelay = 900 * time.Millisecond
-	bubbleScrollbarFade  = 150 * time.Millisecond
+	bubbleScrollbarDelay = shared.ScrollbarDelay
+	bubbleScrollbarFade  = shared.StateTransition
 	bubbleScrollbarFrame = time.Second / 60
 )
 

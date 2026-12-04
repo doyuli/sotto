@@ -65,16 +65,19 @@ main.go               # Calls app.Run
 resources             # Application artwork, tray variants, and packaged platform assets
 internal/app          # Lifecycle, controllers, hotkeys, service assembly, entry tasks, screenshot orchestration
 internal/ui/bubble    # Bubble window pool, native views, layout, and translation sessions
+internal/ui/history   # Translation history search, details, and copy actions
 internal/ui/overlay   # Text-only results and mode status overlays for minimal translation
 internal/ui/settings  # Native settings view and asynchronous save state
 internal/ui/snip      # Selection overlays, display snapshots, and screenshot sessions
-internal/ui/shared    # Display names and icons shared by bubbles and settings
+internal/ui/shared    # Shared design tokens, UI components, icons, and display labels
 internal/platform     # URLs, updates, CLI diagnostics, and platform window policies
 internal/config       # Settings + atomic reads/writes (keys use mygo.Secrets, never JSON)
+internal/history      # Local translation history storage, search, and retention
 internal/keys         # Secrets wrapper
 internal/hotkey       # Hotkey parsing, normalization, registration transaction; macOS Carbon bridge
 internal/langdetect   # Coarse Unicode-script detection (pure functions)
 internal/languages    # Supported language definitions and tags
+internal/mdict        # Imported dictionary lookup and preview documents
 internal/naming       # Identifier splitting + five naming styles (pure functions)
 internal/translate    # Translator interface, provider implementations, fan-out, and embedded offline dictionary
 internal/usermessage  # Converts errors into concise Chinese messages for the desktop UI

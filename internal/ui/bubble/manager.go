@@ -17,6 +17,7 @@ import (
 	"sotto/internal/config"
 	"sotto/internal/platform"
 	"sotto/internal/selection"
+	"sotto/internal/ui/shared"
 	"sotto/internal/usermessage"
 )
 
@@ -238,7 +239,7 @@ func (m *Manager) ShowTask(cfg config.Settings, trigger, text string, anchor *An
 		b.stopHeightAnimation()
 		b.win.Hide()
 		b.keepTop = false
-		b.setContentSize(480, bubbleOpeningHeight(trigger, text, status))
+		b.setContentSize(bubbleWidth, bubbleOpeningHeight(trigger, text, status))
 		m.position(b, trigger, anchor)
 		m.reflow(b, true, 0)
 		m.mu.Lock()
@@ -570,7 +571,7 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 			return b.win.NewWebView(mygo.WebViewOptions{
 				URL:               url,
 				Page:              mygo.PageOptions{Untrusted: true},
-				BackgroundColor:   "light-dark(#ffffff, #303132)",
+				BackgroundColor:   shared.MDictPreviewBackground,
 				ScrollToContainer: true,
 			})
 		},
@@ -615,10 +616,10 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 	b.win = mygo.NewWindow(mygo.WindowOptions{
 		Title:           "Sotto",
 		Content:         ui.View(b.view.render),
-		Width:           480,
+		Width:           bubbleWidth,
 		Height:          240,
-		MinWidth:        480,
-		MaxWidth:        480,
+		MinWidth:        bubbleWidth,
+		MaxWidth:        bubbleWidth,
 		MinHeight:       bubbleMinHeight,
 		MaxHeight:       bubbleMaxHeight,
 		DisableResize:   true, // the bubble has a fixed width
@@ -626,8 +627,8 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 		Frameless:       true,
 		Panel:           true, // floats over every app, out of the taskbar
 		SkipTaskbar:     true,
-		CornerRadius:    14,
-		BackgroundColor: "light-dark(#ffffff, #202124)",
+		CornerRadius:    shared.BubbleRadius,
+		BackgroundColor: shared.BubblePanelBackground,
 	})
 	b.win.OnResize(func() { m.reflow(b, true, 0) })
 	b.win.OnMove(func() { m.reflow(b, false, 0) })

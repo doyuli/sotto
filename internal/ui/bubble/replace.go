@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/selection"
+	"sotto/internal/ui/shared"
 )
 
 var replaceIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24"><path d="M12 4h6a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6M3 12h11m-4-4 4 4-4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`))
@@ -32,14 +33,14 @@ func (v *bubbleView) canReplaceOriginal() bool {
 func (v *bubbleView) renderReplaceButton(c *ui.Context, p bubblePalette, title, text string) {
 	btn := ui.ButtonBase(c).Label("替换原文（"+title+"）").
 		Tooltip("替换原应用中选中的文字").Cursor(ui.CursorPointer).
-		Size(24, 24).Radius(6).Center().OnClick(func() { v.replaceOriginal(text) })
+		Size(shared.IconButtonSize, shared.IconButtonSize).Radius(shared.IconButtonRadius).Center().OnClick(func() { v.replaceOriginal(text) })
 	color := p.icon
 	if btn.Hovered() {
 		btn.Background(p.hover)
 		color = p.iconStrong
 	}
 	btn.Children(func() {
-		ui.Icon(c, replaceIcon).Size(14, 14).TextColor(color)
+		ui.Icon(c, replaceIcon).Size(shared.ActionIconSize, shared.ActionIconSize).TextColor(color)
 	})
 }
 

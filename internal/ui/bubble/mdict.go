@@ -11,6 +11,7 @@ import (
 	"sotto/internal/config"
 	"sotto/internal/mdict"
 	"sotto/internal/translate"
+	"sotto/internal/ui/shared"
 )
 
 type mdictPreview struct {
@@ -142,7 +143,7 @@ func (v *bubbleView) renderMDict(c *ui.Context, p bubblePalette, hit *translate.
 		} else {
 			ui.Text(c, hit.Definition).Selectable().
 				FontSize(float32(config.NormalizeBodyFontSize(v.settings.BodyFontSize))).
-				LineHeight(1.65).TextColor(p.fg).SelectionColor(p.selection)
+				LineHeight(shared.BubbleResultLineHeight).TextColor(p.fg).SelectionColor(p.selection)
 		}
 		if v.mdict.failed {
 			ui.Text(c, "原版加载失败，请重试").FontSize(12).TextColor(p.muted)

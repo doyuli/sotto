@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"sotto/internal/config"
 	"sotto/internal/history"
 	"sotto/internal/langdetect"
 	"sotto/internal/naming"
@@ -18,16 +19,14 @@ import (
 const searchLabel = "搜索原文或译文"
 const DefaultWidth, DefaultHeight = 800, 520
 const (
-	railDividerWidth  float32 = 1
-	detailPaddingX    float32 = 20
-	providerMenuWidth float32 = 132
-	sourceFontSize    float32 = 14
-	sourceLineHeight  float32 = 1.5
-	sourcePreviewLines        = 5
-	resultFontSize    float32 = 14
-	resultLongLines           = 10
-	maxNamingTextBytes        = 120
-	maxNamingWords            = 8
+	railDividerWidth   float32 = 1
+	detailPaddingX     float32 = 20
+	providerMenuWidth  float32 = 132
+	sourceLineHeight   float32 = 1.5
+	sourcePreviewLines         = 5
+	resultLongLines            = 10
+	maxNamingTextBytes         = 120
+	maxNamingWords             = 8
 )
 
 var groupLabels = [...]string{"今天", "近 3 天", "更早"}
@@ -91,7 +90,7 @@ func buildHistoryPalette(p palette, t *ui.Theme, accentText, scrollbar ui.Color)
 	t.AccentText = accentText
 	t.Selection = p.selection
 	t.Scrollbar = scrollbar
-	t.ScrollbarWidth = 6
+	t.ScrollbarWidth = shared.ScrollbarWidth
 	t.Danger = p.error
 	p.theme = t
 	return p
@@ -99,7 +98,7 @@ func buildHistoryPalette(p palette, t *ui.Theme, accentText, scrollbar ui.Color)
 
 var lightHistoryPalette = buildHistoryPalette(palette{
 	dark:       false,
-	panel:      ui.Hex("#ffffff"),
+	panel:      ui.Hex(shared.AppPanelLight),
 	rail:       ui.Hex("#f7f8fa"),
 	field:      ui.Hex("#f3f4f6"),
 	control:    ui.Hex("#f1f2f4"),
@@ -108,46 +107,46 @@ var lightHistoryPalette = buildHistoryPalette(palette{
 	selected:   ui.Hex("#e8ebf1"),
 	line:       ui.Hex("#eceef2"),
 	resultLine: ui.Hex("#f2f3f6"),
-	border:     ui.Hex("#e2e5ea"),
-	ink:        ui.Hex("#202020"),
+	border:     ui.Hex(shared.BorderLight),
+	ink:        ui.Hex(shared.AppTextLight),
 	muted:      ui.Hex("#5f5f5f"),
 	icon:       ui.Hex("#4b4b4b"),
-	iconStrong: ui.Hex("#202020"),
+	iconStrong: ui.Hex(shared.AppTextLight),
 	clearBg:    ui.Hex("#c9c9c9"),
 	clearFg:    ui.Hex("#4b4b4b"),
-	accent:     ui.Hex("#2f7fe8"),
-	accentText: ui.Hex("#1a5fae"),
-	mark:       ui.RGBA(47, 127, 232, 0.16),
-	selection:  ui.RGBA(31, 111, 208, 0.18),
-	success:    ui.Hex("#15803d"),
-	error:      ui.Hex("#c62828"),
-}, ui.LightTheme(), ui.Hex("#ffffff"), ui.Hex("#c9c9c9"))
+	accent:     ui.Hex(shared.AccentLight),
+	accentText: ui.Hex(shared.AccentTextLight),
+	mark:       ui.Hex(shared.AccentLight).Alpha(0.16),
+	selection:  ui.Hex(shared.SelectionLight).Alpha(shared.SelectionOpacityLight),
+	success:    ui.Hex(shared.SuccessLight),
+	error:      ui.Hex(shared.ErrorLight),
+}, ui.LightTheme(), ui.Hex(shared.OnAccentLight), ui.Hex(shared.ScrollbarLight))
 
 var darkHistoryPalette = buildHistoryPalette(palette{
 	dark:       true,
-	panel:      ui.Hex("#222325"),
+	panel:      ui.Hex(shared.AppPanelDark),
 	rail:       ui.Hex("#1b1c1e"),
 	field:      ui.Hex("#28292c"),
-	control:    ui.Hex("#2c2d2f"),
-	pill:       ui.Hex("#3a3b3d"),
+	control:    ui.Hex(shared.ControlDark),
+	pill:       ui.Hex(shared.PillDark),
 	hover:      ui.Hex("#26282b"),
 	selected:   ui.Hex("#2f3136"),
-	line:       ui.Hex("#2e3035"),
-	resultLine: ui.Hex("#2e3035"),
+	line:       ui.Hex(shared.BorderDark),
+	resultLine: ui.Hex(shared.BorderDark),
 	border:     ui.Hex("#36383e"),
-	ink:        ui.Hex("#f3f4f5"),
-	muted:      ui.Hex("#a0a3a7"),
+	ink:        ui.Hex(shared.AppTextDark),
+	muted:      ui.Hex(shared.MutedDark),
 	icon:       ui.Hex("#b9bcc0"),
-	iconStrong: ui.Hex("#f3f4f5"),
+	iconStrong: ui.Hex(shared.AppTextDark),
 	clearBg:    ui.Hex("#55575b"),
-	clearFg:    ui.Hex("#f3f4f5"),
-	accent:     ui.Hex("#7db4ff"),
-	accentText: ui.Hex("#7db4ff"),
-	mark:       ui.RGBA(125, 180, 255, 0.25),
-	selection:  ui.RGBA(125, 180, 255, 0.28),
-	success:    ui.Hex("#4ade80"),
-	error:      ui.Hex("#ff8a8a"),
-}, ui.DarkTheme(), ui.Hex("#0d1b2b"), ui.Hex("#4a4c50"))
+	clearFg:    ui.Hex(shared.AppTextDark),
+	accent:     ui.Hex(shared.AccentDark),
+	accentText: ui.Hex(shared.AccentTextDark),
+	mark:       ui.Hex(shared.AccentDark).Alpha(0.25),
+	selection:  ui.Hex(shared.SelectionDark).Alpha(shared.SelectionOpacityDark),
+	success:    ui.Hex(shared.SuccessDark),
+	error:      ui.Hex(shared.ErrorDark),
+}, ui.DarkTheme(), ui.Hex(shared.OnAccentDark), ui.Hex(shared.ScrollbarDark))
 
 func colors(c *ui.Context) palette {
 	if c.Theme().Dark {
@@ -283,7 +282,7 @@ func (v *View) renderSearch(c *ui.Context, p palette) {
 			})
 		}
 		closeBtn := ui.ButtonBase(c.Key("close-history")).Label("关闭翻译历史").Tooltip("关闭翻译历史 (Esc)").
-			Size(26, 26).Radius(6).Cursor(ui.CursorPointer).FocusRing(true).Center().OnClick(v.Dismiss)
+			Size(26, 26).Radius(shared.IconButtonRadius).Cursor(ui.CursorPointer).FocusRing(true).Center().OnClick(v.Dismiss)
 		color := p.muted
 		if closeBtn.Hovered() {
 			closeBtn.Background(p.hover)
@@ -483,7 +482,7 @@ func (v *View) renderDetail(c *ui.Context, p palette, width float32) {
 				v.renderCopyButton(c, p, "复制原文", "复制原文", "source", false, v.copySource)
 			})
 			sourceText := v.marked(c, p, entry.Text).FillWidth().Selectable().SelectionColor(p.selection).
-				FontSize(sourceFontSize).FontWeight(600).LineHeight(sourceLineHeight).TextColor(p.ink)
+				FontSize(config.DefaultBodyFontSize).FontWeight(600).LineHeight(sourceLineHeight).TextColor(p.ink)
 			if measured.sourceOverflow && !sourceExpanded {
 				sourceText.MaxLines(sourcePreviewLines).Ellipsis("…")
 			}
@@ -543,7 +542,7 @@ func (v *View) renderResult(c *ui.Context, p palette, entry history.Entry, resul
 	if !manual {
 		collapsed = defaultCollapsed
 	}
-	ui.Box(c.Key(rowKey+":rule")).FillWidth().Height(1).Background(p.resultLine)
+	ui.Box(c.Key(rowKey + ":rule")).FillWidth().Height(1).Background(p.resultLine)
 	ui.Column(c.Key(rowKey)).FillWidth().Padding(8, 0).Gap(6).Children(func() {
 		ui.Row(c).FillWidth().MinHeight(24).AlignItems(ui.Center).Gap(2).Children(func() {
 			toggleBtn := ui.ButtonBase(c.Key("toggle")).
@@ -686,7 +685,7 @@ func (v *View) renderCopyButton(c *ui.Context, p palette, label, tip, feedbackKe
 		tip = "已复制"
 	}
 	button := ui.ButtonBase(c.Key(label)).Label(label).Tooltip(tip).Disabled(disabled).FocusRing(true).
-		Size(24, 24).Radius(6).Cursor(ui.CursorPointer).OnClick(fn)
+		Size(shared.IconButtonSize, shared.IconButtonSize).Radius(shared.IconButtonRadius).Cursor(ui.CursorPointer).OnClick(fn)
 	color := p.icon
 	switch {
 	case disabled:
@@ -698,12 +697,12 @@ func (v *View) renderCopyButton(c *ui.Context, p palette, label, tip, feedbackKe
 		button.Background(p.hover)
 		color = p.iconStrong
 	}
-	button.Children(func() { ui.Icon(c, icon).Size(14, 14).TextColor(color) })
+	button.Children(func() { ui.Icon(c, icon).Size(shared.ActionIconSize, shared.ActionIconSize).TextColor(color) })
 }
 
 func (v *View) renderResultText(c *ui.Context, p palette, resultType history.ResultType, text string) {
 	ui.RichText(c, resultSpans(resultType, text, v.query, p)...).
-		FillWidth().Selectable().SelectionColor(p.selection).FontSize(resultFontSize).LineHeight(1.6).TextColor(p.ink)
+		FillWidth().Selectable().SelectionColor(p.selection).FontSize(config.DefaultBodyFontSize).LineHeight(1.6).TextColor(p.ink)
 }
 
 func (v *View) measureDetail(c *ui.Context, entry history.Entry, textW float32) detailMeasurement {
@@ -716,16 +715,16 @@ func (v *View) measureDetail(c *ui.Context, entry history.Entry, textW float32) 
 		width:          textW,
 		query:          v.query,
 		resultCount:    len(v.results),
-		sourceOverflow: exceedsLines(c, entry.Text, textW, sourceFontSize, 600, sourcePreviewLines),
+		sourceOverflow: exceedsLines(c, entry.Text, textW, config.DefaultBodyFontSize, 600, sourcePreviewLines),
 	}
 	if m.sourceOverflow && v.query != "" {
 		if _, end, ok := firstFoldedMatch(entry.Text, v.query); ok {
 			// Treat matches reaching the ellipsis line as hidden so they expand cleanly.
-			m.sourceMatchHidden = exceedsLines(c, entry.Text[:end], textW, sourceFontSize, 600, sourcePreviewLines-1)
+			m.sourceMatchHidden = exceedsLines(c, entry.Text[:end], textW, config.DefaultBodyFontSize, 600, sourcePreviewLines-1)
 		}
 	}
 	if len(v.results) > 1 && slices.ContainsFunc(v.results, func(r history.Result) bool {
-		return exceedsLines(c, r.Text, textW, resultFontSize, 400, resultLongLines)
+		return exceedsLines(c, r.Text, textW, config.DefaultBodyFontSize, 400, resultLongLines)
 	}) {
 		// Recompute defaults with the layout; only explicit toggles persist across refreshes.
 		m.defaultCollapsed = make(map[string]bool)
@@ -817,8 +816,7 @@ func (v *View) renderProviders(c *ui.Context, p palette, entry history.Entry, pr
 		})
 	})
 	menu.Popup(func(panel ui.Element) {
-		panel.Label("换源翻译选项").Width(providerMenuWidth).Padding(4).Margin(4, 0, 0, 0).Gap(2).Radius(10).
-			Background(p.panel).Border(1, p.border).Shadow(0, 4, 12, 0, ui.RGBA(0, 0, 0, 0.14))
+		shared.StylePopup(panel.Label("换源翻译选项").Width(providerMenuWidth).Gap(2), p.panel, p.border)
 		for _, provider := range available {
 			name := providerName(provider)
 			c.Key(provider)
@@ -943,7 +941,7 @@ func quietButton(c *ui.Context, p palette, text, label string, disabled bool, fn
 
 func iconButton(c *ui.Context, p palette, icon *ui.SVG, label, tip string, disabled bool, fn func()) {
 	button := ui.ButtonBase(c.Key(label)).Label(label).Tooltip(tip).Disabled(disabled).FocusRing(true).
-		Size(24, 24).Radius(6).Cursor(ui.CursorPointer).OnClick(fn)
+		Size(shared.IconButtonSize, shared.IconButtonSize).Radius(shared.IconButtonRadius).Cursor(ui.CursorPointer).OnClick(fn)
 	color := p.icon
 	switch {
 	case disabled:
@@ -953,5 +951,5 @@ func iconButton(c *ui.Context, p palette, icon *ui.SVG, label, tip string, disab
 		button.Background(p.hover)
 		color = p.iconStrong
 	}
-	button.Children(func() { ui.Icon(c, icon).Size(14, 14).TextColor(color) })
+	button.Children(func() { ui.Icon(c, icon).Size(shared.ActionIconSize, shared.ActionIconSize).TextColor(color) })
 }

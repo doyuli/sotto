@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -48,7 +47,7 @@ type settingsPalette struct {
 var lightSettingsPalette = func() settingsPalette {
 	p := settingsPalette{
 		dark:       false,
-		panel:      ui.Hex("#ffffff"),
+		panel:      ui.Hex(shared.AppPanelLight),
 		sidebar:    ui.Hex("#fbfcfd"),
 		card:       ui.Hex("#ffffff"),
 		cardHead:   ui.Hex("#f8f9fb"),
@@ -56,19 +55,19 @@ var lightSettingsPalette = func() settingsPalette {
 		control:    ui.Hex("#f1f1f1"),
 		pill:       ui.Hex("#e7e7e7"),
 		hover:      ui.Hex("#e9e9e9"),
-		border:     ui.Hex("#e2e5ea"),
-		fg:         ui.Hex("#202020"),
+		border:     ui.Hex(shared.BorderLight),
+		fg:         ui.Hex(shared.AppTextLight),
 		muted:      ui.Hex("#6b6b6b"),
 		badgeInk:   ui.Hex("#5c5c5c"),
-		accent:     ui.Hex("#2f7fe8"),
-		accentText: ui.Hex("#1a5fae"),
-		accentSoft: ui.RGBA(47, 127, 232, 0.14),
-		primaryBg:  ui.Hex("#1a5fae"),
-		onAccent:   ui.Hex("#ffffff"),
-		success:    ui.Hex("#15803d"),
+		accent:     ui.Hex(shared.AccentLight),
+		accentText: ui.Hex(shared.AccentTextLight),
+		accentSoft: ui.Hex(shared.AccentLight).Alpha(0.14),
+		primaryBg:  ui.Hex(shared.AccentTextLight),
+		onAccent:   ui.Hex(shared.OnAccentLight),
+		success:    ui.Hex(shared.SuccessLight),
 		warning:    ui.Hex("#b45309"),
-		error:      ui.Hex("#c62828"),
-		selection:  ui.RGBA(31, 111, 208, 0.18),
+		error:      ui.Hex(shared.ErrorLight),
+		selection:  ui.Hex(shared.SelectionLight).Alpha(shared.SelectionOpacityLight),
 	}
 	t := ui.LightTheme()
 	t.Background = p.panel
@@ -81,7 +80,7 @@ var lightSettingsPalette = func() settingsPalette {
 	t.Accent = p.accent
 	t.AccentText = p.onAccent
 	t.Scrollbar = p.pill
-	t.ScrollbarWidth = 6
+	t.ScrollbarWidth = shared.ScrollbarWidth
 	t.Danger = p.error
 	p.theme = t
 	return p
@@ -90,27 +89,27 @@ var lightSettingsPalette = func() settingsPalette {
 var darkSettingsPalette = func() settingsPalette {
 	p := settingsPalette{
 		dark:       true,
-		panel:      ui.Hex("#222325"),
+		panel:      ui.Hex(shared.AppPanelDark),
 		sidebar:    ui.Hex("#1a1b1d"),
 		card:       ui.Hex("#26272a"),
 		cardHead:   ui.Hex("#2b2c30"),
 		field:      ui.Hex("#1e1f22"),
-		control:    ui.Hex("#2c2d2f"),
-		pill:       ui.Hex("#3a3b3d"),
-		hover:      ui.Hex("#3a3b3d"),
-		border:     ui.Hex("#2e3035"),
-		fg:         ui.Hex("#f3f4f5"),
-		muted:      ui.Hex("#a0a3a7"),
+		control:    ui.Hex(shared.ControlDark),
+		pill:       ui.Hex(shared.PillDark),
+		hover:      ui.Hex(shared.PillDark),
+		border:     ui.Hex(shared.BorderDark),
+		fg:         ui.Hex(shared.AppTextDark),
+		muted:      ui.Hex(shared.MutedDark),
 		badgeInk:   ui.Hex("#b4b7bb"),
-		accent:     ui.Hex("#7db4ff"),
-		accentText: ui.Hex("#7db4ff"),
-		accentSoft: ui.RGBA(125, 180, 255, 0.18),
-		primaryBg:  ui.Hex("#7db4ff"),
-		onAccent:   ui.Hex("#0d1b2b"),
-		success:    ui.Hex("#4ade80"),
+		accent:     ui.Hex(shared.AccentDark),
+		accentText: ui.Hex(shared.AccentTextDark),
+		accentSoft: ui.Hex(shared.AccentDark).Alpha(0.18),
+		primaryBg:  ui.Hex(shared.AccentDark),
+		onAccent:   ui.Hex(shared.OnAccentDark),
+		success:    ui.Hex(shared.SuccessDark),
 		warning:    ui.Hex("#fbbf24"),
-		error:      ui.Hex("#ff8a8a"),
-		selection:  ui.RGBA(125, 180, 255, 0.28),
+		error:      ui.Hex(shared.ErrorDark),
+		selection:  ui.Hex(shared.SelectionDark).Alpha(shared.SelectionOpacityDark),
 	}
 	t := ui.DarkTheme()
 	t.Background = p.panel
@@ -122,8 +121,8 @@ var darkSettingsPalette = func() settingsPalette {
 	t.TextMuted = p.muted
 	t.Accent = p.accent
 	t.AccentText = p.onAccent
-	t.Scrollbar = ui.Hex("#4a4c50")
-	t.ScrollbarWidth = 6
+	t.Scrollbar = ui.Hex(shared.ScrollbarDark)
+	t.ScrollbarWidth = shared.ScrollbarWidth
 	t.Danger = p.error
 	p.theme = t
 	return p
@@ -463,7 +462,7 @@ func (v *View) renderGeneral(c *ui.Context, p settingsPalette) {
 func renderSettingsSection(c *ui.Context, p settingsPalette, title string, rows func()) {
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
 		ui.Text(c, title).FontSize(16).FontWeight(600).TextColor(p.fg)
-		ui.Column(c).FillWidth().Radius(12).Background(p.card).Border(1, p.border).Clip().Children(rows)
+		ui.Column(c).FillWidth().Radius(shared.CardRadius).Background(p.card).Border(1, p.border).Clip().Children(rows)
 	})
 }
 
@@ -484,12 +483,9 @@ func renderGeneralSelect(c *ui.Context, p settingsPalette, current string, optio
 		})
 	})
 	parts.Popup(func(panel ui.Element) {
-		// Use the same anchored select as the bubble, including toggle-close
-		// behavior and a popup whose width follows the committed trigger.
+		// Match the popup width to the committed trigger width.
 		bounds := trigger.Bounds()
-		panel.Label(popupLabel).Width(bounds.W).Padding(4).
-			Margin(4, 0, 0, 0).Radius(10).Background(p.panel).
-			Border(1, p.border).Shadow(0, 4, 12, 0, ui.RGBA(0, 0, 0, 0.14))
+		shared.StylePopup(panel.Label(popupLabel).Width(bounds.W), p.panel, p.border)
 		_, windowH := c.Size()
 		room := max(bounds.Y-8, windowH-bounds.Y-bounds.H-8)
 		ui.Scroll(c).Height(min(float32(len(options))*30, max(30, room-10))).Children(func() {
@@ -558,7 +554,7 @@ func (v *View) renderServices(c *ui.Context, p settingsPalette) {
 	ui.Text(c, "翻译服务").FontSize(18).FontWeight(600).TextColor(p.fg)
 
 	if !loaded || credErr != "" {
-		ui.Row(c).Padding(14).Radius(12).Background(p.card).Border(1, p.border).AlignItems(ui.Center).Gap(12).Children(func() {
+		ui.Row(c).Padding(14).Radius(shared.CardRadius).Background(p.card).Border(1, p.border).AlignItems(ui.Center).Gap(12).Children(func() {
 			msg := "正在读取服务状态…"
 			color := p.muted
 			if credErr != "" {
@@ -655,7 +651,7 @@ func renderServiceGroup(c *ui.Context, p settingsPalette, title string, count in
 				ui.Text(c, hint).FontSize(12).TextColor(p.muted)
 			}
 		})
-		ui.Column(c).FillWidth().Radius(12).Background(p.card).Border(1, p.border).Clip().Children(rows)
+		ui.Column(c).FillWidth().Radius(shared.CardRadius).Background(p.card).Border(1, p.border).Clip().Children(rows)
 	})
 }
 
@@ -723,7 +719,7 @@ func (v *View) renderServiceCard(c *ui.Context, p settingsPalette, svc string, e
 		card.Bind(&handles.setup)
 	}
 	if dragAnimating {
-		card.Transition(ui.ElementTransition{Duration: 150 * time.Millisecond, Ease: ui.EaseOut})
+		card.Transition(ui.ElementTransition{Duration: shared.StateTransition, Ease: ui.EaseOut})
 	}
 
 	dragging := false
@@ -1121,7 +1117,7 @@ func (v *View) renderNaming(c *ui.Context, p settingsPalette) {
 
 	ui.Text(c, "命名转换").FontSize(18).FontWeight(600).TextColor(p.fg)
 
-	ui.Column(c).Radius(12).Background(p.card).Border(1, p.border).Clip().Children(func() {
+	ui.Column(c).Radius(shared.CardRadius).Background(p.card).Border(1, p.border).Clip().Children(func() {
 		autoSplit := cfg.Identifier.AutoSplit
 		v.renderSettingRow(c, p, "自动拆分标识符", "英文输入自动识别 camelCase / snake_case / kebab-case 并拆词后翻译", true, func() {
 			sw := ui.Switch(c, &autoSplit).Label("切换自动拆分标识符")
@@ -1176,7 +1172,7 @@ func (v *View) renderNaming(c *ui.Context, p settingsPalette) {
 		ui.Text(c, "英语译文下方会显示已开启的复制格式").FontSize(12).TextColor(p.muted)
 	})
 
-	ui.Column(c).Radius(12).Background(p.card).Border(1, p.border).Clip().Children(func() {
+	ui.Column(c).Radius(shared.CardRadius).Background(p.card).Border(1, p.border).Clip().Children(func() {
 		for i, opt := range settingsCopyFormats {
 			divider := i < len(settingsCopyFormats)-1
 

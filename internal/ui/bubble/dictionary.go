@@ -3,6 +3,7 @@ package bubble
 import (
 	"github.com/egoist/mygo/ui"
 
+	"sotto/internal/config"
 	"sotto/internal/translate"
 	"sotto/internal/ui/shared"
 )
@@ -25,12 +26,12 @@ func (v *bubbleView) renderDictionary(c *ui.Context, p bubblePalette, entry *tra
 					if pron.Accent != "" {
 						label = "播放" + pron.Accent + "音"
 					}
-					v.renderPlaybackButton(c.Key("play"), p, label, label, ready, 14, func() { v.playAudio(pron.AudioURL) })
+					v.renderPlaybackButton(c.Key("play"), p, label, label, ready, func() { v.playAudio(pron.AudioURL) })
 				}
 			})
 		}
 		if !hasAudio {
-			v.renderSpeakButton(c.Key("speak"), p, "朗读单词", "朗读单词", entry.Word, "en", ready, 14)
+			v.renderSpeakButton(c.Key("speak"), p, "朗读单词", "朗读单词", entry.Word, "en", ready)
 		}
 	})
 	var spans []ui.Span
@@ -43,12 +44,12 @@ func (v *bubbleView) renderDictionary(c *ui.Context, p bubblePalette, entry *tra
 		}
 		spans = append(spans, ui.Span{Text: d.Text})
 	}
-	ui.RichText(c, spans...).FontSize(14 * scale).LineHeight(1.65).TextColor(p.fg).Selectable().SelectionColor(p.selection)
+	ui.RichText(c, spans...).FontSize(config.DefaultBodyFontSize * scale).LineHeight(shared.BubbleResultLineHeight).TextColor(p.fg).Selectable().SelectionColor(p.selection)
 	if len(entry.Examples) > 0 {
 		ui.Text(c, "例句").FontSize(12 * scale).TextColor(p.muted)
 		for _, ex := range entry.Examples {
 			ui.Column(c).Gap(2).Children(func() {
-				ui.Text(c, ex.Source).FontSize(14 * scale).TextColor(p.fg).Selectable().SelectionColor(p.selection)
+				ui.Text(c, ex.Source).FontSize(config.DefaultBodyFontSize * scale).TextColor(p.fg).Selectable().SelectionColor(p.selection)
 				if ex.Translation != "" {
 					ui.Text(c, ex.Translation).FontSize(13 * scale).TextColor(p.muted).Selectable().SelectionColor(p.selection)
 				}

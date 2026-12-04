@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/platform"
+	"sotto/internal/ui/shared"
 )
 
 // ShowStatus presents brief feedback without taking focus from the source app.
@@ -60,14 +61,14 @@ func (m *Manager) ShowStatus(message string) {
 }
 
 func renderStatus(c *ui.Context, message string) {
-	background, ink := ui.Hex("#ffffff"), ui.Hex("#202020")
+	background, ink := ui.Hex(shared.AppPanelLight), ui.Hex(shared.AppTextLight)
 	if c.Theme().Dark {
-		background, ink = ui.Hex("#222325"), ui.Hex("#f3f4f5")
+		background, ink = ui.Hex(shared.AppPanelDark), ui.Hex(shared.AppTextDark)
 	}
 	width, _ := c.Size()
 	c.Root().Background(ui.Transparent)
 	ui.Column(c).Fill().Center().Children(func() {
-		ui.Column(c).MaxWidth(width).Padding(8, 14).Radius(12).Background(background).Children(func() {
+		ui.Column(c).MaxWidth(width).Padding(8, 14).Radius(shared.CardRadius).Background(background).Children(func() {
 			ui.Text(c, message).FontSize(13).TextColor(ink).TextAlign(ui.Center)
 		})
 	})

@@ -7,6 +7,7 @@ import (
 )
 
 const (
+	bubbleWidth     = 480
 	bubbleMargin    = 12
 	bubbleGap       = 16
 	bubbleMinHeight = 96

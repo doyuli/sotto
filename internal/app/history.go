@@ -22,6 +22,7 @@ import (
 	"sotto/internal/selection"
 	"sotto/internal/translate"
 	"sotto/internal/ui/history"
+	"sotto/internal/ui/shared"
 	"sotto/internal/usermessage"
 )
 
@@ -254,7 +255,7 @@ func (a *application) showHistory() {
 		Title: "翻译历史", Content: ui.View(view.Render), Width: historyview.DefaultWidth, Height: historyview.DefaultHeight,
 		MinWidth: historyMinWidth, MinHeight: historyMinHeight, Hidden: true, SkipTaskbar: true,
 		TitleBarStyle: mygo.TitleBarHidden, HideWindowButtons: true,
-		StateKey: "translation-history", BackgroundColor: "light-dark(#ffffff, #222325)",
+		StateKey: "translation-history", BackgroundColor: shared.AppPanelBackground,
 	}))
 	a.historyWin = w
 	var returnFocus func()
