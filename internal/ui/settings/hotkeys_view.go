@@ -24,6 +24,15 @@ func (v *View) renderHotkeys(c *ui.Context, p settingsPalette) {
 			}
 		}
 	}
+	canEdit := func() bool {
+		v.mu.Lock()
+		saving := v.hotkeyPending != ""
+		v.mu.Unlock()
+		if saving {
+			c.Toast("快捷键正在保存，请稍候")
+		}
+		return !saving
+	}
 
 	ui.Text(c, "快捷键").FontSize(18).FontWeight(600).TextColor(p.fg)
 	ui.Text(c, "点击组合键开始录制，按 Esc 取消。设置成功后立即生效，失败时保留原快捷键").FontSize(12).LineHeight(1.6).TextColor(p.muted)
@@ -31,22 +40,23 @@ func (v *View) renderHotkeys(c *ui.Context, p settingsPalette) {
 		for i, item := range settingsHotkeys {
 			current := hotkeyValue(cfg, item.id)
 			recording := listening == item.id
+			saving := pending == item.id
 			ui.Column(c.Key(item.id)).FillWidth().Padding(14, 16).Gap(8).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
 					ui.Text(c, item.label).Grow(1).FontSize(13).FontWeight(500).TextColor(p.fg)
 					text := displayHotkey(current)
 					if recording {
 						text = "按下组合键…"
-					} else if pending == item.id {
+					} else if saving {
 						text = "正在保存…"
 					}
 					tip := "点击后按下新组合键"
-					if !recording && pending != item.id {
+					if !recording && !saving {
 						tip = text + "。" + tip
 					}
 					btn := ui.ButtonBase(c.Key("recorder")).Bind(v.hotkeyRecorders[item.id]).
 						HandleInput(func(ev ui.InputEvent) bool { return v.captureHotkey(item.id, ev) }).
-						Label(item.label+"快捷键").Tooltip(tip).Disabled(pending != "").
+						Label(item.label+"快捷键").Tooltip(tip).Disabled(saving).
 						Cursor(ui.CursorPointer).MinWidth(132).MaxWidth(164).Padding(7, 12).Radius(8).Center()
 					if recording {
 						btn.Background(p.accentSoft).Border(1, p.accent)
@@ -55,7 +65,7 @@ func (v *View) renderHotkeys(c *ui.Context, p settingsPalette) {
 					} else {
 						btn.Background(p.field).Border(1, p.border)
 					}
-					if btn.Clicked() {
+					if btn.Clicked() && canEdit() {
 						v.mu.Lock()
 						v.hotkeyListening = item.id
 						v.hotkeyEditor = ""
@@ -65,7 +75,10 @@ func (v *View) renderHotkeys(c *ui.Context, p settingsPalette) {
 						c.AnimationFrame()
 					}
 					btn.Children(func() { ui.Text(c, text).FontSize(12).TextColor(p.fg).SingleLine() })
-					v.renderSecondaryButtonDisabled(c.Key("manual"), p, "手动设置", item.label+"手动设置", pending != "", func() {
+					v.renderSecondaryButtonDisabled(c.Key("manual"), p, "手动设置", item.label+"手动设置", saving, func() {
+						if !canEdit() {
+							return
+						}
 						parsed, err := hotkey.Parse(current, runtime.GOOS)
 						if err != nil {
 							parsed = hotkey.Shortcut{}
@@ -77,7 +90,10 @@ func (v *View) renderHotkeys(c *ui.Context, p settingsPalette) {
 						v.hotkeyConflicts[item.id] = ""
 						v.mu.Unlock()
 					})
-					v.renderSecondaryButtonDisabled(c.Key("clear"), p, "清除", "清除"+item.label+"快捷键", current == "" || pending != "", func() {
+					v.renderSecondaryButtonDisabled(c.Key("clear"), p, "清除", "清除"+item.label+"快捷键", current == "" || saving, func() {
+						if !canEdit() {
+							return
+						}
 						v.mu.Lock()
 						v.submitHotkeyLocked(item.id, "")
 						v.mu.Unlock()
