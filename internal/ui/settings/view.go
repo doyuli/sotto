@@ -412,6 +412,18 @@ func (v *View) renderGeneral(c *ui.Context, p settingsPalette) {
 	})
 
 	renderSettingsSection(c, p, "应用", func() {
+		v.renderSettingRow(c, p, "主题", "", true, func() {
+			selected := slices.Index(config.Themes, cfg.Theme)
+			if ui.Segmented(c.Key("theme"), &selected, "系统", "浅色", "深色").
+				Label("主题").Changed() {
+				v.mu.Lock()
+				next := v.settings
+				next.Theme = config.Themes[selected]
+				v.enqueueSaveLocked(next)
+				v.mu.Unlock()
+			}
+		})
+
 		v.renderSettingRow(c, p, "开机自启", "登录后常驻托盘", true, func() {
 			ui.Switch(c, &openAtLogin).Label("切换开机自启").Disabled(!loginStateKnown || savingOpenAtLogin).OnClick(func() {
 				v.mu.Lock()

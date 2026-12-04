@@ -18,6 +18,9 @@ func TestDefault(t *testing.T) {
 	if s.TrayClickAction != TrayActionPanel {
 		t.Errorf("default tray click action = %q, want %q", s.TrayClickAction, TrayActionPanel)
 	}
+	if s.Theme != ThemeSystem {
+		t.Errorf("default theme = %q, want %q", s.Theme, ThemeSystem)
+	}
 	if s.Hotkeys != defaultHotkeys(runtime.GOOS) {
 		t.Errorf("default hotkeys = %+v", s.Hotkeys)
 	}
@@ -425,6 +428,22 @@ func TestClearedHotkeysSurviveLoadNormalizeAndSave(t *testing.T) {
 		if err != nil || got.Hotkeys != keys {
 			t.Fatalf("saved hotkeys = %+v, want %+v, error = %v", got.Hotkeys, keys, err)
 		}
+	}
+}
+
+func TestLoadThemeDefaultsToSystem(t *testing.T) {
+	// Older settings omit the theme, and invalid values should behave the same way.
+	for _, data := range []string{`{}`, `{"theme":""}`, `{"theme":"unknown"}`} {
+		t.Run(data, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "settings.json")
+			if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := Load(path)
+			if err != nil || got.Theme != ThemeSystem {
+				t.Fatalf("Load() theme = %q, err = %v, want %q", got.Theme, err, ThemeSystem)
+			}
+		})
 	}
 }
 

@@ -123,6 +123,7 @@ func (a *application) ready() {
 	a.fallbackSettings = pathErr != nil || err != nil
 	cfg.Hotkeys = canonicalHotkeys(cfg.Hotkeys)
 	a.cfg = cfg
+	mygo.Theme.SetSource(mygo.ThemeSource(cfg.Theme))
 	a.startHistory(cfg.History)
 
 	// Restore checks without overwriting choices made in the update window.
@@ -256,6 +257,9 @@ func (a *application) applySettings(s config.Settings) {
 
 	if s.AutoUpdate != old.AutoUpdate {
 		platform.SetAutomaticUpdates(s.AutoUpdate)
+	}
+	if s.Theme != old.Theme && mygo.App.IsReady() {
+		mygo.Theme.SetSource(mygo.ThemeSource(s.Theme))
 	}
 	if s.Bubble.AutoHide != old.Bubble.AutoHide {
 		a.bubbles.SetAutoHide(s.Bubble.AutoHide)

@@ -50,7 +50,7 @@ A local Windows and macOS utility that combines selection capture, OCR, and mult
 - The bubble opens near the selection or screen region, hides on blur, and can be pinned.
 - Settings live in a separate window; API keys live in the OS keyring, never in settings JSON.
 - `Enter` translates; `Shift+Enter` inserts a newline.
-- Theme follows the operating system light/dark setting.
+- Theme follows the operating system by default. General settings can force light or dark appearance.
 
 ## Capabilities and Constraints
 

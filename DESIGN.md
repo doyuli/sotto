@@ -21,7 +21,7 @@ Sotto is a quiet, precise desktop utility: it stays out of the way, shows the an
 
 ## Shared tokens
 
-The bubble and settings share these tokens. Both follow the OS color scheme. The native screenshot overlay uses the fixed palette below.
+The bubble and settings share these tokens and use the selected app theme. The default follows the OS color scheme. The native screenshot overlay uses the fixed palette below.
 
 | Token | Light | Dark | Used by |
 |---|---|---|---|

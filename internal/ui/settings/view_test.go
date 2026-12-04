@@ -1942,6 +1942,36 @@ func TestSettingsTargetLanguageSelectAlignmentAndToggle(t *testing.T) {
 	}
 }
 
+func TestSettingsThemeSwitch(t *testing.T) {
+	// Keep explicit light and dark selections and allow switching back to the OS default.
+	path := filepath.Join(t.TempDir(), "settings.json")
+	current, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := NewView(TabGeneral, current, Actions{
+		SaveSettings: func(s config.Settings) error { return config.Save(path, s) },
+	})
+	defer v.Dispose()
+
+	const width, height = 660, 500
+	tt := ui.NewTester(v.Render, width, height)
+	checkSaved := func(want string) {
+		t.Helper()
+		drainSettingsTasks(v)
+		got, err := config.Load(path)
+		if err != nil || got.Theme != want {
+			t.Fatalf("saved theme = %q, err = %v, want %q", got.Theme, err, want)
+		}
+	}
+	settingsScrollClick(t, tt, "深色", width, height)
+	checkSaved(config.ThemeDark)
+	tt.Key(0, ui.KeyLeft)
+	checkSaved(config.ThemeLight)
+	tt.Key(0, ui.KeyLeft)
+	checkSaved(config.ThemeSystem)
+}
+
 func TestSettingsTrayClickActionSelect(t *testing.T) {
 	var mu sync.Mutex
 	current := testSettingsConfig()

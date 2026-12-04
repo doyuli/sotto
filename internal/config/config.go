@@ -175,6 +175,15 @@ type BubbleSettings struct {
 }
 
 const (
+	ThemeSystem = "system"
+	ThemeLight  = "light"
+	ThemeDark   = "dark"
+)
+
+// Themes lists the supported application appearances in display order.
+var Themes = []string{ThemeSystem, ThemeLight, ThemeDark}
+
+const (
 	TrayActionPanel    = "panel"
 	TrayActionOcr      = "ocr"
 	TrayActionHistory  = "history"
@@ -201,6 +210,7 @@ type Settings struct {
 	History            HistorySettings    `json:"history"`
 	Bubble             BubbleSettings     `json:"bubble"`
 	BodyFontSize       int                `json:"bodyFontSize"`
+	Theme              string             `json:"theme"`
 	TrayClickAction    string             `json:"trayClickAction"`
 	MinimalTranslation bool               `json:"minimalTranslation"`
 	SelectionButton    bool               `json:"selectionButton"`
@@ -240,6 +250,7 @@ func Default() Settings {
 		History:         HistorySettings{Enabled: true, RetentionDays: 30},
 		Bubble:          BubbleSettings{AutoHide: true},
 		BodyFontSize:    DefaultBodyFontSize,
+		Theme:           ThemeSystem,
 		TrayClickAction: TrayActionPanel,
 	}
 }
@@ -336,6 +347,9 @@ func Normalize(s Settings) Settings {
 	}
 	if s.TargetLanguage != "auto" && !languages.Valid(s.TargetLanguage) {
 		s.TargetLanguage = d.TargetLanguage
+	}
+	if !slices.Contains(Themes, s.Theme) {
+		s.Theme = d.Theme
 	}
 	if !slices.Contains(TrayClickActions, s.TrayClickAction) {
 		s.TrayClickAction = d.TrayClickAction
