@@ -71,16 +71,42 @@ func grabClipboardFrom(ctx context.Context, hwnd uintptr, pid uint32, class stri
 	if err := checkClipboardBackup(ctx, protectClipboard, stage, err); err != nil {
 		return Selection{}, err
 	}
-	stage = "send_copy"
-	if !sendCopy(chord, watch.marker) {
-		return Selection{}, ErrNoSelection
+	foreground := func() bool { return sameForeground(hwnd, pid) }
+	text, seq, owned, err := readWindowsCopy(ctx, pid, chord, before, watch, foreground, &stage)
+	if err != nil {
+		return Selection{}, err
 	}
-	stage = "wait_copy"
-	seq, err := waitForStableCopy(ctx, before, func() (uint32, error) {
+	if !owned || prepared == nil {
+		stage = "read_without_restore"
+		return finishClipboardCopy(ctx, text, errRestoreSkipped)
+	}
+	stage = "restore"
+	err = prepared.restore(func() bool {
+		owned, _ := checkClipboardOwner(pid)
+		return owned && clipboardSeq() == seq && sameForeground(hwnd, pid) && watch.unchanged()
+	})
+	return watch.finishAfterRestore(ctx, text, err, sameForeground(hwnd, pid))
+}
+
+// The caller holds the clipboard slot and the input watch until any
+// restoration or paste that follows this copy is complete.
+func readWindowsCopy(ctx context.Context, pid uint32, chord copyChord, before uint32, watch *copyInputWatch, sourceValid func() bool, stage *string) (text string, seq uint32, owned bool, err error) {
+	*stage = "send_copy"
+	if err := ctx.Err(); err != nil {
+		return "", 0, false, err
+	}
+	if !sourceValid() || clipboardSeq() != before || !watch.unchanged() || copyControlsDown(keyDown) {
+		return "", 0, false, ErrSourceChanged
+	}
+	if !sendCopy(chord, watch.marker) {
+		return "", 0, false, ErrNoSelection
+	}
+	*stage = "wait_copy"
+	seq, err = waitForStableCopy(ctx, before, func() (uint32, error) {
 		if err := watch.check("waiting for copy"); err != nil {
 			return 0, err
 		}
-		if !sameForeground(hwnd, pid) {
+		if !sourceValid() {
 			return 0, fmt.Errorf("foreground while waiting for copy: %w", ErrSourceChanged)
 		}
 		seq := clipboardSeq()
@@ -91,32 +117,20 @@ func grabClipboardFrom(ctx context.Context, hwnd uintptr, pid uint32, class stri
 		return seq, nil
 	})
 	if err != nil {
-		return Selection{}, err
+		return "", 0, false, err
 	}
-	stage = "read_copy"
-	owned, err := checkClipboardOwner(pid)
+	*stage = "read_copy"
+	owned, err = checkClipboardOwner(pid)
 	if err != nil {
-		return Selection{}, err
+		return "", 0, false, err
 	}
-	text := readClipboardText()
+	text = readClipboardText()
 	if err := watch.check("reading copy"); err != nil {
-		return Selection{}, err
+		return "", 0, false, err
 	}
-	if clipboardSeq() != seq || !sameForeground(hwnd, pid) {
-		return Selection{}, fmt.Errorf("clipboard or foreground while reading: %w", ErrSourceChanged)
+	if clipboardSeq() != seq || !sourceValid() {
+		return "", 0, false, fmt.Errorf("clipboard or foreground while reading: %w", ErrSourceChanged)
 	}
 	stillOwned, err := checkClipboardOwner(pid)
-	if err != nil {
-		return Selection{}, err
-	}
-	if !owned || !stillOwned || prepared == nil {
-		stage = "read_without_restore"
-		return finishClipboardCopy(ctx, text, errRestoreSkipped)
-	}
-	stage = "restore"
-	err = prepared.restore(func() bool {
-		owned, _ := checkClipboardOwner(pid)
-		return owned && clipboardSeq() == seq && sameForeground(hwnd, pid) && watch.unchanged()
-	})
-	return watch.finishAfterRestore(ctx, text, err, sameForeground(hwnd, pid))
+	return text, seq, owned && stillOwned, err
 }

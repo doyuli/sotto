@@ -35,16 +35,16 @@ func TestMacCompatibilityPasteboardOwnership(t *testing.T) {
 			return macnative.GoString(board.Send(macnative.Sel("stringForType:"), macnative.String("public.utf8-plain-text")))
 		}
 		write("original")
-		before := change()
 		backup, err := snapshotMacPasteboard(t.Context(), func() objc.ID { return board }, macnative.Pool)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer backup.Send(macnative.Sel("release"))
 
-		// Paste can read the temporary item only while we still own that
-		// generation. A subsequent user copy must survive restoration.
-		owned, staged, err := stageMacPaste(board, before, "早上好")
+		// Rechecking an AX-less selection writes a copy before staging the
+		// translation. Restoration must use the snapshot from before both.
+		write("selected text")
+		owned, staged, err := stageMacPaste(board, change(), "早上好")
 		if err != nil || !staged || change() != owned || read() != "早上好" {
 			t.Fatalf("temporary clipboard: staged=%t owns=%t text=%q error=%v", staged, change() == owned, read(), err)
 		}

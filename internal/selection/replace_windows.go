@@ -5,11 +5,9 @@ package selection
 import (
 	"context"
 	"crypto/sha256"
-	"errors"
 	"fmt"
 	"runtime"
 	"strings"
-	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -69,11 +67,15 @@ func windowThread(hwnd uintptr) (uint32, uint32) {
 func (e winEdit) sourceWindowPresent() bool {
 	thread, pid := windowThread(e.window)
 	return e.thread != 0 && thread == e.thread && pid == e.pid &&
-		windowContains(e.window, e.control)
+		(e.control == 0 || windowContains(e.window, e.control))
 }
 
 func (e winEdit) focusedControl() bool {
-	return e.sourceWindowPresent() && threadFocus(e.thread) == e.control
+	if !e.sourceWindowPresent() {
+		return false
+	}
+	focus := threadFocus(e.thread)
+	return windowContains(e.window, focus) && (e.control == 0 || focus == e.control)
 }
 
 func (e winEdit) sourceAvailable(bubble uintptr) bool {
@@ -82,28 +84,38 @@ func (e winEdit) sourceAvailable(bubble uintptr) bool {
 	}
 	focus := threadFocus(e.thread)
 	if sameForeground(e.window, e.pid) {
-		return focus == e.control
+		return windowContains(e.window, focus) && (e.control == 0 || focus == e.control)
 	}
 	// Inactive threads can report no focus. Activation must restore the
 	// exact original control before any write.
-	return WindowOwnsForeground(bubble) && (focus == 0 || focus == e.control)
+	return WindowOwnsForeground(bubble) && (focus == 0 || windowContains(e.window, focus) && (e.control == 0 || focus == e.control))
 }
 
-func (e winEdit) style() (uintptr, bool) {
+// For native Edit controls the style gives an explicit read-only or password
+// signal even when UI Automation cannot describe the selection.
+func (e winEdit) editStyle() (style uintptr, enabled, known bool) {
 	if e.control == 0 {
-		return 0, false
+		return 0, false, false
 	}
 	thread, pid := windowThread(e.control)
 	root, _, _ := procGetAncestor.Call(e.control, 2) // GA_ROOT
 	if root != e.window || thread != e.thread || pid != e.pid || windowClass(e.control) != "Edit" {
-		return 0, false
+		return 0, false, false
 	}
-	enabled, _, _ := procEditWindowEnabled.Call(e.control)
+	index := int32(-16) // GWL_STYLE
+	style, _, _ = procEditWindowStyle.Call(e.control, uintptr(index))
+	active, _, _ := procEditWindowEnabled.Call(e.control)
+	return style, active != 0, style != 0
+}
+
+const editStylePassword = 0x0020
+const editStyleReadOnly = 0x0800
+
+func (e winEdit) style() (uintptr, bool) {
+	style, enabled, known := e.editStyle()
 	unicode, _, _ := procEditWindowUnicode.Call(e.control)
-	const unsupported = 0x0008 | 0x0010 | 0x0020 | 0x0800 | 0x2000 // ES_UPPERCASE, ES_LOWERCASE, ES_PASSWORD, ES_READONLY, ES_NUMBER
-	index := int32(-16)                                            // GWL_STYLE
-	style, _, _ := procEditWindowStyle.Call(e.control, uintptr(index))
-	return style, style != 0 && enabled != 0 && unicode != 0 && style&unsupported == 0
+	const unsupported = 0x0008 | 0x0010 | editStylePassword | editStyleReadOnly | 0x2000 // case, password, read-only, numeric
+	return style, known && enabled && unicode != 0 && style&unsupported == 0
 }
 
 // The system marshals these system messages between processes. Keep their
@@ -154,75 +166,40 @@ func (e winEdit) readSelection() (sel editSelection, content []uint16) {
 }
 
 func (e winEdit) replacement(original Selection) *Replacement {
-	fromClipboard := original.Via == "clipboard"
-	if e.control == 0 || original.uiaOrigin == nil || (!fromClipboard && original.uiaPoint == 0) {
+	if e.thread == 0 || original.Text == "" || original.uiaReplacementBlocked {
+		return nil
+	}
+	if style, enabled, known := e.editStyle(); known && (!enabled || style&(editStyleReadOnly|editStylePassword) != 0) {
 		return nil
 	}
 	var native editSelection
+	if e.focusedControl() && sameForeground(e.window, e.pid) {
+		native, _ = e.readSelection()
+	}
 	return &Replacement{
-		check: func(ctx context.Context, bubble uintptr) (err error) {
-			started := time.Now()
-			defer func() {
-				if err != nil && !errors.Is(err, context.Canceled) {
-					logSelection(ctx, "replacement check elapsed=%s err=%v", time.Since(started).Round(time.Millisecond), err)
-				}
-			}()
-			select {
-			case original.uiaLocation = <-original.uiaOrigin:
-				if original.uiaLocation.editor == "" {
-					return fmt.Errorf("identify original UIA range: %w", ErrNoSelection)
-				}
-			case <-ctx.Done():
-				return fmt.Errorf("await original UIA range: %w", ctx.Err())
-			}
-			if !e.sourceAvailable(bubble) {
-				return ErrSourceChanged
-			}
-			if fromClipboard {
-				if !clipboardMatchesWindowsRange(original.uiaLocation, original.Text) {
-					return fmt.Errorf("clipboard text does not match the original UIA range: %w", ErrSourceChanged)
-				}
-				// Some providers only expose the selected range while focused.
-				// The paste worker checks both endpoints before staging text.
-				if !sameForeground(e.window, e.pid) {
-					return nil
-				}
-				return e.checkPasteSelection(ctx, original)
-			}
-			var point uintptr
-			if !sameForeground(e.window, e.pid) {
-				point = original.uiaPoint
-				hit, _, _ := procWindowFromPhysicalPoint.Call(point)
-				if !windowContains(e.window, hit) {
-					return ErrSourceChanged
-				}
-			}
-
-			current, err := readUIAReplacement(ctx, e.pid, uiaReplacementRead{previewEditor: original.uiaLocation.editor, point: point})
-			if err != nil {
-				return fmt.Errorf("read writable UIA selection (from point=%t): %w", point != 0, err)
-			}
-			if !e.sourceAvailable(bubble) {
-				return ErrSourceChanged
-			}
-			if windowsReplacementPreview(original, current) {
-				return nil // Paste rechecks the original provider after focus returns.
-			}
-			if !matchesWindowsRange(original, current, original.Text) {
-				return fmt.Errorf("UIA range mismatch (same provider=%t): %w", original.uiaLocation.editor == current.uiaLocation.editor, ErrSourceChanged)
-			}
-			if windowClass(e.control) == "Edit" {
-				native, _ = e.readSelection()
-				if !sameWindowsText(native.text, original.Text) {
-					return ErrSourceChanged
-				}
-			}
-			return nil
-		},
 		focus: e.requestReplacementFocus,
 		apply: func(ctx context.Context, text string) error {
-			if native.text != "" {
+			if err := e.verifyReplacementFocus(ctx); err != nil {
+				return err
+			}
+			if e.control == 0 {
+				// Pin the control for the duration of the paste even if it
+				// could not be identified at the time of the original grab.
+				e.control = threadFocus(e.thread)
+				if e.control == 0 {
+					return ErrSourceChanged
+				}
+			}
+			if style, enabled, known := e.editStyle(); known && (!enabled || style&(editStyleReadOnly|editStylePassword) != 0) {
+				return ErrSourceChanged
+			}
+			if sameWindowsText(native.text, original.Text) {
 				return e.replace(ctx, native, text)
+			}
+			select {
+			case original.uiaLocation = <-original.uiaOrigin:
+			default:
+				// A slow or unsupported UIA provider may omit the range.
 			}
 			return e.paste(ctx, original, text)
 		},

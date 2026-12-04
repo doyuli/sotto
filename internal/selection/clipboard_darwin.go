@@ -295,25 +295,64 @@ func copyMacSelection(ctx context.Context, source macSource, mainKey int, protec
 	if err := checkClipboardBackup(ctx, protectClipboard, stage, err); err != nil {
 		return Selection{}, err
 	}
-	stage = "send_copy"
-	down, up := createKey(0, 8, true), createKey(0, 8, false)
-	if down == 0 || up == 0 {
-		if down != 0 {
-			cfRelease(down)
-		}
-		if up != 0 {
-			cfRelease(up)
-		}
-		return Selection{}, fmt.Errorf("create copy key events")
+	text, copied, err := readMacCopy(ctx, source, watch, before, &stage)
+	if err != nil {
+		return Selection{}, err
 	}
-	defer cfRelease(down)
-	defer cfRelease(up)
+	if saved == 0 {
+		stage = "read_without_restore"
+		return finishClipboardCopy(ctx, text, errRestoreSkipped)
+	}
+	stage = "restore"
+	err = ErrSourceChanged // Main-thread dispatch may stop during shutdown.
+	pasteboardOnMain(func() {
+		err = restorePasteboard(pasteboard(), saved, copied, func() bool {
+			return watch.unchanged() && source.check(ctx) == nil && !secureInput()
+		})
+	})
+	if err != nil && (!watch.unchanged() || secureInput()) {
+		err = ErrSourceChanged
+	}
+	if sourceErr := source.check(ctx); sourceErr != nil {
+		return Selection{}, sourceErr
+	}
+	return finishClipboardCopy(ctx, text, err)
+}
+
+const macCopyKey = 8 // ANSI C
+
+// The caller holds the clipboard slot and decides how to restore the copy.
+func readMacCopy(ctx context.Context, source macSource, watch *copyInputState, before int64, stage *string) (string, int64, error) {
+	*stage = "send_copy"
+	down, up := createKey(0, macCopyKey, true), createKey(0, macCopyKey, false)
 	for _, event := range []uintptr{down, up} {
-		setFlags(event, 1<<20)
-		setField(event, macCGEventUserData, int64(watch.marker))
-		postEvent(1, event)
+		if event != 0 {
+			defer cfRelease(event)
+			setFlags(event, 1<<20) // Command
+			setField(event, macCGEventUserData, int64(watch.marker))
+		}
 	}
-	stage = "wait_copy"
+	if down == 0 || up == 0 {
+		return "", 0, fmt.Errorf("create copy key events")
+	}
+	err := ErrSourceChanged
+	pasteboardOnMain(func() {
+		if err = source.check(ctx); err != nil {
+			return
+		}
+		if !watch.unchanged() || secureInput() || copyControlsHeld(macCopyKey) ||
+			objc.Send[int64](pasteboard(), macnative.Sel("changeCount")) != before {
+			err = ErrSourceChanged
+			return
+		}
+		postEvent(1, down)
+		postEvent(1, up)
+	})
+	if err != nil {
+		return "", 0, err
+	}
+
+	*stage = "wait_copy"
 	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()
 	wait := time.NewTimer(time.Second)
@@ -321,49 +360,32 @@ func copyMacSelection(ctx context.Context, source macSource, mainKey int, protec
 	for {
 		select {
 		case <-ctx.Done():
-			return Selection{}, ctx.Err()
+			return "", 0, ctx.Err()
 		case <-wait.C:
-			return Selection{}, context.DeadlineExceeded
+			return "", 0, context.DeadlineExceeded
 		case <-tick.C:
 			if err := source.check(ctx); err != nil {
-				return Selection{}, err
+				return "", 0, err
 			}
 			if !watch.unchanged() || secureInput() {
-				return Selection{}, ErrSourceChanged
+				return "", 0, ErrSourceChanged
 			}
 			n := pasteboardChange()
 			if n == before {
 				continue
 			}
-			stage = "read_copy"
+			*stage = "read_copy"
 			var text string
 			pasteboardOnMain(func() {
 				text = macnative.GoString(pasteboard().Send(macnative.Sel("stringForType:"), macnative.String("public.utf8-plain-text")))
 			})
 			if err := source.check(ctx); err != nil {
-				return Selection{}, err
+				return "", 0, err
 			}
 			if !watch.unchanged() || pasteboardChange() != n || secureInput() {
-				return Selection{}, ErrSourceChanged
+				return "", 0, ErrSourceChanged
 			}
-			if saved == 0 {
-				stage = "read_without_restore"
-				return finishClipboardCopy(ctx, text, errRestoreSkipped)
-			}
-			stage = "restore"
-			err := ErrSourceChanged // Main-thread dispatch may stop during shutdown.
-			pasteboardOnMain(func() {
-				err = restorePasteboard(pasteboard(), saved, n, func() bool {
-					return watch.unchanged() && source.check(ctx) == nil && !secureInput()
-				})
-			})
-			if err != nil && (!watch.unchanged() || secureInput()) {
-				err = ErrSourceChanged
-			}
-			if sourceErr := source.check(ctx); sourceErr != nil {
-				return Selection{}, sourceErr
-			}
-			return finishClipboardCopy(ctx, text, err)
+			return text, n, nil
 		}
 	}
 }

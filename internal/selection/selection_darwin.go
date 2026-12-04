@@ -31,13 +31,19 @@ var (
 	cfRelease              func(uintptr)
 	cfTypeID               func(uintptr) uint64
 	cfStringID             func() uint64
+	cfBooleanAXID          func() uint64
 )
 
 var loadAX = sync.OnceValue(func() error {
 	if _, err := macnative.Framework("AppKit"); err != nil {
 		return err
 	}
-	if err := macnative.Bind("CoreFoundation", macnative.Symbol{Target: &cfRelease, Name: "CFRelease"}, macnative.Symbol{Target: &cfRetainAX, Name: "CFRetain"}, macnative.Symbol{Target: &cfTypeID, Name: "CFGetTypeID"}, macnative.Symbol{Target: &cfStringID, Name: "CFStringGetTypeID"}); err != nil {
+	if err := macnative.Bind("CoreFoundation",
+		macnative.Symbol{Target: &cfRelease, Name: "CFRelease"},
+		macnative.Symbol{Target: &cfRetainAX, Name: "CFRetain"},
+		macnative.Symbol{Target: &cfTypeID, Name: "CFGetTypeID"},
+		macnative.Symbol{Target: &cfStringID, Name: "CFStringGetTypeID"},
+		macnative.Symbol{Target: &cfBooleanAXID, Name: "CFBooleanGetTypeID"}); err != nil {
 		return err
 	}
 	return macnative.Bind("ApplicationServices",
@@ -84,17 +90,30 @@ func (s macSource) check(ctx context.Context) error {
 	return nil
 }
 
-func prepare(shortcut string, prompt, protectClipboard bool) (func(context.Context) (Selection, error), func(context.Context) error, func(context.Context) (Selection, error)) {
+func prepare(shortcut string, prompt, protectClipboard bool) (func(context.Context) (Selection, error), func(context.Context) error) {
 	s := prepareMacSource()
 	mainKey := hotkey.MacMainKeyCode(shortcut)
-	readAXFromSource := func(ctx context.Context) (Selection, error) { return readAX(ctx, s) }
 	read := func(ctx context.Context) (Selection, error) {
 		logSelection(ctx, "event=source pid=%d self=%t", s.pid, s.self)
-		return readMacSelection(ctx, s.check, func() error { return macnative.RequireAccessibility(prompt) }, readAXFromSource, func(ctx context.Context) (Selection, error) {
+		var target *macReplacementTarget
+		if wantsReplacement(ctx) {
+			target = &macReplacementTarget{}
+		}
+		sel, err := readMacSelection(ctx, s.check, func() error { return macnative.RequireAccessibility(prompt) }, func(ctx context.Context) (Selection, error) {
+			return readAX(ctx, s, target)
+		}, func(ctx context.Context) (Selection, error) {
 			return copyMacSelection(ctx, s, mainKey, protectClipboard)
 		})
+		if target != nil {
+			if err == nil && sel.Text != "" && !target.disabled {
+				sel.Replacement = target.replacement(s, sel.Text)
+			} else {
+				target.release()
+			}
+		}
+		return sel, err
 	}
-	return read, s.check, readAXFromSource
+	return read, s.check
 }
 
 func readMacSelection(ctx context.Context, check func(context.Context) error, permission func() error, read, copy func(context.Context) (Selection, error)) (Selection, error) {
@@ -128,7 +147,7 @@ func grabUIA(ctx context.Context) (Selection, error) {
 	if err := macnative.RequireAccessibility(true); err != nil {
 		return Selection{}, err
 	}
-	return readAX(ctx, s)
+	return readAX(ctx, s, nil)
 }
 
 func grabClipboard(ctx context.Context) (Selection, error) {
@@ -147,7 +166,7 @@ const (
 
 var axAdmission = make(chan struct{}, 1)
 
-func readAX(ctx context.Context, s macSource) (sel Selection, err error) {
+func readAX(ctx context.Context, s macSource, target *macReplacementTarget) (sel Selection, err error) {
 	started, outcome, hit := time.Now(), "miss", "focus"
 	defer func() {
 		switch {
@@ -184,32 +203,32 @@ func readAX(ctx context.Context, s macSource) (sel Selection, err error) {
 		if err = setAXSelectionTimeout(ctx, app); err != nil {
 			return
 		}
-		var focus uintptr
-		if axAttribute(app, macnative.String("AXFocusedUIElement"), &focus) != 0 || focus == 0 {
+		focus := copyAXElementAttribute(app, "AXFocusedUIElement")
+		if target != nil {
+			target.window = copyAXElementAttribute(app, "AXFocusedWindow")
+		}
+		if focus == 0 {
 			err = ErrNoSelection
 			return
 		}
 		defer cfRelease(focus)
-		if cfTypeID(focus) != axElementID() {
-			err = ErrNoSelection
-			return
-		}
 		if err = setAXSelectionTimeout(ctx, focus); err != nil {
 			return
 		}
-		var span axTextRange
+		if target != nil {
+			target.focus = cfRetainAX(focus)
+			enabled, known := macAXEnabled(focus)
+			target.disabled = known && !enabled
+		}
 		read := func(ctx context.Context, node uintptr) (Selection, error) {
 			var selected *axTextRange
-			if node == focus && wantsReplacement(ctx) {
-				selected = &span
+			if node == focus && target != nil {
+				selected = &target.span
 			}
 			return readAXElementSelection(ctx, node, &outcome, selected)
 		}
 		sel, err = read(ctx, focus)
 		if err != errTrySelectionParent {
-			if err == nil && sel.Text != "" && span.length > 0 {
-				sel.Replacement = macReplacement(s, focus, span, sel.Text)
-			}
 			return
 		}
 		// Give the added traversal its own budget before falling back to copy.
@@ -226,10 +245,34 @@ func readAX(ctx context.Context, s macSource) (sel Selection, err error) {
 		}
 	})
 	if sourceErr := s.check(ctx); sourceErr != nil {
-		sel.Replacement.Close()
 		return Selection{}, sourceErr
 	}
 	return sel, err
+}
+
+// The caller owns the returned element reference.
+func copyAXElementAttribute(node uintptr, attribute string) uintptr {
+	var value uintptr
+	code := axAttribute(node, macnative.String(attribute), &value)
+	if value != 0 {
+		if code == 0 && cfTypeID(value) == axElementID() {
+			return value
+		}
+		cfRelease(value)
+	}
+	return 0
+}
+
+func macAXEnabled(node uintptr) (enabled, known bool) {
+	var value uintptr
+	code := axAttribute(node, macnative.String("AXEnabled"), &value)
+	if value != 0 {
+		defer cfRelease(value)
+		if code == 0 && cfTypeID(value) == cfBooleanAXID() {
+			return objc.Send[bool](objc.ID(value), macnative.Sel("boolValue")), true
+		}
+	}
+	return false, false
 }
 
 // AX messaging timeouts belong to individual element references.

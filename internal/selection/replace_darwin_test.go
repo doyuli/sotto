@@ -10,6 +10,33 @@ import (
 	"testing/synctest"
 )
 
+func TestMacReplacementChecksAvailableSelectionEvidence(t *testing.T) {
+	// Editors can leave AX text or range unavailable even when Copy works.
+	// A confirmed caret or a different offset must still stop replacement.
+	original := axTextRange{location: 10, length: 4}
+	for _, tc := range []struct {
+		name      string
+		current   macAXSelection
+		needsCopy bool
+		wantErr   error
+	}{
+		{name: "same range and text", current: macAXSelection{text: "text", span: original, hasSpan: true}},
+		{name: "only text", current: macAXSelection{text: "text"}},
+		{name: "only range", current: macAXSelection{span: original, hasSpan: true}, needsCopy: true},
+		{name: "no AX selection", needsCopy: true},
+		{name: "known caret", current: macAXSelection{span: axTextRange{location: 10}, hasSpan: true}, wantErr: ErrSourceChanged},
+		{name: "same text elsewhere", current: macAXSelection{text: "text", span: axTextRange{location: 25, length: 4}, hasSpan: true}, wantErr: ErrSourceChanged},
+		{name: "changed text", current: macAXSelection{text: "edit", span: original, hasSpan: true}, wantErr: ErrSourceChanged},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			needsCopy, err := tc.current.confirm("text", original)
+			if needsCopy != tc.needsCopy || !errors.Is(err, tc.wantErr) {
+				t.Fatalf("needs copy = %t, error = %v, want %t, %v", needsCopy, err, tc.needsCopy, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestMacReplacementFallsBackOnlyWhenAXRejectsWrite(t *testing.T) {
 	// Some editors acknowledge AXSelectedText without updating the document.
 	// A paste after a delayed or uncertain write can modify the text again.

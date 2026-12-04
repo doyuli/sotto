@@ -45,7 +45,6 @@ type selectionButtonWatch struct {
 	stop             func()
 	version          atomic.Uint64
 	lastCancel       atomic.Uint64
-	lastPress        atomic.Uint64
 	lastSourceChange atomic.Uint64
 }
 
@@ -95,8 +94,6 @@ func (watch *selectionButtonWatch) enqueue(input chan<- selectionPointerInput, e
 	switch event.Kind {
 	case selection.SelectionPointerCancel:
 		watch.invalidateThrough(next.version)
-	case selection.SelectionPointerDown:
-		watch.lastPress.Store(next.version)
 	case selection.SelectionPointerSourceChanged:
 		watch.lastSourceChange.Store(next.version)
 	}
@@ -214,7 +211,7 @@ func (a *application) handleSelectionPointer(watch *selectionButtonWatch, event 
 	ctx, cancel := context.WithDeadline(context.Background(), event.At.Add(selectionReadTimeout))
 	b.cancel = cancel
 	cfg := a.settings()
-	read, checkSource, readNative := selection.PreparePassive(cfg.ProtectClipboard)
+	read, checkSource := selection.PreparePassive(cfg.ProtectClipboard)
 	if !cfg.MinimalTranslation {
 		ctx = selection.WithReplacement(ctx)
 	}
@@ -226,7 +223,7 @@ func (a *application) handleSelectionPointer(watch *selectionButtonWatch, event 
 		}
 		mygo.RunOnMain(func() {
 			if b.watch == watch && !a.isQuitting() && checkSource(ctx) == nil && event.version == watch.version.Load() {
-				a.showSelectionButton(event.Point, watch.confirmedSelection(event.version, sel, checkSource, readNative))
+				a.showSelectionButton(event.Point, watch.confirmedSelection(event.version, sel, checkSource))
 				sel.Replacement = nil
 			}
 		})
@@ -267,15 +264,12 @@ func readSelectionForButton(ctx context.Context, read func(context.Context) (sel
 }
 
 type confirmedButtonSelection struct {
-	selection  selection.Selection
-	check      func(context.Context) error
-	readNative func(context.Context) (selection.Selection, error)
-	watch      *selectionButtonWatch
-	press      uint64
+	selection selection.Selection
+	check     func(context.Context) error
 }
 
-func (watch *selectionButtonWatch) confirmedSelection(version uint64, sel selection.Selection, checkSource func(context.Context) error, readNative func(context.Context) (selection.Selection, error)) *confirmedButtonSelection {
-	return &confirmedButtonSelection{selection: sel, readNative: readNative, watch: watch, check: func(ctx context.Context) error {
+func (watch *selectionButtonWatch) confirmedSelection(version uint64, sel selection.Selection, checkSource func(context.Context) error) *confirmedButtonSelection {
+	return &confirmedButtonSelection{selection: sel, check: func(ctx context.Context) error {
 		if err := checkSource(ctx); err != nil {
 			return err
 		}
@@ -295,34 +289,6 @@ func (s *confirmedButtonSelection) grab(ctx context.Context) (selection.Selectio
 	}
 	sel := s.selection
 	s.selection.Replacement = nil
-	if sel.Replacement == nil && sel.Via == "clipboard" && s.readNative != nil {
-		// Keep the confirmed copy usable immediately. Recover the native
-		// range after translation only if no input followed the button click.
-		raw := sel.Text
-		sel.Replacement = selection.DeferredReplacement(func(ctx context.Context) (*selection.Replacement, error) {
-			if err := s.check(ctx); err != nil {
-				return nil, err
-			}
-			if s.watch.lastPress.Load() != s.press {
-				return nil, selection.ErrSourceChanged
-			}
-			current, err := s.readNative(selection.WithReplacement(ctx))
-			if sourceErr := s.check(ctx); sourceErr != nil {
-				err = sourceErr
-			}
-			if s.watch.lastPress.Load() != s.press {
-				err = selection.ErrSourceChanged
-			}
-			if err == nil && current.Text != raw {
-				err = selection.ErrSourceChanged
-			}
-			if err != nil {
-				current.Replacement.Close()
-				return nil, err
-			}
-			return current.Replacement, nil
-		})
-	}
 	return sel, nil
 }
 
@@ -342,7 +308,6 @@ func (a *application) showSelectionButton(point mygo.Point, pending *confirmedBu
 				// Transfer ownership before the entry dismisses the button.
 				pending := b.pending
 				b.pending = nil
-				pending.press = pending.watch.lastPress.Load()
 				a.startEntryWithSelection("selection", pending.grab)
 			}
 		}

@@ -19,7 +19,7 @@ import (
 // no-op when there really is nothing selected; Windows Terminal is the
 // exception, where even its copy chord interrupts an empty selection, so
 // the copy is skipped there (see copyChordFor).
-func prepare(_ string, _ bool, protectClipboard bool) (func(context.Context) (Selection, error), func(context.Context) error, func(context.Context) (Selection, error)) {
+func prepare(_ string, _ bool, protectClipboard bool) (func(context.Context) (Selection, error), func(context.Context) error) {
 	hwnd, pid, class := foregroundWindow()
 	self := pid != 0 && pid == windows.GetCurrentProcessId()
 	check := func(ctx context.Context) error {
@@ -48,8 +48,9 @@ func prepare(_ string, _ bool, protectClipboard bool) (func(context.Context) (Se
 			default:
 				thread, _ := windowThread(hwnd)
 				source = winEdit{window: hwnd, control: threadFocus(thread), pid: pid, thread: thread}
-				if source.control != 0 {
-					capture = make(chan Selection, 1)
+				capture = make(chan Selection, 1)
+				if style, _, known := source.editStyle(); known && style&editStylePassword != 0 {
+					return Selection{}, ErrProtectedSelection
 				}
 			}
 		}
@@ -66,16 +67,15 @@ func prepare(_ string, _ bool, protectClipboard bool) (func(context.Context) (Se
 		}
 		logSelection(ctx, "fallback=clipboard")
 		copied, err := grabClipboardFrom(ctx, hwnd, pid, class, protectClipboard)
-		if err == nil && sel.uiaOrigin != nil {
-			copied.uiaOrigin = sel.uiaOrigin
-			copied.Replacement = source.replacement(copied)
-		}
 		if err == nil && capture != nil {
+			copied.uiaLocation, copied.uiaOrigin = sel.uiaLocation, sel.uiaOrigin
+			copied.uiaReplacementBlocked = sel.uiaReplacementBlocked
+			copied.Replacement = source.replacement(copied)
 			logSelection(ctx, "clipboard replacement pending=%t", copied.Replacement != nil)
 		}
 		return copied, err
 	}
-	return read, check, nil
+	return read, check
 }
 
 func grab(ctx context.Context) (Selection, error) { return Prepare("", false)(ctx) }

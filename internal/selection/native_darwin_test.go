@@ -11,4 +11,10 @@ func TestMacSelectionSymbols(t *testing.T) {
 	if err := loadCopy(); err != nil {
 		t.Fatal(err)
 	}
+	if err := loadAXReplacement(); err != nil {
+		t.Fatal(err)
+	}
+	if err := loadMacPaste(); err != nil {
+		t.Fatal(err)
+	}
 }

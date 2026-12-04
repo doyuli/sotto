@@ -239,7 +239,6 @@ type bubbleView struct {
 	speechError   bool
 
 	replacementSource string
-	replacementReady  bool
 
 	actions bubbleViewActions
 }
@@ -289,8 +288,8 @@ func (v *bubbleView) applyState(st BubbleState, focus bool) {
 	v.submittedText = st.Text
 	v.composerText = st.Text
 	v.lastComposer = st.Text
-	v.clearReplacement()
-	if st.Trigger == "selection" && !st.Pinned {
+	v.replacementSource = ""
+	if st.CanReplace {
 		v.replacementSource = st.Text
 	}
 	v.retryService = ""
@@ -352,7 +351,7 @@ func (v *bubbleView) onStopped(msg RunStoppedMsg) {
 	if msg.ShowID > v.showID {
 		v.showID = msg.ShowID
 	}
-	v.clearReplacement()
+	v.replacementSource = ""
 	if msg.Revision >= v.revision {
 		v.selectMDict("")
 		if card := v.cards["dictionary"]; card != nil && len(card.MDict) > 0 {
@@ -749,7 +748,7 @@ func (v *bubbleView) togglePin() {
 	if v.actions.setPinned == nil || v.actions.setPinned(v.sessionID, v.showID, next) {
 		v.pinned = next
 		if next {
-			v.clearReplacement()
+			v.replacementSource = ""
 		}
 		v.bumpContent()
 	}

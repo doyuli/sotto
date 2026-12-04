@@ -3,9 +3,42 @@
 package selection
 
 import (
+	"context"
 	"errors"
 	"testing"
 )
+
+func TestMacPasteRechecksTextWhenAXCannotReadIt(t *testing.T) {
+	// A copy-based selection needs fresh evidence before a paste can edit it.
+	const original = "  selected\ntext  "
+	for _, tc := range []struct {
+		name      string
+		needsCopy bool
+		axErr     error
+		copied    string
+		copyErr   error
+		wantErr   error
+	}{
+		{name: "AX confirms selection"},
+		{name: "focus changed", axErr: ErrSourceChanged, wantErr: ErrSourceChanged},
+		{name: "exact copy", needsCopy: true, copied: original},
+		{name: "copy changed spacing", needsCopy: true, copied: "selected\ntext", wantErr: ErrSourceChanged},
+		{name: "copy timed out", needsCopy: true, copyErr: context.DeadlineExceeded, wantErr: ErrSourceChanged},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			copies := 0
+			copied, err := confirmMacPasteText(original, func() (bool, error) {
+				return tc.needsCopy, tc.axErr
+			}, func() (string, error) {
+				copies++
+				return tc.copied, tc.copyErr
+			})
+			if copies > 1 || (copies == 1) != tc.needsCopy || copied != (tc.needsCopy && tc.wantErr == nil) || !errors.Is(err, tc.wantErr) {
+				t.Fatalf("copies = %d, confirmed by copy = %t, error = %v", copies, copied, err)
+			}
+		})
+	}
+}
 
 func TestMacPasteDoesNotSendShortcutAfterMenuDispatch(t *testing.T) {
 	// An AXPress can run even if the target does not answer before timeout.

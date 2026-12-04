@@ -120,15 +120,9 @@ func (m *Manager) PushResult(win *mygo.Window, msg TranslationUpdateMsg) bool {
 	for _, b := range m.byID {
 		if b.win == win && msg.ReqID != "" && b.serviceRequests[msg.Service] == msg.ReqID {
 			view := b.view
-			session, showID := b.sessionID, b.showID
 			m.mu.Unlock()
 			if view != nil {
-				win.Update(func() {
-					view.applyResult(msg)
-					if !msg.Streaming && msg.Err == "" && msg.Text != "" && msg.Dictionary == nil && msg.MDict == nil {
-						m.checkReplacement(b, session, showID, msg)
-					}
-				})
+				win.Update(func() { view.applyResult(msg) })
 			}
 			return true
 		}

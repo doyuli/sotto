@@ -69,9 +69,10 @@ func TestSelectionButtonDropsTextFromCanceledRead(t *testing.T) {
 func TestSelectionButtonUsesTheConfirmedTextWhileItIsCurrent(t *testing.T) {
 	// The click reuses the selection already read before the button was shown.
 	watch := &selectionButtonWatch{}
-	want := selection.Selection{Text: "selected webpage text", Via: "clipboard", ClipboardNotRestored: true}
+	want := selection.Selection{Text: "selected editor text", Via: "clipboard", ClipboardNotRestored: true, Replacement: &selection.Replacement{}}
+	defer want.Replacement.Close()
 	var sourceErr error
-	grab := watch.confirmedSelection(1, want, func(context.Context) error { return sourceErr }, nil).grab
+	grab := watch.confirmedSelection(1, want, func(context.Context) error { return sourceErr }).grab
 	if got, err := grab(t.Context()); err != nil || got != want {
 		t.Fatalf("clicked selection = %+v, err = %v", got, err)
 	}
@@ -84,62 +85,11 @@ func TestSelectionButtonUsesTheConfirmedTextWhileItIsCurrent(t *testing.T) {
 	if got, err := grab(t.Context()); !errors.Is(err, selection.ErrSourceChanged) || got.Text != "" {
 		t.Fatalf("canceled selection returned %+v, err = %v", got, err)
 	}
-	grab = watch.confirmedSelection(2, want, func(context.Context) error { return nil }, nil).grab
+	grab = watch.confirmedSelection(2, want, func(context.Context) error { return nil }).grab
 	watch.version.Store(2)
 	watch.enqueue(make(chan selectionPointerInput, 1), selection.SelectionPointer{Kind: selection.SelectionPointerSourceChanged})
 	if got, err := grab(t.Context()); !errors.Is(err, selection.ErrSourceChanged) || got.Text != "" {
 		t.Fatalf("queued source change returned %+v, err = %v", got, err)
-	}
-}
-
-func TestSelectionButtonRecoversReplacementAfterClipboard(t *testing.T) {
-	// Cursor may expose the editable AX selection only after the passive
-	// clipboard read. A different selection must never receive the write.
-	for _, tc := range []struct {
-		name, current string
-		readErr       error
-		invalidate    bool
-		newPress      bool
-		wantErr       error
-	}{
-		{name: "matching selection", current: " selected "},
-		{name: "different selection", current: "selected", wantErr: selection.ErrSourceChanged},
-		{name: "unavailable selection", readErr: selection.ErrNoSelection, wantErr: selection.ErrNoSelection},
-		{name: "input during read", current: " selected ", invalidate: true, wantErr: selection.ErrSourceChanged},
-		{name: "new press before check", current: " selected ", newPress: true, wantErr: selection.ErrSourceChanged},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			watch := &selectionButtonWatch{}
-			original := selection.Selection{Text: " selected ", Via: "clipboard"}
-			target := &selection.Replacement{}
-			reads := 0
-			pending := watch.confirmedSelection(1, original, func(ctx context.Context) error { return ctx.Err() }, func(context.Context) (selection.Selection, error) {
-				reads++
-				if tc.invalidate {
-					watch.invalidateThrough(2)
-				}
-				if tc.readErr != nil {
-					return selection.Selection{}, tc.readErr
-				}
-				return selection.Selection{Text: tc.current, Via: "ax", Replacement: target}, nil
-			})
-			got, err := pending.grab(t.Context())
-			if err != nil || got.Text != original.Text || got.Replacement == nil || reads != 0 {
-				t.Fatalf("translation grab waited for native read: selection=%+v, reads=%d, err=%v", got, reads, err)
-			}
-			defer got.Replacement.Close()
-			if tc.newPress {
-				watch.lastPress.Store(2)
-			}
-			resolved, err := got.Replacement.Resolve(t.Context(), 0)
-			defer resolved.Close()
-			if !errors.Is(err, tc.wantErr) || (resolved == target) != (tc.wantErr == nil) {
-				t.Fatalf("resolved target = %p, error = %v, want error %v", resolved, err, tc.wantErr)
-			}
-			if tc.newPress && reads != 0 {
-				t.Fatal("a newer press should suppress the native recovery")
-			}
-		})
 	}
 }
 
@@ -151,7 +101,7 @@ func TestSelectionButtonDropsAnIncompleteGestureOnInputOverflow(t *testing.T) {
 	button.gesture.update(down)
 	button.pending = watch.confirmedSelection(0, selection.Selection{Text: "old text"}, func(ctx context.Context) error {
 		return ctx.Err()
-	}, nil)
+	})
 
 	// Dropping a mouse-up must clear the old selection before another
 	// queued edge can complete a gesture with it.

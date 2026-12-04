@@ -56,138 +56,218 @@ func axReplacementRange(node uintptr) (span axTextRange, ok bool) {
 	return span, ok
 }
 
-// An ancestor can represent a document-wide read-only selection. Only the
-// focused element can provide a replacement, with both its range and raw text.
-func macReplacement(source macSource, node uintptr, span axTextRange, text string) *Replacement {
-	owned := cfRetainAX(node)
-	return &Replacement{
-		check: func(ctx context.Context, _ uintptr) error {
-			return checkMacReplacement(ctx, source, owned, span, text)
-		},
-		apply: func(ctx context.Context, replacement string) error {
-			return replaceMacSelection(ctx, source, owned, span, text, replacement)
-		},
-		release: func() { cfRelease(owned) },
+type macReplacementTarget struct {
+	window, focus uintptr
+	span          axTextRange
+	disabled      bool
+}
+
+func (target *macReplacementTarget) release() {
+	for _, node := range []uintptr{target.window, target.focus} {
+		if node != 0 {
+			cfRelease(node)
+		}
 	}
 }
 
-func checkMacReplacement(ctx context.Context, source macSource, node uintptr, span axTextRange, text string) (err error) {
+func (target *macReplacementTarget) replacement(source macSource, original string) *Replacement {
+	return &Replacement{
+		apply: func(ctx context.Context, replacement string) error {
+			return target.replace(ctx, source, original, replacement)
+		},
+		release: target.release,
+	}
+}
+
+type macAXSelection struct {
+	text    string
+	span    axTextRange
+	hasSpan bool
+}
+
+// Missing AX attributes leave the copy path available. A known caret or a
+// changed range is evidence that the original selection should not be edited.
+func (current macAXSelection) confirm(original string, span axTextRange) (needsCopy bool, err error) {
+	if current.hasSpan && (current.span.length == 0 || span.length > 0 && current.span != span) {
+		return false, ErrSourceChanged
+	}
+	if current.text == "" {
+		return true, nil
+	}
+	if current.text != original {
+		return false, ErrSourceChanged
+	}
+	return false, nil
+}
+
+func (target *macReplacementTarget) readFocus(ctx context.Context, source macSource, app uintptr) (uintptr, error) {
+	if err := source.check(ctx); err != nil {
+		return 0, err
+	}
+	if app == 0 {
+		return 0, nil
+	}
+	if err := setAXSelectionTimeout(ctx, app); err != nil {
+		return 0, err
+	}
+	if target.window != 0 {
+		if window := copyAXElementAttribute(app, "AXFocusedWindow"); window != 0 {
+			same := cfEqualAX(target.window, window)
+			cfRelease(window)
+			if !same {
+				return 0, fmt.Errorf("focused window changed: %w", ErrSourceChanged)
+			}
+		}
+	}
+	focus := copyAXElementAttribute(app, "AXFocusedUIElement")
+	if focus == 0 {
+		return 0, ctx.Err()
+	}
+	var err error
+	switch {
+	case target.focus != 0 && !cfEqualAX(target.focus, focus):
+		err = fmt.Errorf("focused element changed: %w", ErrSourceChanged)
+	default:
+		err = setAXSelectionTimeout(ctx, focus)
+	}
+	if err == nil {
+		if role, _ := axStringAttribute(focus, "AXSubrole"); role == "AXSecureTextField" {
+			err = ErrProtectedSelection
+		} else if enabled, known := macAXEnabled(focus); known && !enabled {
+			err = ErrSourceChanged
+		}
+	}
+	if err != nil {
+		cfRelease(focus)
+		return 0, err
+	}
+	return focus, nil
+}
+
+func (target *macReplacementTarget) replace(ctx context.Context, source macSource, original, replacement string) (err error) {
+	if err := macnative.RequireAccessibility(false); err != nil {
+		return err
+	}
 	if err := loadAXReplacement(); err != nil {
 		return err
 	}
-	select {
-	case axAdmission <- struct{}{}:
-		defer func() { <-axAdmission }()
-	default:
-		return ErrSourceChanged
-	}
-	if err := source.check(ctx); err != nil {
-		return err
-	}
-	macnative.Pool(func() {
-		app := axApplication(source.pid)
-		if app == 0 {
-			err = ErrSourceChanged
-			return
-		}
-		defer cfRelease(app)
-		if err = validateMacReplacement(ctx, app, node, span, text); err != nil {
-			return
-		}
-		if _, editable := macReplacementWritable(node); !editable {
-			err = ErrNoSelection
-		}
-	})
-	return err
-}
-
-func macReplacementWritable(node uintptr) (selectedText, editable bool) {
-	var writable bool
-	if axIsSettable(node, macnative.String("AXSelectedText"), &writable) == 0 && writable {
-		return true, true
-	}
-	return false, axIsSettable(node, macnative.String("AXValue"), &writable) == 0 && writable
-}
-
-func replaceMacSelection(ctx context.Context, source macSource, node uintptr, span axTextRange, text, replacement string) (err error) {
 	select {
 	case axAdmission <- struct{}{}:
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 	defer func() { <-axAdmission }()
-	if err = source.check(ctx); err != nil {
-		return fmt.Errorf("verify source before reading selection: %w", err)
+	if err := source.check(ctx); err != nil {
+		return err
 	}
 	macnative.Pool(func() {
-		app := axApplication(source.pid)
-		if app == 0 {
-			err = ErrSourceChanged
-			return
-		}
-		defer cfRelease(app)
-		checkSelection := func() error {
-			if err := source.check(ctx); err != nil {
-				return err
-			}
-			return validateMacReplacement(ctx, app, node, span, text)
-		}
-		if err = checkSelection(); err != nil {
-			return
-		}
-		if text == replacement {
-			return
-		}
-		canSetSelection, editable := macReplacementWritable(node)
-		if !editable {
-			err = ErrSourceChanged
-			return
-		}
-		value := macnative.String(replacement)
-		if value == 0 {
-			err = fmt.Errorf("encode replacement text")
-			return
-		}
-		inserted := axTextRange{location: span.location}
-		for _, r := range replacement {
-			inserted.length += int64(utf16.RuneLen(r))
-		}
-		verify := func(ctx context.Context) (bool, error) {
-			if err := source.check(ctx); err != nil {
-				return false, err
-			}
-			if err := validateMacReplacementFocus(ctx, app, node); err != nil {
-				return false, err
-			}
-			return verifyMacAXReplacement(node, span, text, inserted, replacement, value)
-		}
-		paste := func() error {
-			return pasteMacReplacement(ctx, source, 0, replacement, checkSelection, verify)
-		}
-		if menu := findMacPasteMenu(ctx, app); menu != 0 {
-			defer cfRelease(menu)
-			menuErr := pasteMacReplacement(ctx, source, menu, replacement, checkSelection, verify)
-			if menuErr != errMacPasteMenuDisabled && !errors.Is(menuErr, ErrClipboardUnsafe) {
-				err = menuErr
-				return
-			}
-			// The menu did not dispatch. A direct write can still avoid the
-			// clipboard. If it is unsupported too, report the paste failure.
-			paste = func() error { return menuErr }
-		}
-		if err = checkSelection(); err != nil {
-			err = fmt.Errorf("verify source before writing selection: %w", err)
-			return
-		}
-		if !canSetSelection {
-			err = paste()
-			return
-		}
-		err = applyMacAXReplacement(ctx, func() int32 {
-			return axSetAttribute(node, macnative.String("AXSelectedText"), value)
-		}, verify, paste)
+		err = target.replaceSelection(ctx, source, original, replacement)
 	})
 	return err
+}
+
+func (target *macReplacementTarget) replaceSelection(ctx context.Context, source macSource, original, replacement string) error {
+	app := axApplication(source.pid)
+	if app != 0 {
+		defer cfRelease(app)
+	}
+	readSelection := func() (macAXSelection, uintptr, error) {
+		node, err := target.readFocus(ctx, source, app)
+		if err != nil || node == 0 {
+			return macAXSelection{}, node, err
+		}
+		selected, code := axStringAttribute(node, "AXSelectedText")
+		if code != 0 {
+			selected = ""
+		}
+		span, hasSpan := axReplacementRange(node)
+		return macAXSelection{text: selected, span: span, hasSpan: hasSpan}, node, ctx.Err()
+	}
+	current, focus, err := readSelection()
+	if focus != 0 {
+		defer cfRelease(focus)
+	}
+	if err != nil {
+		return err
+	}
+	needsCopy, err := current.confirm(original, target.span)
+	if err != nil || original == replacement {
+		return err
+	}
+	span := target.span
+	if current.hasSpan {
+		span = current.span
+	}
+	checkSelection := func() (bool, error) {
+		next, node, err := readSelection()
+		if node != 0 {
+			defer cfRelease(node)
+		}
+		if err != nil {
+			return false, err
+		}
+		if focus != 0 && node != 0 && !cfEqualAX(focus, node) {
+			return false, ErrSourceChanged
+		}
+		return next.confirm(original, span)
+	}
+	if needsCopy || !current.hasSpan {
+		return pasteMacReplacement(ctx, source, 0, original, replacement, checkSelection, nil)
+	}
+
+	var writable bool
+	canSetSelection := axIsSettable(focus, macnative.String("AXSelectedText"), &writable) == 0 && writable
+	canUseMenu := canSetSelection || axIsSettable(focus, macnative.String("AXValue"), &writable) == 0 && writable
+	value := macnative.String(replacement)
+	if value == 0 {
+		return fmt.Errorf("encode replacement text")
+	}
+	inserted := axTextRange{location: span.location, length: int64(utf16Length(replacement))}
+	verify := func(ctx context.Context) (bool, error) {
+		node, err := target.readFocus(ctx, source, app)
+		if err != nil {
+			return false, err
+		}
+		if node == 0 {
+			return false, ErrSourceChanged
+		}
+		defer cfRelease(node)
+		if !cfEqualAX(focus, node) {
+			return false, ErrSourceChanged
+		}
+		return verifyMacAXReplacement(node, span, original, inserted, replacement, value)
+	}
+	paste := func() error {
+		return pasteMacReplacement(ctx, source, 0, original, replacement, checkSelection, verify)
+	}
+	// Prefer the native menu for editors with AX text support. Some
+	// acknowledge the setter without committing an actual document edit.
+	if canUseMenu {
+		if menu := findMacPasteMenu(ctx, app); menu != 0 {
+			defer cfRelease(menu)
+			menuErr := pasteMacReplacement(ctx, source, menu, original, replacement, checkSelection, verify)
+			if menuErr != errMacPasteMenuDisabled && !errors.Is(menuErr, ErrClipboardUnsafe) {
+				return menuErr
+			}
+			paste = func() error { return menuErr }
+		}
+	}
+	if !canSetSelection {
+		return paste()
+	}
+	next, node, readErr := readSelection()
+	if node != 0 {
+		defer cfRelease(node)
+	}
+	if readErr != nil {
+		return readErr
+	}
+	if node == 0 || !cfEqualAX(focus, node) || !next.hasSpan || next.span != span || next.text != original {
+		return ErrSourceChanged
+	}
+	return applyMacAXReplacement(ctx, func() int32 {
+		return axSetAttribute(focus, macnative.String("AXSelectedText"), value)
+	}, verify, paste)
 }
 
 // A successful or ambiguous setter reply may have queued an edit. Readback
@@ -277,40 +357,4 @@ func macAXValueMatches(contents string, span axTextRange, text string) bool {
 		offset += int64(utf16.RuneLen(r))
 	}
 	return offset == end && start >= 0 && contents[start:] == text
-}
-
-func validateMacReplacement(ctx context.Context, app, node uintptr, span axTextRange, text string) error {
-	if err := validateMacReplacementFocus(ctx, app, node); err != nil {
-		return err
-	}
-	selected, code := axStringAttribute(node, "AXSelectedText")
-	current, ok := axReplacementRange(node)
-	if !ok || code != 0 {
-		return fmt.Errorf("read selected range or text (AXError %d): %w", code, ErrSourceChanged)
-	}
-	if current != span || selected != text {
-		return fmt.Errorf("selected range or text changed: %w", ErrSourceChanged)
-	}
-	return nil
-}
-
-func validateMacReplacementFocus(ctx context.Context, app, node uintptr) error {
-	if err := setAXSelectionTimeout(ctx, app); err != nil {
-		return err
-	}
-	var focus uintptr
-	if code := axAttribute(app, macnative.String("AXFocusedUIElement"), &focus); code != 0 || focus == 0 {
-		return fmt.Errorf("read focused element (AXError %d): %w", code, ErrSourceChanged)
-	}
-	defer cfRelease(focus)
-	if !cfEqualAX(focus, node) {
-		return fmt.Errorf("focused element changed: %w", ErrSourceChanged)
-	}
-	if err := setAXSelectionTimeout(ctx, node); err != nil {
-		return err
-	}
-	if subrole, _ := axStringAttribute(node, "AXSubrole"); subrole == "AXSecureTextField" {
-		return ErrProtectedSelection
-	}
-	return nil
 }

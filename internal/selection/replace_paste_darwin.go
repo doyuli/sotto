@@ -26,7 +26,7 @@ var loadMacPaste = sync.OnceValue(func() error {
 
 // pasteMacReplacement shares the copy admission slot so the synthetic copy
 // path cannot observe or overwrite the temporary replacement pasteboard.
-func pasteMacReplacement(ctx context.Context, source macSource, menu uintptr, replacement string, checkSelection func() error, verify func(context.Context) (bool, error)) (err error) {
+func pasteMacReplacement(ctx context.Context, source macSource, menu uintptr, original, replacement string, checkSelection func() (bool, error), verify func(context.Context) (bool, error)) (err error) {
 	if err := loadMacPaste(); err != nil {
 		return err
 	}
@@ -67,14 +67,10 @@ func pasteMacReplacement(ctx context.Context, source macSource, menu uintptr, re
 	}
 	defer pasteboardOnMain(func() { backup.Send(macnative.Sel("release")) })
 
-	if err := checkSelection(); err != nil {
-		return err
-	}
-
 	var ownership int64
-	var staged bool
+	var ownsClipboard bool
 	defer func() {
-		if !staged {
+		if !ownsClipboard {
 			return
 		}
 		pasteboardOnMain(func() {
@@ -84,6 +80,28 @@ func pasteMacReplacement(ctx context.Context, source macSource, menu uintptr, re
 			}
 		})
 	}()
+
+	// Keep the same input watch and clipboard snapshot from verification to
+	// dispatch so a new edit or copy cannot slip between two transactions.
+	copiedForVerification, err := confirmMacPasteText(original, checkSelection, func() (string, error) {
+		var stage string
+		copied, sequence, err := readMacCopy(ctx, source, watch, before, &stage)
+		if err != nil {
+			return "", fmt.Errorf("verify selection (%s): %w", stage, err)
+		}
+		ownership, ownsClipboard, before = sequence, true, sequence
+		return copied, nil
+	})
+	if err != nil {
+		return err
+	}
+	checkBeforeDispatch := func() error {
+		unreadable, err := checkSelection()
+		if err == nil && unreadable && !copiedForVerification {
+			return ErrSourceChanged
+		}
+		return err
+	}
 
 	checkStaged := func() error {
 		if err := check(); err != nil {
@@ -97,7 +115,12 @@ func pasteMacReplacement(ctx context.Context, source macSource, menu uintptr, re
 	err = ErrSourceChanged
 	pasteboardOnMain(func() {
 		if err = check(); err == nil {
-			ownership, staged, err = stageMacPaste(pasteboard(), before, replacement)
+			var sequence int64
+			var staged bool
+			sequence, staged, err = stageMacPaste(pasteboard(), before, replacement)
+			if staged {
+				ownership, ownsClipboard = sequence, true
+			}
 		}
 	})
 	if err != nil {
@@ -117,7 +140,7 @@ func pasteMacReplacement(ctx context.Context, source macSource, menu uintptr, re
 			if !enabled {
 				return 0, errMacPasteMenuDisabled
 			}
-			if err := checkSelection(); err != nil {
+			if err := checkBeforeDispatch(); err != nil {
 				return 0, err
 			}
 			err = ErrSourceChanged
@@ -129,7 +152,7 @@ func pasteMacReplacement(ctx context.Context, source macSource, menu uintptr, re
 		}
 	}
 	dispatched, dispatchErr := dispatchMacPaste(press, func() error {
-		if err := checkSelection(); err != nil {
+		if err := checkBeforeDispatch(); err != nil {
 			return err
 		}
 		err := ErrSourceChanged
@@ -143,6 +166,9 @@ func pasteMacReplacement(ctx context.Context, source macSource, menu uintptr, re
 	if !dispatched {
 		return dispatchErr
 	}
+	if verify == nil {
+		return awaitPastedText(ctx, dispatchErr, nil)
+	}
 	return awaitPastedText(ctx, dispatchErr, func(readback context.Context) bool {
 		if !watch.unchanged() || secureInput() {
 			return false
@@ -150,6 +176,21 @@ func pasteMacReplacement(ctx context.Context, source macSource, menu uintptr, re
 		written, err := verify(readback)
 		return err == nil && written
 	})
+}
+
+func confirmMacPasteText(original string, readAX func() (bool, error), copyText func() (string, error)) (copied bool, err error) {
+	needsCopy, err := readAX()
+	if err != nil || !needsCopy {
+		return false, err
+	}
+	text, err := copyText()
+	if err != nil {
+		return false, errors.Join(ErrSourceChanged, err)
+	}
+	if text != original {
+		return false, fmt.Errorf("copied text changed: %w", ErrSourceChanged)
+	}
+	return true, nil
 }
 
 // An ambiguous AX reply may still be executing Paste. Keep its clipboard

@@ -57,14 +57,14 @@ Run the [Translation History checklist](README.md#translation-history) with a bu
 
 ## Selection Replacement
 
-Sotto prefers the editor's standard Paste menu when it can identify it. It can write through Accessibility when the menu is unavailable or the clipboard cannot be safely backed up. An explicit unsupported response from the menu action or Accessibility setter can allow a keyboard paste. After dispatch, an uncertain result ends the attempt with feedback. See the [replacement flow](../internal/selection/replace_darwin.go) and [clipboard handling](../internal/selection/replace_paste_darwin.go).
+Sotto offers replacement after a completed selection translation, including when the editor omits Accessibility text attributes. On click, Sotto checks the source app and compares the window, control, and range when the editor exposes them. If AX cannot read the selected text, Sotto copies it again and requires an exact match before sending a keyboard paste. The native menu and AX setter remain available for verified AX selections. See the [replacement flow](../internal/selection/replace_darwin.go) and [clipboard handling](../internal/selection/replace_paste_darwin.go).
 
-Use a disposable file in TextEdit, Cursor, and VS Code. Record save and undo separately for each editor.
+Use a disposable file in TextEdit, Cursor, VS Code, and Sublime Text. Record save and undo separately for each editor.
 
-- Start from both the floating selection button and the selection shortcut. Try a streaming translation and a read-only selection. Copy a completed translation immediately. **替换原文** appears after the editable range is confirmed. If the floating button acquired text through the clipboard, it can recover the same AX selection after translation without sending another copy.
+- Start from both the floating selection button and the selection shortcut. Copy a completed translation immediately. Verify **替换原文** appears for a completed Sublime Text translation when selection capture falls back to Copy. Check a read-only selection and a protected field separately, and verify that neither is edited.
 - Click **替换原文** with the bubble focused, with auto-hide enabled and disabled. Verify that the bubble closes once, stays closed, and the original editor receives the edit and keyboard focus.
 - Save the file and verify it contains exactly one replacement. Undo once, save again, and verify the original bytes. Repeat with a known clipboard item and check that it can still be pasted after replacement.
-- With auto-hide disabled, select another occurrence of the same text before clicking **替换原文**. Verify that the editor is unchanged and a brief message asks you to select the text again. For an unconfirmed write, verify that the saved file contains at most one replacement and Sotto reports **未能确认替换结果，请检查原应用**. In both cases, the status message keeps focus in the editor and the bubble stays closed.
+- With auto-hide disabled, switch source windows or select different text before clicking **替换原文**. Verify the editor is unchanged and Sotto asks you to select the text again. In an AX editor, repeat with another occurrence of the same text at a different range. For an unconfirmed AX write, verify that the file contains at most one replacement and Sotto reports **未能确认替换结果，请检查原应用**. In each case the status message keeps focus in the editor and the bubble stays closed.
 - Copy new content during a clipboard-backed attempt and verify that it remains available afterward.
 - Edit the bubble’s source or pin and unpin it. The replace action disappears. Open a fresh selection, copy the translation, and click outside with auto-hide enabled. Verify that the reused bubble dismisses. Repeat a selection in minimal mode and verify the ordinary overlay.
 

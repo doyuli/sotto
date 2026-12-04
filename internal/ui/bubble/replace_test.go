@@ -21,7 +21,7 @@ func TestBubbleReplacesWithChosenCompletedTranslation(t *testing.T) {
 		},
 		copyText: func(_ *ui.Context, text string) error { copied = text; return nil },
 	})
-	v.applyState(BubbleState{SessionID: "sel", ShowID: 1, ReqID: "run", Trigger: "selection",
+	v.applyState(BubbleState{SessionID: "sel", ShowID: 1, ReqID: "run", Trigger: "selection", CanReplace: true,
 		Text: "hello", Settings: cfg}, false)
 	v.applyMeta(RunMetaMsg{ReqID: "run", Services: []string{"google", "baidu"}})
 	v.applyResult(TranslationUpdateMsg{ReqID: "run", Service: "google", Text: "你好"})
@@ -30,13 +30,11 @@ func TestBubbleReplacesWithChosenCompletedTranslation(t *testing.T) {
 	const google = "替换原文（Google）"
 	const baidu = "替换原文（百度翻译）"
 	if err := tt.Click("复制 Google"); err != nil || copied != "你好" {
-		t.Fatalf("completed translation was unavailable before validation: copied=%q, error=%v", copied, err)
+		t.Fatalf("could not copy completed translation: copied=%q, error=%v", copied, err)
 	}
-	if _, ok := tt.Find(google); ok {
-		t.Fatal("completed translation exposed replacement before validation")
+	if _, ok := tt.Find(google); !ok {
+		t.Fatal("completed translation missing its replacement action")
 	}
-	v.replacementReady = true
-	tt.Frame()
 	if err := tt.Click(baidu); err == nil || len(written) != 0 {
 		t.Fatalf("streaming card attempted replacement: %v, %v", written, err)
 	}
@@ -47,6 +45,25 @@ func TestBubbleReplacesWithChosenCompletedTranslation(t *testing.T) {
 	}
 	if err := tt.Click(google); err == nil || len(written) != 1 {
 		t.Fatalf("second card attempted replacement: %v, %v", written, err)
+	}
+}
+
+func TestBubbleReuseDropsPreviousReplacement(t *testing.T) {
+	// A reused selection bubble must get its availability from the new grab.
+	m, b := newDismissTestBubble(t, "selection", "")
+	cfg := testBubbleConfig()
+	v := newBubbleView(1, cfg, bubbleViewActions{replaceText: func(string, int64, string) {}})
+	tt := ui.NewTester(v.render, 480, 700)
+	for _, target := range []*selection.Replacement{{}, nil} {
+		b.replaceContent(cfg, "selection", "hello", "", "", nil)
+		b.replacement = target
+		v.applyState(m.state(b, cfg), false)
+		v.applyMeta(RunMetaMsg{ReqID: b.reqID, Services: []string{"google"}})
+		v.applyResult(TranslationUpdateMsg{ReqID: b.reqID, Service: "google", Text: "你好"})
+		tt.Frame()
+		if _, ok := tt.Find("替换原文（Google）"); ok != (target != nil) {
+			t.Fatalf("target present=%t, replace button visible=%t", target != nil, ok)
+		}
 	}
 }
 
@@ -63,11 +80,10 @@ func TestBubbleRevokesReplacementWhenComposerIsEdited(t *testing.T) {
 			discarded = sessionID == "sel" && showID == 1
 		},
 	})
-	v.applyState(BubbleState{SessionID: "sel", ShowID: 1, ReqID: "run", Trigger: "selection",
+	v.applyState(BubbleState{SessionID: "sel", ShowID: 1, ReqID: "run", Trigger: "selection", CanReplace: true,
 		Text: "hello", Settings: cfg}, false)
 	v.applyMeta(RunMetaMsg{ReqID: "run", Services: []string{"google"}})
 	v.applyResult(TranslationUpdateMsg{ReqID: "run", Service: "google", Text: "你好"})
-	v.replacementReady = true
 	tt := ui.NewTester(v.render, 480, 700)
 	if _, ok := tt.Find("替换原文（Google）"); !ok {
 		t.Fatal("editable selection is missing its replacement action")

@@ -8,31 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
 
-func (e winEdit) checkPasteSelection(ctx context.Context, original Selection) error {
-	if !e.focusedControl() || !sameForeground(e.window, e.pid) {
-		return ErrSourceChanged
-	}
-	current, err := readUIAReplacement(ctx, e.pid, uiaReplacementRead{allowTextless: original.uiaLocation.end != 0})
-	if err != nil {
-		return err
-	}
-	if !matchesWindowsSelection(original, current) {
-		return ErrSourceChanged
-	}
-	return nil
-}
-
 func (e winEdit) paste(ctx context.Context, original Selection, text string) (err error) {
-	if err := e.verifyReplacementFocus(ctx); err != nil {
-		return err
-	}
-	if err := e.checkPasteSelection(ctx, original); err != nil {
-		return err
-	}
 	if sameWindowsText(original.Text, text) {
 		return nil
 	}
@@ -59,9 +40,9 @@ func (e winEdit) paste(ctx context.Context, original Selection, text string) (er
 		return fmt.Errorf("watch replacement input: %w", err)
 	}
 	defer watch.stop()
+	sourceValid := func() bool { return e.focusedControl() && sameForeground(e.window, e.pid) }
 	check := func() bool {
-		return ctx.Err() == nil && watch.unchanged() && !copyControlsDown(keyDown) &&
-			e.focusedControl() && sameForeground(e.window, e.pid)
+		return ctx.Err() == nil && watch.unchanged() && !copyControlsDown(keyDown) && sourceValid()
 	}
 	if !check() {
 		return ErrSourceChanged
@@ -83,7 +64,59 @@ func (e winEdit) paste(ctx context.Context, original Selection, text string) (er
 		return fmt.Errorf("prepare clipboard text: %w", err)
 	}
 	defer staged.free()
-	sequence, changed, writeErr := staged.write(func() bool { return clipboardSeq() == before && check() })
+	// Check UIA only when the user commits the action. A stalled provider
+	// must leave time for the copy-based path to run in this transaction.
+	readCtx, cancelRead := context.WithTimeout(ctx, 300*time.Millisecond)
+	current, readErr := readUIAReplacement(readCtx, e.pid, uiaReplacementRead{originalEditor: original.uiaLocation.editor, allowTextless: true})
+	cancelRead()
+	if errors.Is(readErr, ErrSourceChanged) || errors.Is(readErr, ErrProtectedSelection) {
+		return readErr
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	needsCopy, err := confirmWindowsPasteSelection(original, current)
+	if err != nil {
+		return err
+	}
+
+	var restoreGuard func() bool
+	defer func() {
+		if restoreGuard == nil {
+			return
+		}
+		restoreErr := saved.restore(restoreGuard)
+		if restoreErr != nil && !errors.Is(restoreErr, ErrSourceChanged) {
+			err = errors.Join(err, fmt.Errorf("restore clipboard after paste: %w", restoreErr))
+		}
+	}()
+
+	if needsCopy {
+		chord, ok := copyChordFor(windowClass(e.window))
+		if !ok {
+			return ErrSourceChanged
+		}
+		var stage string
+		copied, sequence, owned, err := readWindowsCopy(ctx, e.pid, chord, before, watch, sourceValid, &stage)
+		if err != nil {
+			return fmt.Errorf("verify selection (%s): %w", stage, errors.Join(ErrSourceChanged, err))
+		}
+		if !owned {
+			return fmt.Errorf("verify ownership of copied selection: %w", ErrSourceChanged)
+		}
+		before = sequence
+		restoreGuard = func() bool {
+			owned, err := checkClipboardOwner(e.pid)
+			return owned && err == nil && clipboardSeq() == sequence
+		}
+		if !sameWindowsText(copied, original.Text) {
+			return fmt.Errorf("copied text changed: %w", ErrSourceChanged)
+		}
+	}
+
+	sequence, changed, writeErr := staged.write(func() bool {
+		return check() && clipboardSeq() == before && (restoreGuard == nil || restoreGuard())
+	})
 	if !changed {
 		return writeErr
 	}
@@ -92,34 +125,27 @@ func (e winEdit) paste(ctx context.Context, original Selection, text string) (er
 		current, err := staged.ownedSequence()
 		return err == nil && current == sequence
 	}
-	defer func() {
-		restoreErr := saved.restore(func() bool {
-			// The restore guard runs with the clipboard open. A partial write
-			// may own the clipboard without having published any text.
-			return ownsClipboard() && (writeErr != nil || readOpenClipboardText() == text)
-		})
-		if restoreErr != nil && !errors.Is(restoreErr, ErrSourceChanged) {
-			err = errors.Join(err, fmt.Errorf("restore clipboard after paste: %w", restoreErr))
-		}
-	}()
-
+	restoreGuard = func() bool {
+		// The restore guard runs with the clipboard open. A partial write
+		// may own the clipboard without having published any text.
+		return ownsClipboard() && (writeErr != nil || readOpenClipboardText() == text)
+	}
 	if err != nil {
 		return fmt.Errorf("publish replacement clipboard: %w", err)
 	}
-	if !ownsClipboard() || readClipboardText() != text {
+	if readClipboardText() != text || !ownsClipboard() || !check() {
 		return ErrSourceChanged
 	}
-	if err := e.checkPasteSelection(ctx, original); err != nil {
-		return err
-	}
-	if !ownsClipboard() || !check() {
-		return ErrSourceChanged
-	}
+
 	var dispatchErr error
 	if !sendCopy(copyChord{modifiers: []uint16{vkControl}, key: vkV}, watch.marker) {
 		dispatchErr = fmt.Errorf("paste key batch was not fully queued")
 	}
 
+	if current.uiaLocation.editor == "" {
+		return awaitPastedText(ctx, dispatchErr, nil)
+	}
+	original.uiaLocation = current.uiaLocation
 	return awaitPastedText(ctx, dispatchErr, func(readback context.Context) bool {
 		if !watch.unchanged() || !e.focusedControl() || !sameForeground(e.window, e.pid) {
 			return false

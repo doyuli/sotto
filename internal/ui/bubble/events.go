@@ -23,6 +23,7 @@ type BubbleState struct {
 	Text       string          `json:"text"`
 	SourceLang string          `json:"sourceLang"`
 	TargetLang string          `json:"targetLang"`
+	CanReplace bool            `json:"canReplace"`
 	Pinned     bool            `json:"pinned"`
 	Settings   config.Settings `json:"settings"`
 }

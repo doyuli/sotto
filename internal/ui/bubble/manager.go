@@ -70,8 +70,6 @@ type bubble struct {
 	runCancels             map[string]context.CancelFunc
 	serviceRequests        map[string]string
 	cancelCapture          context.CancelFunc
-	replacementCandidate   *selection.Replacement
-	cancelReplacementCheck context.CancelFunc
 	replacement            *selection.Replacement
 	replacementContext     context.Context
 	canShow                func() bool
@@ -230,7 +228,7 @@ func (m *Manager) ShowTask(cfg config.Settings, trigger, text string, anchor *An
 		m.mu.Lock()
 		b.stopIdleTimer()
 		b.replaceContent(cfg, trigger, text, status.Phase, status.Message, cancel)
-		b.replacementCandidate, status.Replacement = status.Replacement, nil
+		b.replacement, status.Replacement = status.Replacement, nil
 		b.replacementContext = status.ReplacementContext
 		b.present()
 		b.canShow = valid
@@ -428,6 +426,7 @@ func (m *Manager) state(b *bubble, cfg config.Settings) BubbleState {
 		SourceLang: b.sourceLang,
 		TargetLang: b.targetLang,
 		Pinned:     b.pinned,
+		CanReplace: b.replacement != nil && b.trigger == "selection" && !b.pinned,
 		Settings:   cfg,
 	}
 }
