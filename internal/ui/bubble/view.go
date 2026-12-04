@@ -23,27 +23,23 @@ var (
 	pinOutlineSVG  = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24"><path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`))
 	pinFilledSVG   = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24"><path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1z" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`))
 	swapSVG        = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24"><path d="m16 3 4 4-4 4M20 7H4M8 21l-4-4 4-4M4 17h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`))
+	directionSVG   = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24"><path d="M5 12h14m-7-7 7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`))
 	chevronLeftSVG = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`))
 	entryBackSVG   = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24"><path d="m10 5-5 5 5 5M5 10h9a5 5 0 0 1 0 10h-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`))
 )
 
-// bubblePalette mirrors the Sotto bubble tokens in DESIGN.md / style.css so the
+// bubblePalette mirrors the Sotto bubble tokens in DESIGN.md so the
 // native bubble preserves the neutral surface ladder and blue accent across themes.
 type bubblePalette struct {
-	dark       bool
 	panel      ui.Color
 	control    ui.Color
 	pill       ui.Color
 	hover      ui.Color
-	composer   ui.Color
-	cardHead   ui.Color
 	cardBody   ui.Color
 	fg         ui.Color
 	muted      ui.Color
 	icon       ui.Color
 	iconStrong ui.Color
-	clearBg    ui.Color
-	clearFg    ui.Color
 	accent     ui.Color
 	accentText ui.Color
 	error      ui.Color
@@ -53,24 +49,19 @@ type bubblePalette struct {
 
 var lightBubblePalette = func() bubblePalette {
 	p := bubblePalette{
-		dark:       false,
 		panel:      ui.Hex("#ffffff"),
-		control:    ui.Hex("#f1f1f1"),
-		pill:       ui.Hex("#e7e7e7"),
-		hover:      ui.Hex("#e9e9e9"),
-		composer:   ui.Hex("#f4f4f4"),
-		cardHead:   ui.Hex("#f1f1f1"),
-		cardBody:   ui.Hex("#f6f6f6"),
-		fg:         ui.Hex("#202020"),
-		muted:      ui.Hex("#5f5f5f"),
-		icon:       ui.Hex("#4b4b4b"),
-		iconStrong: ui.Hex("#202020"),
-		clearBg:    ui.Hex("#c9c9c9"),
-		clearFg:    ui.Hex("#4b4b4b"),
+		control:    ui.Hex("#f3f4f6"),
+		pill:       ui.Hex("#e8eaed"),
+		hover:      ui.Hex("#eef0f3"),
+		cardBody:   ui.Hex("#f5f6f8"),
+		fg:         ui.Hex("#18191b"),
+		muted:      ui.Hex("#6b7280"),
+		icon:       ui.Hex("#5b616e"),
+		iconStrong: ui.Hex("#18191b"),
 		accent:     ui.Hex("#2f7fe8"),
 		accentText: ui.Hex("#1a5fae"),
 		error:      ui.Hex("#c62828"),
-		selection:  ui.RGBA(31, 111, 208, 0.18),
+		selection:  ui.RGBA(31, 111, 208, 0.16),
 	}
 	t := ui.LightTheme()
 	t.Background = p.panel
@@ -91,24 +82,19 @@ var lightBubblePalette = func() bubblePalette {
 
 var darkBubblePalette = func() bubblePalette {
 	p := bubblePalette{
-		dark:       true,
-		panel:      ui.Hex("#222325"),
-		control:    ui.Hex("#2c2d2f"),
-		pill:       ui.Hex("#3a3b3d"),
-		hover:      ui.Hex("#3a3b3d"),
-		composer:   ui.Hex("#303132"),
-		cardHead:   ui.Hex("#2c2d2f"),
-		cardBody:   ui.Hex("#303132"),
-		fg:         ui.Hex("#f3f4f5"),
-		muted:      ui.Hex("#a0a3a7"),
-		icon:       ui.Hex("#b9bcc0"),
-		iconStrong: ui.Hex("#f3f4f5"),
-		clearBg:    ui.Hex("#55575b"),
-		clearFg:    ui.Hex("#f3f4f5"),
+		panel:      ui.Hex("#202124"),
+		control:    ui.Hex("#2b2d31"),
+		pill:       ui.Hex("#35373c"),
+		hover:      ui.Hex("#323439"),
+		cardBody:   ui.Hex("#2a2b2f"),
+		fg:         ui.Hex("#f1f3f5"),
+		muted:      ui.Hex("#9aa0a6"),
+		icon:       ui.Hex("#aeb4bc"),
+		iconStrong: ui.Hex("#f1f3f5"),
 		accent:     ui.Hex("#7db4ff"),
 		accentText: ui.Hex("#7db4ff"),
 		error:      ui.Hex("#ff8a8a"),
-		selection:  ui.RGBA(125, 180, 255, 0.28),
+		selection:  ui.RGBA(125, 180, 255, 0.26),
 	}
 	t := ui.DarkTheme()
 	t.Background = p.panel
@@ -170,6 +156,7 @@ type bubbleHeightMeasurement struct {
 	height      float64
 	animate     bool
 	firstResult bool
+	holdHeight  bool
 }
 
 type bubbleCard struct {
@@ -208,6 +195,7 @@ type bubbleView struct {
 	composerText   string
 	lastComposer   string
 	retryService   string
+	refreshRuns    map[string]string // service (empty for a full run) to request ID
 	runServices    map[string]bool
 	serviceReqIDs  map[string]string
 	cards          map[string]*bubbleCard
@@ -233,6 +221,7 @@ type bubbleView struct {
 	measuredVersion   uint64
 	lastMeasuredH     float64
 	lastMeasuredLimit float64
+	lastMeasuredHold  bool
 	reduceMotion      bool
 
 	speechAttempt uint64
@@ -293,6 +282,7 @@ func (v *bubbleView) applyState(st BubbleState, focus bool) {
 		v.replacementSource = st.Text
 	}
 	v.retryService = ""
+	v.refreshRuns = nil
 	v.autoTargetLang = ""
 	if st.SourceLang != "" {
 		v.sourceLang = st.SourceLang
@@ -369,6 +359,7 @@ func (v *bubbleView) stopRenderedRun(nextRevision int64) {
 	v.stateRevision = nextRevision
 	v.reqID = ""
 	v.retryService = ""
+	v.refreshRuns = nil
 	v.serviceReqIDs = make(map[string]string)
 	for _, card := range v.cards {
 		if card.Loading || card.Streaming {
@@ -457,6 +448,8 @@ func (v *bubbleView) applyResult(msg TranslationUpdateMsg) {
 	if msg.MDict != nil && len(card.MDict) > 0 && slices.Contains(v.enabledServices(), "dictionary") {
 		v.selectMDict(card.MDict[0].ID)
 		v.mdict.opening = msg.MDict.Opening
+		v.mdict.holdHeight = msg.ReqID != "" &&
+			(v.refreshRuns[""] == msg.ReqID || v.refreshRuns[msg.Service] == msg.ReqID)
 	}
 }
 
@@ -493,6 +486,10 @@ func (v *bubbleView) isDirty() bool {
 	return v.submittedText != "" && strings.TrimSpace(v.composerText) != strings.TrimSpace(v.submittedText)
 }
 
+func (v *bubbleView) editHintInHeader() bool {
+	return v.isDirty() && !v.isRecognizing() && v.message == "" && v.trigger != "ocr"
+}
+
 func (v *bubbleView) statusMessage() string {
 	if v.isRecognizing() {
 		return "正在识别文字…"
@@ -510,12 +507,8 @@ func (v *bubbleView) statusMessage() string {
 }
 
 func (v *bubbleView) detectedDisplay() string {
-	src := v.detected
-	if src == "" {
-		src = v.sourceLang
-	}
-	if src != "" && src != "auto" && src != "latin" && src != "unknown" {
-		return bubbleDetectedName(src)
+	if v.sourceLang == "auto" && v.detected != "" && v.detected != "auto" {
+		return bubbleDetectedName(v.detected)
 	}
 	return ""
 }
@@ -610,6 +603,16 @@ func (v *bubbleView) StartRun(text string, service string) {
 	v.phase = ""
 	v.message = ""
 
+	if service == "" {
+		clear(v.refreshRuns)
+	}
+	if v.submittedText != "" {
+		if v.refreshRuns == nil {
+			v.refreshRuns = make(map[string]string)
+		}
+		v.refreshRuns[service] = nextReqID
+	}
+
 	target := v.targetLang
 	if service == "" {
 		v.selectMDict("")
@@ -651,6 +654,16 @@ func (v *bubbleView) StartRun(text string, service string) {
 	}
 }
 
+func (v *bubbleView) finishRun(reqID string) {
+	for service, active := range v.refreshRuns {
+		if active == reqID {
+			delete(v.refreshRuns, service)
+			v.bumpContent()
+			return
+		}
+	}
+}
+
 func (v *bubbleView) submitComposer(text string) {
 	v.composerText = text
 	v.lastComposer = text
@@ -676,6 +689,7 @@ func (v *bubbleView) clearRun() {
 	}
 	v.reqID = ""
 	v.retryService = ""
+	v.refreshRuns = nil
 	v.runServices = nil
 	v.cards = make(map[string]*bubbleCard)
 	v.serviceReqIDs = make(map[string]string)
@@ -889,10 +903,10 @@ func (v *bubbleView) render(c *ui.Context) {
 			theme := v.bodyScrollbar.themed(c, &v.scroll, p.theme)
 			ui.Themed(c, theme).Grow(1).Children(func() {
 				ui.Scroll(c).TrackScroll(&v.scroll).KeepScrollbars(true).Grow(1).Children(func() {
-					ui.Column(c).Padding(2, 12, 12, 12).Gap(8).Bind(&v.bodyHandle).Children(func() {
-						v.renderBanners(c, p)
+					ui.Column(c).Padding(4, 14, 14, 14).Gap(6).Bind(&v.bodyHandle).Children(func() {
 						v.renderComposer(c, p)
-						v.renderLanguageBar(c, p)
+						v.renderComposerTools(c, p)
+						v.renderBanners(c, p)
 						hasResult = v.renderResults(c, p)
 					})
 				})
@@ -912,13 +926,16 @@ func (v *bubbleView) render(c *ui.Context) {
 				height:      total,
 				animate:     v.animateHeight,
 				firstResult: hasResult && !v.measuredResult,
+				holdHeight:  len(v.refreshRuns) > 0 || (v.mdict.holdHeight && v.mdict.loading),
 			}
 			// Consume the toggle after measuring its layout, even when a
 			// stream updated another card before the measurement.
 			v.animateHeight = false
 			v.measuredResult = v.measuredResult || hasResult
-			if total != v.lastMeasuredH || v.maxHeight != v.lastMeasuredLimit || measurement.firstResult {
+			if total != v.lastMeasuredH || v.maxHeight != v.lastMeasuredLimit ||
+				measurement.holdHeight != v.lastMeasuredHold || measurement.firstResult {
 				v.lastMeasuredH, v.lastMeasuredLimit = total, v.maxHeight
+				v.lastMeasuredHold = measurement.holdHeight
 				if v.actions.onHeightMeasured != nil {
 					v.actions.onHeightMeasured(measurement)
 				}
@@ -948,14 +965,18 @@ func (v *bubbleView) render(c *ui.Context) {
 }
 
 func (v *bubbleView) renderHeader(c *ui.Context, p bubblePalette) {
-	ui.Row(c).Height(30).Padding(6, 8, 2, 12).AlignItems(ui.Center).DragWindow().Bind(&v.headerHandle).Children(func() {
+	ui.Row(c).Height(30).Padding(6, 10, 2, 14).AlignItems(ui.Center).DragWindow().Bind(&v.headerHandle).Children(func() {
 		ui.Box(c).Size(20, 20).Children(func() {
 			ui.Icon(c, brandBubbleSVG).Size(20, 20).TextColor(p.accent)
 			ui.Box(c).Absolute().Top(0).Left(0).Size(20, 20).Children(func() {
 				ui.Icon(c, brandLetterSVG).Size(20, 20).TextColor(p.panel)
 			})
 		})
-		ui.Spacer(c)
+		ui.Row(c.Key("query-status")).Grow(1).MinWidth(0).Padding(0, 8).AlignItems(ui.Center).Children(func() {
+			if v.editHintInHeader() {
+				ui.Text(c, v.statusMessage()).FontSize(12).TextColor(p.muted).SingleLine().Ellipsis("…")
+			}
+		})
 
 		ui.Row(c).AlignItems(ui.Center).Gap(2).Children(func() {
 			renderHeaderAction(c, p, headerAction{
@@ -1000,6 +1021,11 @@ func renderHeaderAction(c *ui.Context, p bubblePalette, action headerAction) {
 	}
 	if action.selected {
 		color = p.accent
+		if btn.Hovered() {
+			btn.Background(p.accent.Alpha(0.22))
+		} else {
+			btn.Background(p.accent.Alpha(0.14))
+		}
 	}
 	btn.Children(func() {
 		ui.Icon(c, action.icon).Size(15, 15).TextColor(color)
@@ -1021,10 +1047,10 @@ func (v *bubbleView) renderLinkButton(c *ui.Context, p bubblePalette, label stri
 
 func (v *bubbleView) renderBanners(c *ui.Context, p bubblePalette) {
 	status := v.statusMessage()
-	if status == "" {
+	if status == "" || v.editHintInHeader() {
 		return
 	}
-	ui.Column(c).Padding(2, 2).Children(func() {
+	ui.Column(c.Key("status-banner")).Padding(0, 0, 2, 0).Children(func() {
 		isError := (v.phase == "error" || v.phase == PhaseScreenshotRetry) && !v.isDirty()
 		retryScreenshot := isError && v.phase == PhaseScreenshotRetry
 		textColor := p.muted
@@ -1062,11 +1088,7 @@ func (v *bubbleView) renderComposer(c *ui.Context, p bubblePalette) {
 	if v.isRecognizing() {
 		placeholder = "识别完成后可修改原文"
 	}
-	border := p.composer
-	if v.composerHandle.Focused(c) {
-		border = p.accent
-	}
-	box := ui.Column(c.Key("composer")).Radius(12).Background(p.composer).Border(1, border).Padding(9, 11, 5, 11).Gap(4)
+	box := ui.Column(c.Key("composer")).Padding(2, 0, 2, 0)
 	box.Children(func() {
 		theme := v.inputScrollbar.themed(c, &v.composerScroll, p.theme)
 		ui.Themed(c, theme).Background(ui.Transparent).Children(func() {
@@ -1075,17 +1097,17 @@ func (v *bubbleView) renderComposer(c *ui.Context, p bubblePalette) {
 				TrackScroll(&v.composerScroll).
 				KeepScrollbars(true).
 				Label("要翻译的原文").
-				Lines(2, 5).
+				Lines(1, 5).
 				MaxHeight(float32(min(112, v.maxHeight*0.18))).
-				Padding(2, 2, 4, 2).
+				Padding(2, 0, 2, 0).
 				Placeholder(placeholder).
-				PlaceholderColor(p.muted.Alpha(0.85)).
+				PlaceholderColor(p.muted).
 				TextColor(p.fg).
 				CaretColor(p.accent).
 				SelectionColor(p.selection).
 				ReadOnly(v.isRecognizing()).
-				FontSize(14.5 * shared.BodyFontScale(v.settings.BodyFontSize)).
-				LineHeight(1.55).
+				FontSize(float32(config.NormalizeBodyFontSize(v.settings.BodyFontSize))).
+				LineHeight(1.5).
 				OnTextKey(func(k ui.TextKey) bool {
 					if k.Key == ui.KeyEscape && k.Mods == 0 {
 						v.closeBubble()
@@ -1102,170 +1124,147 @@ func (v *bubbleView) renderComposer(c *ui.Context, p bubblePalette) {
 			v.pendingFocus = false
 			v.composerHandle.Focus(c)
 		}
-
-		hasText := strings.TrimSpace(v.composerText) != ""
-		detected := v.detectedDisplay()
-		if hasText || detected != "" || (v.composerText != "" && !v.isRecognizing()) {
-			ui.Row(c).MinHeight(26).AlignItems(ui.Center).Gap(4).Children(func() {
-				if hasText {
-					lang := v.detected
-					if lang == "" {
-						lang = v.sourceLang
-					}
-					v.renderSpeakButton(c.Key("speak"), p, "朗读输入", "朗读输入", strings.TrimSpace(v.composerText), lang, true, 15)
-					copyBtn := ui.ButtonBase(c).
-						Label("复制原文").
-						Tooltip("复制原文").
-						Cursor(ui.CursorPointer).
-						Size(24, 24).
-						Radius(6).
-						Center()
-					if copyBtn.Hovered() {
-						copyBtn.Background(p.hover)
-					}
-					if copyBtn.Clicked() {
-						v.copyAndToast(c, v.composerText, "已复制原文")
-					}
-					copyBtn.Children(func() {
-						color := p.icon
-						if copyBtn.Hovered() {
-							color = p.iconStrong
-						}
-						ui.Icon(c, shared.CopyIcon).Size(15, 15).TextColor(color)
-					})
-				}
-				if detected != "" {
-					ui.Row(c).Padding(3, 9).Radius(999).Background(p.pill).Children(func() {
-						ui.RichText(c,
-							ui.Span{Text: "识别为 ", Color: p.muted},
-							ui.Span{Text: detected, Color: p.accentText},
-						).FontSize(12).SingleLine()
-					})
-				}
-				ui.Spacer(c)
-				if v.composerText != "" && !v.isRecognizing() {
-					clearBtn := ui.ButtonBase(c).
-						Label("清空").
-						Tooltip("清空").
-						Cursor(ui.CursorPointer).
-						Size(20, 20).
-						Radius(10).
-						Background(p.clearBg).
-						Center()
-					if clearBtn.Hovered() {
-						clearBtn.Background(p.icon)
-					}
-					if clearBtn.Clicked() {
-						v.clearComposer(c)
-					}
-					clearBtn.Children(func() {
-						fg := p.clearFg
-						if clearBtn.Hovered() && !p.dark {
-							fg = p.panel
-						}
-						ui.Icon(c, shared.CloseIcon).Size(11, 11).TextColor(fg)
-					})
-				}
-			})
-		}
 	})
 }
 
-func (v *bubbleView) renderLanguageBar(c *ui.Context, p bubblePalette) {
-	ui.Row(c).Height(38).Padding(2, 6).Radius(12).Background(p.control).AlignItems(ui.Center).Gap(2).Children(func() {
-		v.renderLanguageSelect(c.Key("source"), p, true)
-
-		swapDisabled := v.isRecognizing() || !v.canSwapLanguages()
-		swapBtn := ui.ButtonBase(c).
-			Label("交换语言").
-			Tooltip("交换语言").
-			Disabled(swapDisabled).
-			Cursor(ui.CursorPointer).
-			Size(26, 26).
-			Radius(6).
-			Center()
-		if !swapDisabled && swapBtn.Hovered() {
-			swapBtn.Background(p.hover)
+func (v *bubbleView) renderComposerTools(c *ui.Context, p bubblePalette) {
+	ui.Row(c).Padding(0).Margin(0, -4, 0, -5).MinHeight(26).AlignItems(ui.Center).Gap(2).Children(func() {
+		v.renderLanguageMenu(c.Key("source"), p, true)
+		v.renderSwapButton(c, p)
+		v.renderLanguageMenu(c.Key("target"), p, false)
+		ui.Spacer(c.Key("actions-spacer"))
+		hasText := strings.TrimSpace(v.composerText) != ""
+		hasClear := v.composerText != "" && !v.isRecognizing()
+		if !hasText && !hasClear {
+			return
 		}
-		if swapBtn.Clicked() {
-			v.swapLanguages()
-		}
-		swapBtn.Children(func() {
+		ui.Row(c.Key("composer-actions")).AlignItems(ui.Center).Gap(2).Children(func() {
+			if hasText {
+				lang := v.detected
+				if lang == "" {
+					lang = v.sourceLang
+				}
+				v.renderSpeakButton(c.Key("speak"), p, "朗读输入", "朗读输入", strings.TrimSpace(v.composerText), lang, true, 14)
+				renderCopyButton(c.Key("copy"), p, "复制原文", "复制原文", true, func() {
+					v.copyAndToast(c, v.composerText, "已复制原文")
+				})
+			}
+			if !hasClear {
+				return
+			}
+			if hasText {
+				ui.Box(c.Key("clear-sep")).Size(1, 12).Margin(0, 2).Background(p.pill)
+			}
+			clearBtn := ui.ButtonBase(c.Key("clear")).Label("清空").Tooltip("清空").
+				Cursor(ui.CursorPointer).Size(24, 24).Radius(6).Center().
+				OnClick(func() { v.clearComposer(c) })
 			color := p.icon
-			if swapDisabled {
-				color = p.muted.Alpha(0.4)
-			} else if swapBtn.Hovered() {
+			if clearBtn.Hovered() {
+				clearBtn.Background(p.hover)
 				color = p.iconStrong
 			}
-			ui.Icon(c, swapSVG).Size(15, 15).TextColor(color)
+			clearBtn.Children(func() {
+				ui.Icon(c, shared.CloseIcon).Size(14, 14).TextColor(color)
+			})
 		})
-
-		v.renderLanguageSelect(c.Key("target"), p, false)
 	})
 }
 
-func (v *bubbleView) renderLanguageSelect(c *ui.Context, p bubblePalette, source bool) {
-	selected, label := &v.targetLang, "目标语言"
+func (v *bubbleView) renderSwapButton(c *ui.Context, p bubblePalette) {
+	disabled := v.isRecognizing() || !v.canSwapLanguages()
+	btn := ui.ButtonBase(c.Key("swap")).Label("交换语言").Tooltip("交换语言").
+		Disabled(disabled).Cursor(ui.CursorPointer).Size(24, 24).Radius(6).Center().
+		OnClick(v.swapLanguages)
+	icon := swapSVG
+	var iconSize float32 = 13
+	color := p.icon
+	if disabled {
+		icon = directionSVG
+		iconSize = 12
+		color = p.muted.Alpha(0.45)
+	} else if btn.Hovered() {
+		btn.Background(p.hover)
+		color = p.iconStrong
+	}
+	btn.Children(func() {
+		ui.Icon(c, icon).Size(iconSize, iconSize).TextColor(color)
+	})
+}
+
+func (v *bubbleView) renderLanguageMenu(c *ui.Context, p bubblePalette, source bool) {
+	selected, current, label, automatic := v.targetLang, v.resultTargetLang(), "目标语言", "自动互译"
+	selectLanguage := v.setTargetLang
 	if source {
-		selected, label = &v.sourceLang, "源语言"
+		selected, current, label, automatic = v.sourceLang, v.sourceLang, "源语言", "自动检测"
+		selectLanguage = v.setSourceLang
 	}
 	languageName := func(code string) string {
-		if !source && code == "auto" {
-			return "自动互译"
+		if code == "auto" {
+			return automatic
 		}
 		return shared.LanguageName(code)
 	}
-	before := *selected
-	selectParts := ui.SelectBase(c, selected)
-	trigger := selectParts.Trigger.Label(label).Disabled(v.isRecognizing()).
-		Cursor(ui.CursorPointer).Grow(1).Basis(0).MinWidth(0).FillHeight().
-		Radius(9).Padding(0, 8).Center()
-	trigger.OnChange(func() {
-		// The base has already updated the bound field before this notice.
-		code := *selected
-		*selected = before
-		if source {
-			v.setSourceLang(code)
-		} else {
-			v.setTargetLang(code)
-		}
-	})
-	if !v.isRecognizing() && trigger.Hovered() {
+	detected := ""
+	if source {
+		detected = v.detectedDisplay()
+	}
+	displayValue := languageName(current)
+	if source && detected != "" {
+		displayValue = "自动 · " + detected
+	} else if !source && selected == "auto" && v.autoTargetLang != "" {
+		displayValue = "自动 · " + shared.LanguageName(v.autoTargetLang)
+	}
+	disabled := v.isRecognizing()
+	trigger := ui.ButtonBase(c).Label(label).Value(displayValue).Disabled(disabled).
+		Cursor(ui.CursorPointer).Height(24).Shrink(0).Radius(6).Padding(0, 5).Center()
+	textColor := p.muted
+	if disabled {
+		textColor = p.muted.Alpha(0.5)
+	} else if trigger.Hovered() {
 		trigger.Background(p.hover)
+		textColor = p.fg
 	}
 	trigger.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
-			name := languageName(*selected)
-			if !source && *selected == "auto" && v.autoTargetLang != "" {
-				name = "自动 · " + shared.LanguageName(v.autoTargetLang)
+			switch {
+			case source && detected != "":
+				prefixColor, detectedColor := p.muted, p.accentText
+				if disabled {
+					prefixColor, detectedColor = textColor, textColor
+				}
+				ui.RichText(c,
+					ui.Span{Text: "自动 · ", Color: prefixColor},
+					ui.Span{Text: detected, Color: detectedColor, Weight: 500},
+				).FontSize(12).SingleLine()
+			case !source && selected == "auto" && v.autoTargetLang != "":
+				prefixColor, resolvedColor := p.muted, p.fg
+				if disabled {
+					prefixColor, resolvedColor = textColor, textColor
+				}
+				ui.RichText(c,
+					ui.Span{Text: "自动 · ", Color: prefixColor},
+					ui.Span{Text: shared.LanguageName(v.autoTargetLang), Color: resolvedColor, Weight: 500},
+				).FontSize(12).SingleLine()
+			case selected != "auto":
+				fg := p.fg
+				if disabled {
+					fg = textColor
+				}
+				ui.Text(c, displayValue).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
+			default:
+				ui.Text(c, displayValue).FontSize(12).TextColor(textColor).SingleLine()
 			}
-			ui.Text(c, name).FontSize(13).TextColor(p.fg).SingleLine()
-			ui.Icon(c, shared.ChevronDown).Size(12, 12).TextColor(p.muted)
+			ui.Icon(c, shared.ChevronDown).Size(11, 11).TextColor(p.muted)
 		})
 	})
-	selectParts.Popup(func(panel ui.Element) {
-		// Match the committed trigger width; the select anchors the panel's
-		// start edge and flips it above the control when space is limited.
-		panel.Label(label+"选项").Width(trigger.Bounds().W).Padding(4).
-			Margin(4, 0, 0, 0).Radius(10).Background(p.panel).
-			Border(1, p.pill).Shadow(0, 4, 12, 0, ui.RGBA(0, 0, 0, 0.14))
+	trigger.Menu(func(m *ui.Menu) {
 		codes := append([]string{"auto"}, languages.List...)
-		_, windowH := c.Size()
-		bounds := trigger.Bounds()
-		room := max(bounds.Y-8, windowH-bounds.Y-bounds.H-8)
-		ui.Scroll(c).Height(min(float32(len(codes))*30, max(30, room-10))).Children(func() {
-			for _, code := range codes {
-				item := selectParts.Item(code).Height(30).Padding(0, 8).Radius(6).Cursor(ui.CursorPointer)
-				if item.Highlighted() {
-					item.Background(p.hover)
-				} else if code == *selected {
-					item.Background(p.control)
-				}
-				item.Children(func() {
-					ui.Text(c, languageName(code)).FontSize(13).TextColor(p.fg).SingleLine()
-				})
+		for _, code := range codes {
+			name := languageName(code)
+			if m.Item(name).ID(code).Radio(code == selected).Chosen() {
+				selectLanguage(code)
 			}
-		})
+		}
 	})
 }
 
@@ -1273,6 +1272,7 @@ func (v *bubbleView) renderResults(c *ui.Context, p bubblePalette) bool {
 	showing := v.showingServices()
 	if len(showing) == 0 {
 		if v.phase == "" && v.submittedText != "" && len(v.enabledServices()) == 0 {
+			ui.Box(c.Key("results-divider")).Height(1).Background(p.pill.Alpha(0.75))
 			ui.Row(c).Padding(12, 0).Gap(12).Wrap().Center().Children(func() {
 				ui.Text(c, "没有可用的翻译服务").FontSize(12).TextColor(p.muted)
 				v.renderLinkButton(c, p, "配置翻译服务", v.actions.openServiceSettings)
@@ -1281,6 +1281,7 @@ func (v *bubbleView) renderResults(c *ui.Context, p bubblePalette) bool {
 		return false
 	}
 
+	ui.Box(c.Key("results-divider")).Height(1).Background(p.pill.Alpha(0.75))
 	hasResult := false
 	ui.Column(c).Gap(8).Children(func() {
 		for _, svc := range showing {
@@ -1306,7 +1307,7 @@ func renderCardHeader(c *ui.Context, p bubblePalette, title string, collapsed, s
 	if collapsed {
 		label = "展开 " + title
 	}
-	ui.Box(c.Key("header-row")).Background(p.cardHead).Children(func() {
+	ui.Box(c.Key("header-row")).Children(func() {
 		header := ui.ButtonBase(c.Key("header")).Label(label).Expanded(!collapsed).
 			Cursor(ui.CursorPointer).OnClick(toggle)
 		content := header
@@ -1315,8 +1316,12 @@ func renderCardHeader(c *ui.Context, p bubblePalette, title string, collapsed, s
 			header.Absolute().Top(0).Right(0).Bottom(0).Left(0)
 			content = ui.Row(c.Key("header-content")).FillWidth().ZIndex(1).PassThrough()
 		}
-		content.Padding(7, 10, 7, 14).AlignItems(ui.Center).Gap(6).Children(func() {
-			ui.Text(c, title).FontSize(13).FontWeight(500).TextColor(p.fg.Alpha(0.9)).
+		topPad, bottomPad := float32(6), float32(2)
+		if collapsed {
+			bottomPad = 6
+		}
+		content.Padding(topPad, 8, bottomPad, 12).AlignItems(ui.Center).Gap(6).Children(func() {
+			ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(p.muted).
 				SingleLine().Ellipsis("…").MinWidth(0).PassThrough()
 			if goBack != nil {
 				const label = "返回上一词条"
@@ -1326,10 +1331,10 @@ func renderCardHeader(c *ui.Context, p bubblePalette, title string, collapsed, s
 			}
 			ui.Spacer(c).PassThrough()
 			if streaming {
-				ui.Text(c, "生成中").FontSize(12).TextColor(p.muted).SingleLine().PassThrough()
+				ui.Text(c, "生成中").FontSize(11.5).TextColor(p.accentText).SingleLine().PassThrough()
 			}
 			ui.Box(c).Size(24, 24).Shrink(0).Center().IgnoreInput(true).Children(func() {
-				color := p.muted
+				color := p.muted.Alpha(0.75)
 				if header.Hovered() {
 					color = p.fg
 				}
@@ -1380,7 +1385,7 @@ func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card
 		}
 
 		ready := !card.Loading && !card.Streaming && card.Err == ""
-		ui.Column(c).Padding(12, 14, 10, 14).Gap(6).Children(func() {
+		ui.Column(c).Padding(2, 12, 8, 12).Gap(6).Children(func() {
 			switch {
 			case hit != nil:
 				v.renderMDict(c, p, hit)
@@ -1391,10 +1396,10 @@ func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card
 				pulse := func(el ui.Element) float32 {
 					return 0.45 + 0.5*el.Loop("skel", 1200*time.Millisecond, ui.Bounce(ui.EaseInOut))
 				}
-				ui.Column(c).Padding(4, 0).Gap(8).Children(func() {
-					b1 := ui.Box(c).Height(13).WidthPercent(100).Radius(6).Background(shimmer)
+				ui.Column(c).Padding(3, 0).Gap(7).Children(func() {
+					b1 := ui.Box(c).Height(12).WidthPercent(100).Radius(6).Background(shimmer)
 					b1.Opacity(pulse(b1))
-					b2 := ui.Box(c).Height(13).WidthPercent(55).Radius(6).Background(shimmer)
+					b2 := ui.Box(c).Height(12).WidthPercent(55).Radius(6).Background(shimmer)
 					b2.Opacity(pulse(b2))
 				})
 			case card.Text != "":
@@ -1425,65 +1430,70 @@ func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card
 			if hit != nil {
 				v.renderMDictTools(c, p, hit, ready)
 			} else if card.Text != "" {
-				ui.Row(c).Padding(4, 0, 0, 0).AlignItems(ui.Center).Wrap().Gap(2).Children(func() {
+				ui.Row(c).Margin(0, -5, 0, -5).AlignItems(ui.Center).Gap(4).Children(func() {
 					if card.Dictionary != nil {
 						v.renderResultCopyButton(c.Key("copy"), p, "复制词条", "复制词条", card.Text, ready)
 						return
 					}
 
+					ui.Row(c).AlignItems(ui.Center).Gap(2).Shrink(0).Children(func() {
+						speakTip := "译文完成后可朗读"
+						if ready {
+							speakTip = "朗读"
+						}
+						v.renderSpeakButton(c.Key("speak"), p, "朗读 "+title, speakTip, card.Text, v.resultTargetLang(), ready, 14)
+
+						copyTip := "译文完成后可复制"
+						if ready {
+							copyTip = "复制"
+						}
+						v.renderResultCopyButton(c.Key("copy"), p, "复制 "+title, copyTip, card.Text, ready)
+						if ready && v.canReplaceOriginal() && strings.TrimSpace(card.Text) != "" {
+							v.renderReplaceButton(c.Key("replace"), p, title, card.Text)
+						}
+					})
+
 					if ready && v.resultTargetLang() == "en" && len(v.settings.CopyFormats) > 0 {
 						words := naming.SplitWords(card.Text)
 						if len(words) > 0 {
-							for _, style := range v.settings.CopyFormats {
-								val := naming.Format(words, style)
-								if val == "" {
-									continue
-								}
-								label := naming.Labels[style]
-								tag := naming.ChipTag(style)
-								chip := ui.ButtonBase(c).
-									Tooltip(label+"："+val).
-									Cursor(ui.CursorPointer).
-									MinWidth(24).
-									Height(24).
-									Padding(0, 5).
-									Radius(6).
-									Center()
-								if chip.Hovered() {
-									chip.Background(p.hover)
-								}
-								if chip.Clicked() {
-									v.copyAndToast(c, val, "已复制 "+label)
-								}
-								chip.Children(func() {
-									color := p.icon
-									if chip.Hovered() {
-										color = p.iconStrong
+							ui.Box(c.Key("formats-sep")).Size(1, 12).Margin(0, 2).Background(p.pill)
+							ui.Row(c).AlignItems(ui.Center).Wrap().Gap(2).Shrink(1).Children(func() {
+								for _, style := range v.settings.CopyFormats {
+									val := naming.Format(words, style)
+									if val == "" {
+										continue
 									}
-									ui.Text(c, tag).
-										Font("monospace").
-										FontSize(10).
-										LetterSpacing(-0.2).
-										TextColor(color).
-										SingleLine()
-								})
-							}
+									label := naming.Labels[style]
+									tag := naming.ChipTag(style)
+									chip := ui.ButtonBase(c).
+										Tooltip(label+"："+val).
+										Cursor(ui.CursorPointer).
+										MinWidth(22).
+										Height(22).
+										Padding(0, 5).
+										Radius(5).
+										Center()
+									if chip.Hovered() {
+										chip.Background(p.hover)
+									}
+									if chip.Clicked() {
+										v.copyAndToast(c, val, "已复制 "+label)
+									}
+									chip.Children(func() {
+										color := p.muted
+										if chip.Hovered() {
+											color = p.iconStrong
+										}
+										ui.Text(c, tag).
+											Font("monospace").
+											FontSize(10.5).
+											LetterSpacing(-0.2).
+											TextColor(color).
+											SingleLine()
+									})
+								}
+							})
 						}
-					}
-
-					speakTip := "译文完成后可朗读"
-					if ready {
-						speakTip = "朗读"
-					}
-					v.renderSpeakButton(c.Key("speak"), p, "朗读 "+title, speakTip, card.Text, v.resultTargetLang(), ready, 14)
-
-					copyTip := "译文完成后可复制"
-					if ready {
-						copyTip = "复制"
-					}
-					v.renderResultCopyButton(c.Key("copy"), p, "复制 "+title, copyTip, card.Text, ready)
-					if ready && v.canReplaceOriginal() && strings.TrimSpace(card.Text) != "" {
-						v.renderReplaceButton(c.Key("replace"), p, title, card.Text)
 					}
 				})
 			}

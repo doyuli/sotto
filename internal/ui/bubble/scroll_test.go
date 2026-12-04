@@ -133,13 +133,13 @@ func TestBubbleScrollInitialLongComposerNoHoverInk(t *testing.T) {
 	tt := ui.NewTester(v.render, 480, 360)
 	r := bubbleScrollInputRect(t, tt)
 	t.Logf("initial input offset=%g observed=%g alpha=%d pending=%t", v.composerScroll.Y, v.inputScrollbar.y, v.inputScrollbar.theme.Scrollbar.A, tt.FramePending())
-	assertBubbleScrollInk(t, tt, r, lightBubblePalette.composer, false)
+	assertBubbleScrollInk(t, tt, r, lightBubblePalette.panel, false)
 	before := v.composerScroll.Y
 	tt.Move(r.X+r.W-5, r.Y+20)
 	if v.composerScroll.Y != before {
 		t.Fatal("hover changed initial scroll offset")
 	}
-	assertBubbleScrollInk(t, tt, r, lightBubblePalette.composer, false)
+	assertBubbleScrollInk(t, tt, r, lightBubblePalette.panel, false)
 }
 
 func TestBubbleScrollVisibilityAndIndependentTimers(t *testing.T) {
@@ -153,7 +153,7 @@ func TestBubbleScrollVisibilityAndIndependentTimers(t *testing.T) {
 			check := func(body, input bool) {
 				t.Helper()
 				assertBubbleScrollInk(t, tt, bubbleScrollBodyRect(), p.panel, body)
-				assertBubbleScrollInk(t, tt, bubbleScrollInputRect(t, tt), p.composer, input)
+				assertBubbleScrollInk(t, tt, bubbleScrollInputRect(t, tt), p.panel, input)
 			}
 			check(false, false)
 			tt.Move(475, 100)
@@ -209,7 +209,7 @@ func TestBubbleScrollWheelPreservesOffsets(t *testing.T) {
 			scroll, indicator, bg, r := &v.scroll, &v.bodyScrollbar, lightBubblePalette.panel, bubbleScrollBodyRect()
 			x, y := float32(470), float32(250)
 			if input {
-				scroll, indicator, bg = &v.composerScroll, &v.inputScrollbar, lightBubblePalette.composer
+				scroll, indicator, bg = &v.composerScroll, &v.inputScrollbar, lightBubblePalette.panel
 				r = bubbleScrollInputRect(t, tt)
 				x, y = r.X+r.W/2, r.Y+r.H/2
 			}
@@ -244,7 +244,7 @@ func TestBubbleScrollKeyboardRevealWithoutExtraFrame(t *testing.T) {
 	tt.ClickAt(r.X+20, r.Y+15)
 	tt.Key(ui.Ctrl, ui.KeyHome)
 	tt.Advance(bubbleScrollbarDelay + bubbleScrollbarFade)
-	assertBubbleScrollInk(t, tt, r, lightBubblePalette.composer, false)
+	assertBubbleScrollInk(t, tt, r, lightBubblePalette.panel, false)
 	tt.Key(ui.Ctrl, ui.KeyEnd)
 	if v.composerScroll.Y <= 0 {
 		t.Fatal("Ctrl+End did not reveal the last line")
@@ -254,14 +254,14 @@ func TestBubbleScrollKeyboardRevealWithoutExtraFrame(t *testing.T) {
 	if v.inputScrollbar.y != v.composerScroll.Y || v.inputScrollbar.theme.Scrollbar.A == 0 {
 		t.Errorf("post-layout offset not observed: indicator=%g actual=%g alpha=%d pending=%t", v.inputScrollbar.y, v.composerScroll.Y, v.inputScrollbar.theme.Scrollbar.A, tt.FramePending())
 	}
-	assertBubbleScrollInk(t, tt, r, lightBubblePalette.composer, true)
+	assertBubbleScrollInk(t, tt, r, lightBubblePalette.panel, true)
 	before := v.composerScroll.Y
 	tt.Advance(899 * time.Millisecond)
-	assertBubbleScrollInk(t, tt, r, lightBubblePalette.composer, true)
+	assertBubbleScrollInk(t, tt, r, lightBubblePalette.panel, true)
 	tt.Advance(time.Millisecond)
-	assertBubbleScrollInk(t, tt, r, lightBubblePalette.composer, true)
+	assertBubbleScrollInk(t, tt, r, lightBubblePalette.panel, true)
 	tt.Advance(bubbleScrollbarFade)
-	assertBubbleScrollInk(t, tt, r, lightBubblePalette.composer, false)
+	assertBubbleScrollInk(t, tt, r, lightBubblePalette.panel, false)
 	if v.composerScroll.Y != before {
 		t.Fatal("hiding changed keyboard scroll offset")
 	}
@@ -278,7 +278,7 @@ func TestBubbleScrollDragSurvivesStationaryHold(t *testing.T) {
 			r, scroll, bg := bubbleScrollBodyRect(), &v.scroll, lightBubblePalette.panel
 			x, y := float32(470), float32(250)
 			if input {
-				r, scroll, bg = bubbleScrollInputRect(t, tt), &v.composerScroll, lightBubblePalette.composer
+				r, scroll, bg = bubbleScrollInputRect(t, tt), &v.composerScroll, lightBubblePalette.panel
 				x, y = r.X+r.W/2, r.Y+r.H/2
 			}
 			tt.Scroll(x, y, 0, 24)

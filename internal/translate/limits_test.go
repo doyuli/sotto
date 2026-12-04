@@ -94,7 +94,7 @@ func BenchmarkSplitLongText(b *testing.B) {
 	text := strings.Repeat("A paragraph of documentation.\n", 500)
 	b.ReportAllocs()
 	for b.Loop() {
-		parts := splitLongText(text, maxChunkRunes)
+		parts := splitLongText(text)
 		if len(parts) == 0 {
 			b.Fatal("empty")
 		}

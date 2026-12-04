@@ -9,9 +9,20 @@ import (
 const (
 	bubbleMargin    = 12
 	bubbleGap       = 16
-	bubbleMinHeight = 160
+	bubbleMinHeight = 96
 	bubbleMaxHeight = 760
 )
+
+func bubbleOpeningHeight(trigger, text string, status TaskStatus) int {
+	if text != "" {
+		return 240
+	}
+	// Empty OCR and selection panels can still need room for status and recovery.
+	if trigger == "input" && status.Phase == "" && status.Message == "" {
+		return 112
+	}
+	return 200
+}
 
 // bubblePlacement anchors the initial layout beside the selection. Its work
 // area also constrains the reading viewport after the first result arrives.

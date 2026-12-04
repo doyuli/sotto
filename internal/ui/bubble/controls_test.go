@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+
+	"sotto/internal/config"
 )
 
 func TestBubbleAutomaticTargetAcrossSubmissions(t *testing.T) {
@@ -60,10 +62,14 @@ func TestBubbleCanLockResolvedTarget(t *testing.T) {
 	v.applyState(BubbleState{SessionID: "lock", ReqID: "first", Trigger: "selection", Text: "早安", Settings: cfg}, false)
 	v.applyMeta(RunMetaMsg{ReqID: "first", TargetLang: "en", Services: cfg.Services.Enabled})
 	tt := ui.NewTester(v.render, 480, 700)
-	for _, label := range []string{"目标语言", "英语", "要翻译的原文"} {
-		if err := tt.Click(label); err != nil {
-			t.Fatal(err)
-		}
+	if err := tt.Click("目标语言"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("英语"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("要翻译的原文"); err != nil {
+		t.Fatal(err)
 	}
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("Good morning")
@@ -71,10 +77,11 @@ func TestBubbleCanLockResolvedTarget(t *testing.T) {
 	if len(runs) != 2 || runs[0].TargetLang != "en" || runs[1].Text != "Good morning" || runs[1].TargetLang != "en" {
 		t.Fatalf("manual target submissions = %+v", runs)
 	}
-	for _, label := range []string{"目标语言", "自动互译"} {
-		if err := tt.Click(label); err != nil {
-			t.Fatal(err)
-		}
+	if err := tt.Click("目标语言"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("自动互译"); err != nil {
+		t.Fatal(err)
 	}
 	if len(runs) != 3 || runs[2].TargetLang != "auto" {
 		t.Fatalf("restore automatic target = %+v", runs)
@@ -115,61 +122,148 @@ func TestBubbleCardWholeHeaderTogglesOnce(t *testing.T) {
 	}
 }
 
-func TestBubbleComposerMinimumTwoLines(t *testing.T) {
+func TestBubbleComposerGrowsWithText(t *testing.T) {
+	// Short input used to reserve an unused second line above the results.
 	cfg := testBubbleConfig()
 	v := newBubbleView(1, cfg, bubbleViewActions{})
 	v.applyState(BubbleState{ID: 1, Generation: 1, SessionID: "two-lines", ShowID: 1,
 		Trigger: "input", Settings: cfg}, true)
 	tt := ui.NewTester(v.render, 480, 360)
 	empty, ok := tt.Find("要翻译的原文")
-	if !ok || empty.H < 2*14*1.55 {
-		t.Fatalf("empty composer bounds=%+v found=%v, want at least two text lines", empty, ok)
+	if !ok || empty.H >= 2*14*1.55 {
+		t.Fatalf("empty composer bounds=%+v found=%v, want a compact single line", empty, ok)
 	}
 	tt.Type("one")
+	one, ok := tt.Find("要翻译的原文")
+	if !ok || one.H != empty.H {
+		t.Fatalf("short text changed the composer height: empty=%+v one=%+v found=%v", empty, one, ok)
+	}
 	tt.Key(ui.Shift, ui.KeyEnter)
 	tt.Type("two")
 	two, ok := tt.Find("要翻译的原文")
-	if !ok || two.H != empty.H || v.composerScroll.MaxY > 0 {
-		t.Fatalf("two lines changed minimum height or overflowed: empty=%+v two=%+v maxY=%v", empty, two, v.composerScroll.MaxY)
+	if !ok || two.H <= one.H || v.composerScroll.MaxY > 0 {
+		t.Fatalf("editor did not grow to fit the second line: one=%+v two=%+v maxY=%v", one, two, v.composerScroll.MaxY)
 	}
 }
 
-func TestBubbleLanguageSelectWidthKeyboardAndDismissal(t *testing.T) {
-	for _, height := range []int{240, 420} {
-		cfg := testBubbleConfig()
-		var runs []RunReq
-		var closes int
-		v := newBubbleView(1, cfg, bubbleViewActions{
-			run:   func(req RunReq) { runs = append(runs, req) },
-			close: func(string, int64, int64) bool { closes++; return true },
-		})
-		v.applyState(BubbleState{ID: 1, Generation: 1, SessionID: "language", ShowID: 1,
-			Trigger: "selection", Text: "hello", Settings: cfg}, false)
-		tt := ui.NewTester(v.render, 480, height)
-		for _, label := range []string{"源语言", "目标语言"} {
-			trigger, ok := tt.Find(label)
-			if !ok {
-				t.Fatalf("%s missing", label)
-			}
-			if err := tt.Click(label); err != nil {
-				t.Fatal(err)
-			}
-			panel, ok := tt.Find(label + "选项")
-			if !ok || panel.X != trigger.X || panel.W != trigger.W || panel.Y < 0 || panel.Y+panel.H > float32(height) {
-				t.Fatalf("height=%d %s trigger=%+v popup=%+v found=%v", height, label, trigger, panel, ok)
-			}
-			tt.Key(0, ui.KeyEscape)
-			if _, ok := tt.Find(label + "选项"); ok || closes != 0 {
-				t.Fatal("Escape must dismiss only the language popup")
-			}
-		}
-		if err := tt.Click("目标语言"); err != nil {
+func TestBubbleLanguageMenusKeyboardAndDismissal(t *testing.T) {
+	// Native menus float outside compact bubbles without changing window size.
+	cfg := testBubbleConfig()
+	var runs []RunReq
+	var closes int
+	v := newBubbleView(1, cfg, bubbleViewActions{
+		run:   func(req RunReq) { runs = append(runs, req) },
+		close: func(string, int64, int64) bool { closes++; return true },
+	})
+	v.applyState(BubbleState{ID: 1, Generation: 1, SessionID: "language", ShowID: 1,
+		Trigger: "selection", Text: "hello", Settings: cfg}, false)
+	tt := ui.NewTester(v.render, 480, 112)
+	for _, label := range []string{"源语言", "目标语言"} {
+		if err := tt.Click(label); err != nil {
 			t.Fatal(err)
 		}
-		tt.Key(0, ui.KeyEnd)
-		tt.Key(0, ui.KeyEnter)
-		if v.targetLang != "it" || len(runs) != 1 || runs[0].TargetLang != "it" {
-			t.Fatalf("keyboard selected target=%q runs=%+v", v.targetLang, runs)
+		if got := tt.Menu(); len(got) < 10 {
+			t.Fatalf("%s menu = %v, want full language list", label, got)
 		}
+		tt.CloseMenu()
+		if tt.Menu() != nil || closes != 0 {
+			t.Fatal("closing menu must leave bubble open")
+		}
+	}
+	if err := tt.Click("目标语言"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("意大利语"); err != nil {
+		t.Fatal(err)
+	}
+	if v.targetLang != "it" || len(runs) != 1 || runs[0].TargetLang != "it" {
+		t.Fatalf("selected target=%q runs=%+v", v.targetLang, runs)
+	}
+	for _, key := range []ui.Key{ui.KeyEnter, ui.KeyUp, ui.KeyDown} {
+		tt.Key(0, key)
+		if tt.Menu() == nil {
+			t.Fatalf("%v did not reopen focused language menu", key)
+		}
+		if err := tt.ChooseMenuItem("意大利语"); err != nil {
+			t.Fatal(err)
+		}
+		if len(runs) != 1 {
+			t.Fatalf("reselecting the current language sent another request: %+v", runs)
+		}
+	}
+}
+
+func TestBubbleOpeningFitsStatusActions(t *testing.T) {
+	for _, tc := range []struct {
+		trigger string
+		status  TaskStatus
+		action  string
+	}{
+		{trigger: "ocr", status: TaskStatus{Phase: "recognizing"}, action: "取消识别"},
+		{trigger: "selection", status: TaskStatus{
+			Phase: PhaseScreenshotRetry, Message: "为保留剪贴板内容，已跳过本次划词",
+		}, action: "截图翻译"},
+	} {
+		t.Run(tc.action, func(t *testing.T) {
+			cfg := testBubbleConfig()
+			cfg.BodyFontSize = config.MaxBodyFontSize
+			clicks := 0
+			v := newBubbleView(1, cfg, bubbleViewActions{
+				close:    func(string, int64, int64) bool { clicks++; return true },
+				startOCR: func() { clicks++ },
+			})
+			v.applyState(BubbleState{
+				SessionID: "opening", Trigger: tc.trigger, Phase: tc.status.Phase,
+				Message: tc.status.Message, Settings: cfg,
+			}, false)
+			// Before the first resize, an empty panel still needs to show its status action.
+			height := bubbleOpeningHeight(tc.trigger, "", tc.status)
+			tt := ui.NewTester(v.render, 480, height)
+			if err := tt.Click(tc.action); err != nil {
+				t.Fatal(err)
+			}
+			if clicks != 1 {
+				t.Fatalf("status action was unavailable at the opening height of %d DIP", height)
+			}
+		})
+	}
+}
+
+func TestBubbleEmptyHeightStaysCompactAcrossMenuOpen(t *testing.T) {
+	// Empty input should stay tightly fitted without expanding to fit a popup.
+	cfg := testBubbleConfig()
+	var heights []int
+	var tt *ui.Tester
+	v := newBubbleView(1, cfg, bubbleViewActions{
+		onHeightMeasured: func(m bubbleHeightMeasurement) {
+			h := bubbleLayoutHeight(m.height, bubbleMaxHeight)
+			heights = append(heights, h)
+			if tt != nil {
+				tt.SetSize(480, h)
+			}
+		},
+	})
+	v.applyState(BubbleState{ID: 1, Generation: 1, SessionID: "empty-h", ShowID: 1,
+		Trigger: "input", Settings: cfg}, true)
+	tt = ui.NewTester(v.render, 480, bubbleOpeningHeight("input", "", TaskStatus{}))
+	for range 3 {
+		tt.Frame()
+	}
+	if len(heights) == 0 || heights[len(heights)-1] >= 125 {
+		t.Fatalf("empty input measured heights = %v, want tight height under 125 DIP", heights)
+	}
+	compact := heights[len(heights)-1]
+
+	if err := tt.Click("源语言"); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		tt.Frame()
+	}
+	if tt.Menu() == nil {
+		t.Fatal("source menu did not open")
+	}
+	if got := heights[len(heights)-1]; got != compact {
+		t.Fatalf("open language menu changed height to %d, want %d", got, compact)
 	}
 }

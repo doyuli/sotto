@@ -25,9 +25,9 @@ The bubble and settings share these tokens and use the selected app theme. The d
 
 | Token | Light | Dark | Used by |
 |---|---|---|---|
-| `--panel` | `#ffffff` | `#222325` | bubble panel and top bar, settings window |
-| `--control` | `#f1f1f1` | `#2c2d2f` | language bar, active navigation, secondary buttons |
-| `--pill` | `#e7e7e7` | `#3a3b3d` | detected-language and service badges, usage track |
+| `--panel` | `#ffffff` | `#222325` | settings window, with the bubble override below |
+| `--control` | `#f1f1f1` | `#2c2d2f` | active navigation, secondary buttons |
+| `--pill` | `#e7e7e7` | `#3a3b3d` | service badges, usage track |
 | `--hover` | `#e9e9e9` | `#3a3b3d` | hover backgrounds |
 | `--fg` | `#202020` | `#f3f4f5` | primary text |
 | `--accent` | `#2f7fe8` | `#7db4ff` | brand mark, focus rings, primary actions |
@@ -35,15 +35,13 @@ The bubble and settings share these tokens and use the selected app theme. The d
 
 ## Bubble surface
 
-Operate. The translation bubble is a frameless 480-DIP desktop panel with a recessed composer and language bar. The result card title strip is darker than its body in both schemes.
+Operate. The translation bubble is a frameless 480-DIP desktop panel where the editable source sits directly on the clean panel canvas above an inline language/action bar and hairline divider, contrasting with borderless soft-tinted result cards below.
 
 | Token | Light | Dark | Used by |
 |---|---|---|---|
-| `--composer` | `#f4f4f4` | `#303132` | composer block |
-| `--card-head` | `#f1f1f1` | `#2c2d2f` | card title strip |
-| `--card-body` | `#f6f6f6` | `#303132` | card body |
-| `--muted` | `#5f5f5f` | `#a0a3a7` | secondary text, placeholder, secondary icons |
-| `--clear` | `#c9c9c9` | `#55575b` | clear button |
+| `--panel` | `#ffffff` | `#202124` | panel, top bar, and source input canvas |
+| `--card-body` | `#f5f6f8` | `#2a2b2f` | unified result card surface |
+| `--muted` | `#6b7280` | `#9aa0a6` | secondary text, placeholder, service titles |
 
 ## Settings surface
 
@@ -68,19 +66,18 @@ Each service drawer has a draft for its configuration fields. “保存配置”
 
 ## Type and shape
 
-- At the default reading size, the composer uses 14.5 DIP / 1.55 and cards use 14 DIP / 1.65. The reading size ranges from 12 to 24 DIP and scales the composer, results, and dictionary text together.
+- The reading size defaults to 14 DIP and ranges from 12 to 24 DIP. The composer text and its placeholder use the selected size at 1.5 line height, and translation results use it at 1.65. Dictionary text scales with the same setting.
 - The text-only overlay shares the reading size and reflows within its bounded window. Its line height scales from 23 DIP at the default size. With the bubble or overlay focused, hold Command on macOS or Ctrl on Windows. Press `+` or `=` to increase the saved size by 1 DIP, and `-` to decrease it by 1 DIP.
-- Radii: bubble 14 DIP, composer/language bar/cards 12 DIP, icons 6 DIP.
+- Radii: bubble 14 DIP, cards 12 DIP, icons 6 DIP.
 - Elevation: one soft panel shadow; cards use the surface ladder instead of borders.
 - Icons: 2 DIP stroke, 16 DIP in controls, muted by default, `--icon-strong` on hover.
 
 ## Components
 
-- **Top bar**: speech-bubble S mark at the left; settings, pin, and close at the right, in that order. Pinned bubbles drag by the whole bar.
-- **Composer**: textarea plus an inline row of speak, copy, detected-language badge, and clear. The textarea grows to 112 DIP, capped further at 18% of the bubble height on short work areas, then scrolls internally. The badge is hidden until a concrete language is known.
-- **Language bar**: one control with source select, swap, target select. Carets are drawn; source supports automatic detection or a manual language. No flags.
-- **Result cards**: deeper title strip, lighter body, collapse chevron (down expanded, left collapsed), full-height translation text with no card scrollbar, tools row with naming-style icons then speak/copy.
-- **Overflow and placement.** Position the bubble and fit its first result beside the selection where there is room. Once that result is visible, keep the top edge fixed and grow toward the bottom of the work area. The bubble is capped at 760 DIPs and stays within the display's 12 DIP margins. The header stays fixed while the composer, language bar, and results scroll below it. Content and composer scrollbar gutters stay reserved, and the thumbs fade after 900 ms of scroll inactivity. Pinned windows retain their dragged position.
+- **Top bar**: speech-bubble S mark at the left, with settings, pin, and close at the right in that order. The source edit hint appears here when no contextual status is shown. Pinned bubbles drag by the whole bar.
+- **Composer**: borderless source textarea directly on the panel canvas, starting at one line and growing to 112 DIP, capped further at 18% of the bubble height on short work areas, then scrolling internally. Directly beneath it sits a quiet panel-level control bar with native language menus and inline swap button on the left, and speak, copy, and clear icon buttons on the right. When automatic detection resolves the source, the source trigger displays `自动 · <language>` with the detected language in `--accent-text`. When automatic target resolves, the target trigger displays `自动 · <language>` while keeping the automatic option checked in its menu. Contextual status appears below the controls so it can change without moving the editor. A `1 DIP` hairline divider separates this source canvas from the soft-tinted result cards below.
+- **Result cards**: unified soft-tinted cards with a 12 DIP radius, quiet service label and collapse chevron (down expanded, left collapsed) at top, full-height translation text with no card scrollbar, and a compact left-aligned tools row with speak/copy/replace icons followed by a subtle vertical divider and naming-style chips.
+- **Overflow and placement.** Position the bubble and fit its first result beside the selection where there is room. Once that result is visible, keep the top edge fixed and grow toward the bottom of the work area. The bubble is capped at 760 DIPs and stays within the display's 12 DIP margins. The header stays fixed while the composer and results scroll below it. Content and composer scrollbar gutters stay reserved, and the thumbs fade after 900 ms of scroll inactivity. Pinned windows retain their dragged position.
 - **States**: skeleton lines until the first text arrives; streamed translations show cumulative text with a quiet “生成中” label in the title strip. Copy, speech, and naming formats become available only after successful completion. Interrupted translations retain their text with an incomplete notice and retry action. Red text plus retry for errors; empty composer hides the cards; focus rings use the accent.
 
 ## Screenshot overlay

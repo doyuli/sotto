@@ -174,14 +174,21 @@ func (m *Manager) CompleteCapture(cfg config.Settings, shown Shown, text string,
 
 func (m *Manager) FinishRun(win *mygo.Window, reqID string) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	var view *bubbleView
 	for _, b := range m.byID {
 		if b.win == win {
 			if cancel := b.runCancels[reqID]; cancel != nil {
 				cancel()
 				delete(b.runCancels, reqID)
+				view = b.view
 			}
+			break
 		}
+	}
+	m.mu.Unlock()
+	// Completion also covers dictionary misses, which publish no result.
+	if view != nil {
+		win.Update(func() { view.finishRun(reqID) })
 	}
 }
 

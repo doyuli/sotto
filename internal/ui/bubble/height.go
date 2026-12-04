@@ -46,12 +46,22 @@ func (b *bubble) stopHeightAnimation() {
 	}
 }
 
+func (measurement bubbleHeightMeasurement) targetHeight(current int, limit float64) int {
+	height := measurement.height
+	if measurement.holdHeight && !measurement.animate {
+		// Loading cards and the first stream chunks can be much shorter than
+		// the previous results. Keep the viewport until the new layout settles.
+		height = max(height, float64(current))
+	}
+	return bubbleLayoutHeight(height, limit)
+}
+
 func (m *Manager) resizeToContent(b *bubble, measurement bubbleHeightMeasurement) {
 	m.mu.Lock()
 	limit := b.maxHeight
 	m.mu.Unlock()
 	_, current := b.win.ContentSize()
-	target := bubbleLayoutHeight(measurement.height, limit)
+	target := measurement.targetHeight(current, limit)
 	if measurement.firstResult || !measurement.animate || b.view.reduceMotion || !b.win.IsVisible() || current > max(bubbleMinHeight, int(limit)) {
 		b.stopHeightAnimation()
 		m.reflow(b, true, target)

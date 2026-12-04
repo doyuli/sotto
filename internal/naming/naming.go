@@ -6,6 +6,7 @@ package naming
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // The naming styles, as stored in settings and shown in the bubble.
@@ -95,52 +96,40 @@ const Camel = "camel"
 // splitting into HTTP and Server) and between letters and digits.
 func SplitWords(s string) []string {
 	var words []string
-	var cur []rune
-	runes := []rune(s)
-	flush := func() {
-		if len(cur) > 0 {
-			words = append(words, string(cur))
-			cur = nil
+	start := 0
+	var prev rune
+	for i, r := range s {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			if prev != 0 {
+				words = append(words, s[start:i])
+			}
+			prev = 0
+			continue
 		}
-	}
-	for i, r := range runes {
-		switch {
-		case r == '_' || r == '-' || unicode.IsSpace(r):
-			flush()
-		case unicode.IsUpper(r):
-			if len(cur) > 0 {
-				prev := cur[len(cur)-1]
-				var next rune
-				if i+1 < len(runes) {
-					next = runes[i+1]
-				}
-				// Split before an upper case letter that follows a lower
-				// case letter or digit (getUser), or that starts a word
-				// after an acronym (HTTPServer).
-				if unicode.IsLower(prev) || unicode.IsDigit(prev) ||
-					(unicode.IsUpper(prev) && unicode.IsLower(next)) {
-					flush()
-				}
-			}
-			cur = append(cur, r)
-		case unicode.IsDigit(r):
-			if len(cur) > 0 && unicode.IsLetter(cur[len(cur)-1]) {
-				flush()
-			}
-			cur = append(cur, r)
-		case unicode.IsLetter(r):
-			if len(cur) > 0 && unicode.IsDigit(cur[len(cur)-1]) {
-				flush()
-			}
-			cur = append(cur, r)
-		default:
-			// Punctuation and symbols separate words: they must never
-			// survive into a camelCase/snake_case result.
-			flush()
+		if prev == 0 {
+			start = i
+		} else if wordBoundary(prev, r, s[i:]) {
+			words = append(words, s[start:i])
+			start = i
 		}
+		prev = r
 	}
-	flush()
+	if prev != 0 {
+		words = append(words, s[start:])
+	}
 	return words
+}
+
+func wordBoundary(prev, current rune, tail string) bool {
+	if unicode.IsDigit(prev) != unicode.IsDigit(current) {
+		return true
+	}
+	if !unicode.IsUpper(current) {
+		return false
+	}
+	// The last capital starts the next word in an acronym such as HTTPServer.
+	next, _ := utf8.DecodeRuneInString(tail[utf8.RuneLen(current):])
+	return unicode.IsLower(prev) || (unicode.IsUpper(prev) && unicode.IsLower(next))
 }
 
 // Format joins words in the given style. Letters after the first of each

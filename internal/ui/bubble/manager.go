@@ -238,11 +238,7 @@ func (m *Manager) ShowTask(cfg config.Settings, trigger, text string, anchor *An
 		b.stopHeightAnimation()
 		b.win.Hide()
 		b.keepTop = false
-		initialH := 200
-		if text != "" {
-			initialH = 240
-		}
-		b.setContentSize(480, initialH)
+		b.setContentSize(480, bubbleOpeningHeight(trigger, text, status))
 		m.position(b, trigger, anchor)
 		m.reflow(b, true, 0)
 		m.mu.Lock()
@@ -631,7 +627,7 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 		Panel:           true, // floats over every app, out of the taskbar
 		SkipTaskbar:     true,
 		CornerRadius:    14,
-		BackgroundColor: "light-dark(#ffffff, #222325)",
+		BackgroundColor: "light-dark(#ffffff, #202124)",
 	})
 	b.win.OnResize(func() { m.reflow(b, true, 0) })
 	b.win.OnMove(func() { m.reflow(b, false, 0) })

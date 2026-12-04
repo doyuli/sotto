@@ -59,6 +59,65 @@ func TestMDictShowsLoadingUntilPreviewLoads(t *testing.T) {
 	}
 }
 
+func TestMDictPreviewHeightHoldIsScopedToARefresh(t *testing.T) {
+	cfg := testBubbleConfig()
+	cfg.Services.Enabled = []string{"dictionary"}
+	cfg.Services.Order = cfg.Services.Enabled
+	height := 480
+	var run RunReq
+	v := newBubbleView(1, cfg, bubbleViewActions{
+		run: func(req RunReq) { run = req },
+		onHeightMeasured: func(m bubbleHeightMeasurement) {
+			height = m.targetHeight(height, bubbleMaxHeight)
+		},
+	})
+	v.applyState(BubbleState{
+		SessionID: "mdict-refresh", ReqID: "old", Text: "hello", Settings: cfg,
+	}, true)
+	v.setMDictVisible(true)
+	msg := TranslationUpdateMsg{
+		ReqID: "old", Service: "dictionary", MDict: &translate.MDictResult{
+			Hits: []translate.MDictHit{{ID: "book", Title: "词典", Definition: "你好"}},
+		},
+	}
+	v.applyResult(msg)
+	// Stand in for the native preview's loading state while Tester lays out its text fallback.
+	v.mdict.loading = true
+	tt := ui.NewTester(v.render, 480, 480)
+	tt.Frame()
+	if height >= 480 {
+		t.Fatalf("an ordinary preview retained the opening height of %d DIP", height)
+	}
+
+	msg.MDict.Hits[0].Definition = strings.Repeat("较长释义\n", 15)
+	v.applyResult(msg)
+	tt.Frame()
+	before := height
+	if before < 400 {
+		t.Fatalf("the long entry only reached %d DIP", before)
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("world")
+	tt.Key(0, ui.KeyEnter)
+	if run.Text != "world" {
+		t.Fatalf("the edited query was not submitted: %+v", run)
+	}
+	msg.ReqID = run.ReqID
+	msg.MDict.Hits[0].Definition = "世界"
+	v.applyResult(msg)
+	v.mdict.loading = true
+	v.finishRun(run.ReqID)
+	tt.Frame()
+	if height != before {
+		t.Fatalf("the refreshed entry resized during preview load: %d → %d", before, height)
+	}
+	v.applyMDictLayout(nil, 0, 52, -1, false)
+	tt.Frame()
+	if height >= before {
+		t.Fatalf("the loaded preview retained the previous height of %d DIP", height)
+	}
+}
+
 func TestMDictUsesBubbleScrollForLongEntriesAndLinks(t *testing.T) {
 	// The fixed inner viewport hid the rest of the article from the bubble's scroll.
 	v := newBubbleView(1, testBubbleConfig(), bubbleViewActions{})

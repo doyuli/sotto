@@ -75,7 +75,7 @@ func TestBubbleWorkAreas(t *testing.T) {
 			{X: work.X + work.Width/2, Y: work.Y + work.Height/2},
 		} {
 			p := newBubblePlacement(mygo.Display{ID: 1, WorkArea: work}, point, false, 480)
-			for _, h := range []int{160, 240, height} {
+			for _, h := range []int{bubbleMinHeight, 240, height} {
 				x, y := p.position(480, h)
 				if x < work.X || x+480 > work.X+work.Width || y < work.Y+12 || y+h > work.Y+work.Height-12 {
 					t.Fatalf("bubble %d,%d 480x%d outside %+v", x, y, h, work)
@@ -112,14 +112,14 @@ func TestBubblePlacementRefreshAfterDisplayChanges(t *testing.T) {
 			if p.point.X < work.X || p.point.X >= work.X+work.Width || p.point.Y < work.Y || p.point.Y >= work.Y+work.Height {
 				t.Fatalf("stale anchor %+v outside %+v", p.point, work)
 			}
-			for _, height := range []int{160, bubbleHeightLimit(work)} {
+			for _, height := range []int{bubbleMinHeight, bubbleHeightLimit(work)} {
 				x, y := p.position(480, height)
 				if x < work.X+12 || x+480 > work.X+work.Width-12 || y < work.Y+12 || y+height > work.Y+work.Height-12 {
 					t.Fatalf("refreshed bubble %d,%d 480x%d outside %+v", x, y, height, work)
 				}
 			}
 			if tt.input {
-				x, _ := p.position(480, 160)
+				x, _ := p.position(480, bubbleMinHeight)
 				if wantX := work.X + (work.Width-480)/2; x != wantX {
 					t.Fatalf("draft x = %d; want centered at %d", x, wantX)
 				}
@@ -208,7 +208,7 @@ func TestBubblePositionProgrammaticMovesDoNotConsumeNextDrag(t *testing.T) {
 func TestBubbleManualPositionSurvivesContentHeightChanges(t *testing.T) {
 	work := mygo.Rectangle{X: 1920, Width: 1280, Height: 680}
 	x, y := 2100, 200
-	for _, height := range []int{240, 160, 400, 160} {
+	for _, height := range []int{240, bubbleMinHeight, 400, bubbleMinHeight} {
 		x, y = clampBubblePosition(work, x, y, 480, height)
 		if x != 2100 || y != 200 {
 			t.Fatalf("height %d moved manual position to %d,%d", height, x, y)
@@ -220,7 +220,7 @@ func TestBubbleManualPositionSurvivesContentHeightChanges(t *testing.T) {
 	if x != 2100 || y != bubbleMargin || height != 656 {
 		t.Fatalf("monitor-constrained position = %d,%d height %d", x, y, height)
 	}
-	if nextX, nextY := clampBubblePosition(work, x, y, 480, 160); nextX != x || nextY != y {
+	if nextX, nextY := clampBubblePosition(work, x, y, 480, bubbleMinHeight); nextX != x || nextY != y {
 		t.Fatal("folding restored an old anchor after clamped growth")
 	}
 }
@@ -235,7 +235,7 @@ func TestBubbleMeasuredHeightUsesNativeUnitsAndWorkArea(t *testing.T) {
 		{"fractional height", 200.5, 760, 201},
 		{"work area", 500, 300, 300},
 		{"fractional work area", 500, 300.5, 301},
-		{"minimum", 80, 760, 160},
+		{"minimum", 80, 760, bubbleMinHeight},
 		{"maximum", 1e100, 760, 760},
 		{"absolute maximum", 1e100, 1000, 760},
 		{"rounding tolerance", 200.001, 760, 200},

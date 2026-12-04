@@ -81,6 +81,59 @@ func TestBubbleBodyFontZoomScalesComposerTranslationAndDictionary(t *testing.T) 
 	}
 }
 
+func TestBubbleComposerMatchesBodyFontSize(t *testing.T) {
+	// A separate composer font scale made both the prompt and typed text larger than the saved size.
+	const prompt = "输入要翻译的文本，回车翻译…"
+	cfg := testBubbleConfig()
+	v := newBubbleView(1, cfg, bubbleViewActions{})
+	v.applyState(BubbleState{SessionID: "font", Trigger: "input", Settings: cfg}, true)
+	tt := ui.NewTester(v.render, 480, 700)
+	tt.SetDark(false)
+
+	inkWidth := func(tester *ui.Tester, label string) int {
+		t.Helper()
+		bounds, ok := tester.Find(label)
+		if !ok {
+			t.Fatalf("missing %q", label)
+		}
+		img := tester.Image()
+		left, right := int(bounds.X+bounds.W), -1
+		for y := int(bounds.Y); y < int(bounds.Y+bounds.H); y++ {
+			for x := int(bounds.X); x < int(bounds.X+bounds.W); x++ {
+				if img.RGBAAt(x, y).B < 225 {
+					left, right = min(left, x), max(right, x)
+				}
+			}
+		}
+		if right < left {
+			t.Fatalf("%q drew no text", label)
+		}
+		return right - left + 1
+	}
+	for _, size := range []int{config.MinBodyFontSize, config.DefaultBodyFontSize, config.MaxBodyFontSize} {
+		cfg.BodyFontSize = size
+		v.ApplySettings(cfg)
+		tt.Frame()
+		reference := ui.NewTester(func(c *ui.Context) {
+			ui.Column(c).Fill().Background(ui.Hex("#ffffff")).Children(func() {
+				ui.Text(c, prompt).FontSize(float32(size)).TextColor(ui.Hex("#202020")).LineHeight(1.5)
+			})
+		}, 480, 60)
+		reference.SetDark(false)
+		want := inkWidth(reference, prompt)
+		for _, state := range []string{"placeholder", "entered text"} {
+			if state == "entered text" {
+				tt.Type(prompt)
+			}
+			if got := inkWidth(tt, "要翻译的原文"); got < want-2 || got > want+2 {
+				t.Errorf("%d DIP %s drew %d pixels wide, want about %d", size, state, got, want)
+			}
+		}
+		tt.Key(ui.Cmd, ui.KeyA)
+		tt.Key(0, ui.KeyBackspace)
+	}
+}
+
 func TestBubbleViewComposerSubmitAndClear(t *testing.T) {
 	var runs []RunReq
 	var canceled []int64
@@ -304,7 +357,7 @@ func TestBubbleViewStreamingErrorRetryAndNamingChips(t *testing.T) {
 	})
 	tt.Frame()
 
-	if !tt.HasText("识别为 中文（简体）") {
+	if !tt.HasText("自动 · 中文（简体）") {
 		t.Fatalf("missing detected badge, texts=%v", tt.Texts())
 	}
 	if err := tt.Click("aB"); err != nil {
@@ -381,26 +434,21 @@ func TestBubbleViewLanguageMenuAndSwap(t *testing.T) {
 		Settings:   cfg,
 	}, false)
 
-	tt := ui.NewTester(v.render, 480, 420)
-	if err := tt.Click("交换语言"); err != nil {
-		t.Fatalf("Click disabled swap: %v", err)
+	tt := ui.NewTester(v.render, 480, 160)
+	swap, ok := tt.Find("交换语言")
+	if !ok || swap.H <= 0 {
+		t.Fatal("swap button should be visible between source and target")
 	}
+	tt.ClickAt(swap.X+swap.W/2, swap.Y+swap.H/2)
 	if len(runs) != 0 {
 		t.Fatalf("swap ran while source was auto with no detection: %+v", runs)
 	}
 
-	r, ok := tt.Find("源语言")
-	if !ok {
-		t.Fatal("source language button not found")
+	if err := tt.Click("源语言"); err != nil {
+		t.Fatal(err)
 	}
-	tt.Press(r.X+r.W/2, r.Y+r.H/2)
-	tt.Release(r.X+r.W/2, r.Y+r.H/2)
-	panel, ok := tt.Find("源语言选项")
-	if !ok || panel.X != r.X || panel.W != r.W {
-		t.Fatalf("source popup = %+v found=%v, want x=%v width=%v", panel, ok, r.X, r.W)
-	}
-	if err := tt.Click("英语"); err != nil {
-		t.Fatalf("Click 英语: %v", err)
+	if err := tt.ChooseMenuItem("英语"); err != nil {
+		t.Fatal(err)
 	}
 	if len(runs) != 1 || runs[0].SourceLang != "en" || runs[0].TargetLang != "zh-HANS" {
 		t.Fatalf("after choosing source=en runs=%+v", runs)
@@ -558,7 +606,7 @@ func TestSelectionNoticeSurvivesInputError(t *testing.T) {
 	}
 }
 
-func TestBubbleViewComposerFocusAcrossDirtyBanner(t *testing.T) {
+func TestBubbleViewComposerStaysPutWhileEditingAndSubmitting(t *testing.T) {
 	var runs []RunReq
 	cfg := testBubbleConfig()
 	v := newBubbleView(1, cfg, bubbleViewActions{
@@ -574,6 +622,8 @@ func TestBubbleViewComposerFocusAcrossDirtyBanner(t *testing.T) {
 
 	tt := ui.NewTester(v.render, 480, 560)
 	const dirtyBanner = "原文已修改，按 Enter 重新翻译"
+	// Showing the edit hint above the editor used to move it as the user typed.
+	before := bubbleScrollInputRect(t, tt)
 	if got := v.statusMessage(); got != "" {
 		t.Fatalf("initial banner = %q, want none", got)
 	}
@@ -588,6 +638,9 @@ func TestBubbleViewComposerFocusAcrossDirtyBanner(t *testing.T) {
 	}
 	if !tt.HasText(dirtyBanner) {
 		t.Errorf("dirty banner missing after edit, texts=%v", tt.Texts())
+	}
+	if edited := bubbleScrollInputRect(t, tt); edited != before {
+		t.Errorf("edit moved the composer from %+v to %+v", before, edited)
 	}
 	tt.Type("Y")
 	if v.composerText != "hXYello" || !tt.Focused("要翻译的原文") {
@@ -605,6 +658,144 @@ func TestBubbleViewComposerFocusAcrossDirtyBanner(t *testing.T) {
 	}
 	if !tt.Focused("要翻译的原文") {
 		t.Error("composer lost focus when submit removed the dirty banner")
+	}
+	if submitted := bubbleScrollInputRect(t, tt); submitted != before {
+		t.Errorf("submit moved the composer from %+v to %+v", before, submitted)
+	}
+}
+
+func TestBubbleEditingReplacesContextHintWithoutMovingComposer(t *testing.T) {
+	for _, tc := range []struct {
+		name, trigger, message, hint string
+	}{
+		{name: "OCR", trigger: "ocr", hint: "识别文字可直接修改，按 Enter 重新翻译"},
+		{
+			name: "clipboard", trigger: "selection",
+			message: "剪贴板未恢复，已保留较新的剪贴板内容", hint: "剪贴板未恢复，已保留较新的剪贴板内容",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := testBubbleConfig()
+			v := newBubbleView(1, cfg, bubbleViewActions{})
+			v.applyState(BubbleState{
+				SessionID: "editing", Trigger: tc.trigger, Message: tc.message, Text: "original", Settings: cfg,
+			}, true)
+			tt := ui.NewTester(v.render, 480, 300)
+			before := bubbleScrollInputRect(t, tt)
+			if !tt.HasText(tc.hint) {
+				t.Fatalf("initial hint is missing: %v", tt.Texts())
+			}
+			// OCR showed both hints at once, and submitting a clipboard warning moved the editor.
+			tt.Type("text")
+			if tt.HasText(tc.hint) || !tt.HasText("原文已修改，按 Enter 重新翻译") {
+				t.Fatalf("edit did not replace the initial hint: %v", tt.Texts())
+			}
+			if tc.trigger == "ocr" && !tt.HasText("重新框选") {
+				t.Fatal("editing hid the OCR action")
+			}
+			if edited := bubbleScrollInputRect(t, tt); edited != before {
+				t.Fatalf("editing moved the composer from %+v to %+v", before, edited)
+			}
+			tt.Key(0, ui.KeyEnter)
+			if submitted := bubbleScrollInputRect(t, tt); submitted != before {
+				t.Fatalf("submitting moved the composer from %+v to %+v", before, submitted)
+			}
+		})
+	}
+}
+
+func TestBubbleViewResubmitKeepsHeightUntilRunFinishes(t *testing.T) {
+	for _, dictionaryOnly := range []bool{false, true} {
+		name := "shorter translation"
+		if dictionaryOnly {
+			name = "dictionary miss"
+		}
+		t.Run(name, func(t *testing.T) {
+			cfg := testBubbleConfig()
+			service := "google"
+			if dictionaryOnly {
+				service = "dictionary"
+			}
+			cfg.Services.Enabled = []string{service}
+			cfg.Services.Order = cfg.Services.Enabled
+			var runs []RunReq
+			var heights []int
+			height := 240
+			v := newBubbleView(1, cfg, bubbleViewActions{
+				run: func(req RunReq) { runs = append(runs, req) },
+				onHeightMeasured: func(m bubbleHeightMeasurement) {
+					height = m.targetHeight(height, bubbleMaxHeight)
+					heights = append(heights, height)
+				},
+			})
+			v.applyState(BubbleState{
+				SessionID: "input", ReqID: "old", Trigger: "input", Text: "hello", Settings: cfg,
+			}, true)
+			old := TranslationUpdateMsg{ReqID: "old", Service: service, Text: strings.Repeat("Previous result\n", 14)}
+			if dictionaryOnly {
+				entry := &translate.DictionaryEntry{
+					Word: "hello", Definitions: []translate.Definition{{Text: old.Text}},
+				}
+				old.Dictionary = entry
+			}
+			v.applyResult(old)
+			tt := ui.NewTester(v.render, 480, height)
+			settle := func() {
+				for range 4 {
+					tt.Frame()
+					tt.SetSize(480, height)
+				}
+			}
+			settle()
+			before := height
+			if before < 300 {
+				t.Fatalf("fixture did not size to the long result: %v", heights)
+			}
+			heights = nil
+
+			// The short loading layout used to collapse a window with long results.
+			tt.Key(ui.Cmd, ui.KeyA)
+			tt.Type("world")
+			tt.Key(0, ui.KeyEnter)
+			settle()
+			tt.Key(0, ui.KeyEnter)
+			if len(runs) != 2 || runs[1].Text != "world" {
+				t.Fatalf("expected two submissions for the edited query, got %+v", runs)
+			}
+			current := runs[1].ReqID
+			v.finishRun(runs[0].ReqID)
+			v.applyMeta(RunMetaMsg{ReqID: current, Services: cfg.Services.Enabled})
+			settle()
+			if !tt.Focused("要翻译的原文") {
+				t.Fatal("refresh lost composer focus")
+			}
+			if tt.HasText(old.Text) {
+				t.Fatal("the previous result remained visible in the new query")
+			}
+			if !dictionaryOnly {
+				msg := TranslationUpdateMsg{ReqID: current, Service: service, Text: "新译文", Streaming: true}
+				v.applyResult(msg)
+				settle()
+				msg.Streaming = false
+				v.applyResult(msg)
+				settle()
+				if !tt.HasText(msg.Text) {
+					t.Fatal("the new translation did not appear")
+				}
+			}
+			for _, pending := range heights {
+				if pending != before {
+					t.Fatalf("refresh resized the panel before completion: %d → %v", before, heights)
+				}
+			}
+
+			// A dictionary miss completes without a result update.
+			v.finishRun(current)
+			settle()
+			if height >= before {
+				t.Fatalf("refresh did not fit its final content: %d → %v", before, heights)
+			}
+		})
 	}
 }
 

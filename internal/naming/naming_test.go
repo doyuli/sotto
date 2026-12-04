@@ -38,6 +38,7 @@ func TestSplitWords(t *testing.T) {
 		{"getUserInfo", []string{"get", "User", "Info"}},
 		{"HTTPServer", []string{"HTTP", "Server"}},
 		{"getUserID42", []string{"get", "User", "ID", "42"}},
+		{"ÉtéHTTPÉcran２号", []string{"Été", "HTTP", "Écran", "２", "号"}},
 		{"user_info", []string{"user", "info"}},
 		{"USER-INFO", []string{"USER", "INFO"}},
 		{"user  name", []string{"user", "name"}},
@@ -52,6 +53,14 @@ func TestSplitWords(t *testing.T) {
 		if got := SplitWords(tt.in); !reflect.DeepEqual(got, tt.want) {
 			t.Errorf("SplitWords(%q) = %q, want %q", tt.in, got, tt.want)
 		}
+	}
+}
+
+func BenchmarkSplitWords(b *testing.B) {
+	text := strings.Repeat("parseHTTPResponse2: user_name. ", 32)
+	b.ReportAllocs()
+	for b.Loop() {
+		SplitWords(text)
 	}
 }
 

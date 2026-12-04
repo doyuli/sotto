@@ -115,7 +115,7 @@ func (r *recordingTranslator) Translate(_ context.Context, req Request, _ KeySto
 
 func TestSplitLongText(t *testing.T) {
 	text := strings.Repeat("这是第一句。", 500) // 3000 runes
-	parts := splitLongText(text, maxChunkRunes)
+	parts := splitLongText(text)
 	if len(parts) < 2 {
 		t.Fatalf("split into %d parts, want more than one", len(parts))
 	}
@@ -127,7 +127,7 @@ func TestSplitLongText(t *testing.T) {
 			t.Errorf("part has %d runes, over the %d limit", n, maxChunkRunes)
 		}
 	}
-	if got := splitLongText("hello", maxChunkRunes); len(got) != 1 || got[0] != "hello" {
+	if got := splitLongText("hello"); len(got) != 1 || got[0] != "hello" {
 		t.Errorf("short text = %q, want it whole", got)
 	}
 }
@@ -150,6 +150,30 @@ func TestRunWithMergesChunks(t *testing.T) {
 	}
 	if res.Service != "x" || !strings.Contains(res.Text, "这是一个很长的段落") {
 		t.Errorf("merged result = %+v", res)
+	}
+}
+
+func TestPreparePartsUTF8ByteLimit(t *testing.T) {
+	// A chunk of supplementary characters can fit the rune budget but exceed 6000 bytes.
+	const byteLimit = 6000
+	for _, tc := range []struct {
+		name, text, first string
+	}{
+		{"exact limit", strings.Repeat("𠮷", 1500), strings.Repeat("𠮷", 1500)},
+		{"crossing limit", strings.Repeat("𠮷", 1499) + "字😀", strings.Repeat("𠮷", 1499) + "字"},
+		{"prefer punctuation", strings.Repeat("😀", 1490) + "。" + strings.Repeat("𠮷", 12), strings.Repeat("😀", 1490) + "。"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parts, err := prepareParts(tc.text)
+			if err != nil || len(parts) == 0 || parts[0] != tc.first || strings.Join(parts, "") != tc.text {
+				t.Fatalf("incorrect split into %d parts: %v", len(parts), err)
+			}
+			for _, part := range parts {
+				if len(part) == 0 || len(part) > byteLimit {
+					t.Errorf("chunk has %d bytes", len(part))
+				}
+			}
+		})
 	}
 }
 

@@ -10,8 +10,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"sotto/internal/config"
 	"sotto/internal/keys"
@@ -140,12 +138,6 @@ func Test(ctx context.Context, name string, cfg config.Settings, k KeyStore) err
 	}
 	return fmt.Errorf("未知的翻译服务")
 }
-
-// maxChunkRunes is the largest piece sent in one request. Baidu's free
-// endpoint rejects bodies over 6000 bytes (about 2000 Han characters);
-// 1800 runes stays under that for every service and still keeps many
-// paragraph boundaries intact.
-const maxChunkRunes = 1800
 
 // RunWith runs the configured members of the supplied service list.
 func RunWith(ctx context.Context, all []Translator, cfg config.Settings, k KeyStore, req Request, emit func(Result)) {
@@ -334,42 +326,6 @@ func translateParts(ctx context.Context, t Translator, req Request, k KeyStore, 
 		}
 	}
 	return result, nil
-}
-
-// splitLongText cuts text at paragraph, sentence or whitespace
-// boundaries into pieces of at most limit runes. A single run longer than
-// limit is cut hard so progress is always possible.
-func splitLongText(text string, limit int) []string {
-	if limit <= 0 || utf8.RuneCountInString(text) <= limit {
-		return []string{text}
-	}
-	var out []string
-	for start := 0; start < len(text); {
-		end, cut := start, start
-		for count := 0; end < len(text) && count < limit; count++ {
-			r, size := utf8.DecodeRuneInString(text[end:])
-			end += size
-			if isChunkBreak(r) {
-				cut = end
-			}
-		}
-		if end == len(text) || cut == start {
-			cut = end
-		}
-		out = append(out, text[start:cut])
-		start = cut
-	}
-	return out
-}
-
-// isChunkBreak reports runes a chunk may end on.
-func isChunkBreak(r rune) bool {
-	switch r {
-	case '\n', '。', '！', '？', '；', '：', '，', '、',
-		'.', '!', '?', ';', ':', ',':
-		return true
-	}
-	return unicode.IsSpace(r)
 }
 
 // orderTranslators puts the services in the card order, appending any the

@@ -3,6 +3,7 @@ package ocr
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // cleanText is the single post-processing step every engine's output goes
@@ -31,7 +32,7 @@ func cleanText(s string) string {
 			// Zero-width spaces/joiners, BOM, soft hyphen, bidi overrides.
 		case r == '\uFFFD' || r == '\uFFFC':
 			// Replacement character and object-replacement character.
-		case r >= 0xE000 && r <= 0xF8FF:
+		case unicode.Is(unicode.Co, r):
 			// Private use: OCR's stand-in for glyphs it cannot map.
 		case r >= 0xFDD0 && r <= 0xFDEF, r&0xFFFE == 0xFFFE:
 			// Unicode noncharacters.
@@ -63,30 +64,36 @@ func cleanText(s string) string {
 	return strings.Join(out, "\n")
 }
 
-// cjkText joins the single spaces Windows' OCR inserts between Han and
+// cjkText joins runs of spaces Windows' OCR inserts between Han and
 // kana glyphs — it does not know these scripts run without word spaces —
 // while keeping the spaces around Latin words. A CJK line that reaches
 // the translator as "划 词 翻 译" translates poorly.
 func cjkText(s string) string {
-	runes := []rune(s)
-	out := make([]rune, 0, len(runes))
-	for i, r := range runes {
-		if r == ' ' {
-			j := i - 1
-			for j >= 0 && runes[j] == ' ' {
-				j--
-			}
-			k := i + 1
-			for k < len(runes) && runes[k] == ' ' {
-				k++
-			}
-			if j >= 0 && k < len(runes) && cjkSpaceSide(runes[j]) && cjkSpaceSide(runes[k]) {
-				continue
-			}
+	var out strings.Builder
+	kept := 0
+	for pos := 0; pos < len(s); {
+		gap := strings.IndexByte(s[pos:], ' ')
+		if gap < 0 {
+			break
 		}
-		out = append(out, r)
+		start := pos + gap
+		end := start + 1
+		for end < len(s) && s[end] == ' ' {
+			end++
+		}
+		left, _ := utf8.DecodeLastRuneInString(s[:start])
+		right, _ := utf8.DecodeRuneInString(s[end:])
+		if cjkSpaceSide(left) && cjkSpaceSide(right) {
+			out.WriteString(s[kept:start])
+			kept = end
+		}
+		pos = end
 	}
-	return string(out)
+	if kept == 0 {
+		return s
+	}
+	out.WriteString(s[kept:])
+	return out.String()
 }
 
 // isCJK reports whether a rune belongs to a script written without

@@ -1,6 +1,9 @@
 package ocr
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestCJKText(t *testing.T) {
 	tests := []struct {
@@ -9,6 +12,8 @@ func TestCJKText(t *testing.T) {
 		{"划 词 翻 译", "划词翻译"},
 		{"自 动 检 测 语 言", "自动检测语言"},
 		{"中文 English 混排", "中文 English 混排"},
+		{"   甲    乙   English   丙   ", "   甲乙   English   丙   "},
+		{"甲   \n   乙", "甲   \n   乙"},
 		{"hello world", "hello world"},
 		{"こ ん に ち は", "こんにちは"},
 		{"안 녕 하 세 요", "안 녕 하 세 요"}, // Korean keeps its spaces
@@ -35,7 +40,7 @@ func TestCleanText(t *testing.T) {
 		},
 		{
 			name: "replacement and private use",
-			in:   "a\ufffdb\ue123c\ufffc",
+			in:   "a\ufffd\U000f0000b\ue123c\ufffc\U0010fffd",
 			want: "abc",
 		},
 		{
@@ -68,5 +73,13 @@ func TestCleanText(t *testing.T) {
 		if got := cleanText(tt.in); got != tt.want {
 			t.Errorf("%s: cleanText(%q) = %q, want %q", tt.name, tt.in, got, tt.want)
 		}
+	}
+}
+
+func BenchmarkCJKTextSpaceRun(b *testing.B) {
+	text := "甲" + strings.Repeat(" ", 4096) + "乙"
+	b.ReportAllocs()
+	for b.Loop() {
+		cjkText(text)
 	}
 }
