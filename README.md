@@ -59,7 +59,7 @@ Toggle engines, drag to reorder cards, or configure custom LLM endpoints right i
 
 ## Shortcuts & Usage
 
-All global shortcuts can be customized in Settings → Shortcuts:
+You can change or clear each global shortcut in Settings → Shortcuts.
 
 | Action | Windows Default | macOS Default | Description |
 | :--- | :--- | :--- | :--- |
