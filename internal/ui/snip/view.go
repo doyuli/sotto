@@ -6,7 +6,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"sotto/internal/ui/shared"
+	"sotto/internal/design"
 )
 
 type snipRound struct {
@@ -34,7 +34,7 @@ func (s *snipScreen) view(c *ui.Context) {
 	c.Root().Background(ui.Transparent)
 	round := s.round
 	if round == nil {
-		ui.Box(c).Fill().Background(ui.Hex(shared.SnipVeil))
+		ui.Box(c).Fill().Background(ui.Hex(design.SnipVeil))
 		return
 	}
 	round.selection.width, round.selection.height = c.Size()
@@ -47,7 +47,7 @@ func (s *snipScreen) view(c *ui.Context) {
 					p.ImageRegion(frame.bitmap, ui.Rect{}, frame.inContent(round.content), ui.ImageOptions{})
 				})
 			}
-			p.Fill(r, ui.Hex(shared.SnipVeil), 0)
+			p.Fill(r, ui.Hex(design.SnipVeil), 0)
 			drawSnip(p, r, &round.selection)
 		})
 }
@@ -93,12 +93,12 @@ func drawSnip(p *ui.Painter, area ui.Rect, s *snipSelection) {
 	}
 	x, y, w, h := s.bounds()
 	box := ui.Rect{X: area.X + x, Y: area.Y + y, W: w, H: h}
-	p.Fill(box, ui.Hex(shared.SnipFill), 0)
-	p.Stroke(box, ui.Hex(shared.SnipBorder), 0, shared.SnipBorderWidth)
-	label := ui.Span{Text: fmt.Sprintf("%d × %d DIPs", roundSnip(w), roundSnip(h)), Size: shared.SnipLabelSize, Color: ui.Hex(shared.SnipLabelText)}
+	p.Fill(box, ui.Hex(design.SnipFill), 0)
+	p.Stroke(box, ui.Hex(design.SnipBorder), 0, design.SnipBorderWidth)
+	label := ui.Span{Text: fmt.Sprintf("%d × %d DIPs", roundSnip(w), roundSnip(h)), Size: design.SnipLabelSize, Color: ui.Hex(design.SnipLabelText)}
 	lw, lh := p.MeasureText(0, label)
 	lx := max(area.X, min(box.X, area.X+area.W-lw-14))
 	ly := max(area.Y, min(box.Y-lh-6, area.Y+area.H-lh-2))
-	p.Fill(ui.Rect{X: lx, Y: ly, W: lw + 14, H: lh + 2}, ui.Hex(shared.AccentLight), shared.SnipLabelRadius)
+	p.Fill(ui.Rect{X: lx, Y: ly, W: lw + 14, H: lh + 2}, ui.Hex(design.AccentLight), design.SnipLabelRadius)
 	p.RichText(lx+7, ly+1, 0, label)
 }

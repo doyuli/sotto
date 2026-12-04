@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"sotto/internal/ui/shared"
+	"sotto/internal/design"
 )
 
 const Scheme = "sotto-mdict"
@@ -231,8 +231,8 @@ const documentHead = `<!doctype html><html><head>`
 const dictionaryPageStart = `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <style>
-:where(:root){background:` + shared.MDictPreviewLight + `;color:#222}
-@media (prefers-color-scheme:dark){:where(:root){background:` + shared.MDictPreviewDark + `;color:` + shared.AppTextDark + `}}
+:where(:root){background:` + design.MDictPreviewLight + `;color:#222}
+@media (prefers-color-scheme:dark){:where(:root){background:` + design.MDictPreviewDark + `;color:` + design.AppTextDark + `}}
 html,body{margin:0;padding:0}
 html{overflow-y:hidden}
 body{padding:8px 12px;overflow-wrap:break-word}

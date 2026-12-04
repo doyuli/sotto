@@ -59,7 +59,7 @@ func (v *View) renderHistorySettings(c *ui.Context, p settingsPalette, cfg confi
 				})
 			})
 			parts.Popup(func(panel ui.Element) {
-				panel.Width(110).Padding(4).Margin(4, 0, 0, 0).Radius(8).Background(p.panel).Border(1, p.border)
+				shared.StylePopup(panel.Width(110), p.panel, p.border)
 				for _, days := range []int{7, 14, 30, 0} {
 					item := parts.Item(days).Height(30).Padding(0, 8).Radius(5)
 					if item.Highlighted() || days == selected {

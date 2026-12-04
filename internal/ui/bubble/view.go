@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/config"
+	"sotto/internal/design"
 	"sotto/internal/languages"
 	"sotto/internal/naming"
 	"sotto/internal/translate"
@@ -49,19 +50,19 @@ type bubblePalette struct {
 
 var lightBubblePalette = func() bubblePalette {
 	p := bubblePalette{
-		panel:      ui.Hex(shared.BubblePanelLight),
+		panel:      ui.Hex(design.BubblePanelLight),
 		control:    ui.Hex("#f3f4f6"),
 		pill:       ui.Hex("#e8eaed"),
 		hover:      ui.Hex("#eef0f3"),
-		cardBody:   ui.Hex(shared.BubbleCardLight),
+		cardBody:   ui.Hex(design.BubbleCardLight),
 		fg:         ui.Hex("#18191b"),
 		muted:      ui.Hex("#6b7280"),
 		icon:       ui.Hex("#5b616e"),
 		iconStrong: ui.Hex("#18191b"),
-		accent:     ui.Hex(shared.AccentLight),
-		accentText: ui.Hex(shared.AccentTextLight),
-		error:      ui.Hex(shared.ErrorLight),
-		selection:  ui.Hex(shared.SelectionLight).Alpha(0.16),
+		accent:     ui.Hex(design.AccentLight),
+		accentText: ui.Hex(design.AccentTextLight),
+		error:      ui.Hex(design.ErrorLight),
+		selection:  ui.Hex(design.SelectionLight).Alpha(0.16),
 	}
 	t := ui.LightTheme()
 	t.Background = p.panel
@@ -72,9 +73,9 @@ var lightBubblePalette = func() bubblePalette {
 	t.Text = p.fg
 	t.TextMuted = p.muted
 	t.Accent = p.accent
-	t.AccentText = ui.Hex(shared.OnAccentLight)
-	t.Scrollbar = ui.Hex(shared.ScrollbarLight)
-	t.ScrollbarWidth = shared.ScrollbarWidth
+	t.AccentText = ui.Hex(design.OnAccentLight)
+	t.Scrollbar = ui.Hex(design.ScrollbarLight)
+	t.ScrollbarWidth = design.ScrollbarWidth
 	t.Danger = p.error
 	p.theme = t
 	return p
@@ -82,19 +83,19 @@ var lightBubblePalette = func() bubblePalette {
 
 var darkBubblePalette = func() bubblePalette {
 	p := bubblePalette{
-		panel:      ui.Hex(shared.BubblePanelDark),
+		panel:      ui.Hex(design.BubblePanelDark),
 		control:    ui.Hex("#2b2d31"),
 		pill:       ui.Hex("#35373c"),
 		hover:      ui.Hex("#323439"),
-		cardBody:   ui.Hex(shared.BubbleCardDark),
+		cardBody:   ui.Hex(design.BubbleCardDark),
 		fg:         ui.Hex("#f1f3f5"),
 		muted:      ui.Hex("#9aa0a6"),
 		icon:       ui.Hex("#aeb4bc"),
 		iconStrong: ui.Hex("#f1f3f5"),
-		accent:     ui.Hex(shared.AccentDark),
-		accentText: ui.Hex(shared.AccentTextDark),
-		error:      ui.Hex(shared.ErrorDark),
-		selection:  ui.Hex(shared.SelectionDark).Alpha(0.26),
+		accent:     ui.Hex(design.AccentDark),
+		accentText: ui.Hex(design.AccentTextDark),
+		error:      ui.Hex(design.ErrorDark),
+		selection:  ui.Hex(design.SelectionDark).Alpha(0.26),
 	}
 	t := ui.DarkTheme()
 	t.Background = p.panel
@@ -105,9 +106,9 @@ var darkBubblePalette = func() bubblePalette {
 	t.Text = p.fg
 	t.TextMuted = p.muted
 	t.Accent = p.accent
-	t.AccentText = ui.Hex(shared.OnAccentDark)
-	t.Scrollbar = ui.Hex(shared.ScrollbarDark)
-	t.ScrollbarWidth = shared.ScrollbarWidth
+	t.AccentText = ui.Hex(design.OnAccentDark)
+	t.Scrollbar = ui.Hex(design.ScrollbarDark)
+	t.ScrollbarWidth = design.ScrollbarWidth
 	t.Danger = p.error
 	p.theme = t
 	return p
@@ -825,7 +826,7 @@ func (v *bubbleView) renderSpeakButton(c *ui.Context, p bubblePalette, label, ti
 
 func (v *bubbleView) renderPlaybackButton(c *ui.Context, p bubblePalette, label, tip string, ready bool, play func()) {
 	btn := ui.ButtonBase(c).Label(label).Tooltip(tip).Disabled(!ready).
-		Cursor(ui.CursorPointer).Size(shared.IconButtonSize, shared.IconButtonSize).Radius(shared.IconButtonRadius).Center()
+		Cursor(ui.CursorPointer).Size(design.IconButtonSize, design.IconButtonSize).Radius(design.IconButtonRadius).Center()
 	if ready && btn.Hovered() {
 		btn.Background(p.hover)
 	}
@@ -839,7 +840,7 @@ func (v *bubbleView) renderPlaybackButton(c *ui.Context, p bubblePalette, label,
 		} else if btn.Hovered() {
 			color = p.iconStrong
 		}
-		ui.Icon(c, shared.SpeakIcon).Size(shared.ActionIconSize, shared.ActionIconSize).TextColor(color)
+		ui.Icon(c, shared.SpeakIcon).Size(design.ActionIconSize, design.ActionIconSize).TextColor(color)
 	})
 }
 
@@ -849,7 +850,7 @@ func (v *bubbleView) renderResultCopyButton(c *ui.Context, p bubblePalette, labe
 
 func renderCopyButton(c *ui.Context, p bubblePalette, label, tip string, ready bool, copyResult func()) {
 	btn := ui.ButtonBase(c).Label(label).Tooltip(tip).Disabled(!ready).
-		Cursor(ui.CursorPointer).Size(shared.IconButtonSize, shared.IconButtonSize).Radius(shared.IconButtonRadius).Center()
+		Cursor(ui.CursorPointer).Size(design.IconButtonSize, design.IconButtonSize).Radius(design.IconButtonRadius).Center()
 	if ready && btn.Hovered() {
 		btn.Background(p.hover)
 	}
@@ -863,7 +864,7 @@ func renderCopyButton(c *ui.Context, p bubblePalette, label, tip string, ready b
 		} else if btn.Hovered() {
 			color = p.iconStrong
 		}
-		ui.Icon(c, shared.CopyIcon).Size(shared.ActionIconSize, shared.ActionIconSize).TextColor(color)
+		ui.Icon(c, shared.CopyIcon).Size(design.ActionIconSize, design.ActionIconSize).TextColor(color)
 	})
 }
 
@@ -1010,7 +1011,7 @@ type headerAction struct {
 func renderHeaderAction(c *ui.Context, p bubblePalette, action headerAction) {
 	c.Key(action.label)
 	btn := ui.ButtonBase(c).Label(action.label).Tooltip(action.tooltip).
-		Disabled(action.disabled).Cursor(ui.CursorPointer).Size(shared.IconButtonSize, shared.IconButtonSize).Radius(shared.IconButtonRadius).
+		Disabled(action.disabled).Cursor(ui.CursorPointer).Size(design.IconButtonSize, design.IconButtonSize).Radius(design.IconButtonRadius).
 		OnClick(action.onClick)
 	color := p.icon
 	if action.disabled {
@@ -1107,7 +1108,7 @@ func (v *bubbleView) renderComposer(c *ui.Context, p bubblePalette) {
 				SelectionColor(p.selection).
 				ReadOnly(v.isRecognizing()).
 				FontSize(float32(config.NormalizeBodyFontSize(v.settings.BodyFontSize))).
-				LineHeight(shared.BubbleComposerLineHeight).
+				LineHeight(design.BubbleComposerLineHeight).
 				OnTextKey(func(k ui.TextKey) bool {
 					if k.Key == ui.KeyEscape && k.Mods == 0 {
 						v.closeBubble()
@@ -1156,7 +1157,7 @@ func (v *bubbleView) renderComposerTools(c *ui.Context, p bubblePalette) {
 				ui.Box(c.Key("clear-sep")).Size(1, 12).Margin(0, 2).Background(p.pill)
 			}
 			clearBtn := ui.ButtonBase(c.Key("clear")).Label("清空").Tooltip("清空").
-				Cursor(ui.CursorPointer).Size(shared.IconButtonSize, shared.IconButtonSize).Radius(shared.IconButtonRadius).Center().
+				Cursor(ui.CursorPointer).Size(design.IconButtonSize, design.IconButtonSize).Radius(design.IconButtonRadius).Center().
 				OnClick(func() { v.clearComposer(c) })
 			color := p.icon
 			if clearBtn.Hovered() {
@@ -1164,7 +1165,7 @@ func (v *bubbleView) renderComposerTools(c *ui.Context, p bubblePalette) {
 				color = p.iconStrong
 			}
 			clearBtn.Children(func() {
-				ui.Icon(c, shared.CloseIcon).Size(shared.ActionIconSize, shared.ActionIconSize).TextColor(color)
+				ui.Icon(c, shared.CloseIcon).Size(design.ActionIconSize, design.ActionIconSize).TextColor(color)
 			})
 		})
 	})
@@ -1173,7 +1174,7 @@ func (v *bubbleView) renderComposerTools(c *ui.Context, p bubblePalette) {
 func (v *bubbleView) renderSwapButton(c *ui.Context, p bubblePalette) {
 	disabled := v.isRecognizing() || !v.canSwapLanguages()
 	btn := ui.ButtonBase(c.Key("swap")).Label("交换语言").Tooltip("交换语言").
-		Disabled(disabled).Cursor(ui.CursorPointer).Size(shared.IconButtonSize, shared.IconButtonSize).Radius(shared.IconButtonRadius).Center().
+		Disabled(disabled).Cursor(ui.CursorPointer).Size(design.IconButtonSize, design.IconButtonSize).Radius(design.IconButtonRadius).Center().
 		OnClick(v.swapLanguages)
 	icon := swapSVG
 	var iconSize float32 = 13
@@ -1216,7 +1217,7 @@ func (v *bubbleView) renderLanguageMenu(c *ui.Context, p bubblePalette, source b
 	}
 	disabled := v.isRecognizing()
 	trigger := ui.ButtonBase(c).Label(label).Value(displayValue).Disabled(disabled).
-		Cursor(ui.CursorPointer).Height(24).Shrink(0).Radius(shared.IconButtonRadius).Padding(0, 5).Center()
+		Cursor(ui.CursorPointer).Height(24).Shrink(0).Radius(design.IconButtonRadius).Padding(0, 5).Center()
 	textColor := p.muted
 	if disabled {
 		textColor = p.muted.Alpha(0.5)
@@ -1366,7 +1367,7 @@ func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card
 			}
 		}
 	}
-	ui.Column(c).Radius(shared.BubbleCardRadius).Clip().Background(p.cardBody).Children(func() {
+	ui.Column(c).Radius(design.BubbleCardRadius).Clip().Background(p.cardBody).Children(func() {
 		renderCardHeader(c, p, title, collapsed, card.Streaming, goBack, func() {
 			switch {
 			case hit == nil:
@@ -1406,7 +1407,7 @@ func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card
 				ui.Text(c, card.Text).
 					Selectable().
 					FontSize(float32(config.NormalizeBodyFontSize(v.settings.BodyFontSize))).
-					LineHeight(shared.BubbleResultLineHeight).
+					LineHeight(design.BubbleResultLineHeight).
 					TextColor(p.fg).
 					SelectionColor(p.selection)
 			}

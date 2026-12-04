@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/config"
+	"sotto/internal/design"
 	"sotto/internal/history"
 	"sotto/internal/langdetect"
 	"sotto/internal/naming"
@@ -90,7 +91,7 @@ func buildHistoryPalette(p palette, t *ui.Theme, accentText, scrollbar ui.Color)
 	t.AccentText = accentText
 	t.Selection = p.selection
 	t.Scrollbar = scrollbar
-	t.ScrollbarWidth = shared.ScrollbarWidth
+	t.ScrollbarWidth = design.ScrollbarWidth
 	t.Danger = p.error
 	p.theme = t
 	return p
@@ -98,7 +99,7 @@ func buildHistoryPalette(p palette, t *ui.Theme, accentText, scrollbar ui.Color)
 
 var lightHistoryPalette = buildHistoryPalette(palette{
 	dark:       false,
-	panel:      ui.Hex(shared.AppPanelLight),
+	panel:      ui.Hex(design.AppPanelLight),
 	rail:       ui.Hex("#f7f8fa"),
 	field:      ui.Hex("#f3f4f6"),
 	control:    ui.Hex("#f1f2f4"),
@@ -107,46 +108,46 @@ var lightHistoryPalette = buildHistoryPalette(palette{
 	selected:   ui.Hex("#e8ebf1"),
 	line:       ui.Hex("#eceef2"),
 	resultLine: ui.Hex("#f2f3f6"),
-	border:     ui.Hex(shared.BorderLight),
-	ink:        ui.Hex(shared.AppTextLight),
+	border:     ui.Hex(design.BorderLight),
+	ink:        ui.Hex(design.AppTextLight),
 	muted:      ui.Hex("#5f5f5f"),
 	icon:       ui.Hex("#4b4b4b"),
-	iconStrong: ui.Hex(shared.AppTextLight),
+	iconStrong: ui.Hex(design.AppTextLight),
 	clearBg:    ui.Hex("#c9c9c9"),
 	clearFg:    ui.Hex("#4b4b4b"),
-	accent:     ui.Hex(shared.AccentLight),
-	accentText: ui.Hex(shared.AccentTextLight),
-	mark:       ui.Hex(shared.AccentLight).Alpha(0.16),
-	selection:  ui.Hex(shared.SelectionLight).Alpha(shared.SelectionOpacityLight),
-	success:    ui.Hex(shared.SuccessLight),
-	error:      ui.Hex(shared.ErrorLight),
-}, ui.LightTheme(), ui.Hex(shared.OnAccentLight), ui.Hex(shared.ScrollbarLight))
+	accent:     ui.Hex(design.AccentLight),
+	accentText: ui.Hex(design.AccentTextLight),
+	mark:       ui.Hex(design.AccentLight).Alpha(0.16),
+	selection:  ui.Hex(design.SelectionLight).Alpha(design.SelectionOpacityLight),
+	success:    ui.Hex(design.SuccessLight),
+	error:      ui.Hex(design.ErrorLight),
+}, ui.LightTheme(), ui.Hex(design.OnAccentLight), ui.Hex(design.ScrollbarLight))
 
 var darkHistoryPalette = buildHistoryPalette(palette{
 	dark:       true,
-	panel:      ui.Hex(shared.AppPanelDark),
+	panel:      ui.Hex(design.AppPanelDark),
 	rail:       ui.Hex("#1b1c1e"),
 	field:      ui.Hex("#28292c"),
-	control:    ui.Hex(shared.ControlDark),
-	pill:       ui.Hex(shared.PillDark),
+	control:    ui.Hex(design.ControlDark),
+	pill:       ui.Hex(design.PillDark),
 	hover:      ui.Hex("#26282b"),
 	selected:   ui.Hex("#2f3136"),
-	line:       ui.Hex(shared.BorderDark),
-	resultLine: ui.Hex(shared.BorderDark),
+	line:       ui.Hex(design.BorderDark),
+	resultLine: ui.Hex(design.BorderDark),
 	border:     ui.Hex("#36383e"),
-	ink:        ui.Hex(shared.AppTextDark),
-	muted:      ui.Hex(shared.MutedDark),
+	ink:        ui.Hex(design.AppTextDark),
+	muted:      ui.Hex(design.MutedDark),
 	icon:       ui.Hex("#b9bcc0"),
-	iconStrong: ui.Hex(shared.AppTextDark),
+	iconStrong: ui.Hex(design.AppTextDark),
 	clearBg:    ui.Hex("#55575b"),
-	clearFg:    ui.Hex(shared.AppTextDark),
-	accent:     ui.Hex(shared.AccentDark),
-	accentText: ui.Hex(shared.AccentTextDark),
-	mark:       ui.Hex(shared.AccentDark).Alpha(0.25),
-	selection:  ui.Hex(shared.SelectionDark).Alpha(shared.SelectionOpacityDark),
-	success:    ui.Hex(shared.SuccessDark),
-	error:      ui.Hex(shared.ErrorDark),
-}, ui.DarkTheme(), ui.Hex(shared.OnAccentDark), ui.Hex(shared.ScrollbarDark))
+	clearFg:    ui.Hex(design.AppTextDark),
+	accent:     ui.Hex(design.AccentDark),
+	accentText: ui.Hex(design.AccentTextDark),
+	mark:       ui.Hex(design.AccentDark).Alpha(0.25),
+	selection:  ui.Hex(design.SelectionDark).Alpha(design.SelectionOpacityDark),
+	success:    ui.Hex(design.SuccessDark),
+	error:      ui.Hex(design.ErrorDark),
+}, ui.DarkTheme(), ui.Hex(design.OnAccentDark), ui.Hex(design.ScrollbarDark))
 
 func colors(c *ui.Context) palette {
 	if c.Theme().Dark {
@@ -282,7 +283,7 @@ func (v *View) renderSearch(c *ui.Context, p palette) {
 			})
 		}
 		closeBtn := ui.ButtonBase(c.Key("close-history")).Label("关闭翻译历史").Tooltip("关闭翻译历史 (Esc)").
-			Size(26, 26).Radius(shared.IconButtonRadius).Cursor(ui.CursorPointer).FocusRing(true).Center().OnClick(v.Dismiss)
+			Size(26, 26).Radius(design.IconButtonRadius).Cursor(ui.CursorPointer).FocusRing(true).Center().OnClick(v.Dismiss)
 		color := p.muted
 		if closeBtn.Hovered() {
 			closeBtn.Background(p.hover)
@@ -685,7 +686,7 @@ func (v *View) renderCopyButton(c *ui.Context, p palette, label, tip, feedbackKe
 		tip = "已复制"
 	}
 	button := ui.ButtonBase(c.Key(label)).Label(label).Tooltip(tip).Disabled(disabled).FocusRing(true).
-		Size(shared.IconButtonSize, shared.IconButtonSize).Radius(shared.IconButtonRadius).Cursor(ui.CursorPointer).OnClick(fn)
+		Size(design.IconButtonSize, design.IconButtonSize).Radius(design.IconButtonRadius).Cursor(ui.CursorPointer).OnClick(fn)
 	color := p.icon
 	switch {
 	case disabled:
@@ -697,7 +698,7 @@ func (v *View) renderCopyButton(c *ui.Context, p palette, label, tip, feedbackKe
 		button.Background(p.hover)
 		color = p.iconStrong
 	}
-	button.Children(func() { ui.Icon(c, icon).Size(shared.ActionIconSize, shared.ActionIconSize).TextColor(color) })
+	button.Children(func() { ui.Icon(c, icon).Size(design.ActionIconSize, design.ActionIconSize).TextColor(color) })
 }
 
 func (v *View) renderResultText(c *ui.Context, p palette, resultType history.ResultType, text string) {
@@ -941,7 +942,7 @@ func quietButton(c *ui.Context, p palette, text, label string, disabled bool, fn
 
 func iconButton(c *ui.Context, p palette, icon *ui.SVG, label, tip string, disabled bool, fn func()) {
 	button := ui.ButtonBase(c.Key(label)).Label(label).Tooltip(tip).Disabled(disabled).FocusRing(true).
-		Size(shared.IconButtonSize, shared.IconButtonSize).Radius(shared.IconButtonRadius).Cursor(ui.CursorPointer).OnClick(fn)
+		Size(design.IconButtonSize, design.IconButtonSize).Radius(design.IconButtonRadius).Cursor(ui.CursorPointer).OnClick(fn)
 	color := p.icon
 	switch {
 	case disabled:
@@ -951,5 +952,5 @@ func iconButton(c *ui.Context, p palette, icon *ui.SVG, label, tip string, disab
 		button.Background(p.hover)
 		color = p.iconStrong
 	}
-	button.Children(func() { ui.Icon(c, icon).Size(shared.ActionIconSize, shared.ActionIconSize).TextColor(color) })
+	button.Children(func() { ui.Icon(c, icon).Size(design.ActionIconSize, design.ActionIconSize).TextColor(color) })
 }

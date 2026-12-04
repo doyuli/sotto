@@ -69,7 +69,8 @@ internal/ui/history   # Translation history search, details, and copy actions
 internal/ui/overlay   # Text-only results and mode status overlays for minimal translation
 internal/ui/settings  # Native settings view and asynchronous save state
 internal/ui/snip      # Selection overlays, display snapshots, and screenshot sessions
-internal/ui/shared    # Shared design tokens, UI components, icons, and display labels
+internal/ui/shared    # Shared UI components, icons, and display labels
+internal/design       # Design tokens for native views and dictionary pages
 internal/platform     # URLs, updates, CLI diagnostics, and platform window policies
 internal/config       # Settings + atomic reads/writes (keys use mygo.Secrets, never JSON)
 internal/history      # Local translation history storage, search, and retention

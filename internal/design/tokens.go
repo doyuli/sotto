@@ -1,4 +1,5 @@
-package shared
+// Package design holds visual constants shared by native views and dictionary pages.
+package design
 
 import "time"
 

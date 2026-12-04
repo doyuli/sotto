@@ -7,7 +7,7 @@ Sotto is a quiet, precise desktop utility: it stays out of the way, shows the an
 - **Mark**: the app icon is an ink rounded tile holding a blue speech bubble and a white S; the in-app mark repeats that bubble and S at 20 DIP. It is the only decorative brand element; do not pair it with a wordmark inside the panel. Icon colors: ink `#1B2436`, blue `#4C7DF0`, S `#F7FAFF`; the in-app mark uses the accent for the bubble and the panel color for the S.
 - **Color**: the blue accent belongs to the mark, the detected-language word, and focus rings. Everything else is a neutral: panel, recessed control, card title strip, card body. Never use flags, third-party service logos, or a browser-opening icon.
 - **Type**: one system sans. The reading size defaults to 14 DIP. Labels use 13 DIP and metadata uses 12 DIP. Body line height is 1.55–1.65 for Chinese.
-- **Shape**: bubble window 12 DIP, bubble cards 10 DIP, settings cards 12 DIP, icon buttons 6 DIP. Elevation is one soft panel shadow; nested borders are not part of the language.
+- **Shape** — The bubble window uses 12 DIP corners on macOS, the system’s 8 DIP corners on Windows 11, and square corners on Windows 10. Inside the app, bubble cards use a 10 DIP radius, settings cards 12 DIP, and icon buttons 6 DIP. A single soft shadow gives the panel elevation.
 - **Icons**: use a consistent stroke and subdued color, with stronger contrast on hover. Use `ActionIconSize` for compact actions.
 - **Voice**: direct Simplified Chinese; controls name their action; errors name the problem and the recovery.
 
@@ -21,7 +21,7 @@ Sotto is a quiet, precise desktop utility: it stays out of the way, shows the an
 
 ## Shared tokens
 
-The selected app theme controls the bubble, settings, history and dictionary preview. The default follows the OS color scheme. Shared runtime values live in [design tokens](internal/ui/shared/tokens.go). Native palettes convert these CSS-compatible colors with `ui.Hex`, while native window options and the MDict stylesheet use the strings directly. Change a shared value in the token definition so all consumers receive it.
+The selected app theme controls the bubble, settings, history and dictionary preview. The default follows the OS color scheme. Shared runtime values live in [design tokens](internal/design/tokens.go). Native palettes convert these CSS-compatible colors with `ui.Hex`, while native window options and the MDict stylesheet use the strings directly. Change a shared value in the token definition so all consumers receive it.
 
 | Token | Used by |
 |---|---|
@@ -69,7 +69,7 @@ History shares the settings window's base panel, primary text, accent and feedba
 - Native MyGo `ui`, with one full-display overlay per usable display snapshot. `SnipVeil` covers the frozen desktop preview during selection.
 - The crosshair cursor accompanies a selection outlined with `SnipBorder` and tinted with `SnipFill`. The rounded size badge uses `AccentLight` and `SnipLabelText`, explicitly labels DIPs, and stays within the screen.
 - Selection borders and size labels use the same colors in light and dark appearance; no instruction pill is shown.
-- Minimum region is 8×8 DIPs. Esc, right-click and pointer-capture loss cancel; gestures do not continue across displays. No desktop screenshot is painted in the overlay.
+- Minimum region is 8×8 DIPs. Esc, right-click and pointer-capture loss cancel; gestures do not continue across displays.
 
 ## Motion
 

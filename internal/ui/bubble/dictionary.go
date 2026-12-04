@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/config"
+	"sotto/internal/design"
 	"sotto/internal/translate"
 	"sotto/internal/ui/shared"
 )
@@ -44,7 +45,7 @@ func (v *bubbleView) renderDictionary(c *ui.Context, p bubblePalette, entry *tra
 		}
 		spans = append(spans, ui.Span{Text: d.Text})
 	}
-	ui.RichText(c, spans...).FontSize(config.DefaultBodyFontSize * scale).LineHeight(shared.BubbleResultLineHeight).TextColor(p.fg).Selectable().SelectionColor(p.selection)
+	ui.RichText(c, spans...).FontSize(config.DefaultBodyFontSize * scale).LineHeight(design.BubbleResultLineHeight).TextColor(p.fg).Selectable().SelectionColor(p.selection)
 	if len(entry.Examples) > 0 {
 		ui.Text(c, "例句").FontSize(12 * scale).TextColor(p.muted)
 		for _, ex := range entry.Examples {

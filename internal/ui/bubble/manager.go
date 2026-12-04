@@ -15,9 +15,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/config"
+	"sotto/internal/design"
 	"sotto/internal/platform"
 	"sotto/internal/selection"
-	"sotto/internal/ui/shared"
 	"sotto/internal/usermessage"
 )
 
@@ -571,7 +571,7 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 			return b.win.NewWebView(mygo.WebViewOptions{
 				URL:               url,
 				Page:              mygo.PageOptions{Untrusted: true},
-				BackgroundColor:   shared.MDictPreviewBackground,
+				BackgroundColor:   design.MDictPreviewBackground,
 				ScrollToContainer: true,
 			})
 		},
@@ -627,8 +627,8 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 		Frameless:       true,
 		Panel:           true, // floats over every app, out of the taskbar
 		SkipTaskbar:     true,
-		CornerRadius:    shared.BubbleRadius,
-		BackgroundColor: shared.BubblePanelBackground,
+		CornerRadius:    design.BubbleRadius,
+		BackgroundColor: design.BubblePanelBackground,
 	})
 	b.win.OnResize(func() { m.reflow(b, true, 0) })
 	b.win.OnMove(func() { m.reflow(b, false, 0) })
