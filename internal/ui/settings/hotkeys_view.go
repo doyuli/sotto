@@ -24,15 +24,6 @@ func (v *View) renderHotkeys(c *ui.Context, p settingsPalette) {
 			}
 		}
 	}
-	canEdit := func() bool {
-		v.mu.Lock()
-		saving := v.hotkeyPending != ""
-		v.mu.Unlock()
-		if saving {
-			c.Toast("快捷键正在保存，请稍候")
-		}
-		return !saving
-	}
 
 	ui.Text(c, "快捷键").FontSize(18).FontWeight(600).TextColor(p.fg)
 	ui.Text(c, "点击组合键开始录制，按 Esc 取消。设置成功后立即生效，失败时保留原快捷键").FontSize(12).LineHeight(1.6).TextColor(p.muted)
@@ -41,7 +32,9 @@ func (v *View) renderHotkeys(c *ui.Context, p settingsPalette) {
 			current := hotkeyValue(cfg, item.id)
 			recording := listening == item.id
 			saving := pending == item.id
-			ui.Column(c.Key(item.id)).FillWidth().Padding(14, 16).Gap(8).Children(func() {
+			// Lock other rows as a group without dimming their controls.
+			ui.Column(c.Key(item.id)).Disabled(pending != "" && !saving).DimDisabled(false).
+				FillWidth().Padding(14, 16).Gap(8).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
 					ui.Text(c, item.label).Grow(1).FontSize(13).FontWeight(500).TextColor(p.fg)
 					text := displayHotkey(current)
@@ -65,7 +58,7 @@ func (v *View) renderHotkeys(c *ui.Context, p settingsPalette) {
 					} else {
 						btn.Background(p.field).Border(1, p.border)
 					}
-					if btn.Clicked() && canEdit() {
+					if btn.Clicked() {
 						v.mu.Lock()
 						v.hotkeyListening = item.id
 						v.hotkeyEditor = ""
@@ -76,9 +69,6 @@ func (v *View) renderHotkeys(c *ui.Context, p settingsPalette) {
 					}
 					btn.Children(func() { ui.Text(c, text).FontSize(12).TextColor(p.fg).SingleLine() })
 					v.renderSecondaryButtonDisabled(c.Key("manual"), p, "手动设置", item.label+"手动设置", saving, func() {
-						if !canEdit() {
-							return
-						}
 						parsed, err := hotkey.Parse(current, runtime.GOOS)
 						if err != nil {
 							parsed = hotkey.Shortcut{}
@@ -91,9 +81,6 @@ func (v *View) renderHotkeys(c *ui.Context, p settingsPalette) {
 						v.mu.Unlock()
 					})
 					v.renderSecondaryButtonDisabled(c.Key("clear"), p, "清除", "清除"+item.label+"快捷键", current == "" || saving, func() {
-						if !canEdit() {
-							return
-						}
 						v.mu.Lock()
 						v.submitHotkeyLocked(item.id, "")
 						v.mu.Unlock()
@@ -109,7 +96,7 @@ func (v *View) renderHotkeys(c *ui.Context, p settingsPalette) {
 					ui.Text(c, "按住修饰键，再按主键；没有反应时可改用手动设置").FontSize(12).TextColor(p.muted)
 				}
 				if editor == item.id {
-					v.renderHotkeyPicker(c, p, item, draft, pending != "")
+					v.renderHotkeyPicker(c, p, item, draft, saving)
 				}
 			})
 			if i < len(settingsHotkeys)-1 {

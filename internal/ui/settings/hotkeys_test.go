@@ -2,6 +2,7 @@ package settings
 
 import (
 	"errors"
+	"image/color"
 	"runtime"
 	"sync"
 	"testing"
@@ -162,6 +163,21 @@ func TestRecorderFailureKeepsOldValueAndAllowsRetry(t *testing.T) {
 		defer v.Dispose()
 		defer finish()
 		tt := ui.NewTester(v.Render, 780, 600)
+		// Sample the button fills away from text and rounded corners. The error
+		// and recording hints can move the next row without changing its colors.
+		buttonFill := func(label string, disabled bool) color.RGBA {
+			t.Helper()
+			button, ok := tt.Access(label)
+			if !ok || button.Disabled != disabled {
+				t.Fatalf("%q: found=%v, disabled=%v, want %v", label, ok, button.Disabled, disabled)
+			}
+			r := button.Bounds
+			return tt.Image().RGBAAt(int(r.X+5), int(r.Y+r.H/2))
+		}
+		idle := map[string]color.RGBA{}
+		for _, label := range []string{"截图翻译快捷键", "截图翻译手动设置", "清除截图翻译快捷键"} {
+			idle[label] = buttonFill(label, false)
+		}
 		if err := tt.Click("翻译面板快捷键"); err != nil {
 			t.Fatal(err)
 		}
@@ -171,22 +187,19 @@ func TestRecorderFailureKeepsOldValueAndAllowsRetry(t *testing.T) {
 		if !tt.HasText("正在保存…") || v.settings.Hotkeys.Panel != old {
 			t.Fatal("advertised pending shortcut as active")
 		}
-		// A slow save used to disable all shortcut rows and make them flash.
-		for _, label := range []string{"截图翻译快捷键", "截图翻译手动设置", "清除截图翻译快捷键"} {
-			if control, ok := tt.Access(label); !ok || control.Disabled {
-				t.Fatalf("control %q changed state during another row's save", label)
+		// Waiting for a different shortcut must block input without flashing.
+		for label, want := range idle {
+			if got := buttonFill(label, true); got != want {
+				t.Fatalf("%q changed color while saving: got %v, want %v", label, got, want)
 			}
 		}
 		if err := tt.Click("清除截图翻译快捷键"); err != nil {
 			t.Fatal(err)
 		}
-		if !tt.HasText("快捷键正在保存，请稍候") {
-			t.Fatal(tt.Texts())
-		}
 		finish()
 		drainSettingsTasks(v)
 		tt.Frame()
-		if !tt.HasText("该组合键已被其他应用占用，请更换组合键") || v.settings.Hotkeys.Panel != old || v.settings.Hotkeys.Ocr == "" {
+		if !tt.HasText("该组合键已被其他应用占用，请更换组合键") || v.settings.Hotkeys.Panel != old || v.settings.Hotkeys.Ocr == "" || calls != 1 {
 			t.Fatal(tt.Texts())
 		}
 		if err := tt.Click("翻译面板快捷键"); err != nil {
