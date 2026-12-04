@@ -6,22 +6,22 @@
       "name": "sotto",
       "devDependencies": {
         "@types/bun": "^1.4.4",
-        "mygo-cli": "0.9.2",
+        "mygo-cli": "0.11.1",
       },
     },
   },
   "packages": {
-    "@egoist/mygo-cli-darwin-arm64": ["@egoist/mygo-cli-darwin-arm64@0.9.2", "https://registry.npmmirror.com/@egoist/mygo-cli-darwin-arm64/-/mygo-cli-darwin-arm64-0.9.2.tgz", { "os": "darwin", "cpu": "arm64" }, "sha512-iK5fbNRW1UWXTU/Zr222gX4IfkzNSuWsaOnYM0uS3PYi72hjVuu/MYQtBUj3/4pO5d7hQ5xKQKPZRzIJThKtWw=="],
+    "@egoist/mygo-cli-darwin-arm64": ["@egoist/mygo-cli-darwin-arm64@0.11.1", "https://registry.npmmirror.com/@egoist/mygo-cli-darwin-arm64/-/mygo-cli-darwin-arm64-0.11.1.tgz", { "os": "darwin", "cpu": "arm64" }, "sha512-aVfQEB3QFM0B38GEYaNX5PfevYRGHapfGPhi7IqSmqOowa89yJKkDljbdEIjgf2fdlnkTeJT4a8zURNoJsTubQ=="],
 
-    "@egoist/mygo-cli-darwin-x64": ["@egoist/mygo-cli-darwin-x64@0.9.2", "https://registry.npmmirror.com/@egoist/mygo-cli-darwin-x64/-/mygo-cli-darwin-x64-0.9.2.tgz", { "os": "darwin", "cpu": "x64" }, "sha512-lSMc7HreZErGyCzdG5zJgEmw3v3I62f+ubmQHPmfHIB3Ssk5uIxdeUzdeXiVesaFLnR63vJChAwSscKSK5Fn5g=="],
+    "@egoist/mygo-cli-darwin-x64": ["@egoist/mygo-cli-darwin-x64@0.11.1", "https://registry.npmmirror.com/@egoist/mygo-cli-darwin-x64/-/mygo-cli-darwin-x64-0.11.1.tgz", { "os": "darwin", "cpu": "x64" }, "sha512-nkCR0jJ1m7KFEq9ysSEoPyfRHVekjVZWwdtFbOQe3pDF2ml8RGP5OdQJpyqqVKbDEdM66zko9K28ZQEbZ8ab2Q=="],
 
-    "@egoist/mygo-cli-linux-arm64": ["@egoist/mygo-cli-linux-arm64@0.9.2", "https://registry.npmmirror.com/@egoist/mygo-cli-linux-arm64/-/mygo-cli-linux-arm64-0.9.2.tgz", { "os": "linux", "cpu": "arm64" }, "sha512-Taz8pXRlH7SjAVJ10SxS7Dico8r3dIuNeLplNUeVz+bo3sxUyhNiDRsKYOR5SHDJGh7JDMs6Md3rUBlnArhWJg=="],
+    "@egoist/mygo-cli-linux-arm64": ["@egoist/mygo-cli-linux-arm64@0.11.1", "https://registry.npmmirror.com/@egoist/mygo-cli-linux-arm64/-/mygo-cli-linux-arm64-0.11.1.tgz", { "os": "linux", "cpu": "arm64" }, "sha512-tZcqXULc4dJfd1x+XGP/I0b9ivZhYH/Lx/kAw3prRkCMqzaG0okl5ihx7SHhG9mn5w2uVZmRa2L4Y8r3GRvGSg=="],
 
-    "@egoist/mygo-cli-linux-x64": ["@egoist/mygo-cli-linux-x64@0.9.2", "https://registry.npmmirror.com/@egoist/mygo-cli-linux-x64/-/mygo-cli-linux-x64-0.9.2.tgz", { "os": "linux", "cpu": "x64" }, "sha512-qK8aBNJNZKoDYhdJLXM4riIvWxFhnCuZ9laElBFdyXr1fUoF6e5qQ+JsmkXN5NfAtD+m8qfr5npNZwsI1hKDYg=="],
+    "@egoist/mygo-cli-linux-x64": ["@egoist/mygo-cli-linux-x64@0.11.1", "https://registry.npmmirror.com/@egoist/mygo-cli-linux-x64/-/mygo-cli-linux-x64-0.11.1.tgz", { "os": "linux", "cpu": "x64" }, "sha512-HLpTgn383ojVmE+Z6Z+ZwARPDsapV0ExMchcgasxp013nIC0mdtm3bb+T0GffKmQxb/npZc+Tfu+/FQ+Ob/Ctg=="],
 
-    "@egoist/mygo-cli-win32-arm64": ["@egoist/mygo-cli-win32-arm64@0.9.2", "https://registry.npmmirror.com/@egoist/mygo-cli-win32-arm64/-/mygo-cli-win32-arm64-0.9.2.tgz", { "os": "win32", "cpu": "arm64" }, "sha512-3N1hNJNjrNX7INwX86rUobVRfxjhgqgKBu2ze5E9v9cecQAspCMKyQM+An6Ch9x/IMy6BCgMonKlLUevmcbcvg=="],
+    "@egoist/mygo-cli-win32-arm64": ["@egoist/mygo-cli-win32-arm64@0.11.1", "https://registry.npmmirror.com/@egoist/mygo-cli-win32-arm64/-/mygo-cli-win32-arm64-0.11.1.tgz", { "os": "win32", "cpu": "arm64" }, "sha512-f/s/DTsZa3cqNnvBWMkMwTyPZe6pUcR96BklCCrT3BG/gbKiKUWLVrvMY7ENtejy+BWhhkdkduuwA8+qWfU/QA=="],
 
-    "@egoist/mygo-cli-win32-x64": ["@egoist/mygo-cli-win32-x64@0.9.2", "https://registry.npmmirror.com/@egoist/mygo-cli-win32-x64/-/mygo-cli-win32-x64-0.9.2.tgz", { "os": "win32", "cpu": "x64" }, "sha512-vhNc/R1BQ02pRO09H++Vj2dAvlKJ+4IrUHtqk+KanVI8E4JbQCmCjh6fJwCJ3svGL/AAdWREqp8BVdjvudfBxA=="],
+    "@egoist/mygo-cli-win32-x64": ["@egoist/mygo-cli-win32-x64@0.11.1", "https://registry.npmmirror.com/@egoist/mygo-cli-win32-x64/-/mygo-cli-win32-x64-0.11.1.tgz", { "os": "win32", "cpu": "x64" }, "sha512-CHad2QJfhaTpZn7k6GKm2QARpFhNnUO8PcsKYcQ0zGjO5gZQ+okLYBGXEaqQ68kHEo/HHIuJsabb/Y+jS92x0w=="],
 
     "@types/bun": ["@types/bun@1.4.4", "https://registry.npmmirror.com/@types/bun/-/bun-1.4.4.tgz", { "dependencies": { "bun-types": "1.4.4" } }, "sha512-9wkRDXUXK124pEnAutE6n/l18j+i9GC5IAHK8TmX/2nlySETmky0OU6yL5U8pW1AoKh++AN9auDCr647BfurjQ=="],
 
@@ -29,7 +29,7 @@
 
     "bun-types": ["bun-types@1.4.4", "https://registry.npmmirror.com/bun-types/-/bun-types-1.4.4.tgz", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-yjrJh5oGX7mMPKGd19YXyIjmEuj4G4zNC30bs7PM9Az7NQ3ndF3j6hbeRdvJTRQEhJ/FYQwW0a2moweEi2hMxQ=="],
 
-    "mygo-cli": ["mygo-cli@0.9.2", "https://registry.npmmirror.com/mygo-cli/-/mygo-cli-0.9.2.tgz", { "optionalDependencies": { "@egoist/mygo-cli-darwin-arm64": "0.9.2", "@egoist/mygo-cli-darwin-x64": "0.9.2", "@egoist/mygo-cli-linux-arm64": "0.9.2", "@egoist/mygo-cli-linux-x64": "0.9.2", "@egoist/mygo-cli-win32-arm64": "0.9.2", "@egoist/mygo-cli-win32-x64": "0.9.2" }, "bin": { "mygo": "bin/mygo.js" } }, "sha512-R6Xm8mu/MZVbQ3EKC/2Yf2yJN/LWN9Zy8UXNgFpX/Aiu+MjHvcuCw/PcnmZBm7ioIVolVzocoxtb54lRp1TOrw=="],
+    "mygo-cli": ["mygo-cli@0.11.1", "https://registry.npmmirror.com/mygo-cli/-/mygo-cli-0.11.1.tgz", { "optionalDependencies": { "@egoist/mygo-cli-darwin-arm64": "0.11.1", "@egoist/mygo-cli-darwin-x64": "0.11.1", "@egoist/mygo-cli-linux-arm64": "0.11.1", "@egoist/mygo-cli-linux-x64": "0.11.1", "@egoist/mygo-cli-win32-arm64": "0.11.1", "@egoist/mygo-cli-win32-x64": "0.11.1" }, "bin": { "mygo": "bin/mygo.js" } }, "sha512-ZDuBMmrbD1hD1SNrZxWVm+xUR3ikd2HfouquSf5Vlbb16wtau2tz/ObOc++21usx7sKG6kAlyn0ZLvUKIt1IJg=="],
 
     "undici-types": ["undici-types@8.9.0", "https://registry.npmmirror.com/undici-types/-/undici-types-8.9.0.tgz", {}, "sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg=="],
   }
