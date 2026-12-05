@@ -1,24 +1,31 @@
 package bubble
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 )
 
-func TestBubbleSpeechMatchesFormerActions(t *testing.T) {
+func TestBubbleSpeechTogglesAndUsesCurrentLanguages(t *testing.T) {
+	// Re-clicking a playing button used to start the same utterance again.
 	cfg := testBubbleConfig()
 	var spoken [][2]string
-	v := newBubbleView(1, cfg, bubbleViewActions{speakText: func(text, lang string, _ func()) { spoken = append(spoken, [2]string{text, lang}) }})
+	var stops int
+	v := newBubbleView(1, cfg, bubbleViewActions{speakText: func(text, lang string, _ func(error)) func() {
+		spoken = append(spoken, [2]string{text, lang})
+		return func() { stops++ }
+	}})
 	v.applyState(BubbleState{ID: 1, Generation: 1, SessionID: "speech", ShowID: 1, ReqID: "req", Trigger: "selection", Text: " hello ", SourceLang: "en", TargetLang: "zh-HANS", Settings: cfg}, false)
 	tt := ui.NewTester(v.render, 480, 700)
-	for i := 0; i < 2; i++ {
-		if err := tt.Click("朗读输入"); err != nil {
-			t.Fatal(err)
-		}
+	if err := tt.Click("朗读输入"); err != nil {
+		t.Fatal(err)
 	}
-	if len(spoken) != 2 || spoken[0] != ([2]string{"hello", "en"}) || spoken[1] != spoken[0] {
-		t.Fatalf("repeat source speech=%v", spoken)
+	if err := tt.Click("停止朗读输入"); err != nil {
+		t.Fatal(err)
+	}
+	if len(spoken) != 1 || spoken[0] != ([2]string{"hello", "en"}) || stops != 1 {
+		t.Fatalf("source speech=%v, stops=%d", spoken, stops)
 	}
 	v.applyMeta(RunMetaMsg{ReqID: "req", SourceLang: "ja", TargetLang: "zh-HANS", Services: []string{"google"}})
 	v.applyResult(TranslationUpdateMsg{ReqID: "req", Service: "google", Text: "你好", Streaming: true})
@@ -26,13 +33,13 @@ func TestBubbleSpeechMatchesFormerActions(t *testing.T) {
 	if err := tt.Click("朗读 Google"); err != nil {
 		t.Fatal(err)
 	}
-	if len(spoken) != 2 {
+	if len(spoken) != 1 {
 		t.Fatal("streaming card spoke")
 	}
 	if err := tt.Click("朗读输入"); err != nil {
 		t.Fatal(err)
 	}
-	if spoken[2][1] != "ja" {
+	if len(spoken) != 2 || spoken[1][1] != "ja" {
 		t.Fatalf("detected language ignored: %v", spoken)
 	}
 	v.applyResult(TranslationUpdateMsg{ReqID: "req", Service: "google", Text: "你好"})
@@ -40,46 +47,78 @@ func TestBubbleSpeechMatchesFormerActions(t *testing.T) {
 	if err := tt.Click("朗读 Google"); err != nil {
 		t.Fatal(err)
 	}
-	if spoken[3] != ([2]string{"你好", "zh-HANS"}) {
+	if len(spoken) != 3 || spoken[2] != ([2]string{"你好", "zh-HANS"}) || stops != 2 {
 		t.Fatalf("target speech=%v", spoken)
 	}
 	v.applyResult(TranslationUpdateMsg{ReqID: "req", Service: "google", Text: "未完成", Err: "中断"})
 	tt.Frame()
+	if err := tt.Click("停止朗读 Google"); err != nil {
+		t.Fatal(err)
+	}
 	if err := tt.Click("朗读 Google"); err != nil {
 		t.Fatal(err)
 	}
-	if len(spoken) != 4 {
+	if len(spoken) != 3 || stops != 3 {
 		t.Fatal("failed card spoke")
 	}
 }
 
-func TestBubbleSpeechErrorsIgnoreOldPresentation(t *testing.T) {
-	var failures []func()
-	v := newBubbleView(1, testBubbleConfig(), bubbleViewActions{speakText: func(_, _ string, fail func()) { failures = append(failures, fail) }})
-	v.sessionID = "first"
-	v.showID = 1
-	v.speak("one", "en")
-	v.speak("two", "en")
-	failures[0]()
-	if v.speechError {
-		t.Fatal("obsolete attempt showed error")
-	}
-	failures[1]()
-	if !v.speechError {
-		t.Fatal("current failure was lost")
-	}
+func TestBubbleClearStopsSpeech(t *testing.T) {
+	// Clearing the composer removes the stop button along with the text.
+	cfg := testBubbleConfig()
+	var stops int
+	v := newBubbleView(1, cfg, bubbleViewActions{speakText: func(_, _ string, _ func(error)) func() {
+		return func() { stops++ }
+	}})
+	v.applyState(BubbleState{ID: 1, SessionID: "speech", ShowID: 1, Text: "hello", Settings: cfg}, false)
 	tt := ui.NewTester(v.render, 480, 420)
+	if err := tt.Click("朗读输入"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("清空"); err != nil {
+		t.Fatal(err)
+	}
+	if stops != 1 {
+		t.Fatalf("clearing the bubble requested %d stops", stops)
+	}
+}
+
+func TestBubbleSpeechStopsWhenHiddenAndIgnoresLateCompletion(t *testing.T) {
+	// Dismissing the bubble previously left the active speaker running.
+	cfg := testBubbleConfig()
+	var completed []func(error)
+	var stops int
+	v := newBubbleView(1, cfg, bubbleViewActions{speakText: func(_, _ string, done func(error)) func() {
+		completed = append(completed, done)
+		return func() { stops++ }
+	}})
+	v.applyState(BubbleState{ID: 1, Generation: 1, SessionID: "speech", ShowID: 1, Trigger: "selection", Text: "hello", Settings: cfg}, false)
+	tt := ui.NewTester(v.render, 480, 420)
+	clickPlay := func() {
+		t.Helper()
+		if err := tt.Click("朗读输入"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clickPlay()
+	v.onHidden()
+	tt.Frame()
+	if stops != 1 {
+		t.Fatalf("hide requested %d stops", stops)
+	}
+	clickPlay()
+	failure := errors.New("voice unavailable")
+	completed[0](failure)
+	tt.Frame()
+	if _, ok := tt.Find("停止朗读输入"); !ok || tt.HasText("朗读不可用") {
+		t.Fatal("a hidden presentation changed the new playback")
+	}
+	completed[1](nil)
+	tt.Frame()
+	clickPlay()
+	completed[2](failure)
+	tt.Frame()
 	if !tt.HasText("朗读不可用") {
 		t.Fatal("missing error toast")
-	}
-	v.speechError = false
-	v.showID++
-	failures[1]()
-	if v.speechError {
-		t.Fatal("old presentation showed error")
-	}
-	v.speak("   ", "en")
-	if len(failures) != 2 {
-		t.Fatal("empty text dispatched")
 	}
 }

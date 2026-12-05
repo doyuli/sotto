@@ -29,7 +29,8 @@ type harness struct {
 	post           []func()
 	copied         []string
 	spoken         [][2]string
-	speechFailures []func()
+	speechDone     []func(error)
+	speechStops    int
 	closed         int
 	copyErr        error
 	onRetry        func(context.Context, history.Entry, string) error
@@ -70,9 +71,10 @@ func newHarnessWithDirectory(t *testing.T, directory func() (string, error)) *ha
 			h.copied = append(h.copied, text)
 			return nil
 		},
-		Speak: func(text, lang string, onError func()) {
+		Speak: func(text, lang string, done func(error)) func() {
 			h.spoken = append(h.spoken, [2]string{text, lang})
-			h.speechFailures = append(h.speechFailures, onError)
+			h.speechDone = append(h.speechDone, done)
+			return func() { h.speechStops++ }
 		},
 		Close:              func() { h.closed++ },
 		OpenServices:       func() { h.openedServices++ },
@@ -316,35 +318,61 @@ func TestHistoryIgnoresSpeechErrorsFromOldRequests(t *testing.T) {
 	h.now = h.now.Add(time.Second)
 	h.put("newer original", "另一条译文")
 	h.open()
+	failure := errors.New("voice unavailable")
 	h.click("朗读原文")
 	h.click("first original")
 	h.click("newer original")
 	// An error from a previous selection must stay hidden even after returning to that row.
-	h.speechFailures[0]()
-	h.ui.Frame()
+	h.speechDone[0](failure)
+	h.settle()
 	if h.ui.HasText("朗读不可用") {
 		t.Fatal("an old selection showed a speech error")
 	}
 	h.click("朗读原文")
 	h.click("朗读译文 · DeepL")
-	h.speechFailures[1]()
-	h.ui.Frame()
+	h.speechDone[1](failure)
+	h.settle()
 	if h.ui.HasText("朗读不可用") {
 		t.Fatal("a superseded request showed a speech error")
 	}
-	h.speechFailures[2]()
-	h.ui.Frame()
+	h.speechDone[2](failure)
+	h.settle()
 	if !h.ui.HasText("朗读不可用") {
 		t.Fatal("the current speech error is missing")
 	}
 	h.click("朗读原文")
 	h.ui.Key(0, ui.KeyEscape)
 	h.open()
-	h.speechFailures[3]()
-	h.ui.Frame()
+	h.speechDone[3](failure)
+	h.settle()
 	if h.ui.HasText("朗读不可用") {
 		t.Fatal("a closed history window showed a speech error")
 	}
+}
+
+func TestHistorySpeechTogglesAndStopsOnDismiss(t *testing.T) {
+	// The stop button and outside dismissal must both cancel active playback.
+	h := newHarness(t)
+	h.put("original", "译文")
+	h.open()
+	h.click("朗读原文")
+	// A background refresh must still allow stopping the visible original.
+	h.put("another original", "另一条译文")
+	h.view.Refresh()
+	h.click("停止朗读原文")
+	if len(h.spoken) != 1 || h.speechStops != 1 {
+		t.Fatalf("speech=%v, stops=%d", h.spoken, h.speechStops)
+	}
+	h.click("朗读译文 · DeepL")
+	h.speechDone[1](nil)
+	h.settle()
+	h.click("朗读译文 · DeepL")
+	h.view.Dismiss()
+	if h.closed != 1 || len(h.spoken) != 3 || h.speechStops != 2 {
+		t.Fatalf("closed=%d, speech=%v, stops=%d", h.closed, h.spoken, h.speechStops)
+	}
+	h.open()
+	h.click("朗读译文 · DeepL")
 }
 
 func TestHistoryCloseButtonLeavesClipboardAlone(t *testing.T) {

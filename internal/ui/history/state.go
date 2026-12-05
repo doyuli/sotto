@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/history"
+	"sotto/internal/ui/shared"
 )
 
 const pageSize = 30
@@ -22,7 +23,7 @@ type Actions struct {
 	Run                func(func())
 	Post               func(func())
 	Copy               func(string) error
-	Speak              func(text, lang string, onError func()) // onError runs on the UI thread
+	Speak              func(text, lang string, onDone func(error)) func()
 	Close              func()
 	OpenServices       func()
 	DictionaryEligible func(history.Entry) bool                 // runs on a detail worker after source preprocessing
@@ -74,7 +75,7 @@ type View struct {
 	results                       []history.Result
 	status                        string
 	copySerial                    uint64
-	speechSerial                  uint64
+	playback                      shared.Playback
 	clearOpen, deleting           bool
 	providerOpen                  bool
 	retries                       map[int64]retryState
@@ -107,7 +108,7 @@ func New(store *history.Store, actions Actions, now func() time.Time) *View {
 	if actions.Run == nil {
 		actions.Run = func(work func()) { go work() }
 	}
-	return &View{store: store, actions: actions, now: now}
+	return &View{store: store, actions: actions, now: now, playback: shared.Playback{Post: actions.Post}}
 }
 
 func (v *View) Open() {
@@ -130,6 +131,7 @@ func (v *View) Open() {
 }
 
 func (v *View) Dispose() {
+	v.StopPlayback()
 	if v.life != nil {
 		v.cancel()
 		v.life = nil
@@ -373,6 +375,7 @@ func (v *View) selectEntry(id int64) {
 	if !v.pageUsable() || v.navigationID() == id {
 		return
 	}
+	v.StopPlayback()
 	if id == v.selected {
 		v.cancelDetailRead()
 	} else if id == 0 {
@@ -398,7 +401,7 @@ func (v *View) resetDetailDisclosure() {
 
 func (v *View) commitDetail(id int64, entry history.Entry, results []history.Result, err error) {
 	if v.selected != id {
-		v.speechSerial++
+		v.StopPlayback()
 		v.providerOpen, v.status = false, ""
 		v.resetDetailDisclosure()
 		v.copiedKey, v.copiedUntil = "", time.Time{}
@@ -435,18 +438,26 @@ func (v *View) loadDetail(id int64) {
 	})
 }
 
-func (v *View) speak(id int64, text, lang string) {
+func (v *View) StopPlayback() {
+	v.playback.Stop()
+	if v.status == speechUnavailable {
+		v.status = ""
+	}
+}
+
+func (v *View) speak(id int64, key, text, lang string) {
 	text = strings.TrimSpace(text)
-	if !v.detailUsable() || id != v.selected || v.actions.Speak == nil || text == "" {
+	// Refresh can temporarily disable starting speech while a stop button is visible.
+	if id != v.selected || (!v.playback.Active(key) && (!v.detailUsable() || text == "")) {
 		return
 	}
 	if v.status == speechUnavailable {
 		v.status = ""
 	}
-	v.speechSerial++
-	life, serial := v.life, v.speechSerial
-	v.actions.Speak(text, lang, func() {
-		if life.Err() == nil && serial == v.speechSerial && v.detailUsable() {
+	v.playback.Toggle(key, func(done func(error)) func() {
+		return v.actions.Speak(text, lang, done)
+	}, func() {
+		if v.detailUsable() {
 			v.status = speechUnavailable
 		}
 	})

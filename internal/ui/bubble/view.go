@@ -148,8 +148,8 @@ type bubbleViewActions struct {
 	replaceText        func(sessionID string, showID int64, text string)
 	discardReplacement func(sessionID string, showID int64)
 	copyText           func(c *ui.Context, text string) error
-	playAudio          func(url string, onError func())
-	speakText          func(text, lang string, onError func()) // onError runs on the UI thread
+	playAudio          func(url string, onDone func(error)) func()
+	speakText          func(text, lang string, onDone func(error)) func()
 	onHeightMeasured   func(bubbleHeightMeasurement)
 }
 
@@ -225,8 +225,8 @@ type bubbleView struct {
 	lastMeasuredHold  bool
 	reduceMotion      bool
 
-	speechAttempt uint64
-	speechError   bool
+	playback    shared.Playback
+	speechError bool
 
 	replacementSource string
 
@@ -252,6 +252,7 @@ func (v *bubbleView) applyState(st BubbleState, focus bool) {
 		(st.SessionID == v.sessionID && (st.Revision < v.stateRevision || st.ShowID < v.showID))) {
 		return
 	}
+	v.stopPlayback()
 	if st.SessionID != v.sessionID || st.ShowID != v.showID {
 		v.collapsed = make(map[string]bool)
 	}
@@ -339,6 +340,7 @@ func (v *bubbleView) onStopped(msg RunStoppedMsg) {
 	if msg.SessionID != v.sessionID || msg.ShowID < v.showID {
 		return
 	}
+	v.stopPlayback()
 	if msg.ShowID > v.showID {
 		v.showID = msg.ShowID
 	}
@@ -680,6 +682,7 @@ func (v *bubbleView) clearComposer(c *ui.Context) {
 }
 
 func (v *bubbleView) clearRun() {
+	v.stopPlayback()
 	v.selectMDict("")
 	if v.sessionID != "" {
 		v.revision++
@@ -788,51 +791,39 @@ func (v *bubbleView) copyAndToast(c *ui.Context, text string, toast string) {
 	c.Toast(toast)
 }
 
-func (v *bubbleView) speak(text, lang string) {
-	if strings.TrimSpace(text) == "" {
-		return
-	}
-	fail := v.playbackErrorHandler()
-	if v.actions.speakText == nil {
-		fail()
-		return
-	}
-	v.actions.speakText(text, lang, fail)
-}
-
-func (v *bubbleView) playAudio(url string) {
-	fail := v.playbackErrorHandler()
-	if v.actions.playAudio == nil {
-		fail()
-		return
-	}
-	v.actions.playAudio(url, fail)
-}
-
-func (v *bubbleView) playbackErrorHandler() func() {
-	v.speechAttempt++
+func (v *bubbleView) stopPlayback() {
+	v.playback.Stop()
 	v.speechError = false
-	attempt, session, show := v.speechAttempt, v.sessionID, v.showID
-	return func() {
-		if v.speechAttempt == attempt && v.sessionID == session && v.showID == show {
-			v.speechError = true
+}
+
+func (v *bubbleView) onHidden() {
+	v.stopPlayback()
+	v.setMDictVisible(false)
+}
+
+func (v *bubbleView) renderSpeakButton(c *ui.Context, p bubblePalette, key, label, tip, text, lang string, ready bool) {
+	v.renderPlaybackButton(c, p, key, label, tip, ready, func(done func(error)) func() {
+		if strings.TrimSpace(text) == "" || v.actions.speakText == nil {
+			return nil
 		}
+		return v.actions.speakText(text, lang, done)
+	})
+}
+
+func (v *bubbleView) renderPlaybackButton(c *ui.Context, p bubblePalette, key, label, tip string, ready bool, play func(func(error)) func()) {
+	icon := shared.SpeakIcon
+	if v.playback.Active(key) {
+		icon, label, tip, ready = shared.StopIcon, "停止"+label, "停止播放", true
 	}
-}
-
-func (v *bubbleView) renderSpeakButton(c *ui.Context, p bubblePalette, label, tip, text, lang string, ready bool) {
-	v.renderPlaybackButton(c, p, label, tip, ready, func() { v.speak(text, lang) })
-}
-
-func (v *bubbleView) renderPlaybackButton(c *ui.Context, p bubblePalette, label, tip string, ready bool, play func()) {
 	btn := ui.ButtonBase(c).Label(label).Tooltip(tip).Disabled(!ready).
 		Cursor(ui.CursorPointer).Size(design.IconButtonSize, design.IconButtonSize).Radius(design.IconButtonRadius).Center()
 	if ready && btn.Hovered() {
 		btn.Background(p.hover)
 	}
-	if btn.Clicked() {
-		play()
-	}
+	btn.OnClick(func() {
+		v.speechError = false
+		v.playback.Toggle(key, play, func() { v.speechError = true })
+	})
 	btn.Children(func() {
 		color := p.icon
 		if !ready {
@@ -840,7 +831,7 @@ func (v *bubbleView) renderPlaybackButton(c *ui.Context, p bubblePalette, label,
 		} else if btn.Hovered() {
 			color = p.iconStrong
 		}
-		ui.Icon(c, shared.SpeakIcon).Size(design.ActionIconSize, design.ActionIconSize).TextColor(color)
+		ui.Icon(c, icon).Size(design.ActionIconSize, design.ActionIconSize).TextColor(color)
 	})
 }
 
@@ -1145,7 +1136,7 @@ func (v *bubbleView) renderComposerTools(c *ui.Context, p bubblePalette) {
 				if lang == "" {
 					lang = v.sourceLang
 				}
-				v.renderSpeakButton(c.Key("speak"), p, "朗读输入", "朗读输入", strings.TrimSpace(v.composerText), lang, true)
+				v.renderSpeakButton(c.Key("speak"), p, "source", "朗读输入", "朗读输入", strings.TrimSpace(v.composerText), lang, true)
 				renderCopyButton(c.Key("copy"), p, "复制原文", "复制原文", true, func() {
 					v.copyAndToast(c, v.composerText, "已复制原文")
 				})
@@ -1391,7 +1382,7 @@ func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card
 			case hit != nil:
 				v.renderMDict(c, p, hit)
 			case card.Dictionary != nil:
-				v.renderDictionary(c, p, card.Dictionary, ready)
+				v.renderDictionary(c, p, svc, card.Dictionary, ready)
 			case card.Loading && card.Text == "":
 				shimmer := p.pill
 				pulse := func(el ui.Element) float32 {
@@ -1442,7 +1433,7 @@ func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card
 						if ready {
 							speakTip = "朗读"
 						}
-						v.renderSpeakButton(c.Key("speak"), p, "朗读 "+title, speakTip, card.Text, v.resultTargetLang(), ready)
+						v.renderSpeakButton(c.Key("speak"), p, "result:"+svc, "朗读 "+title, speakTip, card.Text, v.resultTargetLang(), ready)
 
 						copyTip := "译文完成后可复制"
 						if ready {

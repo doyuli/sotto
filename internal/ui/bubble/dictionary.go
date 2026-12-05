@@ -9,7 +9,7 @@ import (
 	"sotto/internal/ui/shared"
 )
 
-func (v *bubbleView) renderDictionary(c *ui.Context, p bubblePalette, entry *translate.DictionaryEntry, ready bool) {
+func (v *bubbleView) renderDictionary(c *ui.Context, p bubblePalette, service string, entry *translate.DictionaryEntry, ready bool) {
 	scale := shared.BodyFontScale(v.settings.BodyFontSize)
 	ui.Text(c, entry.Word).FontSize(16 * scale).Bold().TextColor(p.fg).Selectable().SelectionColor(p.selection)
 	ui.Row(c).Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
@@ -27,12 +27,17 @@ func (v *bubbleView) renderDictionary(c *ui.Context, p bubblePalette, entry *tra
 					if pron.Accent != "" {
 						label = "播放" + pron.Accent + "音"
 					}
-					v.renderPlaybackButton(c.Key("play"), p, label, label, ready, func() { v.playAudio(pron.AudioURL) })
+					v.renderPlaybackButton(c.Key("play"), p, "audio:"+service+":"+pron.Accent, label, label, ready, func(done func(error)) func() {
+						if v.actions.playAudio == nil {
+							return nil
+						}
+						return v.actions.playAudio(pron.AudioURL, done)
+					})
 				}
 			})
 		}
 		if !hasAudio {
-			v.renderSpeakButton(c.Key("speak"), p, "朗读单词", "朗读单词", entry.Word, "en", ready)
+			v.renderSpeakButton(c.Key("speak"), p, "word:"+service, "朗读单词", "朗读单词", entry.Word, "en", ready)
 		}
 	})
 	var spans []ui.Span

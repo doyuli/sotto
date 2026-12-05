@@ -178,7 +178,7 @@ func TestDictionaryCardPhonetics(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			v := newBubbleView(1, testBubbleConfig(), bubbleViewActions{})
 			tt := ui.NewTester(func(c *ui.Context) {
-				v.renderDictionary(c, lightBubblePalette, &tc.entry, true)
+				v.renderDictionary(c, lightBubblePalette, "dictionary", &tc.entry, true)
 			}, 480, 110)
 			tt.Frame()
 			for _, text := range tc.shown {
@@ -211,8 +211,9 @@ func testDictionaryCardActions(t *testing.T, service string) {
 	cfg.Services.Order = cfg.Services.Enabled
 	var spokenText, spokenLanguage string
 	v := newBubbleView(1, cfg, bubbleViewActions{
-		speakText: func(text, lang string, _ func()) {
+		speakText: func(text, lang string, _ func(error)) func() {
 			spokenText, spokenLanguage = text, lang
+			return func() {}
 		},
 	})
 	v.applyState(BubbleState{
@@ -257,7 +258,11 @@ func TestDictionaryAccentPlaybackAndCopy(t *testing.T) {
 	cfg.Services.Enabled = []string{"youdaoweb"}
 	cfg.Services.Order = cfg.Services.Enabled
 	var played string
-	v := newBubbleView(1, cfg, bubbleViewActions{playAudio: func(url string, _ func()) { played = url }})
+	var stopped []string
+	v := newBubbleView(1, cfg, bubbleViewActions{playAudio: func(url string, _ func(error)) func() {
+		played = url
+		return func() { stopped = append(stopped, url) }
+	}})
 	v.applyState(BubbleState{ID: 1, Generation: 1, ShowID: 1, SessionID: "word", ReqID: "r", Text: "went", Trigger: "selection", Settings: cfg}, false)
 	entry := translate.DictionaryEntry{
 		Word:           "went",
@@ -272,6 +277,13 @@ func TestDictionaryAccentPlaybackAndCopy(t *testing.T) {
 		if err := tt.Click(click.label); err != nil || played != click.url {
 			t.Fatalf("click %s: played %q, err %v", click.label, played, err)
 		}
+	}
+	// Accent buttons share the same player and must also be able to stop it.
+	if err := tt.Click("停止播放美音"); err != nil {
+		t.Fatal(err)
+	}
+	if len(stopped) != 2 || stopped[0] != "uk-recording" || stopped[1] != "us-recording" {
+		t.Fatalf("stopped recordings = %v", stopped)
 	}
 	if !tt.HasText("她回家了。") {
 		t.Fatal("missing translated example")

@@ -43,7 +43,7 @@ func newEngine() (engine, error) {
 func (e *macSpeaker) speak(r *request) {
 	revision := e.revision.Add(1)
 	e.post(func() {
-		if e.closed.Load() || e.revision.Load() != revision {
+		if e.closed.Load() || e.revision.Load() != revision || (r.ctx != nil && r.ctx.Err() != nil) {
 			return
 		}
 		e.started = revision

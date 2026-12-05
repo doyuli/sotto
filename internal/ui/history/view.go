@@ -479,7 +479,7 @@ func (v *View) renderDetail(c *ui.Context, p palette, width float32) {
 			direction := shared.LanguageName(entry.SourceLang) + " → " + shared.LanguageName(entry.TargetLang)
 			ui.Row(c).FillWidth().Gap(2).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "原文 · "+direction).Grow(1).MinWidth(0).FontSize(12).TextColor(p.muted).SingleLine().Ellipsis("…")
-				v.renderSpeakButton(c, p, entry.ID, "朗读原文", "朗读原文", entry.Text, entry.SourceLang)
+				v.renderSpeakButton(c, p, entry.ID, "source", "朗读原文", "朗读原文", entry.Text, entry.SourceLang)
 				v.renderCopyButton(c, p, "复制原文", "复制原文", "source", false, v.copySource)
 			})
 			sourceText := v.marked(c, p, entry.Text).FillWidth().Selectable().SelectionColor(p.selection).
@@ -568,9 +568,9 @@ func (v *View) renderResult(c *ui.Context, p palette, entry history.Entry, resul
 				ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(color).SingleLine().Ellipsis("…")
 			})
 
-			v.renderResultSpeakButton(c, p, entry, "朗读译文 · "+speechName, "朗读单词 · "+speechName, resultType, text)
+			v.renderResultSpeakButton(c, p, entry, rowKey, "朗读译文 · "+speechName, "朗读单词 · "+speechName, resultType, text)
 			if canRetry {
-				iconButton(c, p, retranslateIcon, "重译 "+title+" 译文", "重译", retry.pending, func() { v.retry(entry, provider) })
+				iconButton(c.Key("retry"), p, retranslateIcon, "重译 "+title+" 译文", "重译", retry.pending, func() { v.retry(entry, provider) })
 			}
 			v.renderCopyButton(c, p, copyLabel, "复制", copyFeedbackKey, false, func() {
 				if !v.detailUsable() {
@@ -654,7 +654,7 @@ func (v *View) renderNamingChips(c *ui.Context, p palette, entry history.Entry, 
 	})
 }
 
-func (v *View) renderResultSpeakButton(c *ui.Context, p palette, entry history.Entry, transLabel, wordLabel string, resultType history.ResultType, text string) {
+func (v *View) renderResultSpeakButton(c *ui.Context, p palette, entry history.Entry, key, transLabel, wordLabel string, resultType history.ResultType, text string) {
 	label, tip, lang := transLabel, "朗读译文", entry.TargetLang
 	if resultType == history.ResultDictionary {
 		text, _, _ = strings.Cut(text, "\n")
@@ -669,12 +669,16 @@ func (v *View) renderResultSpeakButton(c *ui.Context, p palette, entry history.E
 			}
 		}
 	}
-	v.renderSpeakButton(c, p, entry.ID, label, tip, text, lang)
+	v.renderSpeakButton(c, p, entry.ID, key, label, tip, text, lang)
 }
 
-func (v *View) renderSpeakButton(c *ui.Context, p palette, id int64, label, tip, text, lang string) {
+func (v *View) renderSpeakButton(c *ui.Context, p palette, id int64, key, label, tip, text, lang string) {
 	if v.actions.Speak != nil {
-		iconButton(c, p, shared.SpeakIcon, label, tip, false, func() { v.speak(id, text, lang) })
+		icon := shared.SpeakIcon
+		if v.playback.Active(key) {
+			icon, label, tip = shared.StopIcon, "停止"+label, "停止播放"
+		}
+		iconButton(c.Key("speak"), p, icon, label, tip, false, func() { v.speak(id, key, text, lang) })
 	}
 }
 
@@ -941,7 +945,7 @@ func quietButton(c *ui.Context, p palette, text, label string, disabled bool, fn
 }
 
 func iconButton(c *ui.Context, p palette, icon *ui.SVG, label, tip string, disabled bool, fn func()) {
-	button := ui.ButtonBase(c.Key(label)).Label(label).Tooltip(tip).Disabled(disabled).FocusRing(true).
+	button := ui.ButtonBase(c).Label(label).Tooltip(tip).Disabled(disabled).FocusRing(true).
 		Size(design.IconButtonSize, design.IconButtonSize).Radius(design.IconButtonRadius).Cursor(ui.CursorPointer).OnClick(fn)
 	color := p.icon
 	switch {

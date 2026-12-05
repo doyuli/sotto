@@ -133,24 +133,64 @@ func TestSpeakerRetriesInitializationAndReportsFailure(t *testing.T) {
 	}
 }
 
-func TestCloseDuringInitializationDoesNotSpeak(t *testing.T) {
-	e := &fakeEngine{spoken: make(chan utterance, 1), closed: make(chan struct{})}
-	started, release := make(chan struct{}), make(chan struct{})
-	s := newSpeaker(func() (engine, error) { close(started); <-release; return e, nil })
-	s.Speak("obsolete", "en", nil)
-	receive(t, started)
-	// Publish shutdown before releasing initialization without depending on timers.
-	s.mu.Lock()
-	s.closed = true
-	s.mu.Unlock()
-	close(release)
-	s.Close()
-	receive(t, e.closed)
-	select {
-	case got := <-e.spoken:
-		t.Fatalf("spoke during shutdown: %+v", got)
-	default:
+func TestCancelDuringInitializationDoesNotSpeak(t *testing.T) {
+	// Stop and quit can both arrive before the first voice is available.
+	for _, action := range []string{"stop", "close"} {
+		t.Run(action, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e := &fakeEngine{spoken: make(chan utterance, 1), closed: make(chan struct{})}
+				started, release := make(chan struct{}), make(chan struct{})
+				s := newSpeaker(func() (engine, error) { close(started); <-release; return e, nil })
+				stop := s.Speak("obsolete", "en", nil)
+				<-started
+				if action == "close" {
+					go s.Close()
+					synctest.Wait()
+				} else {
+					stop()
+				}
+				close(release)
+				synctest.Wait()
+				s.Close()
+				select {
+				case got := <-e.spoken:
+					t.Fatalf("spoke after cancellation: %+v", got)
+				default:
+				}
+			})
+		})
 	}
+}
+
+func TestStopOnlyAffectsItsOwnPlayback(t *testing.T) {
+	// A closing window must not stop the utterance that replaced its speech.
+	synctest.Test(t, func(t *testing.T) {
+		dispatched := make(chan string, 1)
+		stopped := make(chan struct{}, 1)
+		e := &recordingEngine{fakeEngine: fakeEngine{closed: make(chan struct{})}, dispatched: dispatched, stopped: stopped}
+		s := newSpeaker(func() (engine, error) { return e, nil })
+		defer s.Close()
+		oldDone, newDone := make(chan error, 1), make(chan error, 1)
+		oldStop := s.Speak("first window", "en", func(err error) { oldDone <- err })
+		receive(t, dispatched)
+		newStop := s.Speak("second window", "en", func(err error) { newDone <- err })
+		receive(t, dispatched)
+		if err := receive(t, oldDone); err != nil {
+			t.Fatalf("replacement reported %v", err)
+		}
+		oldStop()
+		synctest.Wait()
+		select {
+		case <-stopped:
+			t.Fatal("stopping the old request interrupted its replacement")
+		default:
+		}
+		newStop()
+		receive(t, stopped)
+		if err := receive(t, newDone); err != nil {
+			t.Fatalf("stop reported %v", err)
+		}
+	})
 }
 
 func TestSpeakerConcurrentShutdown(t *testing.T) {
@@ -194,8 +234,9 @@ func TestSpeakerExpiresAfterPlaybackAndRestarts(t *testing.T) {
 			return e, nil
 		})
 		defer s.Close()
+		completed := make(chan error, 1)
 		speak := func(text string) {
-			s.Speak(text, "en", nil)
+			s.Speak(text, "en", func(err error) { completed <- err })
 			synctest.Wait()
 			if got := <-e.spoken; got.text != text {
 				t.Fatalf("spoke %q, want %q", got.text, text)
@@ -214,10 +255,16 @@ func TestSpeakerExpiresAfterPlaybackAndRestarts(t *testing.T) {
 		default:
 		}
 		e.finished = true
-		advance(time.Second)
+		advance(playbackCheckInterval)
+		if err := receive(t, completed); err != nil {
+			t.Fatalf("completion reported %v", err)
+		}
 		advance(75 * time.Second)
 		speak("another passage")
-		advance(time.Second)
+		advance(playbackCheckInterval)
+		if err := receive(t, completed); err != nil {
+			t.Fatalf("completion reported %v", err)
+		}
 		advance(90*time.Second - time.Second)
 		select {
 		case <-workerDone:
