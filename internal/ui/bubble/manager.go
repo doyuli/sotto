@@ -613,7 +613,7 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 			})
 		},
 	})
-	b.win = mygo.NewWindow(mygo.WindowOptions{
+	b.win = mygo.NewWindow(platform.BubbleWindow(mygo.WindowOptions{
 		Title:           "Sotto",
 		Content:         ui.View(b.view.render),
 		Width:           bubbleWidth,
@@ -629,7 +629,7 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 		SkipTaskbar:     true,
 		CornerRadius:    design.BubbleRadius,
 		BackgroundColor: design.BubblePanelBackground,
-	})
+	}))
 	b.win.OnResize(func() { m.reflow(b, true, 0) })
 	b.win.OnMove(func() { m.reflow(b, false, 0) })
 	b.win.OnReadyToShow(func() {

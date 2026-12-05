@@ -7,7 +7,7 @@ Sotto is a quiet, precise desktop utility: it stays out of the way, shows the an
 - **Mark**: the app icon is an ink rounded tile holding a blue speech bubble and a white S; the in-app mark repeats that bubble and S at 20 DIP. It is the only decorative brand element; do not pair it with a wordmark inside the panel. Icon colors: ink `#1B2436`, blue `#4C7DF0`, S `#F7FAFF`; the in-app mark uses the accent for the bubble and the panel color for the S.
 - **Color**: the blue accent belongs to the mark, the detected-language word, and focus rings. Everything else is a neutral: panel, recessed control, card title strip, card body. Never use flags, third-party service logos, or a browser-opening icon.
 - **Type**: one system sans. The reading size defaults to 14 DIP. Labels use 13 DIP and metadata uses 12 DIP. Body line height is 1.55–1.65 for Chinese.
-- **Shape** — The bubble window uses 12 DIP corners on macOS, the system’s 8 DIP corners on Windows 11, and square corners on Windows 10. Inside the app, bubble cards use a 10 DIP radius, settings cards 12 DIP, and icon buttons 6 DIP. A single soft shadow gives the panel elevation.
+- **Shape** — The bubble window uses 12 DIP corners on macOS and the system’s 8 DIP corners on Windows 11. On Windows 10, MyGo clips the bubble content to 12 DIP corners when DirectComposition is available. Inside the app, bubble cards use a 10 DIP radius, settings cards 12 DIP, and icon buttons 6 DIP. A single soft shadow gives the panel elevation.
 - **Icons**: use a consistent stroke and subdued color, with stronger contrast on hover. Use `ActionIconSize` for compact actions.
 - **Voice**: direct Simplified Chinese; controls name their action; errors name the problem and the recovery.
 

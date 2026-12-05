@@ -133,6 +133,13 @@ func TestPanelAndSelectionShareBubble(t *testing.T) {
 		}
 	}
 	handles := waitVisible(true, true)
+	// Check the composition path before any MDict preview can switch it.
+	for _, hwnd := range handles {
+		style, _, _ := procGetWindowLongW.Call(hwnd, gwlExStyle)
+		if style&wsExNoRedirectionBitmap == 0 {
+			t.Fatalf("input bubble %#x opened without a composition surface", hwnd)
+		}
+	}
 
 	// The panel shortcut toggles a visible input session. Reopening an
 	// empty session should still reuse the same native window.
