@@ -22,8 +22,8 @@ import (
 )
 
 type Actions struct {
-	PlayAudio           func(url string, onError func(error))
-	Speak               func(text, lang string, onError func(error))
+	PlayAudio           func(url string, onDone func(error)) func()
+	Speak               func(text, lang string, onDone func(error)) func()
 	Run                 func(win *mygo.Window, req RunReq)
 	Settings            func() config.Settings
 	StartOCR            func()
@@ -582,23 +582,8 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 			}
 			return nil
 		},
-		playAudio: func(url string, onError func()) {
-			if m.actions.PlayAudio == nil {
-				onError()
-				return
-			}
-			m.actions.PlayAudio(url, func(err error) { log.Printf("dictionary audio: %v", err); b.win.Update(onError) })
-		},
-		speakText: func(text, lang string, onError func()) {
-			if m.actions.Speak == nil {
-				onError()
-				return
-			}
-			m.actions.Speak(text, lang, func(err error) {
-				log.Printf("speech: %v", err)
-				b.win.Update(onError)
-			})
-		},
+		playAudio: m.actions.PlayAudio,
+		speakText: m.actions.Speak,
 		onHeightMeasured: func(measurement bubbleHeightMeasurement) {
 			session := b.view.sessionID
 			// AppKit can redraw during a resize. Apply the measurement after
@@ -630,6 +615,7 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 		CornerRadius:    design.BubbleRadius,
 		BackgroundColor: design.BubblePanelBackground,
 	}))
+	b.view.playback.Post = b.win.Update
 	b.win.OnResize(func() { m.reflow(b, true, 0) })
 	b.win.OnMove(func() { m.reflow(b, false, 0) })
 	b.win.OnReadyToShow(func() {
@@ -660,6 +646,7 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 		m.hideDismissed(b)
 	})
 	b.win.OnClosed(func() {
+		b.view.stopPlayback()
 		b.stopIdleTimer()
 		b.stopHeightAnimation()
 		b.stopWindowLeave()
@@ -673,7 +660,7 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 		}
 	})
 	b.win.OnHide(func() {
-		b.view.setMDictVisible(false)
+		b.view.onHidden()
 		if animation := b.heightAnimation; animation != nil {
 			b.stopHeightAnimation()
 			// A pinned bubble may be restored before its hidden view redraws.

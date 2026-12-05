@@ -226,15 +226,10 @@ func (a *application) showHistory() {
 	}
 	var w *mygo.Window
 	actions := historyview.Actions{
-		OpenStore: a.initializeHistory,
-		Post:      func(f func()) { w.Update(f) },
-		Copy:      func(text string) error { return mygo.Clipboard.Write(transfer.TextData(text)) },
-		Speak: func(text, lang string, onError func()) {
-			a.speaker.Speak(text, lang, func(err error) {
-				log.Printf("speech: %v", err)
-				w.Update(onError)
-			})
-		},
+		OpenStore:    a.initializeHistory,
+		Post:         func(f func()) { w.Update(f) },
+		Copy:         func(text string) error { return mygo.Clipboard.Write(transfer.TextData(text)) },
+		Speak:        a.speaker.Speak,
 		Close:        func() { w.Close() },
 		OpenServices: func() { a.showServiceSettings(w) },
 		Options: func() ([]string, []string) {
@@ -309,6 +304,7 @@ func (a *application) showHistory() {
 			returnFocus()
 		}
 	})
+	w.OnHide(view.StopPlayback)
 	w.OnClosed(func() {
 		view.Dispose()
 		a.historyWin, a.focusHistory, a.refreshHistory, a.dismissHistory = nil, nil, nil, nil

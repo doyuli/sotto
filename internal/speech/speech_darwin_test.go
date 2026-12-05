@@ -3,11 +3,28 @@
 package speech
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"testing/synctest"
 	"time"
 )
+
+func TestMacSpeechCanceledBeforeMainQueueDispatch(t *testing.T) {
+	// The window can disappear after the worker posts a start to AppKit.
+	var queued func()
+	e := &macSpeaker{
+		post: func(fn func()) { queued = fn },
+		play: func(string, string) error {
+			t.Error("a canceled request reached the native voice")
+			return nil
+		},
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	e.speak(&request{text: "queued", ctx: ctx})
+	cancel()
+	queued()
+}
 
 func TestMacSpeechQueuedReplacementAndClose(t *testing.T) {
 	var queue []func()

@@ -15,8 +15,11 @@ func TestBubbleAutomaticTargetAcrossSubmissions(t *testing.T) {
 	var req RunReq
 	var spokenLang string
 	v := newBubbleView(1, cfg, bubbleViewActions{
-		run:       func(r RunReq) { req = r },
-		speakText: func(_, lang string, _ func()) { spokenLang = lang },
+		run: func(r RunReq) { req = r },
+		speakText: func(_, lang string, _ func(error)) func() {
+			spokenLang = lang
+			return func() {}
+		},
 	})
 	v.applyState(BubbleState{SessionID: "auto", Trigger: "input", Settings: cfg}, true)
 	tt := ui.NewTester(v.render, 480, 700)

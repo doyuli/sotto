@@ -41,7 +41,11 @@ func TestPronunciationReplacement(t *testing.T) {
 		return &recordingEngine{fakeEngine: fakeEngine{closed: make(chan struct{})}, dispatched: dispatched, stopped: stopped}, nil
 	})
 	defer s.Close()
-	fail := func(err error) { t.Errorf("playback: %v", err) }
+	fail := func(err error) {
+		if err != nil {
+			t.Errorf("playback: %v", err)
+		}
+	}
 	s.PlayAudio(srv.URL+"/slow", fail)
 	receive(t, started)
 	s.PlayAudio(srv.URL+"/fast", fail)
@@ -58,22 +62,38 @@ func TestPronunciationReplacement(t *testing.T) {
 	}
 }
 
-func TestCloseCancelsPronunciationDownload(t *testing.T) {
-	// Quitting during a download should release the worker and HTTP request.
-	started, canceled := make(chan struct{}), make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		close(started)
-		<-r.Context().Done()
-		close(canceled)
-	}))
-	defer srv.Close()
-	s := newSpeaker(func() (engine, error) {
-		t.Error("opened a player while quitting")
-		return nil, ErrUnavailable
-	})
-	defer s.Close()
-	s.PlayAudio(srv.URL, func(err error) { t.Errorf("reported a canceled download: %v", err) })
-	receive(t, started)
-	s.Close()
-	receive(t, canceled)
+func TestCancelPronunciationDownloadReleasesWorker(t *testing.T) {
+	for _, action := range []string{"stop", "close"} {
+		t.Run(action, func(t *testing.T) {
+			// Canceling the first download used to leave an engine-less worker waiting forever.
+			started, canceled := make(chan struct{}), make(chan struct{})
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				close(started)
+				<-r.Context().Done()
+				close(canceled)
+			}))
+			defer srv.Close()
+			s := newSpeaker(func() (engine, error) {
+				t.Error("opened a player for a canceled recording")
+				return nil, ErrUnavailable
+			})
+			defer s.Close()
+			done := make(chan error, 1)
+			stop := s.PlayAudio(srv.URL, func(err error) { done <- err })
+			receive(t, started)
+			s.mu.Lock()
+			workerDone := s.done
+			s.mu.Unlock()
+			if action == "close" {
+				s.Close()
+			} else {
+				stop()
+			}
+			receive(t, canceled)
+			receive(t, workerDone)
+			if err := receive(t, done); err != nil {
+				t.Fatalf("canceled download reported %v", err)
+			}
+		})
+	}
 }
