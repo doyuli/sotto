@@ -12,16 +12,21 @@ import (
 
 	"sotto/internal/config"
 	"sotto/internal/keys"
+	"sotto/internal/languages"
 )
 
 // Inspect actual HTTP payloads: canned responses only let each request finish;
 // they do not establish how a remote model follows the translation instructions.
 func TestChatTranslationPromptRequests(t *testing.T) {
+	const customInstructions = "Translate workspace as 工作区.\n\nUse concise phrasing."
+	const globalInstructions = "Keep placeholders and use a neutral tone."
 	providers := []struct {
 		name, model string
 		hunyuan     bool
 	}{
 		{name: "openai", model: "test-chat-model"},
+		{name: "magpie", model: "group/translation"},
+		{name: "index-translate", model: indexModel},
 		{name: "siliconflow-default", model: config.DefaultSiliconFlowModel, hunyuan: true},
 		{name: "siliconflow-pro-hunyuan", model: "Pro/" + config.DefaultSiliconFlowModel, hunyuan: true},
 		{name: "siliconflow-qwen", model: "Qwen/Qwen3-8B"},
@@ -69,6 +74,8 @@ func TestChatTranslationPromptRequests(t *testing.T) {
 					}))
 					defer server.Close()
 					cfg := config.Default()
+					const unrelated = "Unrelated service preference"
+					cfg.Services.TranslationInstructions = map[string]string{"openai": unrelated, "zhipu": unrelated}
 					endpoint := server.URL + "/v1/chat/completions"
 					var translator Translator
 					switch provider.name {
@@ -79,12 +86,32 @@ func TestChatTranslationPromptRequests(t *testing.T) {
 					case "zhipu":
 						cfg.Services.Zhipu.Model = provider.model
 						translator = Zhipu{Client: server.Client(), Endpoint: endpoint}
+					case "magpie":
+						translator = Magpie{endpoint: endpoint, model: provider.model}
+					case "index-translate":
+						translator = IndexTranslate{Client: server.Client(), Endpoint: endpoint}
 					default:
 						cfg.Services.SiliconFlow.Model = provider.model
 						if provider.name == "siliconflow-default" {
 							cfg.Services.SiliconFlow.Model = "" // Exercise the default-model fallback.
 						}
 						translator = SiliconFlow{Client: server.Client(), Endpoint: endpoint}
+					}
+					name := translator.Name()
+					delete(cfg.Services.TranslationInstructions, name)
+					var wantPreferences string
+					switch input.name {
+					case "instruction", "chinese-source":
+						cfg.Services.GlobalTranslationInstructions = globalInstructions
+						cfg.Services.TranslationInstructions[name] = " \n" + customInstructions + "\t "
+						wantPreferences = customInstructions
+					case "question":
+						cfg.Services.GlobalTranslationInstructions = " \n" + globalInstructions + " \t"
+						wantPreferences = globalInstructions
+					case "formatting":
+						cfg.Services.GlobalTranslationInstructions = globalInstructions
+						cfg.Services.TranslationInstructions[name] = " \n\t "
+						wantPreferences = globalInstructions
 					}
 					ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 					defer cancel()
@@ -119,17 +146,46 @@ func TestChatTranslationPromptRequests(t *testing.T) {
 						t.Errorf("model=%q stream=%t, want %q %t", got.payload.Model, got.payload.Stream, provider.model, stream)
 					}
 					messages := got.payload.Messages
+					for _, msg := range messages {
+						if strings.Contains(msg.Content, unrelated) {
+							t.Error("request included another service's instructions")
+						}
+						if wantPreferences == customInstructions && strings.Contains(msg.Content, globalInstructions) {
+							t.Error("request included the global instructions alongside a service override")
+						}
+					}
+					if provider.name == "index-translate" {
+						if len(messages) != 1 || messages[0].Role != "user" {
+							t.Fatalf("Index-Translate requires one user message: %+v", messages)
+						}
+						prompt := messages[0].Content
+						if wantPreferences == "" {
+							want := fmt.Sprintf("Translate the following text %s. Output only the translation, with no explanation.\n\n%s", input.direction, input.text)
+							if prompt != want {
+								t.Errorf("unexpected default Index-Translate prompt: %q", prompt)
+							}
+						} else {
+							assertChatTranslationPromptFragments(t, prompt, []string{
+								languages.Names[input.source] + "文本译为" + languages.Names[input.target],
+								"〖源文〗\n" + input.text + "\n\n〖约束要求〗\n〖注意〗" + wantPreferences,
+								"按指定的目标语言只输出译文",
+							})
+						}
+						return
+					}
 					if provider.hunyuan {
 						if len(messages) != 1 || messages[0].Role != "user" {
 							t.Fatalf("Hunyuan requires one user message: %+v", messages)
 						}
-						instructions, source, ok := strings.Cut(messages[0].Content, "\n\n")
+						separator := "\n\n"
+						if wantPreferences != "" {
+							separator = "\n\nSource text:\n"
+						}
+						instructions, source, ok := strings.Cut(messages[0].Content, separator)
 						if !ok || source != input.text {
 							t.Errorf("Hunyuan source = %q, want original %q", source, input.text)
 						}
-						if instructions != input.hunyuanInstruction {
-							t.Errorf("Hunyuan instruction = %q, want %q", instructions, input.hunyuanInstruction)
-						}
+						assertSupplementedPrompt(t, instructions, input.hunyuanInstruction, wantPreferences)
 						return
 					}
 					if len(messages) != 2 || messages[0].Role != "system" || messages[1].Role != "user" {
@@ -142,12 +198,29 @@ func TestChatTranslationPromptRequests(t *testing.T) {
 						"Translate the user's input " + input.direction,
 					})
 					assertEnglishTranslationRules(t, messages[0].Content, englishName(input.target))
+					defaultPrompt := translationMessages(req, englishName(input.target), "")[0]["content"]
+					assertSupplementedPrompt(t, messages[0].Content, defaultPrompt, wantPreferences)
 					if input.source == "auto" && strings.Contains(messages[0].Content, "from Auto") {
 						t.Error("automatic detection must not invent a source language")
 					}
 				})
 			}
 		}
+	}
+}
+
+func assertSupplementedPrompt(t *testing.T, got, baseline, preferences string) {
+	t.Helper()
+	if preferences == "" {
+		if got != baseline {
+			t.Errorf("default prompt = %q, want %q", got, baseline)
+		}
+		return
+	}
+	// Preference text must follow the complete built-in translation rules.
+	added, ok := strings.CutPrefix(got, baseline)
+	if !ok || !strings.HasSuffix(added, "\n"+preferences) || !strings.Contains(added, "take priority") {
+		t.Errorf("custom instructions did not supplement the default prompt: %q", got)
 	}
 }
 

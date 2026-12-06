@@ -319,8 +319,9 @@ func trayClickActionLabel(action string) string {
 
 func (v *View) renderGeneral(c *ui.Context, p settingsPalette) {
 	v.mu.Lock()
-	cfg := cloneSettings(v.settings)
+	cfg := v.settings
 	openAtLogin, savingOpenAtLogin := cfg.OpenAtLogin, v.savingOpenAtLogin
+	globalInstructions, savingGlobalInstructions := v.globalInstructionsDraft, v.savingGlobalInstructions
 	loginStateKnown := v.actions.ReadOpenAtLogin == nil || v.openAtLogin != nil
 	if v.openAtLogin != nil && !savingOpenAtLogin {
 		openAtLogin = *v.openAtLogin
@@ -400,7 +401,7 @@ func (v *View) renderGeneral(c *ui.Context, p settingsPalette) {
 		})
 
 		protectClipboard := cfg.ProtectClipboard
-		v.renderSettingRow(c, p, "划词时保护剪贴板", "需要模拟复制时，若无法备份剪贴板，将跳过本次取词", false, func() {
+		v.renderSettingRow(c, p, "划词时保护剪贴板", "需要模拟复制时，若无法备份剪贴板，将跳过本次取词", true, func() {
 			ui.Switch(c.Key("protect-clipboard"), &protectClipboard).Label("切换划词剪贴板保护").OnClick(func() {
 				v.mu.Lock()
 				defer v.mu.Unlock()
@@ -408,6 +409,21 @@ func (v *View) renderGeneral(c *ui.Context, p settingsPalette) {
 				next.ProtectClipboard = protectClipboard
 				v.enqueueSaveLocked(next)
 			})
+		})
+
+		value := cfg.Services.GlobalTranslationInstructions
+		if globalInstructions != nil {
+			value = *globalInstructions
+		}
+		ui.Box(c.Key("global-translation-instructions")).FillWidth().Padding(13, 16).Children(func() {
+			renderTranslationInstructions(c.Key("editor"), p, 168, 16, "全局自定义翻译指令", "对 AI 翻译生效，可单独覆盖",
+				value, savingGlobalInstructions, v.editGlobalTranslationInstructions, func() {
+					ui.Row(c.Key("actions")).FillWidth().Justify(ui.End).Children(func() {
+						v.renderSecondaryButtonDisabled(c, p, "保存指令", "保存全局翻译指令",
+							globalInstructions == nil || savingGlobalInstructions || v.actions.SaveGlobalInstructions == nil,
+							v.saveGlobalTranslationInstructions)
+					})
+				})
 		})
 	})
 
@@ -458,6 +474,33 @@ func (v *View) renderGeneral(c *ui.Context, p settingsPalette) {
 	if version := mygo.App.Version(); version != "" {
 		ui.Text(c, "Sotto v"+version).FillWidth().TextAlign(ui.Center).FontSize(12).TextColor(p.muted)
 	}
+}
+
+func renderTranslationInstructions(c *ui.Context, p settingsPalette, labelWidth, gap float32, title, help, value string, disabled bool, onChange func(string), footer func()) {
+	ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(gap).Children(func() {
+		ui.Column(c).Width(labelWidth).Padding(6, 0, 0, 0).Gap(2).Children(func() {
+			ui.Text(c, title).FontSize(13).FontWeight(500).TextColor(p.fg)
+			ui.Text(c, help).FontSize(12).LineHeight(1.5).TextColor(p.muted)
+		})
+		ui.Column(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
+			input := ui.TextArea(c.Key("input"), &value).
+				Label("编辑"+title).
+				Placeholder("例如，将 workspace 统一译为「工作区」，保留代码标识符").
+				Disabled(disabled).
+				FillWidth().
+				MinHeight(0).
+				Lines(3, 3).
+				Padding(7, 10).
+				Radius(8).
+				FontSize(13)
+			if input.Changed() && !disabled {
+				onChange(value)
+			}
+			if footer != nil {
+				footer()
+			}
+		})
+	})
 }
 
 func renderSettingsSection(c *ui.Context, p settingsPalette, title string, rows func()) {
@@ -525,7 +568,7 @@ func (v *View) renderServices(c *ui.Context, p settingsPalette) {
 	loaded := v.credentialsLoaded
 	credErr := v.credentialErrors[""]
 	readingCredentials := v.credentialReads[""]
-	cfg := cloneSettings(v.settings)
+	cfg := v.settings
 	var enabledNames, configured, keyless, pending []string
 	for _, svc := range cfg.Services.Order {
 		fields, known := serviceCredentialFields[svc]
@@ -668,7 +711,7 @@ func (v *View) renderServiceCard(c *ui.Context, p settingsPalette, svc string, e
 	if svc == "magpie" {
 		isConfigured, magpieHint = v.magpieReadinessLocked()
 	}
-	editable := !keyless || svc == "openai" || v.settings.Services.Model(svc) != nil || svc == "dictionary" && v.actions.ImportMDict != nil
+	editable := !keyless || v.settings.Services.Model(svc) != nil || config.SupportsTranslationInstructions(svc) || svc == "dictionary" && v.actions.ImportMDict != nil
 	stored := v.credentials.Stored
 	isExpanded := v.expanded[svc]
 	_, dirty := v.serviceDrafts[svc]
@@ -700,7 +743,7 @@ func (v *View) renderServiceCard(c *ui.Context, p settingsPalette, svc string, e
 	case svc == "youdaoweb":
 		stateHint = "完整气泡可查英文单词释义"
 	case keyless:
-		stateHint = "免配置"
+		stateHint = "内置免费"
 	case isConfigured:
 		stateHint = "已配置"
 	default:
@@ -982,6 +1025,15 @@ func (v *View) renderServiceDrawer(c *ui.Context, p settingsPalette, svc string,
 			}, locked, func(value string) { v.editServiceCredential(svc, field.name, value) })
 		}
 
+		if config.SupportsTranslationInstructions(svc) {
+			value := saved.TranslationInstructions[svc]
+			if draft.translationInstructions != nil {
+				value = *draft.translationInstructions
+			}
+			renderTranslationInstructions(c.Key("translation-instructions"), p, 136, 12, "自定义翻译指令", "可覆盖全局，留空则沿用",
+				value, locked, func(value string) { v.editServiceTranslationInstructions(svc, value) }, nil)
+		}
+
 		if note, ok := serviceNotes[svc]; ok {
 			ui.Text(c, note).FontSize(12).TextColor(p.muted)
 		}
@@ -994,51 +1046,59 @@ func (v *View) renderServiceDrawer(c *ui.Context, p settingsPalette, svc string,
 		}
 
 		ui.Box(c).FillWidth().Height(1).Background(p.border)
-		ui.Column(c).FillWidth().Gap(8).Children(func() {
-			message, color := status.result, p.muted
-			switch {
-			case busy:
-				message = "正在保存配置…"
-			case status.isError:
-				color = p.error
-			case willDisable:
-				message, color = "保存后将停用此服务", p.warning
-			case dirty:
-				message = "有未保存的更改"
-			case message != "" && !status.testing:
-				color = p.success
-			}
-			if message != "" {
-				ui.Text(c.Key("status"), message).FontSize(12).TextColor(color)
-			}
-			ui.Row(c.Key("actions")).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-				v.renderSecondaryButtonDisabled(c.Key("test"), p, "测试连接", "测试连接", !isConfigured || locked || dirty || credErr != "", func() {
-					v.testConnection(svc)
-				})
-				ui.Box(c).Grow(1)
-				v.renderSecondaryButtonDisabled(c.Key("discard"), p, "放弃更改", "放弃更改", !dirty || locked, func() {
-					v.discardService(svc)
-				})
-
-				disabled := !dirty || locked
-				save := ui.ButtonBase(c.Key("save")).
-					Label("保存配置").
-					Disabled(disabled).
-					Cursor(ui.CursorPointer).
-					Padding(6, 14).
-					Radius(8).
-					Background(p.primaryBg)
-				ink := p.onAccent
-				if disabled {
-					save.Background(p.control)
-					ink = p.muted
-				} else if save.Hovered() {
-					save.Background(p.primaryBg.Mix(p.onAccent, 0.08))
+		message, color := status.result, p.muted
+		switch {
+		case busy:
+			message = ""
+		case status.isError:
+			color = p.error
+		case willDisable:
+			message, color = "保存后将停用此服务", p.warning
+		case message != "" && !status.testing:
+			color = p.success
+		}
+		ui.Row(c.Key("actions")).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			v.renderSecondaryButtonDisabled(c.Key("test"), p, "测试连接", "测试连接", !isConfigured || locked || dirty || credErr != "", func() {
+				v.testConnection(svc)
+			})
+			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+				if message != "" {
+					statusText := ui.Text(c.Key("status"), message).
+						FontSize(12).
+						TextColor(color).
+						SingleLine().
+						Ellipsis("…")
+					if statusText.Truncated() {
+						statusText.Tooltip(message)
+					}
 				}
-				save.OnClick(func() { v.saveService(svc) })
-				save.Children(func() {
-					ui.Text(c, "保存配置").FontSize(12).FontWeight(600).TextColor(ink).SingleLine()
-				})
+			})
+			v.renderSecondaryButtonDisabled(c.Key("discard"), p, "放弃更改", "放弃更改", !dirty || locked, func() {
+				v.discardService(svc)
+			})
+
+			disabled := !dirty || locked
+			saveText := "保存配置"
+			if busy {
+				saveText = "保存中…"
+			}
+			save := ui.ButtonBase(c.Key("save")).
+				Label("保存配置").
+				Disabled(disabled).
+				Cursor(ui.CursorPointer).
+				Padding(6, 14).
+				Radius(8).
+				Background(p.primaryBg)
+			ink := p.onAccent
+			if disabled {
+				save.Background(p.control)
+				ink = p.muted
+			} else if save.Hovered() {
+				save.Background(p.primaryBg.Mix(p.onAccent, 0.08))
+			}
+			save.OnClick(func() { v.saveService(svc) })
+			save.Children(func() {
+				ui.Text(c, saveText).FontSize(12).FontWeight(600).TextColor(ink).SingleLine()
 			})
 		})
 	})

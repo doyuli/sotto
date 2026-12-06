@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -36,6 +37,7 @@ type Actions struct {
 	SaveSettings           func(config.Settings) error
 	SaveMinimalTranslation func(bool) error
 	SaveBodyFontSize       func(int) error
+	SaveGlobalInstructions func(string) error
 	SaveHistory            func(config.HistorySettings, int64) error
 	ClearHistory           func() error
 	ReadOpenAtLogin        func() bool
@@ -57,10 +59,11 @@ type Actions struct {
 // ServiceChanges contains only edited fields. Nil options are unchanged,
 // empty options restore defaults, and empty credential values remove credentials.
 type ServiceChanges struct {
-	BaseURL     *string
-	Port        *string
-	Model       *string
-	Credentials map[string]string
+	BaseURL                 *string
+	Port                    *string
+	Model                   *string
+	TranslationInstructions *string
+	Credentials             map[string]string
 }
 
 type ServiceSaveResult struct {
@@ -68,10 +71,11 @@ type ServiceSaveResult struct {
 }
 
 type serviceDraft struct {
-	baseURL     *string
-	port        *string
-	model       *string
-	credentials map[string]credentialDraft
+	baseURL                 *string
+	port                    *string
+	model                   *string
+	translationInstructions *string
+	credentials             map[string]credentialDraft
 }
 
 type credentialDraft struct {
@@ -112,13 +116,15 @@ type View struct {
 	serviceHandles   map[string]*serviceRowHandles
 	focusService     string
 
-	openAtLogin       *bool // Last observed system state, independent of the saved preference.
-	savingOpenAtLogin bool
-	historyBusy       bool
-	historyPrompt     *historyConfirmation
-	mdictBooks        []mdict.Book
-	mdictCancel       context.CancelFunc
-	mdictError        string
+	openAtLogin              *bool // Last observed system state, independent of the saved preference.
+	savingOpenAtLogin        bool
+	globalInstructionsDraft  *string
+	savingGlobalInstructions bool
+	historyBusy              bool
+	historyPrompt            *historyConfirmation
+	mdictBooks               []mdict.Book
+	mdictCancel              context.CancelFunc
+	mdictError               string
 
 	credentialsLoaded bool
 	credentials       CredentialStatus
@@ -182,6 +188,7 @@ func cloneSettings(cfg config.Settings) config.Settings {
 	out := cfg
 	out.Services.Enabled = slices.Clone(cfg.Services.Enabled)
 	out.Services.Order = slices.Clone(cfg.Services.Order)
+	out.Services.TranslationInstructions = maps.Clone(cfg.Services.TranslationInstructions)
 	out.CopyFormats = slices.Clone(cfg.CopyFormats)
 	return out
 }
@@ -362,6 +369,37 @@ func (v *View) setBodyFontSizeLocked(size int) {
 	})
 }
 
+func (v *View) editGlobalTranslationInstructions(value string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if !v.disposed && !v.savingGlobalInstructions {
+		v.globalInstructionsDraft = changedOption(value, v.settings.Services.GlobalTranslationInstructions)
+	}
+}
+
+func (v *View) saveGlobalTranslationInstructions() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	save := v.actions.SaveGlobalInstructions
+	if v.disposed || v.savingGlobalInstructions || v.globalInstructionsDraft == nil || save == nil {
+		return
+	}
+	value := strings.TrimSpace(*v.globalInstructionsDraft)
+	v.savingGlobalInstructions = true
+	v.enqueueSettingsWriteLocked(v.settings, func() error {
+		err := save(value)
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		v.savingGlobalInstructions = false
+		if err == nil {
+			v.settings.Services.GlobalTranslationInstructions = value
+			v.globalInstructionsDraft = nil
+			v.pendingToast = "全局翻译指令已保存"
+		}
+		return err
+	})
+}
+
 func (v *View) enqueueToggleLocked(next config.Settings, enabled bool, save func(bool) error) {
 	if save == nil {
 		v.enqueueSaveLocked(next)
@@ -448,6 +486,7 @@ func (v *View) DetachWindow() {
 	v.windowGeneration++
 	v.credentialsLoaded = false
 	v.historyPrompt = nil
+	v.globalInstructionsDraft = nil
 	clear(v.serviceDrafts)
 	v.resetUsageLocked()
 	v.cancelMagpieLocked()
@@ -621,7 +660,7 @@ func (v *View) canEditServiceLocked(name string) bool {
 }
 
 func (v *View) updateServiceDraftLocked(name string, draft serviceDraft) {
-	if draft.baseURL == nil && draft.port == nil && draft.model == nil && len(draft.credentials) == 0 {
+	if draft.baseURL == nil && draft.port == nil && draft.model == nil && draft.translationInstructions == nil && len(draft.credentials) == 0 {
 		delete(v.serviceDrafts, name)
 	} else {
 		v.serviceDrafts[name] = draft
@@ -656,6 +695,17 @@ func (v *View) editServiceModel(name, value string) {
 	}
 	draft := v.serviceDrafts[name]
 	draft.model = changedOption(value, *saved)
+	v.updateServiceDraftLocked(name, draft)
+}
+
+func (v *View) editServiceTranslationInstructions(name, value string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if !v.canEditServiceLocked(name) || !config.SupportsTranslationInstructions(name) {
+		return
+	}
+	draft := v.serviceDrafts[name]
+	draft.translationInstructions = changedOption(value, v.settings.Services.TranslationInstructions[name])
 	v.updateServiceDraftLocked(name, draft)
 }
 
@@ -713,7 +763,10 @@ func (v *View) saveService(name string) {
 	if !v.canEditServiceLocked(name) || !dirty {
 		return
 	}
-	changes := ServiceChanges{BaseURL: draft.baseURL, Port: draft.port, Model: draft.model}
+	changes := ServiceChanges{
+		BaseURL: draft.baseURL, Port: draft.port, Model: draft.model,
+		TranslationInstructions: draft.translationInstructions,
+	}
 	if len(draft.credentials) != 0 {
 		changes.Credentials = make(map[string]string, len(draft.credentials))
 		for field, edit := range draft.credentials {

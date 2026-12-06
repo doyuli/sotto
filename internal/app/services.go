@@ -34,6 +34,20 @@ func (s ConfigSvc) Set(settings config.Settings) error {
 	return s.app.updateSettings(settings)
 }
 
+func (s ConfigSvc) SaveGlobalTranslationInstructions(value string) error {
+	a := s.app
+	a.configWriteMu.Lock()
+	defer a.configWriteMu.Unlock()
+
+	cfg := a.settings()
+	value = strings.TrimSpace(value)
+	if cfg.Services.GlobalTranslationInstructions == value {
+		return nil
+	}
+	cfg.Services.GlobalTranslationInstructions = value
+	return a.saveSettings(cfg)
+}
+
 // SaveService commits the changed fields against the latest settings. Credentials
 // live in the keyring and are restored if a later write fails.
 func (s ConfigSvc) SaveService(name string, changes settings.ServiceChanges) (settings.ServiceSaveResult, error) {
@@ -69,6 +83,15 @@ func (s ConfigSvc) SaveService(name string, changes settings.ServiceChanges) (se
 			return settings.ServiceSaveResult{}, errors.New("该服务不支持修改模型")
 		}
 		*model = strings.TrimSpace(*changes.Model)
+	}
+	if changes.TranslationInstructions != nil {
+		if !config.SupportsTranslationInstructions(name) {
+			return settings.ServiceSaveResult{}, errors.New("该服务不支持自定义翻译指令")
+		}
+		instructions := make(map[string]string, len(next.Services.TranslationInstructions)+1)
+		maps.Copy(instructions, next.Services.TranslationInstructions)
+		instructions[name] = *changes.TranslationInstructions
+		next.Services.TranslationInstructions = instructions
 	}
 	names := slices.Sorted(maps.Keys(changes.Credentials))
 	allowed := keys.ForServices(name)
@@ -117,7 +140,7 @@ func (s ConfigSvc) SaveService(name string, changes settings.ServiceChanges) (se
 		written = append(written, key)
 	}
 	disabled := !slices.Equal(next.Services.Enabled, previous.Services.Enabled)
-	if changes.BaseURL != nil || changes.Port != nil || changes.Model != nil || disabled {
+	if changes.BaseURL != nil || changes.Port != nil || changes.Model != nil || changes.TranslationInstructions != nil || disabled {
 		if err := a.saveSettings(config.Normalize(next)); err != nil {
 			return settings.ServiceSaveResult{}, rollback(err)
 		}

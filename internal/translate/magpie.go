@@ -210,7 +210,7 @@ func (m Magpie) translate(ctx context.Context, req Request, cfg config.Settings,
 	}
 	payload := map[string]any{
 		"model":    m.model,
-		"messages": translationMessages(req, target),
+		"messages": translationMessages(req, target, cfg.Services.TranslationInstructionsFor(m.Name())),
 	}
 	if m.disableReasoning {
 		payload["reasoning_effort"] = "none"

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"maps"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -194,6 +195,85 @@ func TestSaveMagpieServiceOptionsWithoutCredentials(t *testing.T) {
 	}
 	if got := a.settings().Services.Magpie; got != (config.MagpieOptions{}) {
 		t.Fatalf("clearing options did not restore discovery: %+v", got)
+	}
+}
+
+func TestSaveServiceTranslationInstructions(t *testing.T) {
+	// Saving or clearing a service's instructions must preserve other requests' snapshots.
+	cfg := config.Default()
+	cfg.Services.GlobalTranslationInstructions = "Use a neutral tone"
+	a := &application{
+		cfg: cfg, cfgPath: filepath.Join(t.TempDir(), "settings.json"),
+		keys: &unusedKeyring{t: t}, bubbles: bubble.NewManager(nil, bubble.Actions{}),
+	}
+	svc := ConfigSvc{a}
+	want := map[string]string{
+		"openai":          "Use the project glossary\nPreserve identifiers",
+		"magpie":          "Use informal phrasing",
+		"siliconflow":     "保留品牌名",
+		"zhipu":           "用正式语气",
+		"index-translate": "使用简洁措辞",
+	}
+	for name, instructions := range want {
+		value := " \n" + instructions + "\t "
+		if _, err := svc.SaveService(name, settings.ServiceChanges{TranslationInstructions: &value}); err != nil {
+			t.Fatalf("save %s instructions: %v", name, err)
+		}
+	}
+	saved, err := config.Load(a.cfgPath)
+	if err != nil || !maps.Equal(saved.Services.TranslationInstructions, want) {
+		t.Fatalf("saved instructions = %v, err: %v", saved.Services.TranslationInstructions, err)
+	}
+	snapshot := a.settings()
+	value := " \n\t "
+	changes := settings.ServiceChanges{TranslationInstructions: &value}
+	if _, err := svc.SaveService("google", changes); err == nil {
+		t.Fatal("accepted instructions for a service without model prompts")
+	}
+	if _, err := svc.SaveService("openai", changes); err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(snapshot.Services.TranslationInstructions, want) {
+		t.Fatalf("clearing instructions altered an earlier snapshot: %v", snapshot.Services.TranslationInstructions)
+	}
+	delete(want, "openai")
+	saved, err = config.Load(a.cfgPath)
+	if err != nil || !maps.Equal(saved.Services.TranslationInstructions, want) || saved.Services.GlobalTranslationInstructions != cfg.Services.GlobalTranslationInstructions {
+		t.Fatalf("instructions after clearing OpenAI = %v, err: %v", saved.Services.TranslationInstructions, err)
+	}
+}
+
+func TestSaveGlobalTranslationInstructions(t *testing.T) {
+	// A stale ordinary settings write must not roll back the explicit instruction save.
+	cfg := config.Default()
+	a := &application{
+		cfg: cfg, cfgPath: filepath.Join(t.TempDir(), "settings.json"),
+		keys: &unusedKeyring{t: t}, bubbles: bubble.NewManager(nil, bubble.Actions{}),
+	}
+	svc := ConfigSvc{a}
+	const instructions = "Use a neutral tone\nKeep placeholders"
+	if err := svc.SaveGlobalTranslationInstructions(" \n" + instructions + " \t"); err != nil {
+		t.Fatal(err)
+	}
+	override := "Preserve identifiers"
+	if _, err := svc.SaveService("openai", settings.ServiceChanges{TranslationInstructions: &override}); err != nil {
+		t.Fatal(err)
+	}
+	cfg.TargetLanguage = "ja"
+	if err := svc.Set(cfg); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := config.Load(a.cfgPath)
+	if err != nil || saved.TargetLanguage != "ja" || saved.Services.GlobalTranslationInstructions != instructions ||
+		saved.Services.TranslationInstructionsFor("openai") != override || saved.Services.TranslationInstructionsFor("google") != "" {
+		t.Fatalf("unexpected saved configuration: %+v, err: %v", saved, err)
+	}
+	if err := svc.SaveGlobalTranslationInstructions(" \n"); err != nil {
+		t.Fatal(err)
+	}
+	saved, err = config.Load(a.cfgPath)
+	if err != nil || saved.Services.GlobalTranslationInstructions != "" || saved.Services.TranslationInstructionsFor("openai") != override {
+		t.Fatalf("clearing the global instruction changed an override: %+v, err: %v", saved, err)
 	}
 }
 

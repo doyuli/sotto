@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -208,6 +209,59 @@ func TestSettingsViewGeneralTab(t *testing.T) {
 	if !last.OpenAtLogin || last.Bubble.AutoHide || !last.AutoUpdate || !last.MinimalTranslation {
 		t.Fatalf("unexpected saved flags: OpenAtLogin=%v AutoHide=%v AutoUpdate=%v MinimalTranslation=%v",
 			last.OpenAtLogin, last.Bubble.AutoHide, last.AutoUpdate, last.MinimalTranslation)
+	}
+}
+
+func TestSettingsGlobalTranslationInstructions(t *testing.T) {
+	// A failed save must keep the multiline draft available for retry.
+	current := testSettingsConfig()
+	var attempts int
+	v := NewView(TabGeneral, current, Actions{
+		GetSettings: func() config.Settings { return current },
+		SaveGlobalInstructions: func(value string) error {
+			attempts++
+			if attempts == 1 {
+				return errors.New("disk full")
+			}
+			current.Services.GlobalTranslationInstructions = value
+			return nil
+		},
+	})
+	defer v.Dispose()
+	const width, height = 660, 600
+	tt := ui.NewTester(v.Render, width, height)
+	click := func(label string) { settingsScrollClick(t, tt, label, width, height) }
+	const field = "编辑全局自定义翻译指令"
+	const save = "保存全局翻译指令"
+	const instructions = "保留品牌名\n使用简洁措辞"
+	click(field)
+	tt.Type("保留品牌名")
+	tt.Key(0, ui.KeyEnter)
+	tt.Type("使用简洁措辞")
+	drainSettingsTasks(v)
+	if attempts != 0 {
+		t.Fatal("typing committed an unfinished instruction")
+	}
+	click(save)
+	drainSettingsTasks(v)
+	tt.Frame()
+	if input, ok := tt.AccessByRole(ui.RoleTextField, field); !ok || input.Value != instructions ||
+		current.Services.GlobalTranslationInstructions != "" || attempts != 1 {
+		t.Fatalf("the failed save affected the draft or persisted settings: %q", input.Value)
+	}
+	click(save)
+	drainSettingsTasks(v)
+	tt.Frame()
+	if attempts != 2 || current.Services.GlobalTranslationInstructions != instructions {
+		t.Fatalf("retry saved %q after %d attempts", current.Services.GlobalTranslationInstructions, attempts)
+	}
+	click(field)
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Key(0, ui.KeyBackspace)
+	click(save)
+	drainSettingsTasks(v)
+	if attempts != 3 || current.Services.GlobalTranslationInstructions != "" {
+		t.Fatal("clearing the global instruction did not save the blank value")
 	}
 }
 
@@ -774,6 +828,10 @@ func TestSettingsServiceDraftSavesOnlyOnExplicitAction(t *testing.T) {
 	settingsClick(t, tt, "编辑API Key")
 	tt.Type("replacement")
 	tt.Key(0, ui.KeyEnter)
+	// Expanded drawers show dirty state through the action buttons without repeating status text.
+	if tt.HasText("有未保存的更改") {
+		t.Fatal("expanded drawer should not repeat unsaved hint text")
+	}
 	settingsClick(t, tt, "收起OpenAI")
 	tt.Frame()
 	waitSettingsIdle(t, v)
@@ -787,6 +845,84 @@ func TestSettingsServiceDraftSavesOnlyOnExplicitAction(t *testing.T) {
 	if len(writes) != 1 || writes[0].BaseURL == nil || *writes[0].BaseURL != "https://proxy.example/v1" ||
 		writes[0].Credentials[keys.OpenAIKey] != "replacement" || !tt.HasText("配置已保存") {
 		t.Fatal("the service's options and credentials were not saved together")
+	}
+}
+
+func TestSettingsServiceTranslationInstructions(t *testing.T) {
+	// The shared editor must load and save only the expanded service's instructions.
+	current := testSettingsConfig()
+	current.Services.Enabled = []string{"openai", "index-translate"}
+	current.Services.Order = []string{"openai", "index-translate"}
+	var writes int
+	v := NewView(TabServices, current, Actions{
+		GetSettings: func() config.Settings { return current },
+		SaveService: func(name string, changes ServiceChanges) (ServiceSaveResult, error) {
+			writes++
+			if changes.TranslationInstructions == nil {
+				t.Error("service save did not include the instruction edit")
+				return ServiceSaveResult{}, nil
+			}
+			instructions := make(map[string]string, len(current.Services.TranslationInstructions)+1)
+			maps.Copy(instructions, current.Services.TranslationInstructions)
+			instructions[name] = *changes.TranslationInstructions
+			current.Services.TranslationInstructions = instructions
+			current = config.Normalize(current)
+			return ServiceSaveResult{}, nil
+		},
+		Credentials: func(string) (CredentialStatus, error) {
+			return CredentialStatus{Stored: []string{keys.OpenAIKey}, Configured: []string{"openai"}}, nil
+		},
+	})
+	defer v.Dispose()
+	waitSettingsIdle(t, v)
+	const width, height = 780, 660
+	tt := ui.NewTester(v.Render, width, height)
+	click := func(label string) { settingsScrollClick(t, tt, label, width, height) }
+	click("配置OpenAI")
+	const field = "编辑自定义翻译指令"
+	click(field)
+	tt.Type("放弃这条指令")
+	click("放弃更改")
+	if element, ok := tt.AccessByRole(ui.RoleTextField, field); !ok || element.Value != "" {
+		t.Fatalf("discard did not restore the saved value: %q", element.Value)
+	}
+	click(field)
+	tt.Type("将 workspace 译为工作区")
+	tt.Key(0, ui.KeyEnter)
+	tt.Type("保留标识符")
+	drainSettingsTasks(v)
+	if writes != 0 {
+		t.Fatal("editing the instruction saved it before confirmation")
+	}
+	click("保存配置")
+	drainSettingsTasks(v)
+	tt.Frame()
+	const openAIInstructions = "将 workspace 译为工作区\n保留标识符"
+	if writes != 1 || current.Services.TranslationInstructions["openai"] != openAIInstructions {
+		t.Fatalf("saved instructions = %v after %d saves", current.Services.TranslationInstructions, writes)
+	}
+	click("收起OpenAI")
+	indexName := shared.ServiceName("index-translate")
+	click("配置" + indexName)
+	click(field)
+	const indexInstructions = "保留 workspace 原文"
+	tt.Type(indexInstructions)
+	click("保存配置")
+	drainSettingsTasks(v)
+	tt.Frame()
+	if writes != 2 || current.Services.TranslationInstructions["index-translate"] != indexInstructions ||
+		current.Services.TranslationInstructions["openai"] != openAIInstructions {
+		t.Fatalf("editing the second service changed another service's instructions: %v", current.Services.TranslationInstructions)
+	}
+	click("收起" + indexName)
+	click("配置OpenAI")
+	click(field)
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Key(0, ui.KeyBackspace)
+	click("保存配置")
+	drainSettingsTasks(v)
+	if writes != 3 || !maps.Equal(current.Services.TranslationInstructions, map[string]string{"index-translate": indexInstructions}) {
+		t.Fatalf("clearing OpenAI changed the wrong instructions: %v", current.Services.TranslationInstructions)
 	}
 }
 

@@ -208,6 +208,10 @@ func (a *application) updateSettings(s config.Settings) error {
 	s.History = current.History
 	s.Hotkeys = current.Hotkeys
 	s.BodyFontSize = current.BodyFontSize
+	// The ordinary form owns the service list. Editors save their options separately.
+	current.Services.Enabled = s.Services.Enabled
+	current.Services.Order = s.Services.Order
+	s.Services = current.Services
 	return a.saveSettings(config.Normalize(s))
 }
 
@@ -822,6 +826,7 @@ func (a *application) settingsController() *settings.View {
 		SaveSettings:           svc.Set,
 		SaveMinimalTranslation: a.setMinimalTranslation,
 		SaveBodyFontSize:       a.setBodyFontSize,
+		SaveGlobalInstructions: svc.SaveGlobalTranslationInstructions,
 		SaveHistory:            a.updateHistorySettings,
 		ClearHistory:           a.clearHistory,
 		ReadOpenAtLogin:        mygo.App.OpenAtLogin,

@@ -374,6 +374,27 @@ func TestOpenAIOptionsNormalizeWhitespace(t *testing.T) {
 	}
 }
 
+func TestLegacyOpenAITranslationInstructions(t *testing.T) {
+	// A settings file from the OpenAI-only UI keeps its instructions scoped to OpenAI.
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(path, []byte(`{"services":{"openai":{"translationInstructions":" Use the project glossary "}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil || !reflect.DeepEqual(cfg.Services.TranslationInstructions, map[string]string{"openai": "Use the project glossary"}) ||
+		cfg.Services.OpenAI.LegacyTranslationInstructions != "" {
+		t.Fatalf("legacy instructions were not migrated to OpenAI: %+v, err: %v", cfg.Services, err)
+	}
+	// A cleared override must inherit the global setting even if the old field is present.
+	cfg.Services.GlobalTranslationInstructions = "Use a formal tone"
+	cfg.Services.OpenAI.LegacyTranslationInstructions = "Use the project glossary"
+	cfg.Services.TranslationInstructions = map[string]string{"openai": "  ", "google": "Unused"}
+	cfg = Normalize(cfg)
+	if len(cfg.Services.TranslationInstructions) != 0 || cfg.Services.TranslationInstructionsFor("openai") != "Use a formal tone" {
+		t.Fatalf("normalization restored a cleared or unsupported override: %+v", cfg.Services)
+	}
+}
+
 func TestHistorySettingsMigration(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
 	if err := os.WriteFile(path, []byte(`{"hotkeys":{"panel":"Alt+Q"}}`), 0600); err != nil {

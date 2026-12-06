@@ -47,7 +47,7 @@ func (z Zhipu) translate(ctx context.Context, req Request, k KeyStore, cfg confi
 	}
 	payload := map[string]any{
 		"model":       model,
-		"messages":    translationMessages(req, target),
+		"messages":    translationMessages(req, target, cfg.Services.TranslationInstructionsFor(z.Name())),
 		"temperature": 0.1,
 	}
 	// Disable reasoning only for known hybrid text models. Other models keep

@@ -2,7 +2,6 @@ package translate
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"strings"
 
@@ -32,17 +31,13 @@ func (t IndexTranslate) Stream(ctx context.Context, req Request, k KeyStore, cfg
 	return t.translate(ctx, req, k, cfg, true, emit)
 }
 
-func (t IndexTranslate) translate(ctx context.Context, req Request, _ KeyStore, _ config.Settings, stream bool, emit func(Result)) (Result, error) {
+func (t IndexTranslate) translate(ctx context.Context, req Request, _ KeyStore, cfg config.Settings, stream bool, emit func(Result)) (Result, error) {
 	const service = "B站翻译"
 	target := englishName(req.TargetLang)
 	if target == "" {
 		return Result{}, unsupported(service, req.TargetLang)
 	}
-	direction := "into " + target
-	if source := englishName(req.SourceLang); source != "" {
-		direction = "from " + source + " " + direction
-	}
-	prompt := fmt.Sprintf("Translate the following text %s. Output only the translation, with no explanation.\n\n%s", direction, req.Text)
+	prompt := indexTranslationPrompt(req, target, cfg.Services.TranslationInstructionsFor(t.Name()))
 	payload := map[string]any{
 		"model":       indexModel,
 		"messages":    []map[string]string{{"role": "user", "content": prompt}},

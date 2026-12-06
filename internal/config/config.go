@@ -21,12 +21,14 @@ import (
 // ServiceSettings configures which translation services run, and the order
 // the bubble shows their cards in.
 type ServiceSettings struct {
-	Enabled     []string      `json:"enabled"`
-	Order       []string      `json:"order"`
-	OpenAI      OpenAIOptions `json:"openai"`
-	Magpie      MagpieOptions `json:"magpie"`
-	SiliconFlow ModelOptions  `json:"siliconflow"`
-	Zhipu       ModelOptions  `json:"zhipu"`
+	Enabled                       []string          `json:"enabled"`
+	Order                         []string          `json:"order"`
+	OpenAI                        OpenAIOptions     `json:"openai"`
+	Magpie                        MagpieOptions     `json:"magpie"`
+	SiliconFlow                   ModelOptions      `json:"siliconflow"`
+	Zhipu                         ModelOptions      `json:"zhipu"`
+	TranslationInstructions       map[string]string `json:"translationInstructions,omitempty"`
+	GlobalTranslationInstructions string            `json:"globalTranslationInstructions,omitempty"`
 }
 
 // Model returns the editable model, or nil for services with a fixed model.
@@ -42,6 +44,43 @@ func (s *ServiceSettings) Model(service string) *string {
 		return &s.Zhipu.Model
 	}
 	return nil
+}
+
+var servicesWithTranslationInstructions = []string{"openai", "magpie", "siliconflow", "zhipu", "index-translate"}
+
+// SupportsTranslationInstructions reports whether a service accepts custom instructions.
+func SupportsTranslationInstructions(service string) bool {
+	return slices.Contains(servicesWithTranslationInstructions, service)
+}
+
+// TranslationInstructionsFor resolves a service override before the global preference.
+func (s ServiceSettings) TranslationInstructionsFor(service string) string {
+	if !SupportsTranslationInstructions(service) {
+		return ""
+	}
+	if instructions := strings.TrimSpace(s.TranslationInstructions[service]); instructions != "" {
+		return instructions
+	}
+	return strings.TrimSpace(s.GlobalTranslationInstructions)
+}
+
+func (s *ServiceSettings) normalizeTranslationInstructions() {
+	s.GlobalTranslationInstructions = strings.TrimSpace(s.GlobalTranslationInstructions)
+	var instructions map[string]string
+	for _, service := range servicesWithTranslationInstructions {
+		value, exists := s.TranslationInstructions[service]
+		if service == "openai" && !exists {
+			value = s.OpenAI.LegacyTranslationInstructions
+		}
+		if value = strings.TrimSpace(value); value != "" {
+			if instructions == nil {
+				instructions = make(map[string]string)
+			}
+			instructions[service] = value
+		}
+	}
+	s.TranslationInstructions = instructions
+	s.OpenAI.LegacyTranslationInstructions = ""
 }
 
 const (
@@ -60,6 +99,8 @@ type ModelOptions struct {
 type OpenAIOptions struct {
 	BaseURL string `json:"baseURL"`
 	Model   string `json:"model"`
+	// Normalize moves the original OpenAI-only setting into the per-service map.
+	LegacyTranslationInstructions string `json:"translationInstructions,omitempty"`
 }
 
 // MagpieOptions use zero for automatic port discovery and an empty model for
@@ -333,6 +374,7 @@ func Normalize(s Settings) Settings {
 	if s.Services.OpenAI.Model == "" {
 		s.Services.OpenAI.Model = d.Services.OpenAI.Model
 	}
+	s.Services.normalizeTranslationInstructions()
 	s.Services.Magpie.Model = strings.TrimSpace(s.Services.Magpie.Model)
 	if s.Services.Magpie.Port < 0 || s.Services.Magpie.Port > 65535 {
 		s.Services.Magpie.Port = 0
