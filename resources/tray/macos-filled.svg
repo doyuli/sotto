@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="142 162 740 740">
-  <!-- Geometry from resources/icon.svg; the S is transparent in the template. -->
+  <!-- The menu bar template uses the original bubble silhouette with a transparent S cutout. -->
   <defs>
     <mask id="cutout" maskUnits="userSpaceOnUse" x="142" y="162" width="740" height="740">
       <rect x="142" y="162" width="740" height="740" fill="white"/>
