@@ -416,7 +416,7 @@ func (v *View) renderGeneral(c *ui.Context, p settingsPalette) {
 			value = *globalInstructions
 		}
 		ui.Box(c.Key("global-translation-instructions")).FillWidth().Padding(13, 16).Children(func() {
-			renderTranslationInstructions(c.Key("editor"), p, 168, 16, "全局自定义翻译指令", "对 AI 翻译生效，可单独覆盖",
+			renderTranslationInstructions(c.Key("editor"), p, 156, 16, "全局自定义翻译指令", "对 AI 翻译生效，可单独覆盖",
 				value, savingGlobalInstructions, v.editGlobalTranslationInstructions, func() {
 					ui.Row(c.Key("actions")).FillWidth().Justify(ui.End).Children(func() {
 						v.renderSecondaryButtonDisabled(c, p, "保存指令", "保存全局翻译指令",
@@ -485,11 +485,11 @@ func renderTranslationInstructions(c *ui.Context, p settingsPalette, labelWidth,
 		ui.Column(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
 			input := ui.TextArea(c.Key("input"), &value).
 				Label("编辑"+title).
-				Placeholder("例如，将 workspace 统一译为「工作区」，保留代码标识符").
+				Placeholder("例如：\n语言简洁自然，保留专业术语与代码标识符原文\n将 workspace 统一译为「工作区」").
 				Disabled(disabled).
 				FillWidth().
 				MinHeight(0).
-				Lines(3, 3).
+				Lines(4, 4).
 				Padding(7, 10).
 				Radius(8).
 				FontSize(13)
