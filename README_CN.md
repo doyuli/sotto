@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/modes-preview.png" width="100%" alt="Sotto 气泡模式与简约翻译模式预览">
+  <img src="docs/images/modes-preview.png" width="100%" alt="Sotto 气泡模式与简约翻译模式预览">
 </p>
 
 ## 核心亮点
@@ -44,6 +44,10 @@
 - 完全离线的截图 OCR 与词典：Windows 内置 PP-OCR（及 WinRT 兜底），macOS 原生调用 Apple Vision，截图全程本地识别；内置离线英汉词典可秒查单英文词的音标与释义，也支持在「设置 → 翻译服务 → 词典」导入本地 MDX/MDD 词典，离线展示原版排版与配套音频。
 - 零遥测与系统级密钥托管：无任何埋点上报，所有 API 密钥均加密存储在 Windows 凭据管理器或 macOS 钥匙串中。
 
+<p align="center">
+  <img src="docs/images/dictionary-history-preview.png" width="100%" alt="Sotto 词典查词与本地翻译历史预览">
+</p>
+
 ## 翻译引擎与能力
 
 可在「设置」中一键开关任意引擎、拖拽排序卡片，或配置自定义大模型接口：
@@ -51,7 +55,7 @@
 | 分类 | 支持服务 | 亮点说明 |
 | :--- | :--- | :--- |
 | 免密钥 · 即装即用 | 离线词典、有道查词与翻译、Bilibili (Index)、Google 翻译、Magpie | 离线词典（内置 + 导入 MDX/MDD）免网可查，在线查词支持英/美音发音与双语例句；Magpie 可自动发现本地网关模型与路由 |
-| AI 大模型 | OpenAI 兼容接口、硅基流动 (SiliconFlow)、智谱 AI (Zhipu) | 支持流式输出与自定义 Base URL / 模型名，轻松接入 DeepSeek、Qwen、GLM 等 |
+| AI 大模型 | OpenAI 兼容接口、硅基流动 (SiliconFlow)、智谱 AI (Zhipu) | 支持流式输出、自定义 Base URL / 模型名与自定义翻译指令（可全局配置或按服务覆盖），轻松接入 DeepSeek、Qwen、GLM 等 |
 | 专业机翻 API | DeepL (Free / Pro)、火山引擎、百度翻译、腾讯云 TMT、网易有道、微软 Azure | 按需填写自有密钥，稳定高速对照 |
 
 > [!NOTE]

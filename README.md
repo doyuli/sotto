@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/modes-preview.png" width="100%" alt="Sotto Bubble Mode and Minimal Translation Mode preview">
+  <img src="docs/images/modes-preview.png" width="100%" alt="Sotto Bubble Mode and Minimal Translation Mode preview">
 </p>
 
 ## Features
@@ -44,6 +44,10 @@
 - Offline Screen OCR & Dictionaries: Windows embeds PP-OCR (with WinRT fallback) and macOS uses native Apple Vision—screenshots never leave your machine. A bundled offline dictionary gives instant phonetics and Chinese definitions for single English words, and you can import local MDX/MDD dictionaries under Settings → Translation Services → Dictionary to render full entries with companion styles and audio.
 - Zero Telemetry & OS Keyring: Zero analytics or tracking; API keys live securely in Windows Credential Manager or macOS Keychain.
 
+<p align="center">
+  <img src="docs/images/dictionary-history-preview.png" width="100%" alt="Sotto Dictionary Lookup and Translation History preview">
+</p>
+
 ## Translation Engines
 
 Toggle engines, drag to reorder cards, or configure custom LLM endpoints right inside Settings:
@@ -51,7 +55,7 @@ Toggle engines, drag to reorder cards, or configure custom LLM endpoints right i
 | Category | Supported Services | Details |
 | :--- | :--- | :--- |
 | Keyless · Ready Out of the Box | Offline Dictionary, Youdao Dictionary & Translation, Bilibili (Index), Google Translate, Magpie | Offline dictionary (bundled + imported MDX/MDD) works without network, while online lookups include UK/US pronunciations and bilingual examples; Magpie auto-discovers local gateway models and routes |
-| AI LLMs | OpenAI-Compatible, SiliconFlow, Zhipu AI | Streaming responses with custom Base URLs and models (DeepSeek, Qwen, GLM, etc.) |
+| AI LLMs | OpenAI-Compatible, SiliconFlow, Zhipu AI | Streaming responses with custom Base URLs, models (DeepSeek, Qwen, GLM, etc.), and global or per-service translation instructions |
 | Machine Translation APIs | DeepL (Free / Pro), Volcengine (ByteDance), Baidu Translate, Tencent Cloud (TMT), Youdao, Microsoft Azure | Bring your own API keys for fast, reliable side-by-side comparison |
 
 > [!NOTE]
