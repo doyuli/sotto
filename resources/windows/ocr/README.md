@@ -42,9 +42,9 @@ Source images are limited to 16 Mi pixels and a 16,384-pixel side; detection to 
 
 Screenshot capture applies the same source-image budget after DPI conversion and client-bound clipping, before creating a GDI DIB or Go image. Win32 coordinate ranges and pixel-storage arithmetic are checked before narrowing or allocation. Oversized selections ask the user to select a smaller region.
 
-## Idle resource lifetime
+## Worker lifetime
 
-See [Windows OCR deadlines](../../../docs/resource-lifecycle.md#windows-ocr-deadlines) for worker recovery and timeout overrides. See [capture and OCR ownership](../../../docs/resource-lifecycle.md#capture-and-ocr) for screenshot resources, native cancellation, and tensor lifetimes.
+Each PP-OCR or WinRT attempt runs in a dedicated child process. See [capture and OCR ownership](../../../docs/resource-lifecycle.md#capture-and-ocr) for cleanup and cancellation.
 
 ## Diagnostics
 
@@ -68,7 +68,7 @@ Keep a build of the previous commit and fixed, non-private screenshot samples. C
 
 Compare the main process at startup and after each screenshot. Sample its private working set and commit size together with the PP-OCR child during recognition. Verify that the child exits after success and cancellation, and that a subsequent screenshot starts a fresh worker. Compare end-to-end latency for a single line and a full screen.
 
-Repeat at least 20 requests and check worker, handle, and thread counts. Exercise Chinese, English, long screenshots, empty results, and language-pack fallback. For WinRT, check reuse before its [idle deadline](../../../docs/resource-lifecycle.md#idle-release) and fresh startup after expiry.
+Repeat at least 20 requests and check worker, handle, and thread counts. Exercise Chinese, English, long screenshots, empty results, and language-pack fallback. Check that each WinRT fallback starts a fresh PowerShell process and reaps it before returning.
 
 ## Build and verification
 
@@ -86,7 +86,7 @@ go test ./internal/ocr -run '^(TestV6SmallRuntimePreflight|TestWinRTNativeRepeat
 Remove-Item Env:SOTTO_OCR_PREFLIGHT
 ```
 
-The preflight also exercises consumer errors, cancellation and panic recovery before reusing each native session, and checks both model output contracts. Windows CI also runs the packaged x64 executable twice against the screenshot fixture. The default tests use fake runners/clocks and helper child processes; native model loading and inference remain opt-in. The preflight does not measure recognition accuracy or end-to-end reconstruction latency. Check real screenshots on x64 and ARM64: small text, light/dark backgrounds, mixed Chinese/English, code and numbers. Confirm nonempty local results with confidence risks or partially empty lines use one local attempt and retain their diagnostics. Empty final text and corrupt local resources should attempt system OCR once. Also check both engines finding no text, missing language packs, repeated captures, cancellation, and WinRT idle release.
+The preflight also exercises consumer errors, cancellation and panic recovery before reusing each native session, and checks both model output contracts. Windows CI also runs the packaged x64 executable twice against the screenshot fixture. The default tests use fake runners/clocks and helper child processes; native model loading and inference remain opt-in. The preflight does not measure recognition accuracy or end-to-end reconstruction latency. Check real screenshots on x64 and ARM64: small text, light/dark backgrounds, mixed Chinese/English, code and numbers. Confirm nonempty local results with confidence risks or partially empty lines use one local attempt and retain their diagnostics. Empty final text and corrupt local resources should attempt system OCR once. Also check both engines finding no text, missing language packs, repeated captures, cancellation, and immediate WinRT process cleanup.
 
 To compare Go allocation traffic with and without the former recognition-output copy:
 

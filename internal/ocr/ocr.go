@@ -49,7 +49,6 @@ type EngineTimings struct {
 }
 
 var admission = make(chan struct{}, 1)
-var idle = newIdleCoordinator(admission, wallIdleClock{}, configuredIdleTimeout("SOTTO_OCR_WINRT_IDLE", defaultSystemIdleTimeout), releaseIdleWinRT)
 
 func Recognize(ctx context.Context, img image.Image) (Text, error) {
 	return RecognizeWith(ctx, img, "")
@@ -60,12 +59,10 @@ func Recognize(ctx context.Context, img image.Image) (Text, error) {
 // retained for system fallback. The gate also makes cancellation responsive
 // while an earlier native inference is still running.
 func RecognizeWith(ctx context.Context, img image.Image, lang string) (result Text, err error) {
-	return recognizeRequest(ctx, img, lang, idle, recognizeWith, winRTLoaded)
+	return recognizeRequest(ctx, img, lang, admission, recognizeWith)
 }
 
-func recognizeRequest(ctx context.Context, img image.Image, lang string, coordinator *idleCoordinator,
-	run func(context.Context, image.Image, string, *idleRequest) (Text, error), resources func() bool,
-) (result Text, err error) {
+func recognizeRequest(ctx context.Context, img image.Image, lang string, gate chan struct{}, run recognizeFunc) (result Text, err error) {
 	start := time.Now()
 	defer func() {
 		result.Elapsed = time.Since(start).Round(time.Millisecond).String()
@@ -74,26 +71,21 @@ func recognizeRequest(ctx context.Context, img image.Image, lang string, coordin
 			log.Printf("ocr: failed attempts=%+v", result.Attempts)
 		}
 	}()
-	request := coordinator.begin()
 	select {
-	case coordinator.admission <- struct{}{}:
+	case gate <- struct{}{}:
 	case <-ctx.Done():
-		request.done(nil)
 		return Text{QueueWaitUS: time.Since(start).Microseconds()}, ctx.Err()
 	}
 	queueWaitUS := time.Since(start).Microseconds()
 	defer func() { result.QueueWaitUS = queueWaitUS }()
-	defer func() {
-		snapshot := resources()
-		request.done(&snapshot)
-	}()
+	defer func() { <-gate }()
 	if err := ctx.Err(); err != nil {
 		return Text{}, err
 	}
 	if err := validateImage(img); err != nil {
 		return Text{}, err
 	}
-	result, err = run(ctx, img, lang, request)
+	result, err = run(ctx, img, lang)
 	if cancel := ctx.Err(); cancel != nil {
 		return Text{Attempts: result.Attempts}, cancel
 	}

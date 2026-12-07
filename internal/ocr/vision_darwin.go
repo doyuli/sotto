@@ -23,7 +23,7 @@ var loadVision = sync.OnceValue(func() error {
 	return err
 })
 
-func recognizeWith(ctx context.Context, img image.Image, lang string, _ *idleRequest) (Text, error) {
+func recognizeWith(ctx context.Context, img image.Image, lang string) (Text, error) {
 	start := time.Now()
 	t, err := runEngine(ctx, img, lang, recognizeVision)
 	t.Attempts = []EngineAttempt{{Engine: "vision", ElapsedUS: time.Since(start).Microseconds(), Timings: t.timings, Diagnostics: t.Diagnostics}}

@@ -55,7 +55,7 @@ This document records the architectural structure, Win32/COM subsystem integrati
 | **Clipboard Safety** | Win32 Clipboard + 3 Exclusion Formats | Win32 API | `internal/selection` | Serialized transaction; sequence checks |
 | **Screen Capture** | GDI (`BitBlt`, `CreateDIBSection`) | Win32 GDI | `internal/capture` | Background worker |
 | **Offline OCR (Primary)**| PP-OCRv6 Small (ONNX Runtime 1.31.1)| Direct CPU DLLs (`purego`)| `internal/ocr` | Serial admission gate |
-| **Offline OCR (Fallback)**| `Windows.Media.Ocr` | PowerShell WinRT Worker | `internal/ocr` | Shared admission worker |
+| **Offline OCR (Fallback)**| `Windows.Media.Ocr` | PowerShell WinRT Worker | `internal/ocr` | One process per attempt |
 | **Speech Synthesis** | SAPI (`SAPI.SpVoice`) | COM Dispatch (`go-ole`) | `internal/speech` | Locked OS thread |
 | **Secure Credentials** | Windows Credential Manager | Managed via `mygo.Secrets` | `internal/keys` | Worker goroutine |
 
@@ -144,9 +144,9 @@ Dual-engine architecture for Windows offline recognition:
 - Native Windows OCR runs via an out-of-process PowerShell worker script (`winrt.ps1`).
 - Used when PP-OCR fails, returns empty text, or when the requested language is outside PP-OCR's Latin/CJK scope (e.g., Korean, Arabic, Thai, Russian) with installed Windows OCR language packs.
 
-### Idle Resource Lifecycle
+### OCR Resource Lifecycle
 
-See the [runtime resource lifecycle](resource-lifecycle.md) for shared defaults and [Windows OCR deadlines](resource-lifecycle.md#windows-ocr-deadlines) for the admission gate and timeout overrides. The [OCR resource guide](../resources/windows/ocr/README.md) covers memory benchmarking and model hash verification.
+See [capture and OCR ownership](resource-lifecycle.md#capture-and-ocr) for request serialization and worker cleanup. The [OCR resource guide](../resources/windows/ocr/README.md) covers memory benchmarking and model hash verification.
 
 ---
 

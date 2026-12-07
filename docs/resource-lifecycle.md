@@ -6,22 +6,11 @@ Sotto releases runtime resources after idle intervals, at the end of a request, 
 
 | Resource | Platform | Deadline | Release and reuse |
 | --- | --- | --- | --- |
-| Windows OCR fallback | Windows | 30 seconds after the last request that used Windows OCR completes | Close the PowerShell worker's input pipe, terminate the worker, and wait for exit. The next fallback request starts a fresh worker. |
 | Selection button | Both | 90 seconds continuously hidden | Destroy the native window. Showing it cancels the timer. The pointer listener can create another button while the feature is enabled. |
 | Unpinned translation bubble | Both | 90 seconds after dismissal | Destroy the hidden window. A new presentation can reuse it and cancel the old timer. A pinned bubble closes on dismissal or app quit. |
 | Speech engine | Both | 90 seconds after detecting playback completion | Retire the worker. Windows releases the SAPI voice and COM apartment on its owning thread. macOS releases `AVSpeechSynthesizer` on the main thread. Starting another utterance renews the worker's lifetime. On Windows, three consecutive playback-status errors for one utterance also retire the worker, with retries one minute apart. |
 | Offline dictionary index | Both | 5 minutes after the last eligible lookup | An eligible lookup renews the deadline even when the word is missing. At expiry the cache drops its reference to the index. The next eligible lookup rebuilds it from the bundled dictionary. |
 | Imported MDict files | Both | 90 seconds of inactivity | Each book releases its MDX index and MDD resource volumes on independent timers. Import reuses the validated index for the first lookup. Removal and quit close open archives immediately after active reads finish. |
-
-### Windows OCR deadlines
-
-Local and system OCR share one admission gate. Queued and active requests defer fallback worker cleanup. An overdue fallback release can run when the gate is returned. A busy gate or worker is retried after one second.
-
-Initialization failures can be retried on a later request. A Windows OCR pipe failure or response timeout discards the worker. A failed write can retry the transfer once with a new worker.
-
-`SOTTO_OCR_WINRT_IDLE` overrides the Windows fallback worker’s idle interval. The former `SOTTO_OCR_IDLE` setting retired with the in-process PP-OCR cache. Sotto reads the WinRT interval at startup. Use positive Go durations such as `10s` or `2m`. Empty values use the defaults. Invalid values log a diagnostic and use the defaults.
-
-See the [OCR coordinator](../internal/ocr/idle.go) and [Windows release implementation](../internal/ocr/lifecycle_windows.go).
 
 ## Release on completion or closure
 
@@ -29,7 +18,7 @@ See the [OCR coordinator](../internal/ocr/idle.go) and [Windows release implemen
 
 - **Screenshot overlays and snapshots.** Submitting or canceling a screenshot clears the overlays' snapshot references and queues window destruction. Display changes also cancel the session. A submitted capture retains the selected display's pixels until it makes a separate crop. Windows releases GDI handles and the bitmap within each capture. On macOS the capture worker owns the ScreenCaptureKit objects and completion blocks through native completion, including when the caller times out. [Overlay session](../internal/ui/snip/session.go) · [Crop](../internal/ui/snip/capture.go) · [Windows capture](../internal/capture/capture_windows.go) · [macOS capture](../internal/capture/capture_darwin.go)
 - **PP-OCR calls.** Each local attempt starts one `Sotto.exe --ocr-worker` process. It reads the selected pixels from stdin, verifies and loads the models, and returns raw lines and timings on stdout. The parent waits for exit before fallback or the next request. Cancellation kills the worker and waits for it to exit. [Worker protocol](../internal/ocr/ppworker.go) · [Windows worker](../internal/ocr/ppocr_windows.go)
-- **Windows OCR calls.** The PowerShell worker disposes per-request native images and streams and clears managed payload references before waiting for its next request. [PowerShell worker](../internal/ocr/winrt.ps1)
+- **Windows OCR fallback.** Each attempt starts PowerShell for one image. The script disposes native images and streams before sending its response. The parent terminates and waits for the worker on success, failure, cancellation, or timeout. A failed write can retry once with a fresh worker. Both OCR engines share one admission gate through cleanup. The former `SOTTO_OCR_IDLE` and `SOTTO_OCR_WINRT_IDLE` settings have retired. [Worker lifecycle](../internal/ocr/winrt_worker.go) · [PowerShell worker](../internal/ocr/winrt.ps1)
 - **Vision calls.** macOS creates and releases `VNRecognizeTextRequest` and `VNImageRequestHandler` per call. Vision manages its internal resources. [Vision bridge](../internal/ocr/vision_darwin.go)
 
 ### Windows and translation tasks
