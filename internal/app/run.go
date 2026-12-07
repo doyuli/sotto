@@ -25,7 +25,6 @@ func Run() error {
 	if !mygo.App.RequestSingleInstanceLock() {
 		return nil
 	}
-	platform.InitTaskbar()
 	platform.InitUpdates()
 	a := newApplication()
 	defer a.closeHistory()

@@ -76,7 +76,7 @@ jobs:
         shell: pwsh
         run: |
           foreach ($arch in @("amd64", "arm64")) {
-            foreach ($file in @("Sotto.exe", "taskbar-windows.ico", "ocr/det.onnx", "ocr/rec.onnx", "ocr/ppocr_keys.txt",
+            foreach ($file in @("Sotto.exe", "ocr/det.onnx", "ocr/rec.onnx", "ocr/ppocr_keys.txt",
                                "ocr/onnxruntime.dll", "ocr/onnxruntime_providers_shared.dll", "ocr/LICENSE", "ocr/NOTICE")) {
               if (-not (Test-Path -LiteralPath "build/windows-$arch/$file" -PathType Leaf)) {
                 throw "Missing packaged file: windows-$arch/$file"
