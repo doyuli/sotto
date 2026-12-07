@@ -26,7 +26,7 @@ var bundledDictionary []byte
 // Load the index on the first eligible lookup, off the UI thread.
 var bundledIndex dictionaryIndex
 
-const dictionaryIdleTimeout = 5 * time.Minute
+const dictionaryIdleTimeout = 90 * time.Second
 
 type dictionaryIndex struct {
 	mu       sync.Mutex

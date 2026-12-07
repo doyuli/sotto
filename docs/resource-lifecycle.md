@@ -6,10 +6,10 @@ Sotto releases runtime resources after idle intervals, at the end of a request, 
 
 | Resource | Platform | Deadline | Release and reuse |
 | --- | --- | --- | --- |
-| Selection button | Both | 90 seconds continuously hidden | Destroy the native window. Showing it cancels the timer. The pointer listener can create another button while the feature is enabled. |
+| Selection button | Both | 30 seconds continuously hidden | Destroy the native window. Showing it cancels the timer. The pointer listener can create another button while the feature is enabled. |
 | Unpinned translation bubble | Both | 90 seconds after dismissal | Destroy the hidden window. A new presentation can reuse it and cancel the old timer. A pinned bubble closes on dismissal or app quit. |
 | Speech engine | Both | 90 seconds after detecting playback completion | Retire the worker. Windows releases the SAPI voice and COM apartment on its owning thread. macOS releases `AVSpeechSynthesizer` on the main thread. Starting another utterance renews the worker's lifetime. On Windows, three consecutive playback-status errors for one utterance also retire the worker, with retries one minute apart. |
-| Offline dictionary index | Both | 5 minutes after the last eligible lookup | An eligible lookup renews the deadline even when the word is missing. At expiry the cache drops its reference to the index. The next eligible lookup rebuilds it from the bundled dictionary. |
+| Offline dictionary index | Both | 90 seconds after the last eligible lookup | An eligible lookup renews the deadline even when the word is missing. At expiry the cache drops its reference to the index. The next eligible lookup rebuilds it from the bundled dictionary. |
 | Imported MDict files | Both | 90 seconds of inactivity | Each book releases its MDX index and MDD resource volumes on independent timers. Import reuses the validated index for the first lookup. Removal and quit close open archives immediately after active reads finish. |
 
 ## Release on completion or closure

@@ -16,7 +16,10 @@ import (
 	"sotto/resources"
 )
 
-const selectionButtonSize = 30
+const (
+	selectionButtonSize        = 30
+	selectionButtonIdleTimeout = 30 * time.Second
+)
 
 var selectionButtonIcon = ui.MustParseSVG(resources.SelectionButtonMark)
 
@@ -145,7 +148,7 @@ func (b *selectionButton) expireAfterHide(post func(func()), destroy func()) {
 		return
 	}
 	var timer *time.Timer
-	timer = time.AfterFunc(90*time.Second, func() {
+	timer = time.AfterFunc(selectionButtonIdleTimeout, func() {
 		post(func() {
 			if b.expiry == timer {
 				b.expiry = nil
