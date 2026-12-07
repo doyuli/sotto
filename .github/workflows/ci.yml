@@ -84,6 +84,16 @@ jobs:
             }
           }
 
+      - name: Recognize a screenshot with the packaged x64 worker
+        shell: pwsh
+        run: |
+          foreach ($attempt in 1..2) {
+            $result = & ./build/windows-amd64/Sotto.exe --ocr internal/ocr/testdata/screenshot.png | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or $result.err -or $result.engine -ne "ppocr-v6-small" -or $result.text -notmatch "DeepL") {
+              throw "Packaged PP-OCR failed on attempt $attempt"
+            }
+          }
+
   macos:
     name: macOS
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft

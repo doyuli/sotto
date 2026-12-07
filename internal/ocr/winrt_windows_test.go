@@ -52,7 +52,7 @@ func TestWinRTIdleReleaseAndRestart(t *testing.T) {
 	w := &winrt{command: func() *exec.Cmd { starts++; return workerCommand(t, "ready") }}
 	t.Cleanup(w.killLocked)
 	f := newIdleFixture()
-	f.coordinator.release = func(int) (bool, error) { return w.releaseIdle(), nil }
+	f.coordinator.release = w.releaseIdle
 	for range 20 {
 		w.mu.Lock()
 		_, err := w.ask(ctx, image.NewNRGBA(image.Rect(0, 0, 2, 2)), "en")
@@ -61,7 +61,7 @@ func TestWinRTIdleReleaseAndRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 		cmd := w.cmd
-		f.warm(systemOCR)
+		f.complete(true)
 		// A worker held by another operation must survive TryLock failure.
 		w.mu.Lock()
 		f.clock.advance(defaultSystemIdleTimeout)
@@ -102,21 +102,21 @@ func TestWinRTRequestCannotBeReapedWhileWaitingForResponse(t *testing.T) {
 	written := make(chan struct{})
 	w.stdin = notifyingWorkerPipe{w.stdin, written}
 	f := newIdleFixture()
-	f.coordinator.release = func(int) (bool, error) { return w.releaseIdle(), nil }
-	f.warm(systemOCR)
+	f.coordinator.release = w.releaseIdle
+	f.complete(true)
 	done := make(chan error, 1)
 	go func() {
 		_, err := recognizeRequest(ctx, image.NewNRGBA(image.Rect(0, 0, 2, 2)), "ko", f.coordinator,
 			func(ctx context.Context, img image.Image, lang string, request *idleRequest) (Text, error) {
-				request.used[systemOCR] = true
+				request.usedWinRT = true
 				w.mu.Lock()
 				defer w.mu.Unlock()
 				_, err := w.ask(ctx, img, lang)
 				return Text{}, err
-			}, func() engineResources {
+			}, func() bool {
 				w.mu.Lock()
 				defer w.mu.Unlock()
-				return engineResources{false, w.cmd != nil}
+				return w.cmd != nil
 			})
 		done <- err
 	}()

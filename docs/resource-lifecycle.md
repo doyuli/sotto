@@ -6,7 +6,6 @@ Sotto releases runtime resources after idle intervals, at the end of a request, 
 
 | Resource | Platform | Deadline | Release and reuse |
 | --- | --- | --- | --- |
-| PP-OCR | Windows | 90 seconds after the last request that used PP-OCR completes | Close detection and recognition sessions, discard the recognizer and its dictionary, release the ONNX Runtime environment and memory info, and unload the DLL. The next local OCR request loads them again. |
 | Windows OCR fallback | Windows | 30 seconds after the last request that used Windows OCR completes | Close the PowerShell worker's input pipe, terminate the worker, and wait for exit. The next fallback request starts a fresh worker. |
 | Selection button | Both | 90 seconds continuously hidden | Destroy the native window. Showing it cancels the timer. The pointer listener can create another button while the feature is enabled. |
 | Unpinned translation bubble | Both | 90 seconds after dismissal | Destroy the hidden window. A new presentation can reuse it and cancel the old timer. A pinned bubble closes on dismissal or app quit. |
@@ -16,11 +15,11 @@ Sotto releases runtime resources after idle intervals, at the end of a request, 
 
 ### Windows OCR deadlines
 
-PP-OCR and Windows OCR keep independent deadlines and share one admission gate. Queued requests and active inference defer release. A canceled native call keeps the gate until it returns. An overdue release can run when the gate is returned. If the gate or worker is busy when release is attempted, the coordinator retries after one second.
+Local and system OCR share one admission gate. Queued and active requests defer fallback worker cleanup. An overdue fallback release can run when the gate is returned. A busy gate or worker is retried after one second.
 
 Initialization failures can be retried on a later request. A Windows OCR pipe failure or response timeout discards the worker. A failed write can retry the transfer once with a new worker.
 
-`SOTTO_OCR_IDLE` and `SOTTO_OCR_WINRT_IDLE` override the PP-OCR and Windows OCR defaults respectively. Sotto reads the variables at startup. Use positive Go durations such as `10s` or `2m`. Empty values use the defaults. Invalid values log a diagnostic and use the defaults.
+`SOTTO_OCR_WINRT_IDLE` overrides the Windows fallback worker’s idle interval. The former `SOTTO_OCR_IDLE` setting retired with the in-process PP-OCR cache. Sotto reads the WinRT interval at startup. Use positive Go durations such as `10s` or `2m`. Empty values use the defaults. Invalid values log a diagnostic and use the defaults.
 
 See the [OCR coordinator](../internal/ocr/idle.go) and [Windows release implementation](../internal/ocr/lifecycle_windows.go).
 
@@ -29,7 +28,7 @@ See the [OCR coordinator](../internal/ocr/idle.go) and [Windows release implemen
 ### Capture and OCR
 
 - **Screenshot overlays and snapshots.** Submitting or canceling a screenshot clears the overlays' snapshot references and queues window destruction. Display changes also cancel the session. A submitted capture retains the selected display's pixels until it makes a separate crop. Windows releases GDI handles and the bitmap within each capture. On macOS the capture worker owns the ScreenCaptureKit objects and completion blocks through native completion, including when the caller times out. [Overlay session](../internal/ui/snip/session.go) · [Crop](../internal/ui/snip/capture.go) · [Windows capture](../internal/capture/capture_windows.go) · [macOS capture](../internal/capture/capture_darwin.go)
-- **PP-OCR calls.** Cancellation signals ONNX Runtime through a fresh set of run options. The call waits for native inference and the cancellation callback to finish before releasing those options and the input tensor. The output's data and shape are borrowed for the duration of the synchronous consumer. Validation, detection postprocessing, and recognition decoding finish before the output tensor is released. Deferred cleanup also handles consumer errors and panics. [ONNX Runtime bridge](../internal/ocr/onnx_windows.go) · [Native cancellation](../internal/ocr/native_cancel.go)
+- **PP-OCR calls.** Each local attempt starts one `Sotto.exe --ocr-worker` process. It reads the selected pixels from stdin, verifies and loads the models, and returns raw lines and timings on stdout. The parent waits for exit before fallback or the next request. Cancellation kills the worker and waits for it to exit. [Worker protocol](../internal/ocr/ppworker.go) · [Windows worker](../internal/ocr/ppocr_windows.go)
 - **Windows OCR calls.** The PowerShell worker disposes per-request native images and streams and clears managed payload references before waiting for its next request. [PowerShell worker](../internal/ocr/winrt.ps1)
 - **Vision calls.** macOS creates and releases `VNRecognizeTextRequest` and `VNImageRequestHandler` per call. Vision manages its internal resources. [Vision bridge](../internal/ocr/vision_darwin.go)
 

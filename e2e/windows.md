@@ -90,7 +90,7 @@ Pure logic and `ui.NewTester` cover selection gestures, cancellation, stale task
 - While dragging a selection, press the screenshot shortcut again. The replacement preview and crop contain no trace of the first overlay. Press Esc before a slow snapshot opens and confirm no overlay appears later.
 - Repeatedly trigger screenshots, invoke input/selection during capture, switch apps, lose pointer capture, and use Alt+F4. End the current unpinned bubble session; cancellation must not submit OCR or create stale ghost windows. Cross-display focus changes and startup must not cause unintended hiding.
 - Disconnect a display or change resolution/layout/scaling during selection. Pending snapshots and active selections are canceled. Reopening uses the current layout.
-- After selection, the crop contains no selection tint, border, or size label. Verify Chinese and English recognition, system fallback, and that PP-OCR rebuilds after its [default idle deadline](../docs/resource-lifecycle.md#windows-ocr-deadlines).
+- After selection, the crop contains no selection tint, border, or size label. Verify Chinese and English recognition, system fallback, and that the PP-OCR child exits after each recognition or cancellation. Check WinRT worker reuse and expiry at its [idle deadline](../docs/resource-lifecycle.md#windows-ocr-deadlines).
 - Check border and size-label readability on light/dark desktops. Quitting from the tray must actually close all native windows.
 
 ## Manual Bubble Edge and Long-Text Acceptance

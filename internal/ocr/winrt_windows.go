@@ -55,13 +55,10 @@ type askMsg struct {
 }
 
 func recognizeWith(ctx context.Context, img image.Image, lang string, request *idleRequest) (Text, error) {
-	local := func(ctx context.Context, img image.Image, lang string) (Text, error) {
-		return recognizePPOCR(ctx, img, lang, request)
-	}
 	system := func(ctx context.Context, img image.Image, lang string) (Text, error) {
 		return recognizeWinRT(ctx, img, lang, request)
 	}
-	return recognizeEngines(ctx, img, strings.TrimSpace(lang), local, system)
+	return recognizeEngines(ctx, img, strings.TrimSpace(lang), recognizePPOCR, system)
 }
 
 func recognizeWinRT(ctx context.Context, img image.Image, lang string, request *idleRequest) (Text, error) {
@@ -71,7 +68,7 @@ func recognizeWinRT(ctx context.Context, img image.Image, lang string, request *
 	if err := ctx.Err(); err != nil {
 		return Text{}, err
 	}
-	request.used[systemOCR] = true
+	request.usedWinRT = true
 	start := time.Now()
 	starting := engine.cmd == nil
 	err := engine.ensure(ctx)

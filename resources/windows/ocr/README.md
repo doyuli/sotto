@@ -50,7 +50,7 @@ See [Windows OCR deadlines](../../../docs/resource-lifecycle.md#windows-ocr-dead
 
 During development, capture the same region several times in the app and inspect the terminal's `ocr:` summary: total time, selected engine, detection size, main stage durations, risk reasons and fallback costs. Failed requests additionally log full attempt details. These logs exclude recognized text and image data. Full diagnostics remain available in the recognition result; numeric fields ending in `Us` are microseconds.
 
-The first successful local call, and the first call after idle release, include model verification and session initialization. Calls while warm reuse the sessions. Detection/recognition inference timings include the native bridge and cleanup, excluding synchronous output consumers. Detection postprocessing and CTC decoding retain their separate timing fields. Total OCR time includes queue wait, but excludes screenshot capture and translation. Both engine attempts remain visible when fallback supplies the final result.
+Each local call includes worker startup, model verification, and session initialization. Detection/recognition inference timings include the native bridge and cleanup, excluding synchronous output consumers. Detection postprocessing and CTC decoding retain their separate timing fields. Total OCR time includes queue wait, but excludes screenshot capture and translation. Both engine attempts remain visible when fallback supplies the final result.
 
 For comparisons, set environment variables before launching a fresh app process:
 
@@ -60,15 +60,15 @@ For comparisons, set environment variables before launching a fresh app process:
 | `legacy` | 736 | 4,096 | 4 Mi |
 | `bounded` (experimental) | 64 | 960 | 1 Mi |
 
-`SOTTO_OCR_DETECTOR_THREADS` overrides detector threads (1–16). The default uses up to 4 threads, capped by the logical CPU count; explicit overrides are not capped. Recognition stays at 2. Configuration is cached with the local recognizer and read again when sessions rebuild. Smaller detection inputs and additional threads require accuracy and performance checks on the target device.
+`SOTTO_OCR_DETECTOR_THREADS` overrides detector threads (1–16). The default uses up to 4 threads, capped by the logical CPU count; explicit overrides are not capped. Recognition stays at 2. Each local worker reads its configuration at startup. Smaller detection inputs and additional threads require accuracy and performance checks on the target device.
 
 ### Windows memory and latency comparisons
 
 Keep a build of the previous commit and fixed, non-private screenshot samples. Compare builds on the same Windows host, CPU, architecture and environment. Use Task Manager to observe CPU, working set, commit size, thread and handle counts for the main process and its PowerShell worker separately. Record the build and scenario alongside each observation; a smaller working set alone does not establish that all allocations were released.
 
-For each build, compare a fresh idle app, the first OCR, repeated warm OCR, the idle state after resources are released, and the first OCR after rebuilding resources. Observe end-to-end responsiveness after completing the screenshot selection, including requests arriving during cleanup. Note visible pauses and whether memory settles after idle; custom heap probes and precise sampling schedules are not required for acceptance.
+Compare the main process at startup and after each screenshot. Sample its private working set and commit size together with the PP-OCR child during recognition. Verify that the child exits after success and cancellation, and that a subsequent screenshot starts a fresh worker. Compare end-to-end latency for a single line and a full screen.
 
-Repeat at least 20 release/rebuild cycles and check for growing private memory, worker count, handles or threads. Use the [default deadlines](../../../docs/resource-lifecycle.md#idle-release) for at least one run. For each engine, start the next request before the deadline and verify reuse, then wait past the deadline and verify that the next request logs an `init` stage. Check that a new worker can recognize after release, canceled native inference is never closed midway, and real Chinese/English/long screenshots and language-pack fallback retain their results. Hosted CI validates lifecycle and native session reconstruction but does not replace this desktop memory, accuracy and latency acceptance.
+Repeat at least 20 requests and check worker, handle, and thread counts. Exercise Chinese, English, long screenshots, empty results, and language-pack fallback. For WinRT, check reuse before its [idle deadline](../../../docs/resource-lifecycle.md#idle-release) and fresh startup after expiry.
 
 ## Build and verification
 
@@ -86,7 +86,7 @@ go test ./internal/ocr -run '^(TestV6SmallRuntimePreflight|TestWinRTNativeRepeat
 Remove-Item Env:SOTTO_OCR_PREFLIGHT
 ```
 
-The preflight also exercises consumer errors, cancellation and panic recovery before reusing each native session, then closes and rebuilds the session pair 20 times while checking that the shared runtime is released and rebuilt. The default tests use fake runners/clocks and helper child processes; native model loading and inference remain opt-in. The preflight does not measure recognition accuracy or end-to-end reconstruction latency. Check real screenshots on x64 and ARM64: small text, light/dark backgrounds, mixed Chinese/English, code and numbers. Confirm nonempty local results with confidence risks or partially empty lines use one local attempt and retain their diagnostics. Empty final text and corrupt local resources should attempt system OCR once. Also check both engines finding no text, missing language packs, repeated captures, cancellation and idle release/rebuild.
+The preflight also exercises consumer errors, cancellation and panic recovery before reusing each native session, and checks both model output contracts. Windows CI also runs the packaged x64 executable twice against the screenshot fixture. The default tests use fake runners/clocks and helper child processes; native model loading and inference remain opt-in. The preflight does not measure recognition accuracy or end-to-end reconstruction latency. Check real screenshots on x64 and ARM64: small text, light/dark backgrounds, mixed Chinese/English, code and numbers. Confirm nonempty local results with confidence risks or partially empty lines use one local attempt and retain their diagnostics. Empty final text and corrupt local resources should attempt system OCR once. Also check both engines finding no text, missing language packs, repeated captures, cancellation, and WinRT idle release.
 
 To compare Go allocation traffic with and without the former recognition-output copy:
 

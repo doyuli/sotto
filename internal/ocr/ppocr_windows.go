@@ -8,41 +8,58 @@ import (
 	"image"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"syscall"
 	"time"
 
 	"sotto/internal/ocr/pipeline"
 )
 
-// The public admission gate serializes initialization and inference. Failed
-// initialization is retried on the next request, allowing repaired resources.
-var ppEngine *pipeline.Recognizer
+const workerFlag = "--ocr-worker"
 
-func recognizePPOCR(ctx context.Context, img image.Image, _ string, request *idleRequest) (Text, error) {
-	t := Text{Engine: "ppocr-v6-small"}
+// HandleWorkerCommand handles one screenshot before desktop initialization.
+func HandleWorkerCommand() (bool, error) {
+	if len(os.Args) != 2 || os.Args[1] != workerFlag {
+		return false, nil
+	}
+	return true, servePPOCR(os.Stdin, os.Stdout, runLocalPPOCR)
+}
+
+func recognizePPOCR(ctx context.Context, img image.Image, _ string) (Text, error) {
 	if err := ctx.Err(); err != nil {
 		return Text{}, err
 	}
-	request.used[localOCR] = true
-	if ppEngine == nil {
-		start := time.Now()
-		r, err := newPPOCR(ctx)
-		t.timings.InitializationUS = time.Since(start).Microseconds()
-		if err != nil {
-			return t, err
-		}
-		ppEngine = r
-	}
-	result, err := ppEngine.Recognize(ctx, img)
-	t.Diagnostics, t.timings.Pipeline = result.Diagnostics, result.Timings
+	exe, err := os.Executable()
 	if err != nil {
-		return t, err
+		return Text{}, fmt.Errorf("ocr: find worker executable: %w", err)
 	}
-	t.Lines = result.Lines
-	return t, nil
+	cmd := exec.CommandContext(ctx, exe, workerFlag)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	return callPPOCRWorker(ctx, cmd, img)
 }
-func newPPOCR(ctx context.Context) (*pipeline.Recognizer, error) {
+
+func runLocalPPOCR(img image.Image) (reply ppReply, err error) {
+	start := time.Now()
+	rt, err := loadORT()
+	if err != nil {
+		reply.InitializationUS = time.Since(start).Microseconds()
+		return reply, err
+	}
+	defer rt.close()
+	ctx := context.Background()
+	r, err := newPPOCR(ctx, rt)
+	reply.InitializationUS = time.Since(start).Microseconds()
+	if err != nil {
+		return reply, err
+	}
+	defer r.Close()
+	reply.Result, err = r.Recognize(ctx, img)
+	return reply, err
+}
+
+func newPPOCR(ctx context.Context, rt *ortRuntime) (*pipeline.Recognizer, error) {
 	c, err := detectorConfig(os.Getenv("SOTTO_OCR_PROFILE"))
 	if err != nil {
 		return nil, err
@@ -66,35 +83,20 @@ func newPPOCR(ctx context.Context) (*pipeline.Recognizer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ocr: read dictionary: %w", err)
 	}
-	det, err := newORTSession(dir, m.Models[0], ortSessionConfig{threads: threads, shrinkArena: true})
+	det, err := rt.newSession(dir, m.Models[0], ortSessionConfig{threads: threads, shrinkArena: true})
 	if err != nil {
 		return nil, err
 	}
-	success := false
-	defer func() {
-		if !success {
-			_ = det.Close()
-		}
-	}()
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	rec, err := newORTSession(dir, m.Models[1], ortSessionConfig{threads: 2})
+	rec, err := rt.newSession(dir, m.Models[1], ortSessionConfig{threads: 2})
 	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		if !success {
-			_ = rec.Close()
-		}
-	}()
-	if err := ctx.Err(); err != nil {
+		_ = det.Close()
 		return nil, err
 	}
 	r, err := pipeline.New(det, rec, dictionary, c)
 	if err != nil {
+		_ = det.Close()
+		_ = rec.Close()
 		return nil, err
 	}
-	success = true
 	return r, nil
 }

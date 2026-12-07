@@ -49,7 +49,7 @@ type EngineTimings struct {
 }
 
 var admission = make(chan struct{}, 1)
-var idle = newIdleCoordinator(admission, wallIdleClock{}, configuredIdleTimeouts(), releaseIdleResource)
+var idle = newIdleCoordinator(admission, wallIdleClock{}, configuredIdleTimeout("SOTTO_OCR_WINRT_IDLE", defaultSystemIdleTimeout), releaseIdleWinRT)
 
 func Recognize(ctx context.Context, img image.Image) (Text, error) {
 	return RecognizeWith(ctx, img, "")
@@ -60,11 +60,11 @@ func Recognize(ctx context.Context, img image.Image) (Text, error) {
 // retained for system fallback. The gate also makes cancellation responsive
 // while an earlier native inference is still running.
 func RecognizeWith(ctx context.Context, img image.Image, lang string) (result Text, err error) {
-	return recognizeRequest(ctx, img, lang, idle, recognizeWith, cachedOCRResources)
+	return recognizeRequest(ctx, img, lang, idle, recognizeWith, winRTLoaded)
 }
 
 func recognizeRequest(ctx context.Context, img image.Image, lang string, coordinator *idleCoordinator,
-	run func(context.Context, image.Image, string, *idleRequest) (Text, error), resources func() engineResources,
+	run func(context.Context, image.Image, string, *idleRequest) (Text, error), resources func() bool,
 ) (result Text, err error) {
 	start := time.Now()
 	defer func() {
@@ -100,12 +100,19 @@ func recognizeRequest(ctx context.Context, img image.Image, lang string, coordin
 	return result, err
 }
 func validateImage(img image.Image) error {
-	if img == nil || img.Bounds().Empty() {
+	if img == nil {
 		return fmt.Errorf("ocr: empty image")
 	}
 	b := img.Bounds()
+	return validateImageSize(b.Dx(), b.Dy())
+}
+
+func validateImageSize(w, h int) error {
+	if w <= 0 || h <= 0 {
+		return fmt.Errorf("ocr: empty image")
+	}
 	c := pipeline.DefaultConfig()
-	if b.Dx() > c.MaxImageSide || b.Dy() > c.MaxImageSide || b.Dx() > c.MaxImagePixels/b.Dy() {
+	if w > c.MaxImageSide || h > c.MaxImageSide || w > c.MaxImagePixels/h {
 		return fmt.Errorf("%w: image dimensions", pipeline.ErrLimit)
 	}
 	return nil

@@ -10,9 +10,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
-	"unsafe"
-
-	"golang.org/x/sys/windows"
 
 	"sotto/internal/ocr/pipeline"
 )
@@ -62,9 +59,6 @@ func TestV6SmallRuntimePreflight(t *testing.T) {
 	if os.Getenv("SOTTO_OCR_PREFLIGHT") != "1" {
 		t.Skip("set SOTTO_OCR_PREFLIGHT=1 on Windows to test the packaged v6 assets")
 	}
-	if ortRT != nil {
-		t.Fatal("preflight requires a fresh process before the shared runtime initializes")
-	}
 	root := filepath.Join("..", "..")
 	modelDir := filepath.Join(root, "resources", "windows", "ocr")
 	m, err := readManifest()
@@ -77,11 +71,10 @@ func TestV6SmallRuntimePreflight(t *testing.T) {
 		}
 	}
 
-	// A failed load must not poison the process-wide cache. The model probes
-	// below must recover with the real DLLs without resetting runtime state.
+	// A missing DLL must fail before creating native sessions.
 	t.Run("missing runtime", func(t *testing.T) {
 		t.Setenv("SOTTO_OCR_DIR", t.TempDir())
-		if rt, err := sharedORT(); err == nil || rt != nil {
+		if rt, err := loadORT(); err == nil || rt != nil {
 			t.Fatalf("missing runtime: %v %v", rt, err)
 		}
 	})
@@ -93,12 +86,17 @@ func TestV6SmallRuntimePreflight(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("SOTTO_OCR_DIR", runtimeDir)
+	rt, err := loadORT()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(rt.close)
 	inputs := [][]int64{{1, 3, 64, 64}, {1, 3, 48, 320}}
 	configs := []ortSessionConfig{{threads: 2, shrinkArena: true}, {threads: 2}}
 	for i, spec := range m.Models {
 		inputShape := inputs[i]
 		t.Run(spec.File, func(t *testing.T) {
-			session, err := newORTSession(modelDir, spec, configs[i])
+			session, err := rt.newSession(modelDir, spec, configs[i])
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -129,78 +127,9 @@ func TestV6SmallRuntimePreflight(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// Exercise all run-option ABI slots against the packaged runtime.
-			// An isolated terminated options object must not poison later runs.
-			var options uintptr
-			if err := session.rt.check(session.rt.call(ortSlotCreateRunOptions, uintptr(unsafe.Pointer(&options))), "CreateRunOptions"); err != nil {
-				t.Fatal(err)
-			}
-			terminateErr := session.rt.check(session.rt.call(ortSlotRunOptionsSetTerminate, options), "RunOptionsSetTerminate")
-			session.rt.call(ortSlotReleaseRunOptions, options)
-			if terminateErr != nil {
-				t.Fatal(terminateErr)
-			}
 			checkORTConsumerExits(t, session, pipeline.Tensor{Data: make([]float32, n), Shape: inputShape})
 		})
 	}
-	t.Run("idle release and rebuild including runtime", func(t *testing.T) {
-		dictionary, err := os.ReadFile(filepath.Join(modelDir, m.Dictionary.File))
-		if err != nil {
-			t.Fatal(err)
-		}
-		admission <- struct{}{}
-		defer func() { <-admission }()
-		dllName, err := windows.UTF16PtrFromString(filepath.Join(runtimeDir, "onnxruntime.dll"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		for cycle := range 20 {
-			det, err := newORTSession(modelDir, m.Models[0], configs[0])
-			if err != nil {
-				t.Fatal(err)
-			}
-			rec, err := newORTSession(modelDir, m.Models[1], configs[1])
-			if err != nil {
-				_ = det.Close()
-				t.Fatal(err)
-			}
-			r, err := pipeline.New(det, rec, dictionary, pipeline.DefaultConfig())
-			if err != nil {
-				_ = det.Close()
-				_ = rec.Close()
-				t.Fatal(err)
-			}
-			ppEngine = r
-			var module windows.Handle
-			if err := windows.GetModuleHandleEx(windows.GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, dllName, &module); err != nil || module != det.rt.lib {
-				t.Fatalf("cycle %d: could not identify loaded runtime: handle=%v err=%v", cycle, module, err)
-			}
-			if cycle == 19 {
-				// Run again after repeated release, not just CreateSession, so
-				// the rebuilt shared memory-info object is actually exercised.
-				for i, session := range []*ortSession{det, rec} {
-					if err := session.Run(context.Background(), pipeline.Tensor{Data: make([]float32, preflightElements(t, inputs[i])), Shape: inputs[i]}, func(pipeline.Tensor) error { return nil }); err != nil {
-						_, _ = releaseIdleResource(localOCR)
-						t.Fatal(err)
-					}
-				}
-			}
-			gone, err := releaseIdleResource(localOCR)
-			if !gone || err != nil || ppEngine != nil || det.ptr != 0 || rec.ptr != 0 {
-				t.Fatalf("cycle %d did not release both cached sessions: %v", cycle, err)
-			}
-			if err := r.Close(); err != nil {
-				t.Fatal(err)
-			}
-			if ortRT != nil || cachedOCRResources()[localOCR] {
-				t.Fatalf("cycle %d retained runtime", cycle)
-			}
-			// A cleared Go pointer alone cannot detect a leaked loader reference.
-			if err := windows.GetModuleHandleEx(windows.GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, dllName, &module); !errors.Is(err, windows.ERROR_MOD_NOT_FOUND) {
-				t.Fatalf("cycle %d: module still loaded or lookup failed: handle=%v err=%v", cycle, module, err)
-			}
-		}
-	})
 }
 
 // Every abnormal consumer exit must release the output and unlock the session
@@ -252,8 +181,13 @@ func BenchmarkV6SmallRecognitionOutput(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
+	rt, err := loadORT()
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(rt.close)
 	spec := m.Models[1]
-	session, err := newORTSession(filepath.Join(root, "resources", "windows", "ocr"), spec, ortSessionConfig{threads: 2})
+	session, err := rt.newSession(filepath.Join(root, "resources", "windows", "ocr"), spec, ortSessionConfig{threads: 2})
 	if err != nil {
 		b.Fatal(err)
 	}

@@ -88,28 +88,23 @@ func (c gateCheckingIdleClock) AfterFunc(d time.Duration, f func()) idleTimer {
 type idleFixture struct {
 	coordinator *idleCoordinator
 	clock       *fakeIdleClock
-	resources   engineResources
-	closed      [engineCount]int
+	loaded      bool
+	closed      int
 }
 
 func newIdleFixture() *idleFixture {
 	f := &idleFixture{clock: &fakeIdleClock{now: time.Unix(100, 0)}}
-	timeouts := idleTimeouts{localOCR: defaultLocalIdleTimeout, systemOCR: defaultSystemIdleTimeout}
-	f.coordinator = newIdleCoordinator(make(chan struct{}, 1), f.clock, timeouts, func(id int) (bool, error) {
-		f.closed[id]++
-		f.resources[id] = false
-		return true, nil
-	})
+	f.coordinator = newIdleCoordinator(make(chan struct{}, 1), f.clock, defaultSystemIdleTimeout, func() bool { f.closed++; f.loaded = false; return true })
 	return f
 }
-
-func (f *idleFixture) warm(ids ...int) {
+func (f *idleFixture) complete(usedWinRT bool) {
 	r := f.coordinator.begin()
 	f.coordinator.admission <- struct{}{}
-	for _, id := range ids {
-		f.resources[id], r.used[id] = true, true
+	r.usedWinRT = usedWinRT
+	if usedWinRT {
+		f.loaded = true
 	}
-	r.done(&f.resources)
+	r.done(&f.loaded)
 }
 
 func TestIdleNoResourcesAndDeadline(t *testing.T) {
@@ -117,145 +112,83 @@ func TestIdleNoResourcesAndDeadline(t *testing.T) {
 	if f.clock.active() != 0 || len(f.clock.timers) != 0 {
 		t.Fatal("unused OCR created a timer")
 	}
-	f.warm(localOCR)
-	f.clock.advance(defaultLocalIdleTimeout - time.Nanosecond)
-	if f.closed[localOCR] != 0 {
+	f.complete(true)
+	f.clock.advance(defaultSystemIdleTimeout - time.Nanosecond)
+	if f.closed != 0 {
 		t.Fatal("released before the deadline")
 	}
 	callback := f.clock.latest().f
 	f.clock.advance(time.Nanosecond)
 	callback() // Even a duplicate delivery must not release twice.
-	if f.closed[localOCR] != 1 || f.clock.active() != 0 {
+	if f.closed != 1 || f.clock.active() != 0 {
 		t.Fatalf("release count %v, timers %d", f.closed, f.clock.active())
 	}
 }
 
 func TestIdleStaleCallbackCannotReplaceNewTimer(t *testing.T) {
 	f := newIdleFixture()
-	f.warm(localOCR)
+	f.complete(true)
 	old := f.clock.latest()
-	f.clock.advance(defaultLocalIdleTimeout - time.Second)
-	f.warm(localOCR)
+	f.clock.advance(defaultSystemIdleTimeout - time.Second)
+	f.complete(true)
 	current := f.clock.latest()
 	old.f() // Stop does not guarantee that a real callback is not running.
-	if !current.active || f.clock.active() != 1 || f.closed[0] != 0 {
+	if !current.active || f.clock.active() != 1 || f.closed != 0 {
 		t.Fatal("stale callback changed the current timer or resource")
 	}
-	f.clock.advance(defaultLocalIdleTimeout - time.Nanosecond)
-	if f.closed[0] != 0 {
+	f.clock.advance(defaultSystemIdleTimeout - time.Nanosecond)
+	if f.closed != 0 {
 		t.Fatal("released before the renewed deadline")
 	}
 	f.clock.advance(time.Nanosecond)
-	if f.closed[0] != 1 {
+	if f.closed != 1 {
 		t.Fatal("new deadline was lost")
 	}
 }
 
-func TestIdleEngineDeadlinesAreIndependent(t *testing.T) {
+func TestLocalRequestDoesNotPostponeFallbackRelease(t *testing.T) {
 	f := newIdleFixture()
-	f.warm(localOCR, systemOCR)
-	interval := defaultSystemIdleTimeout / 2
-	f.clock.advance(interval)
-	f.warm(localOCR)
-	f.clock.advance(interval - time.Nanosecond)
-	if f.closed != ([engineCount]int{}) {
-		t.Fatalf("released before the system deadline: %v", f.closed)
+	f.coordinator.clock = gateCheckingIdleClock{f.clock, f.coordinator.admission, t}
+	f.complete(true)
+	f.clock.advance(defaultSystemIdleTimeout - time.Second)
+	r := f.coordinator.begin()
+	f.coordinator.admission <- struct{}{}
+	f.clock.advance(2 * time.Second)
+	r.done(&f.loaded)
+	if f.clock.latest().at != f.clock.Now() {
+		t.Fatal("local request postponed the expired fallback deadline")
 	}
-	f.clock.advance(time.Nanosecond)
-	if f.closed != ([engineCount]int{0, 1}) || f.clock.active() != 1 {
-		t.Fatalf("using local OCR changed the system deadline: %v", f.closed)
-	}
-	f.clock.advance(defaultLocalIdleTimeout - interval)
-	if f.closed != ([engineCount]int{1, 1}) || f.clock.active() != 0 {
-		t.Fatalf("local deadline was lost: %v", f.closed)
-	}
-}
-
-func TestIdleExpiredEngineIsNotStarvedByOtherRequests(t *testing.T) {
-	for _, expired := range []int{localOCR, systemOCR} {
-		f := newIdleFixture()
-		f.coordinator.clock = gateCheckingIdleClock{f.clock, f.coordinator.admission, t}
-		active := 1 - expired
-		f.warm(expired)
-		lastUsed := f.coordinator.engines[expired].lastUsed
-		f.clock.advance(f.coordinator.timeouts[expired] - 100*time.Millisecond)
-		request := f.coordinator.begin()
-		f.coordinator.admission <- struct{}{}
-		request.used[active], f.resources[active] = true, true
-		f.clock.advance(200 * time.Millisecond)
-		request.done(&f.resources)
-		if f.coordinator.engines[expired].lastUsed != lastUsed || f.clock.latest().at != f.clock.Now() {
-			t.Fatal("another engine's completion postponed an overdue deadline")
-		}
-		// No quiet interval reaches the one-second contention backoff. The
-		// overdue resource must still close while the other engine stays warm.
-		for range 40 {
-			f.clock.advance(500 * time.Millisecond)
-			f.warm(active)
-		}
-		if f.closed[expired] != 1 || f.closed[active] != 0 || f.clock.active() != 1 {
-			t.Fatalf("expired engine %d starved: releases=%v timers=%d", expired, f.closed, f.clock.active())
-		}
-	}
-}
-
-func TestIdleContentionRetryKeepsItsAbsoluteDeadline(t *testing.T) {
-	for _, expired := range []int{localOCR, systemOCR} {
-		for _, busyGate := range []bool{false, true} {
-			f := newIdleFixture()
-			active := 1 - expired
-			f.warm(expired)
-			if busyGate {
-				f.coordinator.admission <- struct{}{}
-			} else {
-				release := f.coordinator.release
-				f.coordinator.release = func(id int) (bool, error) {
-					f.coordinator.release = release
-					return false, nil
-				}
-			}
-			f.clock.advance(f.coordinator.timeouts[expired])
-			retry := f.clock.latest().at
-			if busyGate {
-				<-f.coordinator.admission
-			}
-			for range 2 {
-				f.clock.advance(400 * time.Millisecond)
-				f.warm(active)
-				if f.clock.latest().at != retry || f.closed[expired] != 0 {
-					t.Fatal("unrelated completion restarted or bypassed the contention backoff")
-				}
-			}
-			f.clock.advance(200 * time.Millisecond)
-			if f.closed[expired] != 1 || f.closed[active] != 0 || f.clock.active() != 1 {
-				t.Fatalf("expired engine %d lost its contention retry: %v", expired, f.closed)
-			}
-		}
+	f.clock.advance(0)
+	if f.closed != 1 {
+		t.Fatal("overdue fallback survived local OCR")
 	}
 }
 
 func TestIdleBusyAdmissionAndWorkerAreRetried(t *testing.T) {
 	for _, busyGate := range []bool{false, true} {
 		f := newIdleFixture()
-		f.warm(systemOCR)
+		f.complete(true)
 		if busyGate {
 			f.coordinator.admission <- struct{}{}
 		} else {
 			release := f.coordinator.release
-			f.coordinator.release = func(id int) (bool, error) {
+			f.coordinator.release = func() bool {
 				f.coordinator.release = release
-				return false, nil // The worker's TryLock failed.
+				return false // The worker's TryLock failed.
 			}
 		}
 		f.clock.advance(defaultSystemIdleTimeout)
-		if f.closed[systemOCR] != 0 || f.clock.active() != 1 {
+		if f.closed != 0 || f.clock.active() != 1 {
 			t.Fatal("busy resource was released or lost its retry")
 		}
 		if busyGate {
 			<-f.coordinator.admission
 		}
-		f.clock.advance(idleRetryDelay)
-		if f.closed[systemOCR] != 1 || f.clock.active() != 0 {
+		// A local screenshot must not restart the fallback contention backoff.
+		f.clock.advance(idleRetryDelay / 2)
+		f.complete(false)
+		f.clock.advance(idleRetryDelay / 2)
+		if f.closed != 1 || f.clock.active() != 0 {
 			t.Fatal("resource was not released after becoming idle")
 		}
 	}
@@ -263,137 +196,84 @@ func TestIdleBusyAdmissionAndWorkerAreRetried(t *testing.T) {
 
 func TestIdleQueuedRequestsProtectResourcesAndRestoreTimer(t *testing.T) {
 	f := newIdleFixture()
-	f.warm(localOCR)
+	f.complete(true)
 	old := f.clock.latest()
 	running := f.coordinator.begin()
 	f.coordinator.admission <- struct{}{}
 	queued := f.coordinator.begin()
-	f.clock.advance(defaultLocalIdleTimeout)
+	f.clock.advance(defaultSystemIdleTimeout)
 	old.f()
 	queued.done(nil)
-	if f.closed[0] != 0 || f.clock.active() != 0 {
+	if f.closed != 0 || f.clock.active() != 0 {
 		t.Fatal("queued cancellation released an active inference")
 	}
-	running.used[localOCR] = true
-	running.done(&f.resources)
-	f.clock.advance(defaultLocalIdleTimeout - time.Nanosecond)
-	if f.closed[0] != 0 {
+	running.usedWinRT = true
+	running.done(&f.loaded)
+	f.clock.advance(defaultSystemIdleTimeout - time.Nanosecond)
+	if f.closed != 0 {
 		t.Fatal("idle time started before inference actually returned")
 	}
 	f.clock.advance(time.Nanosecond)
-	if f.closed[0] != 1 {
+	if f.closed != 1 {
 		t.Fatal("completion did not restore scheduling")
 	}
 }
 
 func TestIdleCommittedReleaseSurvivesNewCanceledRequest(t *testing.T) {
 	f := newIdleFixture()
-	f.warm(localOCR)
-	interval := defaultSystemIdleTimeout / 2
-	f.clock.advance(defaultLocalIdleTimeout - interval)
-	f.warm(systemOCR)
+	f.complete(true)
 	started, resume, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	release := f.coordinator.release
-	f.coordinator.release = func(id int) (bool, error) {
+	f.coordinator.release = func() bool {
 		close(started)
 		<-resume
-		return release(id)
+		return release()
 	}
-	go func() { f.clock.advance(interval); close(finished) }()
+	go func() { f.clock.advance(defaultSystemIdleTimeout); close(finished) }()
 	<-started
 	queued := f.coordinator.begin()
 	queued.done(nil)
 	close(resume)
 	<-finished
 	f.coordinator.release = release
-	if f.coordinator.releasing || f.coordinator.requests != 0 || len(f.coordinator.admission) != 0 || f.closed != ([engineCount]int{1, 0}) || f.clock.active() != 1 {
-		t.Fatalf("committed release lost cleanup: %+v, %v", f.coordinator, f.closed)
-	}
-	f.clock.advance(interval)
-	if f.closed[systemOCR] != 1 {
-		t.Fatal("remaining resource lost its deadline")
+	if f.coordinator.releasing || f.coordinator.requests != 0 || len(f.coordinator.admission) != 0 || f.closed != 1 || f.clock.active() != 0 {
+		t.Fatal("committed release lost cleanup")
 	}
 }
-
-func TestIdleCloseErrorLeavesCacheTerminalAndCanReload(t *testing.T) {
-	f := newIdleFixture()
-	f.warm(localOCR, systemOCR)
-	release := f.coordinator.release
-	f.coordinator.release = func(id int) (bool, error) {
-		gone, _ := release(id)
-		if id == localOCR {
-			return gone, errors.New("close failed")
-		}
-		return gone, nil
-	}
-	f.clock.advance(defaultLocalIdleTimeout)
-	f.clock.advance(time.Hour)
-	if f.closed != ([engineCount]int{1, 1}) || f.clock.active() != 0 || f.coordinator.engines[0].loaded {
-		t.Fatal("close error left a ghost cache or recurring retry")
-	}
-	f.coordinator.release = release
-	for range 20 {
-		f.warm(localOCR)
-		f.warm(localOCR)
-		if f.clock.active() != 1 {
-			t.Fatal("repeated warm use created multiple timers")
-		}
-		f.clock.advance(defaultLocalIdleTimeout)
-		if f.clock.active() != 0 || f.coordinator.releasing || len(f.coordinator.admission) != 0 {
-			t.Fatal("release cycle leaked a timer or gate")
-		}
-	}
-	if f.closed[0] != 21 {
-		t.Fatalf("unexpected releases: %v", f.closed)
-	}
-}
-
 func TestIdleInitializationFailureAndCanceledAttempt(t *testing.T) {
 	f := newIdleFixture()
 	r := f.coordinator.begin()
 	f.coordinator.admission <- struct{}{}
-	r.used[localOCR] = true
-	r.done(&f.resources) // Initialization failed and produced no resource.
+	r.usedWinRT = true
+	r.done(&f.loaded) // Initialization failed and produced no resource.
 	if f.clock.active() != 0 || f.coordinator.requests != 0 {
 		t.Fatal("failed initialization scheduled permanent retries")
 	}
-	f.warm(localOCR)
-	f.clock.advance(defaultLocalIdleTimeout / 2)
+	f.complete(true)
+	f.clock.advance(defaultSystemIdleTimeout / 2)
 	r = f.coordinator.begin()
 	f.coordinator.admission <- struct{}{}
-	r.used[localOCR] = true
-	f.clock.advance(defaultLocalIdleTimeout) // Canceled native work has not returned.
-	if f.closed[0] != 0 {
+	r.usedWinRT = true
+	f.clock.advance(defaultSystemIdleTimeout) // Canceled native work has not returned.
+	if f.closed != 0 {
 		t.Fatal("cancellation released native work prematurely")
 	}
-	r.done(&f.resources)
-	f.clock.advance(defaultLocalIdleTimeout)
-	if f.closed[0] != 1 {
+	r.done(&f.loaded)
+	f.clock.advance(defaultSystemIdleTimeout)
+	if f.closed != 1 {
 		t.Fatal("failed/canceled attempt did not renew its cached resource")
 	}
 }
 
 func TestIdleTimeoutConfiguration(t *testing.T) {
 	for _, tc := range []struct {
-		name         string
-		local, winrt string
-		want         idleTimeouts
-	}{
-		{"defaults", "", "", idleTimeouts{90 * time.Second, 30 * time.Second}},
-		{"local override only", "2s", "", idleTimeouts{2 * time.Second, 30 * time.Second}},
-		{"Windows override only", "", "2m", idleTimeouts{90 * time.Second, 2 * time.Minute}},
-		{"both overrides", "2s", "2m", idleTimeouts{2 * time.Second, 2 * time.Minute}},
-		{"invalid local override", "bad", "2m", idleTimeouts{90 * time.Second, 2 * time.Minute}},
-		{"invalid Windows override", "2s", "bad", idleTimeouts{2 * time.Second, 30 * time.Second}},
-		{"nonpositive overrides", "0", "-1s", idleTimeouts{90 * time.Second, 30 * time.Second}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("SOTTO_OCR_IDLE", tc.local)
-			t.Setenv("SOTTO_OCR_WINRT_IDLE", tc.winrt)
-			if got := configuredIdleTimeouts(); got != tc.want {
-				t.Fatalf("idle timeouts = %v, want %v", got, tc.want)
-			}
-		})
+		value string
+		want  time.Duration
+	}{{"", 30 * time.Second}, {"2m", 2 * time.Minute}, {"bad", 30 * time.Second}, {"-1s", 30 * time.Second}} {
+		t.Setenv("SOTTO_OCR_WINRT_IDLE", tc.value)
+		if got := configuredIdleTimeout("SOTTO_OCR_WINRT_IDLE", defaultSystemIdleTimeout); got != tc.want {
+			t.Fatalf("got %v, want %v", got, tc.want)
+		}
 	}
 }
 
@@ -401,11 +281,11 @@ func TestRequestEarlyReturnsRestoreExistingDeadlines(t *testing.T) {
 	for _, mode := range []string{"queued cancel", "admitted cancel", "invalid image"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newIdleFixture()
-			f.warm(localOCR)
-			last := f.coordinator.engines[0].lastUsed
+			f.complete(true)
+			last := f.coordinator.deadline
 			// The timer is due but its callback has not been dispatched yet.
 			f.clock.mu.Lock()
-			f.clock.now = f.clock.now.Add(defaultLocalIdleTimeout)
+			f.clock.now = f.clock.now.Add(defaultSystemIdleTimeout)
 			f.clock.mu.Unlock()
 			base, cancel := context.WithCancel(context.Background())
 			var ctx context.Context = base
@@ -422,18 +302,18 @@ func TestRequestEarlyReturnsRestoreExistingDeadlines(t *testing.T) {
 				func(context.Context, image.Image, string, *idleRequest) (Text, error) {
 					t.Fatal("early return reached an OCR engine")
 					return Text{}, nil
-				}, func() engineResources { return f.resources })
+				}, func() bool { return f.loaded })
 			if err == nil {
 				t.Fatal("invalid request succeeded")
 			}
 			if mode == "queued cancel" {
 				<-f.coordinator.admission
 			}
-			if f.coordinator.requests != 0 || f.coordinator.engines[0].lastUsed != last || f.clock.active() != 1 {
+			if f.coordinator.requests != 0 || f.coordinator.deadline != last || f.clock.active() != 1 {
 				t.Fatal("early return renewed the cache or lost its timer")
 			}
 			f.clock.advance(idleRetryDelay)
-			if f.coordinator.engines[0].loaded || f.closed[0] != 1 || f.clock.active() != 0 {
+			if f.loaded || f.closed != 1 || f.clock.active() != 0 {
 				t.Fatal("expired resource survived early-return recovery")
 			}
 		})
@@ -449,14 +329,14 @@ func (c cancelOnErrorCheck) Err() error { c.cancel(); return c.Context.Err() }
 
 func TestRequestFallbackSharesAdmissionAndRenewal(t *testing.T) {
 	f := newIdleFixture()
-	f.warm(localOCR)
+	f.complete(true)
 	old := f.clock.latest()
 	img := image.NewNRGBA(image.Rect(0, 0, 8, 8))
 	_, err := recognizeRequest(context.Background(), img, "en", f.coordinator,
 		func(ctx context.Context, img image.Image, lang string, request *idleRequest) (Text, error) {
 			local := func(context.Context, image.Image, string) (Text, error) {
-				request.used[localOCR] = true
-				f.clock.advance(defaultLocalIdleTimeout)
+
+				f.clock.advance(defaultSystemIdleTimeout)
 				return Text{}, errors.New("local unavailable")
 			}
 			system := func(context.Context, image.Image, string) (Text, error) {
@@ -467,30 +347,26 @@ func TestRequestFallbackSharesAdmissionAndRenewal(t *testing.T) {
 					t.Fatal("fallback released admission between attempts")
 				default:
 				}
-				if f.closed[localOCR] != 0 {
-					t.Fatal("local sessions closed during fallback")
+				if f.closed != 0 {
+					t.Fatal("system worker closed during fallback")
 				}
-				request.used[systemOCR], f.resources[systemOCR] = true, true
+				request.usedWinRT, f.loaded = true, true
 				return Text{Lines: []pipeline.Line{testLine("fallback", 0, 0, 100, 20, -1)}}, nil
 			}
 			return recognizeEngines(ctx, img, lang, local, system)
-		}, func() engineResources { return f.resources })
+		}, func() bool { return f.loaded })
 	if err != nil || f.clock.active() != 1 || f.coordinator.requests != 0 {
 		t.Fatalf("fallback completion: %v, timers=%d", err, f.clock.active())
 	}
 	f.clock.advance(defaultSystemIdleTimeout)
-	if f.closed != ([engineCount]int{0, 1}) {
-		t.Fatalf("fallback must release the worker first: %v", f.closed)
-	}
-	f.clock.advance(defaultLocalIdleTimeout - defaultSystemIdleTimeout)
-	if f.closed != ([engineCount]int{1, 1}) {
-		t.Fatalf("both attempts must renew from completion: %v", f.closed)
+	if f.closed != 1 {
+		t.Fatal("fallback worker did not expire")
 	}
 }
 
 func TestCanceledNativeRequestKeepsAdmissionUntilActualReturn(t *testing.T) {
 	f := newIdleFixture()
-	f.warm(localOCR)
+	f.complete(true)
 	old := f.clock.latest()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -499,16 +375,16 @@ func TestCanceledNativeRequestKeepsAdmissionUntilActualReturn(t *testing.T) {
 	go func() {
 		_, err := recognizeRequest(ctx, image.NewNRGBA(image.Rect(0, 0, 8, 8)), "", f.coordinator,
 			func(_ context.Context, _ image.Image, _ string, request *idleRequest) (Text, error) {
-				request.used[localOCR] = true
+				request.usedWinRT = true
 				close(started)
 				<-resume // Simulate an ORT Run that cannot observe cancellation.
 				return Text{Text: "late"}, nil
-			}, func() engineResources { return f.resources })
+			}, func() bool { return f.loaded })
 		done <- err
 	}()
 	<-started
 	cancel()
-	f.clock.advance(defaultLocalIdleTimeout)
+	f.clock.advance(defaultSystemIdleTimeout)
 	old.f()
 	select {
 	case <-done:
@@ -525,12 +401,12 @@ func TestCanceledNativeRequestKeepsAdmissionUntilActualReturn(t *testing.T) {
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
-	f.clock.advance(defaultLocalIdleTimeout - time.Nanosecond)
-	if f.closed[localOCR] != 0 {
+	f.clock.advance(defaultSystemIdleTimeout - time.Nanosecond)
+	if f.closed != 0 {
 		t.Fatal("idle deadline started before native completion")
 	}
 	f.clock.advance(time.Nanosecond)
-	if f.closed[localOCR] != 1 || len(f.coordinator.admission) != 0 {
+	if f.closed != 1 || len(f.coordinator.admission) != 0 {
 		t.Fatal("native completion lost resource scheduling or admission")
 	}
 }

@@ -2,5 +2,6 @@
 
 package ocr
 
-func cachedOCRResources() engineResources   { return engineResources{} }
-func releaseIdleResource(int) (bool, error) { return true, nil }
+func winRTLoaded() bool                  { return false }
+func releaseIdleWinRT() bool             { return true }
+func HandleWorkerCommand() (bool, error) { return false, nil }

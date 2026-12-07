@@ -4,12 +4,16 @@ package app
 import (
 	"github.com/egoist/mygo"
 
+	"sotto/internal/ocr"
 	"sotto/internal/platform"
 )
 
 // Run handles diagnostic commands or runs the app until it quits. Call it
 // from the main goroutine.
 func Run() error {
+	if handled, err := ocr.HandleWorkerCommand(); handled {
+		return err
+	}
 	platform.Init()
 	if platform.HandleNativeCommand() {
 		return nil
