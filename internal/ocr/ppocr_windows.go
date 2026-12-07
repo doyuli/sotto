@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"image"
+	"io"
 	"log"
 	"os"
 	"os/exec"
@@ -17,30 +18,52 @@ import (
 	"sotto/internal/ocr/pipeline"
 )
 
-const workerFlag = "--ocr-worker"
+const (
+	workerFlag   = "--ocr-worker"
+	preparedHold = 8 * time.Second
+)
 
 // HandleWorkerCommand handles one screenshot before desktop initialization.
 func HandleWorkerCommand() (bool, error) {
 	if len(os.Args) != 2 || os.Args[1] != workerFlag {
 		return false, nil
 	}
-	return true, servePPOCR(os.Stdin, os.Stdout, runLocalPPOCR)
+	reply, err := runLocalPPOCR(os.Stdin)
+	return true, writeWorkerReply(os.Stdout, reply, err)
 }
 
-func recognizePPOCR(ctx context.Context, img image.Image, _ string) (Text, error) {
+func PrepareScreenshot() *PreparedScreenshot {
+	system := winrt{command: newWinRTCommand}
+	return prepareScreenshot(admission, preparedHold, startLocalPPOCR, system.recognize)
+}
+
+func WaitForScreenshotWorkers() {
+	admission <- struct{}{}
+	<-admission
+}
+
+func startLocalPPOCR(ctx context.Context) (recognizeFunc, <-chan struct{}, error) {
 	if err := ctx.Err(); err != nil {
-		return Text{}, err
+		return nil, nil, err
 	}
 	exe, err := os.Executable()
 	if err != nil {
-		return Text{}, fmt.Errorf("ocr: find worker executable: %w", err)
+		return nil, nil, fmt.Errorf("ocr: find worker executable: %w", err)
 	}
 	cmd := exec.CommandContext(ctx, exe, workerFlag)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	return callPPOCRWorker(ctx, cmd, img)
+	return startPPOCRWorker(cmd)
 }
 
-func runLocalPPOCR(img image.Image) (reply ppReply, err error) {
+func recognizePPOCR(ctx context.Context, img image.Image, _ string) (Text, error) {
+	local, _, err := startLocalPPOCR(ctx)
+	if err != nil {
+		return Text{}, err
+	}
+	return local(ctx, img, "")
+}
+
+func runLocalPPOCR(input io.Reader) (reply ppReply, err error) {
 	start := time.Now()
 	rt, err := loadORT()
 	if err != nil {
@@ -55,6 +78,10 @@ func runLocalPPOCR(img image.Image) (reply ppReply, err error) {
 		return reply, err
 	}
 	defer r.Close()
+	img, err := readWorkerImage(input)
+	if err != nil {
+		return reply, fmt.Errorf("ocr: read worker image: %w", err)
+	}
 	reply.Result, err = r.Recognize(ctx, img)
 	return reply, err
 }

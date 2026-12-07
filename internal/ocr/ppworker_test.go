@@ -67,7 +67,7 @@ func TestWorkerRejectsInvalidFrameBeforeInference(t *testing.T) {
 		if err := binary.Write(&wire, binary.LittleEndian, [2]uint32{tc.w, tc.h}); err != nil {
 			t.Fatal(err)
 		}
-		err := servePPOCR(&wire, io.Discard, func(image.Image) (ppReply, error) { t.Fatal("invalid frame reached OCR"); return ppReply{}, nil })
+		_, err := readWorkerImage(&wire)
 		if err == nil {
 			t.Fatal("accepted invalid frame")
 		}
@@ -91,18 +91,26 @@ func TestOneShotWorkerProcess(t *testing.T) {
 		fmt.Fprint(os.Stdout, "{")
 		os.Exit(0)
 	}
-	err := servePPOCR(os.Stdin, os.Stdout, func(img image.Image) (ppReply, error) {
-		r := ppReply{InitializationUS: 42, Result: pipeline.Result{Timings: pipeline.Timings{CropUS: 17}}}
-		switch mode {
-		case "limit":
-			return r, fmt.Errorf("fixture: %w", pipeline.ErrLimit)
-		case "wait":
-			waitForKill()
+	if mode == "missing-model" {
+		if err := writeWorkerReply(os.Stdout, ppReply{InitializationUS: 42}, errors.New("missing model")); err != nil {
+			os.Exit(3)
 		}
-		r.Result.Lines = []pipeline.Line{{Text: img.Bounds().String()}}
-		return r, nil
-	})
+		os.Exit(0)
+	}
+	img, err := readWorkerImage(os.Stdin)
 	if err != nil {
+		os.Exit(3)
+	}
+	reply := ppReply{InitializationUS: 42, Result: pipeline.Result{Timings: pipeline.Timings{CropUS: 17}}}
+	switch mode {
+	case "limit":
+		err = fmt.Errorf("fixture: %w", pipeline.ErrLimit)
+	case "wait":
+		waitForKill()
+	default:
+		reply.Result.Lines = []pipeline.Line{{Text: img.Bounds().String()}}
+	}
+	if err := writeWorkerReply(os.Stdout, reply, err); err != nil {
 		os.Exit(3)
 	}
 	os.Exit(0)
@@ -114,7 +122,12 @@ func TestOneShotWorkerFailureAndRecovery(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestOneShotWorkerProcess$")
 		cmd.Env = append(os.Environ(), "SOTTO_TEST_ONE_SHOT_OCR="+mode)
-		got, err := callPPOCRWorker(ctx, cmd, image.NewRGBA(image.Rect(0, 0, 4, 3)))
+		local, _, err := startPPOCRWorker(cmd)
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		got, err := local(ctx, image.NewRGBA(image.Rect(0, 0, 4, 3)), "")
 		cancel()
 		if cmd.ProcessState == nil {
 			t.Fatal("worker was not reaped")
@@ -144,9 +157,14 @@ func TestCancelOneShotWorkerReapsProcess(t *testing.T) {
 			}
 			defer reader.Close()
 			cmd.Stderr = writer
+			local, _, err := startPPOCRWorker(cmd)
+			if err != nil {
+				writer.Close()
+				t.Fatal(err)
+			}
 			done := make(chan error, 1)
 			go func() {
-				_, err := callPPOCRWorker(ctx, cmd, image.NewRGBA(image.Rect(0, 0, 1024, 1024)))
+				_, err := local(ctx, image.NewRGBA(image.Rect(0, 0, 1024, 1024)), "")
 				writer.Close()
 				done <- err
 			}()
@@ -157,6 +175,35 @@ func TestCancelOneShotWorkerReapsProcess(t *testing.T) {
 			cancel()
 			if err := <-done; !errors.Is(err, context.Canceled) || cmd.ProcessState == nil {
 				t.Fatalf("worker survived cancellation: %v", err)
+			}
+		})
+	}
+}
+
+func TestWorkerExitBeforeCrop(t *testing.T) {
+	// Preparation can fail or be canceled before the caller even has pixels.
+	for _, mode := range []string{"blocked-input", "missing-model"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestOneShotWorkerProcess$")
+			cmd.Env = append(os.Environ(), "SOTTO_TEST_ONE_SHOT_OCR="+mode)
+			local, exited, err := startPPOCRWorker(cmd)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == "blocked-input" {
+				cancel()
+			}
+			<-exited
+			if mode == "missing-model" {
+				got, err := local(ctx, nil, "")
+				if err == nil || err.Error() != "missing model" || got.timings.InitializationUS != 42 {
+					t.Fatalf("lost initialization failure before image transfer: %+v, %v", got, err)
+				}
+			}
+			if cmd.ProcessState == nil {
+				t.Fatal("prepared worker was not reaped")
 			}
 		})
 	}

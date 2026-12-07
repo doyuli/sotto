@@ -33,5 +33,7 @@ func Run() error {
 	a := newApplication()
 	defer a.closeHistory()
 	mygo.App.WhenReady(a.ready)
-	return mygo.App.Run()
+	err := mygo.App.Run()
+	ocr.WaitForScreenshotWorkers()
+	return err
 }

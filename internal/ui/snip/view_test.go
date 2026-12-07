@@ -83,6 +83,42 @@ func TestNativeSnipDragAndRepeatedFrames(t *testing.T) {
 	}
 }
 
+func TestNativeSnipPreparesOnlyDuringValidDrag(t *testing.T) {
+	// Opening the overlay, clicking, and tiny motion must not preheat OCR.
+	screen, tt, results := snipTestScreen(t)
+	var prepared []Task
+	screen.dragReady = func(task Task) { prepared = append(prepared, task) }
+	tt.Frame()
+	tt.Move(100, 100)
+	tt.Press(100, 100)
+	tt.Move(130, 107)
+	if len(prepared) != 0 {
+		t.Fatal("prepared OCR before both sides reached the selection minimum")
+	}
+	tt.Move(130, 108)
+	tt.Move(140, 120)
+	tt.Frame()
+	if len(prepared) != 1 || prepared[0] != screen.round.task || len(*results) != 0 {
+		t.Fatal("a valid drag did not prepare OCR exactly once before submission")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Release(140, 120)
+	if len(prepared) != 1 || len(*results) != 1 || (*results)[0] != nil {
+		t.Fatal("canceling the drag submitted a crop or prepared another worker")
+	}
+}
+
+func TestNativeSnipFastReleaseDoesNotRequirePreparation(t *testing.T) {
+	// The release may supply the final coordinates before any qualifying move arrives.
+	screen, tt, results := snipTestScreen(t)
+	screen.dragReady = func(Task) { t.Fatal("release triggered speculative OCR") }
+	tt.Press(100, 100)
+	screen.input(screen.round, ui.InputEvent{Kind: ui.InputPointerUp, X: 130, Y: 125})
+	if len(*results) != 1 || (*results)[0] == nil {
+		t.Fatal("fast selection did not submit for on-demand OCR")
+	}
+}
+
 func TestNativeSnipDrawsLightVeilAndTranslucentSelection(t *testing.T) {
 	_, tt, _ := snipTestScreen(t)
 	idle := tt.Image()

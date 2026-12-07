@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/capture"
+	"sotto/internal/ocr"
 )
 
 type snapshotFrame struct {
@@ -41,10 +42,11 @@ func (f *snapshotFrame) pixels(content mygo.Rectangle, selection Rect) image.Rec
 
 // Capture retains only the selected display's pixels until OCR receives its crop.
 type Capture struct {
-	Task   Task
-	Region mygo.Rectangle // global logical bounds for placing the translation
-	image  image.Image
-	pixels image.Rectangle
+	Task        Task
+	Region      mygo.Rectangle // global logical bounds for placing the translation
+	PreparedOCR *ocr.PreparedScreenshot
+	image       image.Image
+	pixels      image.Rectangle
 }
 
 func (s *Manager) finish(win *mygo.Window, sessionID int64, rect *Rect) {
@@ -60,9 +62,10 @@ func (s *Manager) finish(win *mygo.Window, sessionID int64, rect *Rect) {
 		return
 	}
 	shot := &Capture{
-		Task: task, Region: region,
+		Task: task, Region: region, PreparedOCR: s.preparedOCR,
 		image: round.frame.image, pixels: round.frame.pixels(round.content, *rect),
 	}
+	s.preparedOCR = nil
 	s.Hide()
 	s.Done(shot)
 }

@@ -13,6 +13,7 @@ import (
 
 	"sotto/internal/capture"
 	"sotto/internal/design"
+	"sotto/internal/ocr"
 	"sotto/internal/platform"
 )
 
@@ -37,6 +38,8 @@ type Manager struct {
 	RegisterEscape func(func()) (func(), error)
 	SuspendResults func() func()
 	resumeResults  func()
+	ocrPrepared    bool
+	preparedOCR    *ocr.PreparedScreenshot
 }
 
 // Keep each batch's admission until the UI has taken or dropped its pixels.
@@ -215,6 +218,7 @@ func (s *Manager) newScreen(display mygo.Display, round *snipRound) (*snipScreen
 	}
 	updateContent()
 	w.OnShow(updateContent)
+	screen.dragReady = s.prepareOCR
 	screen.submit = func(round *snipRound, rect *Rect) {
 		if s.task == round.task {
 			s.finish(w, round.task.ID(), rect)
@@ -256,8 +260,17 @@ func (s *Manager) newScreen(display mygo.Display, round *snipRound) (*snipScreen
 	return screen, nil
 }
 
+func (s *Manager) prepareOCR(task Task) {
+	if s.task == task && task.Valid() && !s.ocrPrepared {
+		s.ocrPrepared = true
+		s.preparedOCR = ocr.PrepareScreenshot()
+	}
+}
+
 func (s *Manager) Hide() {
 	s.task = nil
+	s.preparedOCR.Cancel()
+	s.preparedOCR, s.ocrPrepared = nil, false
 	s.stopPendingEscape()
 	screens := s.screens
 	s.screens = nil

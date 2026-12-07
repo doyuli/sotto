@@ -40,13 +40,16 @@ func snapshotFailureStatus(err error) bubble.TaskStatus {
 func (a *application) snipDone(shot *snip.Capture) {
 	task := shot.Task
 	if entry, ok := task.(*entryTask); ok && entry.minimal {
-		a.startMinimalJob(entry, shot.Region, func(ctx context.Context, progress func(string)) translate.Result {
+		if !a.startMinimalJob(entry, shot.Region, func(ctx context.Context, progress func(string)) translate.Result {
 			return a.minimalScreenshot(ctx, shot, progress)
-		})
+		}) {
+			shot.PreparedOCR.Cancel()
+		}
 		return
 	}
 	anchor := &bubble.Anchor{X: shot.Region.X, Y: shot.Region.Y + shot.Region.Height}
 	go func() {
+		defer shot.PreparedOCR.Cancel()
 		img, err := shot.Grab()
 		if !task.Valid() {
 			return
@@ -60,7 +63,7 @@ func (a *application) snipDone(shot *snip.Capture) {
 		if shown.Win == nil || err != nil || !task.Valid() {
 			return
 		}
-		text, status := recognizeScreenshot(task.Context(), img)
+		text, status := recognizeScreenshot(task.Context(), img, shot.PreparedOCR)
 		if !task.Valid() {
 			return
 		}
@@ -73,10 +76,10 @@ func (a *application) snipDone(shot *snip.Capture) {
 	}()
 }
 
-func recognizeScreenshot(ctx context.Context, img image.Image) (string, bubble.TaskStatus) {
+func recognizeScreenshot(ctx context.Context, img image.Image, prepared *ocr.PreparedScreenshot) (string, bubble.TaskStatus) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	result, err := ocr.Recognize(ctx, img)
+	result, err := prepared.Recognize(ctx, img)
 	if err != nil {
 		if ctx.Err() != context.Canceled {
 			log.Printf("ocr: %v", err)

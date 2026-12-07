@@ -23,21 +23,51 @@ type ppReply struct {
 	Limited          bool
 }
 
-func callPPOCRWorker(ctx context.Context, cmd *exec.Cmd, img image.Image) (Text, error) {
-	text := Text{Engine: "ppocr-v6-small"}
-	input, err := workerImageReader(ctx, img)
+func startPPOCRWorker(cmd *exec.Cmd) (recognizeFunc, <-chan struct{}, error) {
+	input, err := cmd.StdinPipe()
 	if err != nil {
-		return text, err
+		return nil, nil, fmt.Errorf("ocr: open PP-OCR input: %w", err)
 	}
-	cmd.Stdin = input
-	// Output waits for the process and the stdin copy, including when CommandContext kills it.
-	output, err := cmd.Output()
-	if canceled := ctx.Err(); canceled != nil {
-		return text, canceled
+	var output bytes.Buffer
+	cmd.Stdout = &output
+	if err := cmd.Start(); err != nil {
+		_ = input.Close()
+		return nil, nil, fmt.Errorf("ocr: start PP-OCR worker: %w", err)
 	}
-	if err != nil {
-		return text, fmt.Errorf("ocr: run PP-OCR worker: %w", err)
-	}
+	done := make(chan struct{})
+	var runErr error
+	go func() {
+		runErr = cmd.Wait()
+		close(done)
+	}()
+	return func(ctx context.Context, img image.Image, _ string) (Text, error) {
+		text := Text{Engine: "ppocr-v6-small"}
+		var sendErr error
+		select {
+		case <-done:
+		default:
+			var pixels io.Reader
+			pixels, sendErr = workerImageReader(ctx, img)
+			if sendErr == nil {
+				_, sendErr = io.Copy(input, pixels)
+			}
+			_ = input.Close()
+			<-done
+		}
+		if canceled := ctx.Err(); canceled != nil {
+			return text, canceled
+		}
+		if runErr != nil {
+			return text, fmt.Errorf("ocr: run PP-OCR worker: %w", runErr)
+		}
+		if sendErr != nil && output.Len() == 0 {
+			return text, fmt.Errorf("ocr: send PP-OCR image: %w", sendErr)
+		}
+		return decodeWorkerReply(text, output.Bytes())
+	}, done, nil
+}
+
+func decodeWorkerReply(text Text, output []byte) (Text, error) {
 	var reply ppReply
 	if err := json.Unmarshal(output, &reply); err != nil {
 		return text, fmt.Errorf("ocr: decode PP-OCR reply: %w", err)
@@ -54,12 +84,7 @@ func callPPOCRWorker(ctx context.Context, cmd *exec.Cmd, img image.Image) (Text,
 	return text, nil
 }
 
-func servePPOCR(in io.Reader, out io.Writer, recognize func(image.Image) (ppReply, error)) error {
-	img, err := readWorkerImage(in)
-	if err != nil {
-		return fmt.Errorf("ocr: read worker image: %w", err)
-	}
-	reply, err := recognize(img)
+func writeWorkerReply(out io.Writer, reply ppReply, err error) error {
 	if err != nil {
 		reply.Error = err.Error()
 		reply.Limited = errors.Is(err, pipeline.ErrLimit)

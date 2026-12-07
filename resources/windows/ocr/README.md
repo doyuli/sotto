@@ -46,6 +46,10 @@ Screenshot capture applies the same source-image budget after DPI conversion and
 
 Each PP-OCR or WinRT attempt runs in a dedicated child process. See [capture and OCR ownership](../../../docs/resource-lifecycle.md#capture-and-ocr) for cleanup and cancellation.
 
+Screenshot selection starts PP-OCR preparation only once the drag reaches 8 × 8 DIPs. Opening the overlay or merely pressing the pointer does not start OCR. The prepared worker accepts one crop; it is canceled with the selection or after eight seconds without a crop. The `--ocr` diagnostic command and screenshots that do not prepare a worker still start on demand. WinRT is never prepared ahead of a request.
+
+An exactly uniform crop returns no text without waiting for other OCR jobs or running either engine. It still retires its own prepared worker. Near-uniform crops use normal recognition and fallback so faint text is not skipped.
+
 ## Diagnostics
 
 During development, capture the same region several times in the app and inspect the terminal's `ocr:` summary: total time, selected engine, detection size, main stage durations, risk reasons and fallback costs. Failed requests additionally log full attempt details. These logs exclude recognized text and image data. Full diagnostics remain available in the recognition result; numeric fields ending in `Us` are microseconds.
@@ -67,6 +71,8 @@ For comparisons, set environment variables before launching a fresh app process:
 Keep a build of the previous commit and fixed, non-private screenshot samples. Compare builds on the same Windows host, CPU, architecture and environment. Use Task Manager to observe CPU, working set, commit size, thread and handle counts for the main process and its PowerShell worker separately. Record the build and scenario alongside each observation; a smaller working set alone does not establish that all allocations were released.
 
 Compare the main process at startup and after each screenshot. Sample its private working set and commit size together with the PP-OCR child during recognition. Verify that the child exits after success and cancellation, and that a subsequent screenshot starts a fresh worker. Compare end-to-end latency for a single line and a full screen.
+
+For drag preparation, measure overlay presentation separately from drag-to-submit time and submit-to-result time. Confirm the idle overlay does not spawn a worker, that canceling during a drag reaps it, and that a drag longer than eight seconds can still be submitted after the speculative worker retires.
 
 Repeat at least 20 requests and check worker, handle, and thread counts. Exercise Chinese, English, long screenshots, empty results, and language-pack fallback. Check that each WinRT fallback starts a fresh PowerShell process and reaps it before returning.
 

@@ -10,16 +10,18 @@ import (
 )
 
 type snipRound struct {
-	task      Task
-	frame     *snapshotFrame
-	content   mygo.Rectangle
-	selection snipSelection
+	task        Task
+	frame       *snapshotFrame
+	content     mygo.Rectangle
+	selection   snipSelection
+	dragStarted bool
 }
 
 type snipScreen struct {
-	win    *mygo.Window
-	round  *snipRound
-	submit func(*snipRound, *Rect)
+	win       *mygo.Window
+	round     *snipRound
+	dragReady func(Task)
+	submit    func(*snipRound, *Rect)
 }
 
 // The last UI frame can still retain the round until the renderer detaches.
@@ -71,7 +73,16 @@ func (s *snipScreen) input(round *snipRound, ev ui.InputEvent) bool {
 			finished = round.selection.cancel()
 		}
 	case ui.InputPointerMove:
-		return round.selection.move(ev.X, ev.Y)
+		if !round.selection.move(ev.X, ev.Y) {
+			return false
+		}
+		if s.dragReady != nil && !round.dragStarted {
+			if _, _, width, height := round.selection.bounds(); width >= minSnipSide && height >= minSnipSide {
+				round.dragStarted = true
+				s.dragReady(round.task)
+			}
+		}
+		return true
 	case ui.InputPointerUp:
 		if ev.Button == 0 {
 			rect, finished = round.selection.finish(ev.X, ev.Y, ev.Canceled)

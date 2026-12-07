@@ -27,10 +27,10 @@ type minimalJob struct {
 	result    *overlay.Result
 }
 
-func (a *application) startMinimalJob(task *entryTask, bounds mygo.Rectangle, run func(context.Context, func(string)) translate.Result) {
+func (a *application) startMinimalJob(task *entryTask, bounds mygo.Rectangle, run func(context.Context, func(string)) translate.Result) bool {
 	ctx, ok := a.beginMinimalJob(task)
 	if !ok {
-		return
+		return false
 	}
 	id := task.id
 	source := task.overlaySource(bounds)
@@ -60,6 +60,7 @@ func (a *application) startMinimalJob(task *entryTask, bounds mygo.Rectangle, ru
 			}
 		})
 	})
+	return true
 }
 
 func runMinimalJob(ctx context.Context, run func(context.Context, func(string)) translate.Result, progress func(string), complete func(translate.Result)) {
@@ -141,12 +142,13 @@ func (t *entryTask) overlaySource(bounds mygo.Rectangle) overlay.Source {
 }
 
 func (a *application) minimalScreenshot(ctx context.Context, shot *snip.Capture, progress func(string)) translate.Result {
+	defer shot.PreparedOCR.Cancel()
 	img, err := shot.Crop(ctx)
 	if err != nil {
 		log.Printf("capture: %v", err)
 		return translate.Result{Err: capture.UserMessage(err)}
 	}
-	text, status := recognizeScreenshot(ctx, img)
+	text, status := recognizeScreenshot(ctx, img, shot.PreparedOCR)
 	if text == "" {
 		return translate.Result{Err: status.Message}
 	}

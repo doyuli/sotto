@@ -71,18 +71,31 @@ func recognizeRequest(ctx context.Context, img image.Image, lang string, gate ch
 			log.Printf("ocr: failed attempts=%+v", result.Attempts)
 		}
 	}()
-	select {
-	case gate <- struct{}{}:
-	case <-ctx.Done():
-		return Text{QueueWaitUS: time.Since(start).Microseconds()}, ctx.Err()
-	}
-	queueWaitUS := time.Since(start).Microseconds()
-	defer func() { result.QueueWaitUS = queueWaitUS }()
-	defer func() { <-gate }()
 	if err := ctx.Err(); err != nil {
 		return Text{}, err
 	}
 	if err := validateImage(img); err != nil {
+		return Text{}, err
+	}
+	blank, err := solidColor(ctx, img)
+	if err != nil {
+		return Text{}, err
+	}
+	if blank {
+		return Text{Selection: "solid-color"}, nil
+	}
+	if gate != nil {
+		queued := time.Now()
+		select {
+		case gate <- struct{}{}:
+		case <-ctx.Done():
+			return Text{QueueWaitUS: time.Since(queued).Microseconds()}, ctx.Err()
+		}
+		defer func() { <-gate }()
+		wait := time.Since(queued).Microseconds()
+		defer func() { result.QueueWaitUS = wait }()
+	}
+	if err := ctx.Err(); err != nil {
 		return Text{}, err
 	}
 	result, err = run(ctx, img, lang)

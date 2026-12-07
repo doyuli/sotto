@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"image"
+	"image/color"
 	"testing"
 
 	"sotto/internal/ocr/pipeline"
@@ -15,6 +16,7 @@ func TestFallbackKeepsAdmissionUntilReturn(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	img := image.NewRGBA(image.Rect(0, 0, 8, 8))
+	img.Set(0, 0, color.White)
 	started, resume := make(chan struct{}), make(chan struct{})
 	done := make(chan error, 1)
 	local := func(context.Context, image.Image, string) (Text, error) {

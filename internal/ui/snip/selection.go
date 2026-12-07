@@ -9,10 +9,12 @@ import (
 type Rect struct{ X, Y, W, H int }
 type snipPoint struct{ x, y float32 }
 
+const minSnipSide = 8
+
 // Both the selection and capture are relative to the client area, which can
 // differ from the outer window bounds if the window's frame style changes.
 func snipCaptureRegion(content mygo.Rectangle, r *Rect) (mygo.Rectangle, bool) {
-	if r == nil || r.W < 8 || r.H < 8 || r.X < 0 || r.Y < 0 ||
+	if r == nil || r.W < minSnipSide || r.H < minSnipSide || r.X < 0 || r.Y < 0 ||
 		r.X > content.Width-r.W || r.Y > content.Height-r.H {
 		return mygo.Rectangle{}, false
 	}
@@ -62,14 +64,14 @@ func (s *snipSelection) finish(x, y float32, canceled bool) (*Rect, bool) {
 	s.move(x, y)
 	x, y, w, h := s.bounds()
 	s.dragging, s.submitted = false, true
-	if canceled || w < 8 || h < 8 {
+	if canceled || w < minSnipSide || h < minSnipSide {
 		return nil, true
 	}
 	rx, ry := roundSnip(x), roundSnip(y)
 	// Rounding the origin and extent separately can otherwise add a DIP
 	// beyond the right/bottom edge for a half-DIP pointer position.
 	rw, rh := min(roundSnip(w), roundSnip(s.width)-rx), min(roundSnip(h), roundSnip(s.height)-ry)
-	if rw < 8 || rh < 8 {
+	if rw < minSnipSide || rh < minSnipSide {
 		return nil, true
 	}
 	return &Rect{rx, ry, rw, rh}, true
