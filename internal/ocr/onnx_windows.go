@@ -49,6 +49,7 @@ const (
 	ortSlotReleaseRunOptions              = 97
 	ortSlotReleaseTensorTypeAndShape      = 99
 	ortSlotReleaseSessionOptions          = 100
+	ortSlotAddRunConfigEntry              = 165
 
 	ortLoggingError     = 3
 	ortOptimizeAll      = 99
@@ -224,20 +225,22 @@ func (o *ortRuntime) check(st uintptr, what string) error {
 }
 
 type ortSession struct {
-	rt         *ortRuntime
-	ptr        uintptr
-	inputName  string
-	outputName string
-	mu         sync.Mutex
+	rt          *ortRuntime
+	ptr         uintptr
+	inputName   string
+	outputName  string
+	shrinkArena bool
+	mu          sync.Mutex
 }
 
-func newORTSession(modelPath, inputName, outputName string) (*ortSession, error) {
-	return newORTSessionWithThreads(modelPath, inputName, outputName, 2)
+type ortSessionConfig struct {
+	threads     int
+	shrinkArena bool
 }
 
-func newORTSessionWithThreads(modelPath, inputName, outputName string, threads int) (*ortSession, error) {
-	if threads < 1 || threads > 16 {
-		return nil, fmt.Errorf("ocr: invalid inference thread count: %d", threads)
+func newORTSession(dir string, model modelSpec, config ortSessionConfig) (*ortSession, error) {
+	if config.threads < 1 || config.threads > 16 {
+		return nil, fmt.Errorf("ocr: invalid inference thread count: %d", config.threads)
 	}
 	rt, err := sharedORT()
 	if err != nil {
@@ -247,27 +250,26 @@ func newORTSessionWithThreads(modelPath, inputName, outputName string, threads i
 	if err := rt.check(rt.call(ortSlotCreateSessionOptions, uintptr(unsafe.Pointer(&opts))), "CreateSessionOptions"); err != nil {
 		return nil, err
 	}
-	if err := rt.check(rt.call(ortSlotSetIntraOpNumThreads, opts, uintptr(threads)), "SetIntraOpNumThreads"); err != nil {
-		rt.call(ortSlotReleaseSessionOptions, opts)
+	defer rt.call(ortSlotReleaseSessionOptions, opts)
+	if err := rt.check(rt.call(ortSlotSetIntraOpNumThreads, opts, uintptr(config.threads)), "SetIntraOpNumThreads"); err != nil {
 		return nil, err
 	}
 	if err := rt.check(rt.call(ortSlotSetGraphOptimizationLevel, opts, ortOptimizeAll), "SetGraphOptimizationLevel"); err != nil {
-		rt.call(ortSlotReleaseSessionOptions, opts)
 		return nil, err
 	}
-	path, err := syscall.UTF16PtrFromString(modelPath)
+	path, err := syscall.UTF16PtrFromString(filepath.Join(dir, model.File))
 	if err != nil {
-		rt.call(ortSlotReleaseSessionOptions, opts)
 		return nil, err
 	}
 	var sess uintptr
 	if err := rt.check(rt.call(ortSlotCreateSession, rt.env, uintptr(unsafe.Pointer(path)), opts,
 		uintptr(unsafe.Pointer(&sess))), "CreateSession"); err != nil {
-		rt.call(ortSlotReleaseSessionOptions, opts)
 		return nil, err
 	}
-	rt.call(ortSlotReleaseSessionOptions, opts)
-	return &ortSession{rt: rt, ptr: sess, inputName: inputName, outputName: outputName}, nil
+	return &ortSession{
+		rt: rt, ptr: sess, inputName: model.InputName, outputName: model.OutputName,
+		shrinkArena: config.shrinkArena,
+	}, nil
 }
 
 func (s *ortSession) Close() error {
@@ -408,6 +410,17 @@ func (s *ortSession) infer(ctx context.Context, input []float32, shape []int64) 
 		return 0, err
 	}
 	defer s.rt.call(ortSlotReleaseRunOptions, options)
+	if s.shrinkArena {
+		// Detection runs once per screenshot. Release its scratch space before
+		// recognizing lines, which reuse their own session's arena.
+		const key = "memory.enable_memory_arena_shrinkage\x00"
+		const value = "cpu:0\x00"
+		status := s.rt.call(ortSlotAddRunConfigEntry, options,
+			uintptr(unsafe.Pointer(unsafe.StringData(key))), uintptr(unsafe.Pointer(unsafe.StringData(value))))
+		if err := s.rt.check(status, "AddRunConfigEntry"); err != nil {
+			return 0, err
+		}
+	}
 	// API 31 permits SetTerminate from another thread. Each invocation has
 	// separate options so a canceled request cannot poison the next one.
 	err = withNativeCancellation(ctx, func() {

@@ -94,10 +94,11 @@ func TestV6SmallRuntimePreflight(t *testing.T) {
 	}
 	t.Setenv("SOTTO_OCR_DIR", runtimeDir)
 	inputs := [][]int64{{1, 3, 64, 64}, {1, 3, 48, 320}}
+	configs := []ortSessionConfig{{threads: 2, shrinkArena: true}, {threads: 2}}
 	for i, spec := range m.Models {
 		inputShape := inputs[i]
 		t.Run(spec.File, func(t *testing.T) {
-			session, err := newORTSession(filepath.Join(modelDir, spec.File), spec.InputName, spec.OutputName)
+			session, err := newORTSession(modelDir, spec, configs[i])
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -154,11 +155,11 @@ func TestV6SmallRuntimePreflight(t *testing.T) {
 			t.Fatal(err)
 		}
 		for cycle := range 20 {
-			det, err := newORTSession(filepath.Join(modelDir, m.Models[0].File), m.Models[0].InputName, m.Models[0].OutputName)
+			det, err := newORTSession(modelDir, m.Models[0], configs[0])
 			if err != nil {
 				t.Fatal(err)
 			}
-			rec, err := newORTSession(filepath.Join(modelDir, m.Models[1].File), m.Models[1].InputName, m.Models[1].OutputName)
+			rec, err := newORTSession(modelDir, m.Models[1], configs[1])
 			if err != nil {
 				_ = det.Close()
 				t.Fatal(err)
@@ -252,7 +253,7 @@ func BenchmarkV6SmallRecognitionOutput(b *testing.B) {
 		b.Fatal(err)
 	}
 	spec := m.Models[1]
-	session, err := newORTSession(filepath.Join(root, "resources", "windows", "ocr", spec.File), spec.InputName, spec.OutputName)
+	session, err := newORTSession(filepath.Join(root, "resources", "windows", "ocr"), spec, ortSessionConfig{threads: 2})
 	if err != nil {
 		b.Fatal(err)
 	}

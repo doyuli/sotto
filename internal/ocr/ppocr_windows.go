@@ -66,7 +66,7 @@ func newPPOCR(ctx context.Context) (*pipeline.Recognizer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ocr: read dictionary: %w", err)
 	}
-	det, err := newORTSessionWithThreads(filepath.Join(dir, m.Models[0].File), m.Models[0].InputName, m.Models[0].OutputName, threads)
+	det, err := newORTSession(dir, m.Models[0], ortSessionConfig{threads: threads, shrinkArena: true})
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +79,7 @@ func newPPOCR(ctx context.Context) (*pipeline.Recognizer, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	rec, err := newORTSession(filepath.Join(dir, m.Models[1].File), m.Models[1].InputName, m.Models[1].OutputName)
+	rec, err := newORTSession(dir, m.Models[1], ortSessionConfig{threads: 2})
 	if err != nil {
 		return nil, err
 	}

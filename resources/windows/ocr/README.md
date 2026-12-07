@@ -34,6 +34,7 @@ The models and dictionary live in `resources/windows/ocr`, shared by both Window
 
 - The screenshot UI supplies no language hint. It tries PPOCR first without detecting the screenshot's script in advance. Nonempty misrecognitions of unsupported scripts are returned as local results.
 - Detection defaults to `min(4, runtime.NumCPU())` inference threads. Recognition uses 2.
+- After detection, ONNX Runtime releases unused CPU arena regions. The recognition session reuses its arena across text lines.
 - Detection targets a short side of 448, capped at 1 Mi pixels and a 4,096-pixel side. Recognition crops use the original screenshot.
 - Successful local results with nonempty text after cleanup and layout are returned immediately. Confidence, character, empty-line and geometry risks remain in diagnostics. Local errors or an empty final text trigger one system OCR fallback. Cancellation and request deadlines terminate the request. Explicit language hints outside the local model's scope go directly to system OCR.
 
