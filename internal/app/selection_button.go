@@ -22,12 +22,12 @@ var selectionButtonIcon = ui.MustParseSVG([]byte(`
   <defs>
     <mask id="selection-button-s" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
       <rect width="24" height="24" fill="white"/>
-      <path d="M15.05 6.75C14.3 5.5 12.25 5.3 11 6.05C9.5 6.95 9.25 8.45 10.65 9.38C11.9 10.22 13.55 10.22 14.32 11.1C15.3 12.22 14.68 14.35 12.92 14.95C11.55 15.45 10.05 14.95 9.15 13.95"
-        fill="none" stroke="black" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+      <path fill="none" stroke="black" stroke-width="2.28" stroke-linecap="round"
+            d="M14.414 7.600c-.629-.743-1.544-1.029-2.402-1.029-1.373 0-2.345.766-2.345 1.830 0 2.367 4.976 1.373 4.976 4.003 0 1.132-1.075 1.887-2.482 1.887-1.099 0-2.104-.412-2.802-1.201"/>
     </mask>
   </defs>
   <path fill="currentColor" mask="url(#selection-button-s)"
-    d="M7.5 3h9A4.5 4.5 0 0 1 21 7.5v6a4.5 4.5 0 0 1-4.5 4.5h-6.1l-4.05 2.7c-.52.35-1.15-.02-1.15-.64v-2.66A4.5 4.5 0 0 1 3 13.5v-6A4.5 4.5 0 0 1 7.5 3Z"/>
+        d="M7.345 2.557h9.31A4.655 4.655 0 0 1 21.31 7.212v6.65a4.655 4.655 0 0 1-4.655 4.655H11.362c-.612 0-1.037.146-1.569.519L6.600 21.257c-.612.439-1.277.067-1.250-.665v-1.942c0-.505-.239-.652-.676-.975A4.655 4.655 0 0 1 2.69 13.862v-6.65a4.655 4.655 0 0 1 4.655-4.655Z"/>
 </svg>`))
 
 // The selection button and its pending probe belong to the main thread.
