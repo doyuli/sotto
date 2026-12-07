@@ -46,15 +46,17 @@ Screenshot capture applies the same source-image budget after DPI conversion and
 
 Each PP-OCR or WinRT attempt runs in a dedicated child process. See [capture and OCR ownership](../../../docs/resource-lifecycle.md#capture-and-ocr) for cleanup and cancellation.
 
-Screenshot selection starts PP-OCR preparation only once the drag reaches 8 × 8 DIPs. Opening the overlay or merely pressing the pointer does not start OCR. The prepared worker accepts one crop; it is canceled with the selection or after eight seconds without a crop. The `--ocr` diagnostic command and screenshots that do not prepare a worker still start on demand. WinRT is never prepared ahead of a request.
+Screenshot selection attempts PP-OCR preparation once when the drag reaches 8 × 8 DIPs. Opening the overlay or pressing the pointer does not start OCR. If OCR is busy, preparation is skipped rather than queued. The eight-second timer starts with preparation. Moving the pointer does not reset it, and releasing the button does not stop it: the preparation task must receive the crop. Canceling the drag or reaching the deadline retires the worker.
 
-An exactly uniform crop returns no text without waiting for other OCR jobs or running either engine. It still retires its own prepared worker. Near-uniform crops use normal recognition and fallback so faint text is not skipped.
+For non-uniform images, `--ocr` and screenshots without a prepared worker start OCR on demand. If a prepared worker reported an initialization failure, recognition uses the usual system fallback instead of loading the failed model again. WinRT never starts speculatively.
+
+An exactly uniform crop returns no text before language routing, without waiting for other OCR jobs or running either engine. It still retires its own prepared worker. Near-uniform crops use normal recognition and fallback so faint text is not skipped.
 
 ## Diagnostics
 
 During development, capture the same region several times in the app and inspect the terminal's `ocr:` summary: total time, selected engine, detection size, main stage durations, risk reasons and fallback costs. Failed requests additionally log full attempt details. These logs exclude recognized text and image data. Full diagnostics remain available in the recognition result; numeric fields ending in `Us` are microseconds.
 
-Each local call includes worker startup, model verification, and session initialization. Detection/recognition inference timings include the native bridge and cleanup, excluding synchronous output consumers. Detection postprocessing and CTC decoding retain their separate timing fields. Total OCR time includes queue wait, but excludes screenshot capture and translation. Both engine attempts remain visible when fallback supplies the final result.
+On-demand local attempts include worker startup, model verification, and session initialization. Prepared attempts can overlap startup and initialization with selection; their initialization timing still reports the full model-loading duration even when it occurred before submission. Detection/recognition inference timings include the native bridge and cleanup, excluding synchronous output consumers. Detection postprocessing and CTC decoding retain their separate timing fields. Logged OCR time includes any recognition queue wait, but excludes screenshot capture, selection time, and translation. It also excludes final prepared-worker cleanup outside the recognition call, so measure submission-to-return separately for end-to-end OCR comparisons. Both engine attempts remain visible when fallback supplies the final result. Uniform images report `selection=solid-color` with no engine attempts.
 
 For comparisons, set environment variables before launching a fresh app process:
 
@@ -70,9 +72,9 @@ For comparisons, set environment variables before launching a fresh app process:
 
 Keep a build of the previous commit and fixed, non-private screenshot samples. Compare builds on the same Windows host, CPU, architecture and environment. Use Task Manager to observe CPU, working set, commit size, thread and handle counts for the main process and its PowerShell worker separately. Record the build and scenario alongside each observation; a smaller working set alone does not establish that all allocations were released.
 
-Compare the main process at startup and after each screenshot. Sample its private working set and commit size together with the PP-OCR child during recognition. Verify that the child exits after success and cancellation, and that a subsequent screenshot starts a fresh worker. Compare end-to-end latency for a single line and a full screen.
+Compare the main process at startup and after each screenshot. Sample its private working set and commit size together with the PP-OCR child during preparation and recognition. Verify that the child exits after success and cancellation, and that a subsequent screenshot starts a fresh worker. Compare end-to-end latency for a single line and a full screen.
 
-For drag preparation, measure overlay presentation separately from drag-to-submit time and submit-to-result time. Confirm the idle overlay does not spawn a worker, that canceling during a drag reaps it, and that a drag longer than eight seconds can still be submitted after the speculative worker retires.
+For drag preparation, measure overlay presentation, drag-to-release time, and release-to-result time separately. Use the [Windows screenshot checklist](../../../e2e/windows.md#manual-native-screenshot-acceptance-and-measurement) to verify worker reuse, cancellation, and expiry.
 
 Repeat at least 20 requests and check worker, handle, and thread counts. Exercise Chinese, English, long screenshots, empty results, and language-pack fallback. Check that each WinRT fallback starts a fresh PowerShell process and reaps it before returning.
 
@@ -92,7 +94,7 @@ go test ./internal/ocr -run '^(TestV6SmallRuntimePreflight|TestWinRTNativeRepeat
 Remove-Item Env:SOTTO_OCR_PREFLIGHT
 ```
 
-The preflight also exercises consumer errors, cancellation and panic recovery before reusing each native session, and checks both model output contracts. Windows CI also runs the packaged x64 executable twice against the screenshot fixture. The default tests use fake runners/clocks and helper child processes; native model loading and inference remain opt-in. The preflight does not measure recognition accuracy or end-to-end reconstruction latency. Check real screenshots on x64 and ARM64: small text, light/dark backgrounds, mixed Chinese/English, code and numbers. Confirm nonempty local results with confidence risks or partially empty lines use one local attempt and retain their diagnostics. Empty final text and corrupt local resources should attempt system OCR once. Also check both engines finding no text, missing language packs, repeated captures, cancellation, and immediate WinRT process cleanup.
+The preflight also exercises consumer errors, cancellation and panic recovery before reusing each native session, and checks both model output contracts. Windows CI also runs the packaged x64 executable twice against the screenshot fixture. The default tests use fake runners/clocks and helper child processes; native model loading and inference remain opt-in. The preflight does not measure recognition accuracy or end-to-end reconstruction latency. Check real screenshots on x64 and ARM64: small text, light/dark backgrounds, mixed Chinese/English, code and numbers. Confirm nonempty local results with confidence risks or partially empty lines use one local attempt and retain their diagnostics. Uniform crops should skip both engines and reap any prepared child; non-uniform crops with empty final local text or corrupt local resources should attempt system OCR once. Also check both engines finding no text, missing language packs, repeated captures, cancellation, and immediate WinRT process cleanup.
 
 To compare Go allocation traffic with and without the former recognition-output copy:
 

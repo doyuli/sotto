@@ -134,7 +134,7 @@ Dual-engine architecture for Windows offline recognition:
 
 ### Primary: PP-OCRv6 Small via ONNX Runtime 1.31.1
 
-- **CPU Inference**: A one-shot `Sotto.exe --ocr-worker` loads the ONNX Runtime CPU DLL for each local recognition attempt.
+- **CPU Inference**: A one-shot `Sotto.exe --ocr-worker` loads the ONNX Runtime CPU DLL and models before reading pixels. Screenshot drags can start this worker before mouse-up.
 - **Models**: Uses RapidOCR v3.10.0 distributed PP-OCRv6 small models (`det.onnx`, `rec.onnx`, and `ppocr_keys.txt`), covering 50 languages.
 - **Packaging**: MyGo builds place the models and architecture-specific DLLs into `ocr/` beside `Sotto.exe` (`resources/windows-amd64/ocr` or `resources/windows-arm64/ocr`).
 - The pipeline consumes native model outputs directly to avoid full tensor copies. See [tensor ownership](resource-lifecycle.md#capture-and-ocr).
@@ -142,7 +142,7 @@ Dual-engine architecture for Windows offline recognition:
 ### Fallback: Windows.Media.Ocr (WinRT)
 
 - Native Windows OCR runs via an out-of-process PowerShell worker script (`winrt.ps1`).
-- Used when PP-OCR fails, returns empty text, or when the requested language is outside PP-OCR's Latin/CJK scope (e.g., Korean, Arabic, Thai, Russian) with installed Windows OCR language packs.
+- Used when PP-OCR fails, returns empty text, or when the requested language is outside PP-OCR's Latin/CJK scope (e.g., Korean, Arabic, Thai, Russian) with installed Windows OCR language packs. Exactly uniform crops return no text without invoking either engine.
 
 ### OCR Resource Lifecycle
 

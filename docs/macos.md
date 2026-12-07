@@ -112,7 +112,7 @@ Unlike the Windows build, which bundles ONNX Runtime DLLs and PP-OCRv6 neural ne
 - Text recognition runs entirely on-device through Apple's `Vision.framework` using `VNRecognizeTextRequest` configured with `VNRequestTextRecognitionLevelAccurate`.
 - Sotto delegates compute-device selection to Vision and makes no guarantee about CPU, GPU, or Neural Engine usage. OCR makes no network requests and does not upload captured images; recognized text is passed to the configured translation services.
 - Without an explicit language hint, `visionLanguages` selects the available Simplified Chinese (`zh-Hans`), Traditional Chinese (`zh-Hant`), and English (`en-US`) entries and enables automatic language detection. Explicit hints are normalized and matched against the system-supported languages; an unavailable language returns an error.
-- Vision is the only macOS OCR engine; there is no secondary-engine fallback. Recognition results are normalized into Sotto's shared `ocr.Text` pipeline structures.
+- Vision is the only macOS OCR engine; there is no secondary-engine fallback. Exactly uniform images return no text without invoking Vision. Recognition results are normalized into Sotto's shared `ocr.Text` pipeline structures.
 - Capture converts CGImage directly into owned sRGB RGBA pixels. Vision receives a native CGImage snapshot of those pixels, avoiding PNG encoding/decoding in both bridges. The conversion supports subimages and premultiplied alpha. See [capture and OCR ownership](resource-lifecycle.md#capture-and-ocr) for object lifetimes.
 
 ---
