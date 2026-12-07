@@ -32,7 +32,7 @@ type macUpdateController struct {
 
 var macUpdates macUpdateController
 
-func InitUpdates(_ []byte) {
+func InitUpdates() {
 	macUpdates.check = mygo.Updater.Check
 	macUpdates.install = func(ctx context.Context, up *mygo.Update) error { return up.Install(ctx, nil) }
 	macUpdates.changed = refreshMacUpdateMenu

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="resources/icon.png" width="88" height="88" alt="Sotto logo">
+  <img src="resources/icons/app/app-icon.png" width="88" height="88" alt="Sotto logo">
 </p>
 
 <h1 align="center">Sotto</h1>

@@ -2,8 +2,8 @@ package resources
 
 import _ "embed"
 
-//go:embed tray/windows-filled.png
+//go:embed icons/tray/tray-windows-filled.png
 var TrayFilled []byte
 
-//go:embed tray/windows-outline.png
+//go:embed icons/tray/tray-windows-outline.png
 var TrayOutline []byte

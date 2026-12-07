@@ -13,22 +13,12 @@ import (
 
 	"sotto/internal/platform"
 	"sotto/internal/selection"
+	"sotto/resources"
 )
 
 const selectionButtonSize = 30
 
-var selectionButtonIcon = ui.MustParseSVG([]byte(`
-<svg viewBox="0 0 24 24">
-  <defs>
-    <mask id="selection-button-s" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
-      <rect width="24" height="24" fill="white"/>
-      <path fill="none" stroke="black" stroke-width="2.28" stroke-linecap="round"
-            d="M14.414 7.600c-.629-.743-1.544-1.029-2.402-1.029-1.373 0-2.345.766-2.345 1.830 0 2.367 4.976 1.373 4.976 4.003 0 1.132-1.075 1.887-2.482 1.887-1.099 0-2.104-.412-2.802-1.201"/>
-    </mask>
-  </defs>
-  <path fill="currentColor" mask="url(#selection-button-s)"
-        d="M7.345 2.557h9.31A4.655 4.655 0 0 1 21.31 7.212v6.65a4.655 4.655 0 0 1-4.655 4.655H11.362c-.612 0-1.037.146-1.569.519L6.600 21.257c-.612.439-1.277.067-1.250-.665v-1.942c0-.505-.239-.652-.676-.975A4.655 4.655 0 0 1 2.69 13.862v-6.65a4.655 4.655 0 0 1 4.655-4.655Z"/>
-</svg>`))
+var selectionButtonIcon = ui.MustParseSVG(resources.SelectionButtonMark)
 
 // The selection button and its pending probe belong to the main thread.
 type selectionButton struct {

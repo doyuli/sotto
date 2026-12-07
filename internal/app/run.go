@@ -5,7 +5,6 @@ import (
 	"github.com/egoist/mygo"
 
 	"sotto/internal/platform"
-	"sotto/resources"
 )
 
 // Run handles diagnostic commands or runs the app until it quits. Call it
@@ -26,7 +25,8 @@ func Run() error {
 	if !mygo.App.RequestSingleInstanceLock() {
 		return nil
 	}
-	platform.InitUpdates(resources.AppIcon)
+	platform.InitTaskbar()
+	platform.InitUpdates()
 	a := newApplication()
 	defer a.closeHistory()
 	mygo.App.WhenReady(a.ready)

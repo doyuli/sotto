@@ -35,6 +35,13 @@ Hotkey combinations are parsed from the app startup log's "hotkeys in force" lin
 
 Run the [Translation History checklist](README.md#translation-history) with a built app, a Chinese input method, and an external editor. Check that focus returns to the editor before pasting.
 
+## Application and Taskbar Icons
+
+- Install Sotto and verify that `Sotto.exe` in Explorer and the Sotto entry in Start show the dark rounded tile.
+- Open Settings and confirm its taskbar button shows the transparent bubble. Check that opening translation history still leaves it out of the taskbar.
+- Pin Sotto from the running Settings taskbar button. Quit from the tray and confirm the pinned icon stays transparent. Launch again from that pin and check the same button represents the running window when Settings opens.
+- The Shell can retain the dark shortcut or executable icon when a pin is created directly from Start or Explorer. To replace such a pin, unpin it and pin the running Settings button.
+
 ## Manual Selection and Clipboard Acceptance
 
 Use a Windows desktop. Run `sotto.exe --grab clipboard`, switch to the target app, and select text within three seconds to exercise simulated copy. Compare with `--grab uia`: a successful UIA read leaves the clipboard untouched. The command writes captured text to stdout as JSON and diagnostic metadata to stderr.
