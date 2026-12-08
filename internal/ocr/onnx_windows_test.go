@@ -128,7 +128,25 @@ func TestV6SmallRuntimePreflight(t *testing.T) {
 				t.Fatal(err)
 			}
 			checkORTConsumerExits(t, session, pipeline.Tensor{Data: make([]float32, n), Shape: inputShape})
+			if spec.OutputClasses != 0 {
+				checkORTMaxRecognitionWidth(t, session, spec.OutputClasses)
+			}
 		})
+	}
+}
+
+func checkORTMaxRecognitionWidth(t *testing.T, session *ortSession, classes int64) {
+	t.Helper()
+	shape := []int64{1, 3, 48, int64(pipeline.DefaultConfig().MaxRecWidth)}
+	input := pipeline.Tensor{Data: make([]float32, preflightElements(t, shape)), Shape: shape}
+	if err := session.Run(t.Context(), input, func(out pipeline.Tensor) error {
+		if len(out.Shape) != 3 || out.Shape[0] != 1 || out.Shape[2] != classes || len(out.Data) != preflightElements(t, out.Shape) {
+			t.Fatalf("max-width recognition output: shape=%v length=%d", out.Shape, len(out.Data))
+		}
+		t.Logf("Max-width recognition: %v -> %v, %.1f MiB output", shape, out.Shape, float64(len(out.Data)*4)/(1<<20))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 

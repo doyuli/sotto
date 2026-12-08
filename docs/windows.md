@@ -142,7 +142,7 @@ Dual-engine architecture for Windows offline recognition:
 ### Fallback: Windows.Media.Ocr (WinRT)
 
 - Native Windows OCR runs via an out-of-process PowerShell worker script (`winrt.ps1`).
-- Used when PP-OCR fails, returns empty text, or when the requested language is outside PP-OCR's Latin/CJK scope (e.g., Korean, Arabic, Thai, Russian) with installed Windows OCR language packs. Exactly uniform crops return no text without invoking either engine.
+- Used only if PP-OCR cannot start or initialize, or directly for an explicitly requested language outside PP-OCR's scope (e.g., Korean, Arabic, Thai, Russian) with an installed Windows OCR language pack. Empty local text and per-image errors do not trigger WinRT. Exactly uniform crops skip both engines.
 
 ### OCR Resource Lifecycle
 

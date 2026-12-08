@@ -77,12 +77,14 @@ type Result struct {
 }
 
 // Config is explicit: start with DefaultConfig and change individual fields.
-// Detection resizes the full image to its budget. Other limits reject the
-// request, never truncate text or silently squeeze long recognition crops.
+// Detection resizes the full image to its budget. Recognition fits a line up
+// to 10% over the width budget without clipping; longer lines are rejected.
 type Config struct {
 	DetectorSide      int  // Minimum short-side target before resource caps.
+	KeepStripScale    bool // Skip enlargement for sufficiently tall horizontal strips.
 	DetectorLongSide  int  // Normal long-side cap, independent of the hard limit.
 	DetectorRoundUp   bool // Bounded comparison profile preserves small glyphs at alignment.
+	DetectorArea      bool // Average source coverage when shrinking both axes.
 	Threshold         float64
 	BoxThreshold      float64
 	UnclipRatio       float64
@@ -101,11 +103,11 @@ type Config struct {
 
 func DefaultConfig() Config {
 	return Config{
-		DetectorSide: 448, DetectorLongSide: 4096, Threshold: .3, BoxThreshold: .5, UnclipRatio: 1.6, Dilation: true,
+		DetectorSide: 448, KeepStripScale: true, DetectorLongSide: 4096, Threshold: .3, BoxThreshold: .5, UnclipRatio: 1.6, Dilation: true,
 		MaxImagePixels: 16 << 20, MaxImageSide: 16384,
 		MaxDetectorPixels: 1 << 20, MaxDetectorSide: 4096,
 		MaxCandidates: 1000, MaxBoundaryPoints: 256 << 10, MaxScorePixels: 16 << 20,
-		MaxCropPixels: 4 << 20, MaxRecWidth: 2048, MaxTensorElements: 32 << 20,
+		MaxCropPixels: 4 << 20, MaxRecWidth: 3200, MaxTensorElements: 32 << 20,
 	}
 }
 

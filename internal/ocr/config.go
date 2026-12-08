@@ -8,18 +8,19 @@ import (
 	"sotto/internal/ocr/pipeline"
 )
 
-// Profiles are read once when local sessions initialize. Keep the measured
-// short-side policy until screenshot quality tests justify bounded resizing.
+// Profiles are read once when local sessions initialize.
 func detectorConfig(profile string) (pipeline.Config, error) {
 	c := pipeline.DefaultConfig()
 	switch strings.TrimSpace(profile) {
 	case "", "balanced":
+	case "quality":
+		c.MaxDetectorPixels, c.DetectorArea = 2<<20, true
 	case "bounded":
 		c.DetectorSide, c.DetectorLongSide, c.DetectorRoundUp = 64, 960, true
 	case "legacy":
-		c.DetectorSide, c.MaxDetectorPixels = 736, 4<<20
+		c.DetectorSide, c.KeepStripScale, c.MaxDetectorPixels = 736, false, 4<<20
 	default:
-		return c, fmt.Errorf("ocr: SOTTO_OCR_PROFILE must be balanced, bounded or legacy")
+		return c, fmt.Errorf("ocr: SOTTO_OCR_PROFILE must be balanced, quality, bounded or legacy")
 	}
 	return c, nil
 }

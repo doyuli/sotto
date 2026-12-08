@@ -86,7 +86,7 @@ func TestPreparedScreenshotCancelStopsFallback(t *testing.T) {
 		prepared := prepareScreenshot(gate, time.Second, func(context.Context) (recognizeFunc, <-chan struct{}, error) {
 			return func(context.Context, image.Image, string) (Text, error) {
 				close(exited)
-				return Text{}, errors.New("local unavailable")
+				return Text{}, errLocalUnavailable
 			}, exited, nil
 		}, func(ctx context.Context, _ image.Image, _ string) (Text, error) {
 			close(systemStarted)
@@ -115,7 +115,7 @@ func TestPreparedScreenshotEarlyFailureGoesToFallback(t *testing.T) {
 	close(exited)
 	prepared := prepareScreenshot(gate, time.Second, func(context.Context) (recognizeFunc, <-chan struct{}, error) {
 		return func(context.Context, image.Image, string) (Text, error) {
-			return Text{}, errors.New("missing models")
+			return Text{}, errLocalUnavailable
 		}, exited, nil
 	}, func(context.Context, image.Image, string) (Text, error) {
 		return Text{Engine: "winrt", Lines: []pipeline.Line{testLine("fallback", 0, 0, 8, 8, -1)}}, nil
@@ -164,4 +164,26 @@ func TestPreparedSolidColorReapsWithoutInference(t *testing.T) {
 			t.Fatalf("solid-color result = %+v; admission = %d", text, len(gate))
 		}
 	})
+}
+
+func TestPreparedStartFailureWaitsForNonblankCrop(t *testing.T) {
+	// Failure to spawn used to launch PP-OCR again at mouse-up.
+	for _, blank := range []bool{true, false} {
+		calls := 0
+		prepared := prepareScreenshot(admission, time.Second, func(context.Context) (recognizeFunc, <-chan struct{}, error) {
+			return nil, nil, errors.New("worker executable missing")
+		}, func(context.Context, image.Image, string) (Text, error) {
+			calls++
+			return Text{Engine: "winrt", Lines: []pipeline.Line{testLine("system", 0, 0, 8, 8, -1)}}, nil
+		})
+		<-prepared.done
+		img := image.NewRGBA(image.Rect(0, 0, 8, 8))
+		if !blank {
+			img.Set(0, 0, color.Black)
+		}
+		result, err := prepared.Recognize(t.Context(), img)
+		if err != nil || blank && (calls != 0 || len(result.Attempts) != 0) || !blank && (calls != 1 || result.Text != "system" || len(result.Attempts) != 2) {
+			t.Fatalf("blank=%t, system calls=%d, result=%+v, err=%v", blank, calls, result, err)
+		}
+	}
 }

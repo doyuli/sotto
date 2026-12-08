@@ -11,16 +11,11 @@ import (
 
 // Keep the scalar implementation as an independent oracle for tensor bytes.
 func referenceDetectorInput(ctx context.Context, src pixels, c Config) (Tensor, detectorTransform, error) {
-	pad := 0
-	if src.h <= 30 || float64(src.w)/float64(src.h) > 8 {
-		pad = (max(src.w/8, 30)*2 - src.h) / 2
-	}
-	ph := src.h + 2*pad
-	w, h, err := detectorSize(src.w, ph, c)
-	tr := detectorTransform{w, h, src.w, src.h, pad, ph}
+	tr, err := detectorGeometry(src.w, src.h, c)
 	if err != nil {
 		return Tensor{}, tr, err
 	}
+	w, h, pad, ph := tr.width, tr.height, tr.padTop, tr.paddedHeight
 	shape := []int64{1, 3, int64(h), int64(w)}
 	n, err := elements(shape, c.MaxTensorElements)
 	if err != nil {

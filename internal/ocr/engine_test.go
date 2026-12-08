@@ -16,41 +16,35 @@ import (
 )
 
 func TestAttemptDiagnosticsSurviveFallbackAndFailure(t *testing.T) {
-	for _, localFails := range []bool{false, true} {
-		for _, systemFails := range []bool{false, true} {
-			t.Run(fmt.Sprintf("local=%t/system=%t", localFails, systemFails), func(t *testing.T) {
-				failure := errors.New("inference failed")
-				local := func(context.Context, image.Image, string) (Text, error) {
-					text := Text{Engine: "ppocr-v6-small", Diagnostics: pipeline.Diagnostics{DetectorWidth: 2144, DetectorHeight: 448}, timings: EngineTimings{InitializationUS: 100, Pipeline: pipeline.Timings{DetectionInferenceUS: 500}}}
-					if localFails {
-						return text, failure
-					}
-					return text, nil // Empty local result must still retain costs.
+	for _, systemFails := range []bool{false, true} {
+		t.Run(fmt.Sprintf("systemFails=%t", systemFails), func(t *testing.T) {
+			failure := errors.New("inference failed")
+			local := func(context.Context, image.Image, string) (Text, error) {
+				return Text{Engine: "ppocr-v6-small", timings: EngineTimings{InitializationUS: 100}}, errLocalUnavailable
+			}
+			system := func(context.Context, image.Image, string) (Text, error) {
+				text := Text{Engine: "winrt", timings: EngineTimings{SystemRequestUS: 200}}
+				if systemFails {
+					return text, failure
 				}
-				system := func(context.Context, image.Image, string) (Text, error) {
-					text := Text{Engine: "winrt", timings: EngineTimings{SystemRequestUS: 200}}
-					if systemFails {
-						return text, failure
-					}
-					text.Lines = []pipeline.Line{testLine("recovered", 0, 0, 100, 24, -1)}
-					return text, nil
-				}
-				got, err := recognizeEngines(context.Background(), nil, "", local, system)
-				if systemFails != (err != nil) || len(got.Attempts) != 2 {
-					t.Fatalf("%+v %v", got, err)
-				}
-				a, b := got.Attempts[0], got.Attempts[1]
-				if a.Engine != "ppocr-v6-small" || a.Timings.InitializationUS != 100 || a.Timings.Pipeline.DetectionInferenceUS != 500 || a.Diagnostics.DetectorWidth != 2144 || b.Engine != "winrt" || b.Timings.SystemRequestUS != 200 {
-					t.Fatalf("lost attempt costs: %+v", got.Attempts)
-				}
-				if (a.Error != "") != localFails || (b.Error != "") != systemFails {
-					t.Fatalf("lost errors: %+v", got.Attempts)
-				}
-				if systemFails && (got.Text != "" || len(got.Lines) != 0) {
-					t.Fatal("error published partial text")
-				}
-			})
-		}
+				text.Lines = []pipeline.Line{testLine("recovered", 0, 0, 100, 24, -1)}
+				return text, nil
+			}
+			got, err := recognizeEngines(context.Background(), nil, "", local, system)
+			if systemFails != (err != nil) || len(got.Attempts) != 2 {
+				t.Fatalf("%+v %v", got, err)
+			}
+			a, b := got.Attempts[0], got.Attempts[1]
+			if a.Engine != "ppocr-v6-small" || a.Timings.InitializationUS != 100 || b.Engine != "winrt" || b.Timings.SystemRequestUS != 200 {
+				t.Fatalf("lost attempt costs: %+v", got.Attempts)
+			}
+			if a.Error == "" || (b.Error != "") != systemFails {
+				t.Fatalf("lost errors: %+v", got.Attempts)
+			}
+			if systemFails && (got.Text != "" || len(got.Lines) != 0) {
+				t.Fatal("error published partial text")
+			}
+		})
 	}
 }
 
@@ -59,7 +53,7 @@ func TestLocalFailureIsLoggedBeforeFallback(t *testing.T) {
 	previous := log.Writer()
 	log.SetOutput(&output)
 	t.Cleanup(func() { log.SetOutput(previous) })
-	failure := errors.New("invalid asset size: ppocr_keys.txt")
+	failure := fmt.Errorf("%w: invalid asset size: ppocr_keys.txt", errLocalUnavailable)
 	local := func(context.Context, image.Image, string) (Text, error) { return Text{}, failure }
 	system := func(context.Context, image.Image, string) (Text, error) {
 		if !strings.Contains(output.String(), failure.Error()) {
@@ -97,6 +91,22 @@ func TestLowConfidenceTokensRemainDiagnostic(t *testing.T) {
 				t.Fatalf("whitespace risk: %+v", got.Risks)
 			}
 		})
+	}
+}
+
+func TestRecognitionErrorsDoNotReplacePartialTextWithSystemOCR(t *testing.T) {
+	// Resource, inference and layout failures used to silently switch the whole image to WinRT.
+	for _, cause := range []error{pipeline.ErrLimit, errors.New("inference failed"), nil} {
+		local := func(context.Context, image.Image, string) (Text, error) {
+			return Text{Lines: []pipeline.Line{{Text: "invalid geometry"}}, Diagnostics: pipeline.Diagnostics{Components: 2}}, cause
+		}
+		got, err := recognizeEngines(t.Context(), nil, "", local, func(context.Context, image.Image, string) (Text, error) {
+			t.Fatal("unexpected system OCR")
+			return Text{}, nil
+		})
+		if err == nil || (cause != nil && !errors.Is(err, cause)) || len(got.Lines) != 0 || got.Text != "" || len(got.Attempts) != 1 || got.Attempts[0].Diagnostics.Components != 2 {
+			t.Fatalf("result %+v error %v", got, err)
+		}
 	}
 }
 
@@ -146,26 +156,23 @@ func TestEngineRoutingAndBudget(t *testing.T) {
 		{"unsupported missing system", "ko", good, nil, failure, "", 0, 1, failure},
 		{"unsupported system canceled", "ko", good, nil, context.Canceled, "", 0, 1, context.Canceled},
 		{"japanese low confidence", "ja", weak, nil, nil, "local", 1, 0, nil},
-		{"japanese missing models", "ja", Text{}, failure, nil, "winrt", 1, 1, nil},
-		{"japanese empty local", "ja", Text{}, nil, nil, "winrt", 1, 1, nil},
+		{"japanese missing models", "ja", Text{}, errLocalUnavailable, nil, "winrt", 1, 1, nil},
+		{"japanese empty local", "ja", Text{Engine: "local"}, nil, nil, "local", 1, 0, nil},
 		{"japanese skips missing system", "ja", weak, nil, failure, "local", 1, 0, nil},
 		{"japanese local canceled", "ja", Text{}, context.Canceled, nil, "", 1, 0, context.Canceled},
 		{"low confidence", "", weak, nil, nil, "local", 1, 0, nil},
-		{"missing models", "", Text{}, failure, nil, "winrt", 1, 1, nil},
-		{"partial engine failure", "", good, failure, nil, "winrt", 1, 1, nil},
-		{"layout failure", "", Text{Lines: []pipeline.Line{{Text: "invalid geometry"}}}, nil, nil, "winrt", 1, 1, nil},
-		{"empty local", "", Text{}, nil, nil, "winrt", 1, 1, nil},
-		{"whitespace local", "", Text{Lines: []pipeline.Line{testLine(" \t\u3000", 0, 0, 100, 20, .95)}}, nil, nil, "winrt", 1, 1, nil},
-		{"cleaned empty local", "", Text{Lines: []pipeline.Line{testLine("\ufffd", 0, 0, 100, 20, .95)}}, nil, nil, "winrt", 1, 1, nil},
-		{"empty local missing system", "", Text{}, nil, failure, "", 1, 1, failure},
-		{"cleaned empty local missing system", "", Text{Lines: []pipeline.Line{testLine("\ufffd", 0, 0, 100, 20, .95)}}, nil, failure, "", 1, 1, failure},
+		{"missing models", "", Text{}, errLocalUnavailable, nil, "winrt", 1, 1, nil},
+		{"partial engine failure", "", good, pipeline.ErrLimit, nil, "", 1, 0, pipeline.ErrLimit},
+		{"empty local", "", Text{Engine: "local"}, nil, failure, "local", 1, 0, nil},
+		{"whitespace local", "", Text{Engine: "local", Lines: []pipeline.Line{testLine(" \t\u3000", 0, 0, 100, 20, .95)}}, nil, nil, "local", 1, 0, nil},
+		{"cleaned empty local", "", Text{Engine: "local", Lines: []pipeline.Line{testLine("\ufffd", 0, 0, 100, 20, .95)}}, nil, failure, "local", 1, 0, nil},
 		{"skips missing system", "", weak, nil, failure, "local", 1, 0, nil},
 		{"skips canceled system", "", weak, nil, context.Canceled, "local", 1, 0, nil},
-		{"both failed", "", Text{}, failure, failure, "", 1, 1, failure},
+		{"both failed", "", Text{}, errLocalUnavailable, failure, "", 1, 1, failure},
 		{"local canceled", "", Text{}, context.Canceled, nil, "", 1, 0, context.Canceled},
 		{"local deadline", "", Text{}, context.DeadlineExceeded, nil, "", 1, 0, context.DeadlineExceeded},
-		{"system canceled", "", Text{}, nil, context.Canceled, "", 1, 1, context.Canceled},
-		{"system deadline", "", Text{}, nil, context.DeadlineExceeded, "", 1, 1, context.DeadlineExceeded},
+		{"system canceled", "", Text{}, errLocalUnavailable, context.Canceled, "", 1, 1, context.Canceled},
+		{"system deadline", "", Text{}, errLocalUnavailable, context.DeadlineExceeded, "", 1, 1, context.DeadlineExceeded},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -283,36 +290,29 @@ func TestNonemptyRiskyLocalTextSkipsFallback(t *testing.T) {
 }
 
 func TestFallbackEmptyResultsAndErrors(t *testing.T) {
-	localFailure := errors.New("local inference failed")
 	systemFailure := errors.New("system worker failed")
 	for _, tt := range []struct {
-		name                string
-		localErr, systemErr error
-		wantErr             error
+		name      string
+		systemErr error
 	}{
-		{"both empty", nil, nil, nil},
-		{"local failed system empty", localFailure, nil, localFailure},
-		{"local empty system failed", nil, systemFailure, systemFailure},
-		{"both failed", localFailure, systemFailure, localFailure},
+		{"local unavailable system empty", nil},
+		{"both failed", systemFailure},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			local := func(context.Context, image.Image, string) (Text, error) {
-				return Text{}, tt.localErr
+				return Text{}, errLocalUnavailable
 			}
 			system := func(context.Context, image.Image, string) (Text, error) {
 				return Text{Engine: "winrt", Lines: []pipeline.Line{testLine("\ufffd", 0, 0, 100, 20, -1)}}, tt.systemErr
 			}
 			got, err := recognizeEngines(context.Background(), nil, "", local, system)
-			if !errors.Is(err, tt.wantErr) || got.Text != "" || len(got.Attempts) != 2 {
+			if !errors.Is(err, errLocalUnavailable) || got.Text != "" || len(got.Attempts) != 2 {
 				t.Fatalf("result %+v error %v", got, err)
 			}
 			if tt.systemErr != nil && !errors.Is(err, tt.systemErr) {
 				t.Fatalf("lost system error: %v", err)
 			}
-			if err == nil && (got.Engine != "winrt" || got.Selection != "local-empty" || got.RetryCount != 1) {
-				t.Fatalf("lost empty fallback metadata: %+v", got)
-			}
-			if err != nil && len(got.Lines) != 0 {
+			if len(got.Lines) != 0 {
 				t.Fatalf("error published partial lines: %+v", got)
 			}
 		})

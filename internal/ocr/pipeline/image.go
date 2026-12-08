@@ -58,23 +58,38 @@ type detectorTransform struct {
 	padTop, paddedHeight          int
 }
 
-func detectorInput(ctx context.Context, src pixels, c Config) (Tensor, detectorTransform, error) {
+func detectorGeometry(width, height int, c Config) (detectorTransform, error) {
+	wide := width > 8*height
 	pad := 0
-	if src.h <= 30 || float64(src.w)/float64(src.h) > 8 {
-		pad = (max(src.w/8, 30)*2 - src.h) / 2
+	if height <= 30 || wide {
+		pad = (max(width/8, 30)*2 - height) / 2
 	}
-	ph := src.h + 2*pad
-	w, h, err := detectorSize(src.w, ph, c)
-	tr := detectorTransform{w, h, src.w, src.h, pad, ph}
+	if c.KeepStripScale && wide && height >= 48 {
+		c.DetectorSide = min(c.DetectorSide, height)
+	}
+	paddedHeight := height + 2*pad
+	w, h, err := detectorSize(width, paddedHeight, c)
+	return detectorTransform{w, h, width, height, pad, paddedHeight}, err
+}
+
+func detectorInput(ctx context.Context, src pixels, c Config) (Tensor, detectorTransform, error) {
+	tr, err := detectorGeometry(src.w, src.h, c)
 	if err != nil {
 		return Tensor{}, tr, err
 	}
+	w, h, pad, ph := tr.width, tr.height, tr.padTop, tr.paddedHeight
 	shape := []int64{1, 3, int64(h), int64(w)}
 	n, err := elements(shape, c.MaxTensorElements)
 	if err != nil {
 		return Tensor{}, tr, err
 	}
 	data := make([]float32, n)
+	if c.DetectorArea && w < src.w && h < ph {
+		if err := fillDetectorArea(ctx, src, tr, data); err != nil {
+			return Tensor{}, tr, err
+		}
+		return Tensor{data, shape}, tr, nil
+	}
 	get := func(x, y int) [3]float64 {
 		x, y = min(max(x, 0), src.w-1), min(max(y, 0), ph-1)
 		if y < pad || y >= pad+src.h {
@@ -130,6 +145,38 @@ func detectorInput(ctx context.Context, src pixels, c Config) (Tensor, detectorT
 		}
 	}
 	return Tensor{data, shape}, tr, nil
+}
+
+func fillDetectorArea(ctx context.Context, src pixels, tr detectorTransform, data []float32) error {
+	width, height := tr.width, tr.height
+	area := float64(src.w) * float64(tr.paddedHeight)
+	plane := width * height
+	for row := range height {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		top, bottom := row*tr.paddedHeight-tr.padTop*height, (row+1)*tr.paddedHeight-tr.padTop*height
+		firstY, endY := max(0, top/height), min(src.h, (bottom+height-1)/height)
+		for col := range width {
+			left, right := col*src.w, (col+1)*src.w
+			var sum [3]float64
+			for y := firstY; y < endY; y++ {
+				vertical := min(bottom, (y+1)*height) - max(top, y*height)
+				for x := left / width; x*width < right; x++ {
+					horizontal := min(right, (x+1)*width) - max(left, x*width)
+					weight := float64(vertical * horizontal)
+					p := src.at(x, y)
+					for channel := range sum {
+						sum[channel] += p[channel] * weight
+					}
+				}
+			}
+			for channel, value := range sum {
+				data[channel*plane+row*width+col] = (float32(math.Round(value/area))/255 - .5) / .5
+			}
+		}
+	}
+	return nil
 }
 
 func detectorSize(width, height int, c Config) (int, int, error) {
@@ -247,6 +294,9 @@ func cropQuad(ctx context.Context, src pixels, q Quad, c Config) (crop, error) {
 	if rotate {
 		cw, ch = h, w
 	}
+	if _, err := recognitionWidth(cw, ch, c.MaxRecWidth); err != nil {
+		return crop{}, err
+	}
 	out := crop{make([]byte, w*h*3), cw, ch}
 	for y := 0; y < h; y++ {
 		if err := ctx.Err(); err != nil {
@@ -282,16 +332,22 @@ func cropQuad(ctx context.Context, src pixels, q Quad, c Config) (crop, error) {
 	return out, nil
 }
 
+func recognitionWidth(width, height, limit int) (int, error) {
+	if width <= 0 || height <= 0 {
+		return 0, fmt.Errorf("empty recognition crop")
+	}
+	if needed := (48*width + height - 1) / height; needed > limit+limit/10 {
+		return 0, fmt.Errorf("%w: recognition width %d", ErrLimit, needed)
+	}
+	return min(limit, max(320, 48*width/height)), nil
+}
+
 func recognitionInput(ctx context.Context, img crop, c Config) (Tensor, error) {
-	if img.w <= 0 || img.h <= 0 {
-		return Tensor{}, fmt.Errorf("empty recognition crop")
+	w, err := recognitionWidth(img.w, img.h, c.MaxRecWidth)
+	if err != nil {
+		return Tensor{}, err
 	}
-	ratio := float64(img.w) / float64(img.h)
-	w := max(320, int(48*ratio))
-	if w > c.MaxRecWidth {
-		return Tensor{}, fmt.Errorf("%w: recognition width %d", ErrLimit, w)
-	}
-	resized := min(w, int(math.Ceil(48*ratio)))
+	resized := min(w, (48*img.w+img.h-1)/img.h)
 	shape := []int64{1, 3, 48, int64(w)}
 	n, err := elements(shape, c.MaxTensorElements)
 	if err != nil {

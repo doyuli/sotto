@@ -2,6 +2,7 @@ package ocr
 
 import (
 	"context"
+	"fmt"
 	"image"
 	"time"
 )
@@ -46,6 +47,11 @@ func (p *PreparedScreenshot) run(ctx context.Context, gate chan struct{}, hold t
 	defer timer.Stop()
 	local, exited, err := start(ctx)
 	if err != nil {
+		if ctx.Err() == nil {
+			p.earlyLocal = func(context.Context, image.Image, string) (Text, error) {
+				return Text{}, fmt.Errorf("%w: %w", errLocalUnavailable, err)
+			}
+		}
 		return
 	}
 	defer func() {

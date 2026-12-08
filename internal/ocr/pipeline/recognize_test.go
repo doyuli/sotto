@@ -167,6 +167,51 @@ func TestCancellationAndFailureNeverPublishPartialText(t *testing.T) {
 	}
 }
 
+func TestRecognizeWideLineWithoutDiscardingOtherText(t *testing.T) {
+	// One long line in a real documentation crop was enough to discard even the short lines.
+	for _, tc := range []struct {
+		name    string
+		lastX   int
+		limited bool
+	}{
+		{"within width budget", 690, false},
+		{"beyond width budget", 990, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const width, height = 1024, 256
+			det := runnerFunc(func(context.Context, Tensor) (Tensor, error) {
+				return probabilityMap(width, height, func(x, y int) float32 {
+					if x >= 20 && (x <= 90 && y >= 30 && y <= 48 || x <= tc.lastX && y >= 100 && y <= 104) {
+						return 1
+					}
+					return 0
+				}), nil
+			})
+			rec := runnerFunc(func(_ context.Context, input Tensor) (Tensor, error) {
+				label := 1
+				if input.Shape[3] > 2252 {
+					label = 2
+				}
+				return ctcTensor(Classes, []int{label}, []float32{1}), nil
+			})
+			r, err := New(det, rec, testDictionary(), smallConfig())
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := r.Recognize(t.Context(), image.NewRGBA(image.Rect(0, 0, width, height)))
+			if tc.limited {
+				if !errors.Is(err, ErrLimit) || len(result.Lines) != 0 || result.Diagnostics.RecognitionCalls != 1 {
+					t.Fatalf("extreme line returned partial text: lines=%v, calls=%d, err=%v", result.Lines, result.Diagnostics.RecognitionCalls, err)
+				}
+				return
+			}
+			if err != nil || len(result.Lines) != 2 || result.Lines[0].Text != "A" || result.Lines[1].Text != "中" {
+				t.Fatalf("expected both lines, got %v, err=%v", result.Lines, err)
+			}
+		})
+	}
+}
+
 func TestEmptyDetectionAndConfig(t *testing.T) {
 	det := runnerFunc(func(_ context.Context, _ Tensor) (Tensor, error) {
 		return probabilityMap(32, 32, func(int, int) float32 { return 0 }), nil

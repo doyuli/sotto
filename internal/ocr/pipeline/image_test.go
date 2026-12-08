@@ -48,6 +48,55 @@ func TestScreenshotDetectionSizes(t *testing.T) {
 	}
 }
 
+func TestDetectorStripKeepsPaddingAndAvoidsEnlargement(t *testing.T) {
+	// The 976x77 feedback crop was unnecessarily enlarged to 1792x448.
+	for _, tc := range []struct {
+		label         string
+		width, height int
+		keepScale     bool
+		want          detectorTransform
+	}{
+		{"wide", 976, 77, true, detectorTransform{960, 256, 976, 77, 83, 243}},
+		{"wide without optimization", 976, 77, false, detectorTransform{1792, 448, 976, 77, 83, 243}},
+		{"short strip", 976, 47, true, detectorTransform{1792, 448, 976, 47, 98, 243}},
+		{"regular crop", 800, 180, true, detectorTransform{1984, 448, 800, 180, 0, 180}},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			c := DefaultConfig()
+			c.KeepStripScale = tc.keepScale
+			if got, err := detectorGeometry(tc.width, tc.height, c); err != nil || got != tc.want {
+				t.Fatalf("geometry = %+v, %v; want %+v", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestDetectorAreaUsesFractionalSourceCoverage(t *testing.T) {
+	// A 3:2 reduction crosses source-pixel boundaries. Both shared edges must contribute.
+	img := image.NewNRGBA(image.Rect(0, 0, 3, 3))
+	for row := range 3 {
+		for col := range 3 {
+			img.SetNRGBA(col, row, color.NRGBA{R: uint8(45 * (row + col)), G: uint8(90 * row), B: uint8(90 * col), A: 255})
+		}
+	}
+	src, _ := source(img, DefaultConfig())
+	tr := detectorTransform{2, 2, 3, 3, 0, 3}
+	data := make([]float32, 12)
+	if err := fillDetectorArea(t.Context(), src, tr, data); err != nil {
+		t.Fatal(err)
+	}
+	for i, value := range []float32{30, 150, 30, 150, 30, 30, 150, 150, 30, 90, 90, 150} {
+		if want := (value/255 - .5) / .5; data[i] != want {
+			t.Fatalf("sample %d: got %v, want %v", i, data[i], want)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := fillDetectorArea(ctx, src, tr, data); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled area resize: %v", err)
+	}
+}
+
 func BenchmarkScreenshotPreprocessing(b *testing.B) {
 	for _, size := range [][2]int{{658, 137}, {1920, 1080}} {
 		for _, legacy := range []bool{false, true} {
@@ -72,6 +121,44 @@ func BenchmarkScreenshotPreprocessing(b *testing.B) {
 					}
 				}
 			})
+		}
+	}
+}
+
+func TestAreaDownsamplePaddedStrip(t *testing.T) {
+	// Padding is black, including the fractional parts of rows touching the screenshot.
+	config := DefaultConfig()
+	config.DetectorArea, config.DetectorLongSide = true, 128
+	img := image.NewGray(image.Rect(0, 0, 1024, 50))
+	for index := range img.Pix {
+		img.Pix[index] = 255
+	}
+	src, _ := source(img, config)
+	input, tr, err := detectorInput(t.Context(), src, config)
+	if err != nil || tr.width != 128 || tr.height != 32 || tr.padTop != 103 {
+		t.Fatalf("geometry = %+v, err = %v", tr, err)
+	}
+	for row := range tr.height {
+		want := float32(-1)
+		if row >= 13 && row < 19 {
+			want = 1
+		} else if row == 12 || row == 19 {
+			want = (float32(32)/255 - .5) / .5
+		}
+		if got := input.Data[row*tr.width]; got != want {
+			t.Fatalf("row %d: got %v, want %v", row, got, want)
+		}
+	}
+}
+
+func TestCropRejectsOverwideGeometryBeforeSampling(t *testing.T) {
+	// A normalized width just above 3520 was rounded down and accepted.
+	config := DefaultConfig()
+	for _, size := range []image.Point{{3594, 49}, {49, 3594}} {
+		width, height := float64(size.X), float64(size.Y)
+		box := Quad{{0, 0}, {width, 0}, {width, height}, {0, height}}
+		if _, err := cropQuad(t.Context(), pixels{}, box, config); !errors.Is(err, ErrLimit) {
+			t.Fatalf("expected width rejection before pixel access for %v: %v", size, err)
 		}
 	}
 }
@@ -267,6 +354,30 @@ func TestRecognitionPaddingAndLongLine(t *testing.T) {
 	img = crop{make([]byte, 3*1000), 1000, 1}
 	if _, err := recognitionInput(context.Background(), img, c); !errors.Is(err, ErrLimit) {
 		t.Fatalf("long line squeezed: %v", err)
+	}
+}
+
+func TestRecognitionFitsSlightlyOverwideLineWithoutClipping(t *testing.T) {
+	// A 2564-wide normalized line used to discard the entire Go documentation screenshot.
+	config := DefaultConfig()
+	for _, width := range []int{2144, 2564, 3200, 3520, 3521} {
+		line := crop{make([]byte, 3*width*48), width, 48}
+		for row := range line.h {
+			for offset := (row*width + width - 4) * 3; offset < (row+1)*width*3; offset++ {
+				line.data[offset] = 255
+			}
+		}
+		input, err := recognitionInput(t.Context(), line, config)
+		if width == 3521 {
+			if !errors.Is(err, ErrLimit) {
+				t.Fatalf("width %d: %v", width, err)
+			}
+			continue
+		}
+		want := min(width, 3200)
+		if err != nil || input.Shape[3] != int64(want) || input.Data[want-1] != 1 || input.Data[0] != -1 {
+			t.Fatalf("width %d lost line boundaries: shape=%v, error=%v", width, input.Shape, err)
+		}
 	}
 }
 

@@ -58,7 +58,7 @@ func startLocalPPOCR(ctx context.Context) (recognizeFunc, <-chan struct{}, error
 func recognizePPOCR(ctx context.Context, img image.Image, _ string) (Text, error) {
 	local, _, err := startLocalPPOCR(ctx)
 	if err != nil {
-		return Text{}, err
+		return Text{}, fmt.Errorf("%w: %w", errLocalUnavailable, err)
 	}
 	return local(ctx, img, "")
 }
@@ -67,6 +67,7 @@ func runLocalPPOCR(input io.Reader) (reply ppReply, err error) {
 	start := time.Now()
 	rt, err := loadORT()
 	if err != nil {
+		reply.InitFailed = true
 		reply.InitializationUS = time.Since(start).Microseconds()
 		return reply, err
 	}
@@ -75,6 +76,7 @@ func runLocalPPOCR(input io.Reader) (reply ppReply, err error) {
 	r, err := newPPOCR(ctx, rt)
 	reply.InitializationUS = time.Since(start).Microseconds()
 	if err != nil {
+		reply.InitFailed = true
 		return reply, err
 	}
 	defer r.Close()
@@ -95,7 +97,7 @@ func newPPOCR(ctx context.Context, rt *ortRuntime) (*pipeline.Recognizer, error)
 	if err != nil {
 		return nil, err
 	}
-	log.Printf("ocr: local configuration shortSide=%d longSide=%d roundUp=%t maxPixels=%d detectorThreads=%d", c.DetectorSide, c.DetectorLongSide, c.DetectorRoundUp, c.MaxDetectorPixels, threads)
+	log.Printf("ocr: local configuration shortSide=%d longSide=%d maxPixels=%d detectorThreads=%d", c.DetectorSide, c.DetectorLongSide, c.MaxDetectorPixels, threads)
 	m, err := readManifest()
 	if err != nil {
 		return nil, err

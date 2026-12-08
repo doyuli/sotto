@@ -13,6 +13,8 @@ import (
 
 type recognizeFunc func(context.Context, image.Image, string) (Text, error)
 
+var errLocalUnavailable = errors.New("PP-OCR unavailable")
+
 func recognizeEngines(ctx context.Context, img image.Image, lang string, local, system recognizeFunc) (result Text, err error) {
 	var attempts []EngineAttempt
 	defer func() { result.Attempts = attempts }()
@@ -50,14 +52,13 @@ func recognizeEngines(ctx context.Context, img image.Image, lang string, local, 
 	if errors.Is(firstErr, context.Canceled) || errors.Is(firstErr, context.DeadlineExceeded) {
 		return Text{}, firstErr
 	}
-	// Confidence risks remain diagnostic because another engine call would
-	// delay usable text without a reliable way to establish a better result.
-	if firstErr == nil && strings.TrimSpace(first.Text) != "" {
+	if firstErr == nil {
 		return first, nil
 	}
-	if firstErr != nil {
-		log.Printf("ocr: local engine unavailable, trying system OCR: %v", firstErr)
+	if !errors.Is(firstErr, errLocalUnavailable) {
+		return Text{}, firstErr
 	}
+	log.Printf("ocr: local engine unavailable, trying system OCR: %v", firstErr)
 	second, secondErr := run("winrt", system)
 	if err := ctx.Err(); err != nil {
 		return Text{}, err
@@ -65,20 +66,13 @@ func recognizeEngines(ctx context.Context, img image.Image, lang string, local, 
 	if errors.Is(secondErr, context.Canceled) || errors.Is(secondErr, context.DeadlineExceeded) {
 		return Text{}, secondErr
 	}
-	if firstErr != nil {
-		if secondErr != nil {
-			return Text{}, fmt.Errorf("ocr: both engines failed: %w", errors.Join(firstErr, secondErr))
-		}
-		if strings.TrimSpace(second.Text) == "" {
-			return Text{}, fmt.Errorf("ocr: local engine failed and system found no text: %w", firstErr)
-		}
-		second.RetryCount, second.Selection = 1, "local-unavailable"
-		return second, nil
-	}
 	if secondErr != nil {
-		return Text{}, fmt.Errorf("ocr: local found no text and system failed: %w", secondErr)
+		return Text{}, fmt.Errorf("ocr: both engines failed: %w", errors.Join(firstErr, secondErr))
 	}
-	second.RetryCount, second.Selection = 1, "local-empty"
+	if strings.TrimSpace(second.Text) == "" {
+		return Text{}, fmt.Errorf("ocr: local engine failed and system found no text: %w", firstErr)
+	}
+	second.RetryCount, second.Selection = 1, "local-unavailable"
 	return second, nil
 }
 func runEngine(ctx context.Context, img image.Image, lang string, engine recognizeFunc) (Text, error) {

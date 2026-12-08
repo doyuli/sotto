@@ -92,7 +92,7 @@ func TestOneShotWorkerProcess(t *testing.T) {
 		os.Exit(0)
 	}
 	if mode == "missing-model" {
-		if err := writeWorkerReply(os.Stdout, ppReply{InitializationUS: 42}, errors.New("missing model")); err != nil {
+		if err := writeWorkerReply(os.Stdout, ppReply{InitializationUS: 42, InitFailed: true}, errors.New("missing model")); err != nil {
 			os.Exit(3)
 		}
 		os.Exit(0)
@@ -136,7 +136,7 @@ func TestOneShotWorkerFailureAndRecovery(t *testing.T) {
 			if err != nil || len(got.Lines) != 1 || got.Lines[0].Text != "(0,0)-(4,3)" || got.timings.Pipeline.CropUS != 17 || got.timings.InitializationUS != 42 {
 				t.Fatalf("response lost data: %+v, %v", got, err)
 			}
-		} else if err == nil || errors.Is(err, pipeline.ErrLimit) != (mode == "limit") {
+		} else if err == nil || errors.Is(err, errLocalUnavailable) || errors.Is(err, pipeline.ErrLimit) != (mode == "limit") {
 			t.Fatalf("%s: %v", mode, err)
 		}
 	}
@@ -198,7 +198,7 @@ func TestWorkerExitBeforeCrop(t *testing.T) {
 			<-exited
 			if mode == "missing-model" {
 				got, err := local(ctx, nil, "")
-				if err == nil || err.Error() != "missing model" || got.timings.InitializationUS != 42 {
+				if !errors.Is(err, errLocalUnavailable) || got.timings.InitializationUS != 42 {
 					t.Fatalf("lost initialization failure before image transfer: %+v, %v", got, err)
 				}
 			}

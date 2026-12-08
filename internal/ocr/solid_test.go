@@ -42,18 +42,21 @@ func TestSolidColorSkipsEngines(t *testing.T) {
 	}
 }
 
-func TestFaintPixelStillAllowsFallback(t *testing.T) {
-	// A single near-white pixel is enough to preserve fallback after a local miss.
+func TestFaintPixelStillRunsLocalOCR(t *testing.T) {
+	// Near-uniform images must not be skipped as blank.
 	img := image.NewRGBA(image.Rect(0, 0, 16, 8))
 	draw.Draw(img, img.Bounds(), image.White, image.Point{}, draw.Src)
 	img.SetRGBA(15, 7, color.RGBA{R: 254, G: 255, B: 255, A: 255})
 	got, err := recognizeRequest(t.Context(), img, "", make(chan struct{}, 1), screenshotEngines(
-		func(context.Context, image.Image, string) (Text, error) { return Text{}, nil },
 		func(context.Context, image.Image, string) (Text, error) {
-			return Text{Engine: "winrt", Lines: []pipeline.Line{testLine("faint", 0, 0, 16, 8, -1)}}, nil
+			return Text{Lines: []pipeline.Line{testLine("faint", 0, 0, 16, 8, .9)}}, nil
+		},
+		func(context.Context, image.Image, string) (Text, error) {
+			t.Fatal("unexpected system OCR")
+			return Text{}, nil
 		},
 	))
-	if err != nil || got.Text != "faint" || got.Selection != "local-empty" || len(got.Attempts) != 2 {
+	if err != nil || got.Text != "faint" || len(got.Attempts) != 1 {
 		t.Fatalf("faint crop returned %+v, %v", got, err)
 	}
 }

@@ -1,7 +1,6 @@
 package ocr
 
 import (
-	"reflect"
 	"testing"
 
 	"sotto/internal/ocr/pipeline"
@@ -11,21 +10,21 @@ func TestDetectorProfiles(t *testing.T) {
 	for _, tc := range []struct {
 		profile             string
 		short, long, pixels int
-		up                  bool
+		strip, up, area     bool
 	}{
-		{"", 448, 4096, 1 << 20, false},
-		{"balanced", 448, 4096, 1 << 20, false},
-		{"bounded", 64, 960, 1 << 20, true},
-		{"legacy", 736, 4096, 4 << 20, false},
+		{"", 448, 4096, 1 << 20, true, false, false},
+		{"balanced", 448, 4096, 1 << 20, true, false, false},
+		{"quality", 448, 4096, 2 << 20, true, false, true},
+		{"bounded", 64, 960, 1 << 20, true, true, false},
+		{"legacy", 736, 4096, 4 << 20, false, false, false},
 	} {
 		c, err := detectorConfig(tc.profile)
-		if err != nil || c.DetectorSide != tc.short || c.DetectorLongSide != tc.long || c.MaxDetectorPixels != tc.pixels || c.DetectorRoundUp != tc.up {
-			t.Fatalf("%s: %+v %v", tc.profile, c, err)
-		}
 		// Profile selection must not silently change recognition or filtering.
-		c.DetectorSide, c.DetectorLongSide, c.MaxDetectorPixels, c.DetectorRoundUp = 448, 4096, 1<<20, false
-		if !reflect.DeepEqual(c, pipeline.DefaultConfig()) {
-			t.Fatalf("profile changes unrelated settings: %+v", c)
+		want := pipeline.DefaultConfig()
+		want.DetectorSide, want.DetectorLongSide, want.MaxDetectorPixels = tc.short, tc.long, tc.pixels
+		want.KeepStripScale, want.DetectorRoundUp, want.DetectorArea = tc.strip, tc.up, tc.area
+		if err != nil || c != want {
+			t.Fatalf("%s: %+v %v, want %+v", tc.profile, c, err, want)
 		}
 	}
 	if _, err := detectorConfig("typo"); err == nil {

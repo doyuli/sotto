@@ -21,6 +21,7 @@ type ppReply struct {
 	InitializationUS int64
 	Error            string
 	Limited          bool
+	InitFailed       bool
 }
 
 func startPPOCRWorker(cmd *exec.Cmd) (recognizeFunc, <-chan struct{}, error) {
@@ -75,6 +76,9 @@ func decodeWorkerReply(text Text, output []byte) (Text, error) {
 	text.Diagnostics, text.timings.Pipeline = reply.Result.Diagnostics, reply.Result.Timings
 	text.timings.InitializationUS = reply.InitializationUS
 	if reply.Error != "" {
+		if reply.InitFailed {
+			return text, fmt.Errorf("%w: %s", errLocalUnavailable, reply.Error)
+		}
 		if reply.Limited {
 			return text, fmt.Errorf("%w: %s", pipeline.ErrLimit, reply.Error)
 		}

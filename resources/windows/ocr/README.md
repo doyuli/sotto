@@ -35,10 +35,10 @@ The models and dictionary live in `resources/windows/ocr`, shared by both Window
 - The screenshot UI supplies no language hint. It tries PPOCR first without detecting the screenshot's script in advance. Nonempty misrecognitions of unsupported scripts are returned as local results.
 - Detection defaults to `min(4, runtime.NumCPU())` inference threads. Recognition uses 2.
 - After detection, ONNX Runtime releases unused CPU arena regions. The recognition session reuses its arena across text lines.
-- Detection targets a short side of 448, capped at 1 Mi pixels and a 4,096-pixel side. Recognition crops use the original screenshot.
-- Successful local results with nonempty text after cleanup and layout are returned immediately. Confidence, character, empty-line and geometry risks remain in diagnostics. Local errors or an empty final text trigger one system OCR fallback. Cancellation and request deadlines terminate the request. Explicit language hints outside the local model's scope go directly to system OCR.
+- Default detection targets a short side of 448, capped at 1 Mi pixels and a 4,096-pixel side. Horizontal strips wider than eight times their height skip enlargement when the original crop is at least 48 pixels tall; padding, stride alignment and resource caps still apply. Narrower or very short crops keep the normal target. Recognition crops use the original screenshot.
+- For supported languages or no hint, only failure to start the PP-OCR worker or initialize its engine triggers one system OCR fallback. Empty text, low confidence, recognition or layout errors, cancellation and deadlines do not switch engines. Explicit language hints outside the local model's scope go directly to system OCR.
 
-Source images are limited to 16 Mi pixels and a 16,384-pixel side; detection to 1,000 candidates; recognition inputs to 2,048 pixels wide. Exceeded budgets return an error or use system fallback. Complex tables, vertical/inverted text and exact code indentation are not guaranteed.
+Source images are limited to 16 Mi pixels and a 16,384-pixel side; detection to 1,000 candidates; recognition inputs to 3,200 pixels wide at the model height of 48. Lines with a normalized width of 3,201–3,520 are resampled across their full width to fit. Longer lines and exceeded processing budgets return an error rather than silently dropping text or switching engines. Complex tables, vertical/inverted text and exact code indentation are not guaranteed.
 
 Screenshot capture applies the same source-image budget after DPI conversion and client-bound clipping, before creating a GDI DIB or Go image. Win32 coordinate ranges and pixel-storage arithmetic are checked before narrowing or allocation. Oversized selections ask the user to select a smaller region.
 
@@ -48,9 +48,9 @@ Each PP-OCR or WinRT attempt runs in a dedicated child process. See [capture and
 
 Screenshot selection attempts PP-OCR preparation once when the drag reaches 8 × 8 DIPs. Opening the overlay or pressing the pointer does not start OCR. If OCR is busy, preparation is skipped rather than queued. The eight-second timer starts with preparation. Moving the pointer does not reset it, and releasing the button does not stop it: the preparation task must receive the crop. Canceling the drag or reaching the deadline retires the worker.
 
-For non-uniform images, `--ocr` and screenshots without a prepared worker start OCR on demand. If a prepared worker reported an initialization failure, recognition uses the usual system fallback instead of loading the failed model again. WinRT never starts speculatively.
+For non-uniform images, `--ocr` and screenshots without a prepared worker start OCR on demand. If preparation failed to start the worker or initialize its engine, recognition uses the usual system fallback without retrying the same startup. WinRT never starts speculatively.
 
-An exactly uniform crop returns no text before language routing, without waiting for other OCR jobs or running either engine. It still retires its own prepared worker. Near-uniform crops use normal recognition and fallback so faint text is not skipped.
+An exactly uniform crop returns no text before language routing, without waiting for other OCR jobs or running either engine. It still retires its own prepared worker. Near-uniform crops use normal recognition so faint text is not skipped.
 
 ## Diagnostics
 
@@ -60,11 +60,14 @@ On-demand local attempts include worker startup, model verification, and session
 
 For comparisons, set environment variables before launching a fresh app process:
 
-| `SOTTO_OCR_PROFILE` | Short-side target | Long-side cap | Pixel budget |
-|---|---:|---:|---:|
-| `balanced` (default) | 448 | 4,096 | 1 Mi |
-| `legacy` | 736 | 4,096 | 4 Mi |
-| `bounded` (experimental) | 64 | 960 | 1 Mi |
+| `SOTTO_OCR_PROFILE` | Short-side target (regular / wide strip) | Long-side cap | Pixel budget | Detector shrinking |
+|---|---:|---:|---:|---|
+| `balanced` (default) | 448 / native scale | 4,096 | 1 Mi | Bilinear |
+| `quality` (opt-in) | 448 / native scale | 4,096 | 2 Mi | Area sampling when both axes shrink |
+| `legacy` | 736 / 736 | 4,096 | 4 Mi | Bilinear |
+| `bounded` (experimental) | 64 / native scale | 960 | 1 Mi | Bilinear |
+
+Use `quality` for dense small text on large screenshots when the default misses lines. Start Sotto from PowerShell with `$env:SOTTO_OCR_PROFILE = 'quality'; .\Sotto.exe` after closing any running instance. This spends more time and peak memory on large inputs and is not an automatic retry; ordinary screenshots do not always benefit. Set `balanced` before launching to restore the default.
 
 `SOTTO_OCR_DETECTOR_THREADS` overrides detector threads (1–16). The default uses up to 4 threads, capped by the logical CPU count; explicit overrides are not capped. Recognition stays at 2. Each local worker reads its configuration at startup. Smaller detection inputs and additional threads require accuracy and performance checks on the target device.
 
@@ -94,7 +97,7 @@ go test ./internal/ocr -run '^(TestV6SmallRuntimePreflight|TestWinRTNativeRepeat
 Remove-Item Env:SOTTO_OCR_PREFLIGHT
 ```
 
-The preflight also exercises consumer errors, cancellation and panic recovery before reusing each native session, and checks both model output contracts. Windows CI also runs the packaged x64 executable twice against the screenshot fixture. The default tests use fake runners/clocks and helper child processes; native model loading and inference remain opt-in. The preflight does not measure recognition accuracy or end-to-end reconstruction latency. Check real screenshots on x64 and ARM64: small text, light/dark backgrounds, mixed Chinese/English, code and numbers. Confirm nonempty local results with confidence risks or partially empty lines use one local attempt and retain their diagnostics. Uniform crops should skip both engines and reap any prepared child; non-uniform crops with empty final local text or corrupt local resources should attempt system OCR once. Also check both engines finding no text, missing language packs, repeated captures, cancellation, and immediate WinRT process cleanup.
+The preflight also exercises consumer errors, cancellation and panic recovery before reusing each native session, and checks both model output contracts including a maximum-width recognition tensor. Windows CI also runs the packaged x64 executable twice against the screenshot fixture. The default tests use fake runners/clocks and helper child processes; native model loading and inference remain opt-in. The preflight does not measure recognition accuracy or end-to-end reconstruction latency. Check real screenshots on x64 and ARM64: small text, light/dark backgrounds, mixed Chinese/English, code and numbers. Confirm nonempty local results with confidence risks or partially empty lines use one local attempt and retain their diagnostics. Uniform crops should skip both engines and reap any prepared child; non-uniform crops with empty final local text should use only PP-OCR. Corrupt or missing local resources should trigger one WinRT attempt. Also check missing language packs, repeated captures, cancellation, and immediate WinRT process cleanup.
 
 To compare Go allocation traffic with and without the former recognition-output copy:
 

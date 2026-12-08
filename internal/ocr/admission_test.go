@@ -20,7 +20,7 @@ func TestFallbackKeepsAdmissionUntilReturn(t *testing.T) {
 	started, resume := make(chan struct{}), make(chan struct{})
 	done := make(chan error, 1)
 	local := func(context.Context, image.Image, string) (Text, error) {
-		return Text{}, errors.New("local unavailable")
+		return Text{}, errLocalUnavailable
 	}
 	system := func(context.Context, image.Image, string) (Text, error) {
 		close(started)
