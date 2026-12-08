@@ -742,6 +742,7 @@ func presentSettingsWindow(w interface {
 	workAreaWindow
 	Restore()
 	Show()
+	IsFocused() bool
 	Focus()
 }, work mygo.Rectangle) {
 	// Read the restored frame, not the iconic bounds, on the first reopen.
@@ -750,7 +751,10 @@ func presentSettingsWindow(w interface {
 	}
 	fitWindowToWorkArea(w, work, settingsMinWidth, settingsMinHeight)
 	w.Show()
-	w.Focus()
+	// MyGo's background development mode can show the window without focusing it.
+	if !w.IsFocused() {
+		w.Focus()
+	}
 }
 
 func fitWindowToWorkArea(w workAreaWindow, work mygo.Rectangle, minWidth, minHeight int) {

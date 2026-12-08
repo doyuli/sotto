@@ -21,7 +21,7 @@ The isolated pasteboard tests exercise snapshot, temporary writes, and restorati
 CGO_ENABLED=0 SOTTO_MACOS_NATIVE=1 go test ./internal/capture -run '^TestMacCaptureNative$' -count=1 -v
 ```
 
-`TestMacPanelFocus` builds and launches a temporary probe. Its JSON reports unfocused passive presentation, input-mode focus acquisition, main-queue dispatch, and screenshot overlay coverage. Record missing permissions, missing desktop sessions, and assertion failures separately.
+`TestMacPanelFocus` builds and launches a temporary probe. Its JSON reports unfocused passive presentation, input-mode focus acquisition, main-queue dispatch, and screenshot overlay coverage. It also checks that Settings moves to the floating level when focused and returns to the normal level when the screenshot panel takes focus. Record missing permissions, missing desktop sessions, and assertion failures separately.
 
 ## Manual Checklist
 
@@ -41,6 +41,7 @@ Run the [Translation History checklist](README.md#translation-history) with a bu
 | Fallback selection capture is running | Interrupt by copying new content, switching apps, pressing keys, or clicking, then try another selection. Separately, scroll the document with a mouse wheel or trackpad while awaiting translation | New content survives. The current shortcut shows failure feedback when interrupted. A subsequent shortcut can translate immediately. Scrolling alone allows the original selection to translate |
 | Auto-hide is enabled | Trigger selection/OCR in an external app without clicking the bubble; use ⌘Tab within the same Space | Results do not steal focus; switching apps ends transient sessions and old streams stop updating; disabling auto-hide follows the setting |
 | Input panel, settings, or screenshot entry | Explicitly open it, type text, and use shortcuts | Keyboard focus is acquired while Accessory and nonactivating policies remain intact, with no Dock icon |
+| A pinned translation bubble partially overlaps Settings when opened | Open **配置翻译服务** from the bubble. Click an exposed part of the bubble, then an exposed part of the original app's window. Reopen Settings from the menu bar | Settings comes in front of the bubble and accepts keyboard input. The bubble comes forward when clicked. Settings yields to the original app, stays open, and returns to the same page when reopened |
 | A native dropdown menu is open | Confirm/cancel, then click an external app; also check settings and child windows | Internal menu interaction does not dismiss unexpectedly; external interaction follows auto-hide |
 | A transient bubble has a slow request | Switch Spaces, enter a full-screen app, sleep/wake, then immediately start a new entry | Old transient work is canceled; late notifications do not close the new entry; no ghost windows appear |
 | Pinned bubbles include a slow request | Pin two bubbles and switch Spaces. Restore one from **恢复固定气泡**, reopen the menu, then restore the second from its numbered action and close it | Hiding preserves work and content. Restoration does not resend translation. The menu clears the restore actions after both bubbles become visible. A stale action cannot reopen a closed bubble |

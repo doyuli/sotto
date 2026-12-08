@@ -112,17 +112,21 @@ func TestPresentSettingsWindowFitsAfterRestore(t *testing.T) {
 	saved := mygo.Rectangle{X: 100, Y: 160, Width: 780, Height: 600}
 	work := mygo.Rectangle{X: -700, Y: 30, Width: 700, Height: 540}
 	for _, tc := range []struct {
-		name                             string
-		minimized, maximized, fullScreen bool
-		want                             mygo.Rectangle
+		name                                            string
+		minimized, maximized, fullScreen, showUnfocused bool
+		want                                            mygo.Rectangle
 	}{
-		{"minimized on another display", true, false, false, work},
-		{"minimized from maximized", true, true, false, saved},
-		{"already maximized", false, true, false, saved},
-		{"full screen", false, false, true, saved},
+		{name: "minimized on another display", minimized: true, want: work},
+		{name: "minimized from maximized", minimized: true, maximized: true, want: saved},
+		{name: "already maximized", maximized: true, want: saved},
+		{name: "full screen", fullScreen: true, want: saved},
+		{name: "shown without focus", showUnfocused: true, want: work},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			w := &testSettingsWindow{bounds: saved, minimized: tc.minimized, maximized: tc.maximized, fullScreen: tc.fullScreen}
+			w := &testSettingsWindow{
+				bounds: saved, minimized: tc.minimized, maximized: tc.maximized,
+				fullScreen: tc.fullScreen, showUnfocused: tc.showUnfocused,
+			}
 			presentSettingsWindow(w, work)
 			if !w.focused || w.minimized || w.maximized != tc.maximized || w.fullScreen != tc.fullScreen || w.presented != tc.want {
 				t.Fatalf("window state after open = %+v, want focused window with presented bounds %+v", w, tc.want)
@@ -134,7 +138,7 @@ func TestPresentSettingsWindowFitsAfterRestore(t *testing.T) {
 type testSettingsWindow struct {
 	bounds, presented                mygo.Rectangle
 	minimized, maximized, fullScreen bool
-	focused                          bool
+	showUnfocused, focused           bool
 }
 
 func (w *testSettingsWindow) IsMinimized() bool  { return w.minimized }
@@ -149,7 +153,11 @@ func (w *testSettingsWindow) Bounds() mygo.Rectangle {
 func (*testSettingsWindow) SetMinimumSize(int, int)      {}
 func (w *testSettingsWindow) SetBounds(r mygo.Rectangle) { w.bounds = r }
 func (w *testSettingsWindow) Restore()                   { w.minimized = false }
-func (w *testSettingsWindow) Show()                      { w.presented = w.Bounds() }
+func (w *testSettingsWindow) IsFocused() bool            { return w.focused }
+func (w *testSettingsWindow) Show() {
+	w.presented = w.Bounds()
+	w.focused = !w.showUnfocused
+}
 func (w *testSettingsWindow) Focus() {
 	w.Restore()
 	w.focused = true

@@ -26,6 +26,7 @@ func HandleNativeCommand() bool {
 		PassiveVisible, PassiveUnfocused, PassiveKeptApplication bool
 		InputFocused, InputKeptApplication, SpaceUnchanged       bool
 		MainQueueDispatched, ScreenshotCoversDisplay             bool
+		SettingsTopmostTracksFocus                               bool
 		Error                                                    string `json:"error,omitempty"`
 	}{}
 	var initialPID int32
@@ -55,7 +56,9 @@ func HandleNativeCommand() bool {
 			report.MainQueueDispatched = true
 			finish()
 		})
-		w := mygo.NewWindow(SettingsWindow(mygo.WindowOptions{Title: "Sotto 原生验证", Hidden: true, Width: 360, Height: 180, Content: ui.View(func(c *ui.Context) { ui.Text(c, "Sotto macOS 面板验证") })}))
+		w := mygo.NewWindow(SettingsWindow(mygo.WindowOptions{Title: "Sotto 原生验证", Width: 360, Height: 180, Content: ui.View(func(c *ui.Context) { ui.Text(c, "Sotto macOS 面板验证") })}))
+		ConfigureSettingsWindowZOrder(w)
+		settingsStartedNormal := !w.IsAlwaysOnTop()
 		w.OnReadyToShow(func() {
 			native := objc.ID(w.NativeHandle())
 			app := macnative.Class("NSApplication").Send(macnative.Sel("sharedApplication"))
@@ -67,11 +70,14 @@ func HandleNativeCommand() bool {
 				report.PassiveVisible, report.PassiveUnfocused = w.IsVisible(), !w.IsFocused()
 				report.PassiveKeptApplication = macnative.FrontmostPID() == initial
 				w.OnFocus(func() {
+					if focusObserved {
+						return
+					}
 					report.InputFocused = w.IsFocused()
 					report.InputKeptApplication = macnative.FrontmostPID() == initial
 					report.SpaceUnchanged = macnative.WorkspaceGeneration() == generation
 					focusObserved = true
-					w.Hide()
+					settingsFloated := w.IsAlwaysOnTop()
 					macnative.PostMain(func() {
 						probeScreenshotWindow(initial, func(err error) {
 							if err != nil {
@@ -79,6 +85,9 @@ func HandleNativeCommand() bool {
 								mygo.App.Quit()
 								return
 							}
+							// Settings used to keep floating after the screenshot panel took focus.
+							report.SettingsTopmostTracksFocus = settingsStartedNormal && settingsFloated &&
+								w.IsVisible() && !w.IsFocused() && !w.IsAlwaysOnTop()
 							report.ScreenshotCoversDisplay = true
 							finish()
 						})
@@ -101,7 +110,7 @@ func HandleNativeCommand() bool {
 		report.Error = err.Error()
 	}
 	json.NewEncoder(os.Stdout).Encode(report)
-	if report.Error != "" || !report.Accessory || !report.Nonactivating || !report.FullscreenAuxiliary || !report.PassiveVisible || !report.PassiveUnfocused || !report.PassiveKeptApplication || !report.InputFocused || !report.InputKeptApplication || !report.SpaceUnchanged || !report.MainQueueDispatched || !report.ScreenshotCoversDisplay {
+	if report.Error != "" || !report.Accessory || !report.Nonactivating || !report.FullscreenAuxiliary || !report.PassiveVisible || !report.PassiveUnfocused || !report.PassiveKeptApplication || !report.InputFocused || !report.InputKeptApplication || !report.SpaceUnchanged || !report.MainQueueDispatched || !report.SettingsTopmostTracksFocus || !report.ScreenshotCoversDisplay {
 		os.Exit(1)
 	}
 	return true
@@ -145,8 +154,8 @@ func probeScreenshotWindow(frontmost int32, done func(error)) {
 			done(fmt.Errorf("shown screenshot panel lost its content or nonactivating keyboard focus"))
 			return
 		}
-		w.Hide()
-		done(nil)
+		// Let AppKit finish the previous window's blur before checking the handoff.
+		macnative.PostMain(func() { done(nil) })
 	})
 	w.ShowInactive()
 	w.Show()
