@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -78,13 +79,13 @@ func TestSettingsMagpieSelectsAndEnablesModel(t *testing.T) {
 	tt := ui.NewTester(v.Render, 660, 600)
 	tt.Frame()
 	// An unreadable keyring leaves the enabled OpenAI service unconfirmed.
-	if tt.HasText("还没有启用的服务，可在下方启用或配置") {
+	if slices.ContainsFunc(tt.Texts(), func(text string) bool { return strings.Contains(text, "还没有启用的服务") }) {
 		t.Fatal("reported no enabled services while credentials were unknown")
 	}
 	if _, ok := tt.Find("启用Magpie"); ok {
 		t.Fatal("Magpie can be enabled without choosing among several models")
 	}
-	settingsClick(t, tt, "配置Magpie")
+	settingsClick(t, tt, "Magpie")
 	settingsClick(t, tt, "编辑端口")
 	tt.Type("4425")
 	settingsClick(t, tt, "保存配置")
@@ -155,4 +156,34 @@ func TestSettingsMagpieRefreshesPortAfterQueuedWrite(t *testing.T) {
 			t.Fatalf("queued saves were not applied: port=%d, target=%s", v.magpie.gateway.Port, v.settings.TargetLanguage)
 		}
 	})
+}
+
+func TestSettingsCanConfigureMagpieWithLockedKeyring(t *testing.T) {
+	// Manual gateway setup must stay reachable when no keyring entries can be read.
+	cfg := config.Default()
+	v := NewView(TabServices, cfg, Actions{
+		GetSettings: func() config.Settings { return cfg },
+		SaveService: func(_ string, changes ServiceChanges) (ServiceSaveResult, error) {
+			cfg.Services.TranslationInstructions = map[string]string{"magpie": *changes.TranslationInstructions}
+			return ServiceSaveResult{}, nil
+		},
+		Credentials: func(string) (CredentialStatus, error) { return CredentialStatus{}, errors.New("locked") },
+	})
+	defer v.Dispose()
+	waitSettingsIdle(t, v)
+	tt := ui.NewTester(v.Render, 980, 700)
+	settingsClick(t, tt, "添加服务")
+	settingsClick(t, tt, "配置Magpie")
+	settingsClick(t, tt, "编辑自定义翻译指令")
+	tt.Type("brief")
+	settingsClick(t, tt, "保存配置")
+	waitSettingsIdle(t, v)
+	tt.Frame()
+	if cfg.Services.TranslationInstructions["magpie"] != "brief" {
+		t.Fatal("unavailable keyring prevented saving local settings")
+	}
+	settingsClick(t, tt, "删除Magpie")
+	if !tt.HasText("移除「Magpie」的配置？") {
+		t.Fatal("saved local configuration cannot be removed")
+	}
 }

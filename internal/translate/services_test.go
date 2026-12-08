@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"sotto/internal/config"
@@ -255,5 +256,59 @@ func TestSiliconFlowZhipuErrors(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestMultipleOpenAICompatibleServicesRunIndependently(t *testing.T) {
+	srv1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer key-1" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		fmt.Fprint(w, `{"choices":[{"finish_reason":"stop","message":{"content":"译文一"}}]}`)
+	}))
+	defer srv1.Close()
+
+	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer key-2" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		fmt.Fprint(w, `{"choices":[{"finish_reason":"stop","message":{"content":"译文二"}}]}`)
+	}))
+	defer srv2.Close()
+
+	cfg := config.Default()
+	cfg.Services.OpenAICompatible = []config.OpenAIOptions{
+		{ID: "openai-one", Name: "服务一", BaseURL: srv1.URL, Model: "m1"},
+		{ID: "openai-two", Name: "服务二", BaseURL: srv2.URL, Model: "m2"},
+	}
+	cfg.Services.Enabled = []string{"openai-one", "openai-two"}
+	cfg.Services.Order = []string{"openai-one", "openai-two"}
+	cfg = config.Normalize(cfg)
+
+	creds := fakeKeys{
+		keys.OpenAIKeyFor("openai-one"): "key-1",
+		keys.OpenAIKeyFor("openai-two"): "key-2",
+	}
+	configured := Configured(cfg, creds)
+	if !slices.Contains(configured, "openai-one") || !slices.Contains(configured, "openai-two") {
+		t.Fatalf("Configured missing custom OpenAI services: %v", configured)
+	}
+
+	var mu sync.Mutex
+	got := map[string]Result{}
+	Run(context.Background(), cfg, creds, nil, Request{Text: "hello", SourceLang: "en", TargetLang: "zh-HANS"}, func(res Result) {
+		if !res.Streaming {
+			mu.Lock()
+			got[res.Service] = res
+			mu.Unlock()
+		}
+	})
+	if got["openai-one"].Text != "译文一" || got["openai-two"].Text != "译文二" {
+		t.Fatalf("unexpected multi-OpenAI results: %+v", got)
+	}
+	if err := Test(context.Background(), "openai-two", cfg, fakeKeys{keys.OpenAIKeyFor("openai-two"): "wrong"}); err == nil || !strings.Contains(UserMessage(err), "凭证无效") {
+		t.Fatalf("Test(openai-two) = %v", err)
 	}
 }

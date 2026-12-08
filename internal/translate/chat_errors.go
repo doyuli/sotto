@@ -12,6 +12,10 @@ const maxChatErrorBytes = 16 << 10
 // exhausted credits rather than a temporary rate limit. Never echo messages,
 // which compatible gateways may fill with credentials, input text, or HTML.
 func chatResponseError(service string, status int, anonymous bool, body []byte) error {
+	return chatResponseErrorWithSchema(service, service, status, anonymous, body)
+}
+
+func chatResponseErrorWithSchema(service, schema string, status int, anonymous bool, body []byte) error {
 	message := ""
 	if anonymous {
 		// Anonymous users cannot fix the gateway's model, billing, or credentials.
@@ -32,7 +36,7 @@ func chatResponseError(service string, status int, anonymous bool, body []byte) 
 			if json.Unmarshal(detail.Code, &code) != nil {
 				code = string(detail.Code) // SiliconFlow also returns numeric codes.
 			}
-			switch service {
+			switch schema {
 			case "智谱":
 				// https://docs.bigmodel.cn/cn/api/api-code
 				switch code {

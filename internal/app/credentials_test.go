@@ -350,3 +350,89 @@ func TestSaveServiceRemovingCredentialUpdatesEnablement(t *testing.T) {
 		t.Fatalf("removal changed unrelated services: %v, %v", saved.Services.Enabled, err)
 	}
 }
+
+func TestCreateAndDeleteMultipleOpenAICompatibleServices(t *testing.T) {
+	cfg := config.Default()
+	keyring := &serviceTestKeyring{values: map[string]string{}}
+	a := &application{
+		cfg: cfg, cfgPath: filepath.Join(t.TempDir(), "settings.json"),
+		keys: keyring, bubbles: bubble.NewManager(nil, bubble.Actions{}),
+	}
+	svc := ConfigSvc{a}
+
+	name1, url1, model1 := "DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat"
+	_, err := svc.SaveService("openai-1111", settings.ServiceChanges{
+		Create: true, Name: &name1, BaseURL: &url1, Model: &model1,
+		Credentials: map[string]string{keys.OpenAIKeyFor("openai-1111"): "sk-1"},
+	})
+	if err != nil {
+		t.Fatalf("create first custom OpenAI failed: %v", err)
+	}
+
+	name2, url2, model2 := "Local", "http://localhost:11434/v1", "qwen2.5"
+	_, err = svc.SaveService("openai-2222", settings.ServiceChanges{
+		Create: true, Name: &name2, BaseURL: &url2, Model: &model2,
+		Credentials: map[string]string{keys.OpenAIKeyFor("openai-2222"): "sk-2"},
+	})
+	if err != nil {
+		t.Fatalf("create second custom OpenAI failed: %v", err)
+	}
+
+	status, err := svc.Credentials("")
+	if err != nil || !slices.Contains(status.Configured, "openai-1111") || !slices.Contains(status.Configured, "openai-2222") {
+		t.Fatalf("Credentials(\"\") did not report custom OpenAI services: %+v, err=%v", status, err)
+	}
+
+	if err := svc.DeleteService("openai-1111"); err != nil {
+		t.Fatalf("DeleteService(openai-1111): %v", err)
+	}
+	saved, err := config.Load(a.cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Services.IsOpenAICompatible("openai-1111") || !saved.Services.IsOpenAICompatible("openai-2222") {
+		t.Fatalf("unexpected custom OpenAI services after delete: %+v", saved.Services.OpenAICompatible)
+	}
+	if keyring.values[keys.OpenAIKeyFor("openai-1111")] != "" || keyring.values[keys.OpenAIKeyFor("openai-2222")] != "sk-2" {
+		t.Fatalf("unexpected keyring values after delete: %+v", keyring.values)
+	}
+
+	// Deleting a built-in keyless service must be rejected.
+	if err := svc.DeleteService("google"); err == nil {
+		t.Fatal("DeleteService allowed deleting built-in keyless service")
+	}
+}
+
+func TestCustomServiceRejectsStaleEditsAndRollsBackDelete(t *testing.T) {
+	// A retried create or an edit submitted after deletion must not replace credentials.
+	const id = "openai-relay"
+	cfg := config.Default()
+	cfg.Services.OpenAICompatible = []config.OpenAIOptions{{ID: id, Name: "Relay", Model: "model"}}
+	cfg.Services.Enabled = []string{id}
+	cfg.Services.TranslationInstructions = map[string]string{id: "short"}
+	cfg = config.Normalize(cfg)
+	key := keys.OpenAIKeyFor(id)
+	keyring := &serviceTestKeyring{values: map[string]string{key: "saved"}}
+	root := t.TempDir()
+	a := &application{cfg: cfg, cfgPath: filepath.Join(root, "missing", "settings.json"), keys: keyring, bubbles: bubble.NewManager(nil, bubble.Actions{})}
+	svc := ConfigSvc{a}
+	change := settings.ServiceChanges{Create: true, Credentials: map[string]string{key: "replacement"}}
+	if _, err := svc.SaveService(id, change); err == nil || len(keyring.writes) != 0 {
+		t.Fatal("duplicate create touched existing credentials")
+	}
+	if err := svc.DeleteService(id); err == nil {
+		t.Fatal("deleted service without a writable settings directory")
+	}
+	after := a.settings().Services
+	if !after.IsOpenAICompatible(id) || !slices.Contains(after.Enabled, id) || after.TranslationInstructions[id] != "short" || keyring.values[key] != "saved" {
+		t.Fatal("failed deletion changed the active service")
+	}
+	a.cfgPath = filepath.Join(root, "settings.json")
+	if err := svc.DeleteService(id); err != nil {
+		t.Fatal(err)
+	}
+	change.Create = false
+	if _, err := svc.SaveService(id, change); err == nil || keyring.values[key] != "" || a.settings().Services.IsOpenAICompatible(id) {
+		t.Fatal("stale save recreated a deleted service")
+	}
+}

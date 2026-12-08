@@ -658,7 +658,7 @@ func (a *application) commitOpenAtLogin(open bool, setLoginItem func(bool) error
 	return nil
 }
 
-const settingsMinWidth, settingsMinHeight = 660, 500
+const settingsMinWidth, settingsMinHeight = 820, 560
 
 func (a *application) showSettings(source *mygo.Window) {
 	a.showSettingsWindow(source, "")
@@ -701,8 +701,8 @@ func (a *application) showSettingsWindow(source *mygo.Window, tab settings.Tab) 
 	w := mygo.NewWindow(platform.SettingsWindow(mygo.WindowOptions{
 		Title:           "Sotto 设置",
 		Content:         ui.View(sv.Render),
-		Width:           780,
-		Height:          600,
+		Width:           980,
+		Height:          700,
 		MinWidth:        settingsMinWidth,
 		MinHeight:       settingsMinHeight,
 		Hidden:          true,
@@ -833,6 +833,7 @@ func (a *application) settingsController() *settings.View {
 		SaveOpenAtLogin:        a.setOpenAtLogin,
 		Credentials:            svc.Credentials,
 		SaveService:            svc.SaveService,
+		DeleteService:          svc.DeleteService,
 		TestService:            svc.TestService,
 		DiscoverMagpie:         translate.DiscoverMagpie,
 		OpenKeyPage:            svc.OpenKeyPage,

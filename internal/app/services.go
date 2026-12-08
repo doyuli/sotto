@@ -57,11 +57,30 @@ func (s ConfigSvc) SaveService(name string, changes settings.ServiceChanges) (se
 
 	previous := a.settings()
 	next := previous
-	if changes.BaseURL != nil {
-		if name != "openai" {
-			return settings.ServiceSaveResult{}, errors.New("该服务不支持修改 Base URL")
+	next.Services = previous.Services.Clone()
+	if changes.Create {
+		if name == "openai" || !config.IsOpenAICompatibleID(name) || next.Services.IsOpenAICompatible(name) {
+			return settings.ServiceSaveResult{}, errors.New("无法新建此服务实例")
 		}
-		next.Services.OpenAI.BaseURL = strings.TrimSpace(*changes.BaseURL)
+		if strings.TrimSpace(changes.Credentials[keys.OpenAIKeyFor(name)]) == "" {
+			return settings.ServiceSaveResult{}, errors.New("请输入 API Key")
+		}
+		next.Services.OpenAICompatible = append(next.Services.OpenAICompatible, config.OpenAIOptions{ID: name})
+	} else if !next.Services.KnowsService(name) {
+		return settings.ServiceSaveResult{}, errors.New("服务不存在")
+	}
+
+	if changes.Name != nil || changes.BaseURL != nil {
+		opts := next.Services.OpenAIOptionsFor(name)
+		if opts == nil {
+			return settings.ServiceSaveResult{}, errors.New("该服务不支持修改名称或 Base URL")
+		}
+		if changes.Name != nil {
+			opts.Name = *changes.Name
+		}
+		if changes.BaseURL != nil {
+			opts.BaseURL = *changes.BaseURL
+		}
 	}
 	if changes.Port != nil {
 		if name != "magpie" {
@@ -88,30 +107,74 @@ func (s ConfigSvc) SaveService(name string, changes settings.ServiceChanges) (se
 		if !config.SupportsTranslationInstructions(name) {
 			return settings.ServiceSaveResult{}, errors.New("该服务不支持自定义翻译指令")
 		}
-		instructions := make(map[string]string, len(next.Services.TranslationInstructions)+1)
-		maps.Copy(instructions, next.Services.TranslationInstructions)
-		instructions[name] = *changes.TranslationInstructions
-		next.Services.TranslationInstructions = instructions
+		if next.Services.TranslationInstructions == nil {
+			next.Services.TranslationInstructions = make(map[string]string)
+		}
+		next.Services.TranslationInstructions[name] = *changes.TranslationInstructions
 	}
-	names := slices.Sorted(maps.Keys(changes.Credentials))
 	allowed := keys.ForServices(name)
-	for _, key := range names {
+	for key := range changes.Credentials {
 		if !slices.Contains(allowed, key) {
 			return settings.ServiceSaveResult{}, errors.New("该服务不支持此凭证")
 		}
 		if changes.Credentials[key] == "" && slices.Contains(next.Services.Enabled, name) &&
 			!slices.Contains(translate.WithoutCredential(next, key), name) {
-			next.Services.Enabled = slices.DeleteFunc(slices.Clone(next.Services.Enabled), func(enabled string) bool {
+			next.Services.Enabled = slices.DeleteFunc(next.Services.Enabled, func(enabled string) bool {
 				return enabled == name
 			})
 		}
 	}
 
+	disabled := !slices.Equal(next.Services.Enabled, previous.Services.Enabled)
+	optionsChanged := changes.Create || changes.Name != nil || changes.BaseURL != nil || changes.Port != nil || changes.Model != nil || changes.TranslationInstructions != nil
+	if err := a.commitService(next, optionsChanged || disabled, changes.Credentials); err != nil {
+		return settings.ServiceSaveResult{}, err
+	}
+	return settings.ServiceSaveResult{Disabled: disabled}, nil
+}
+
+// DeleteService removes a custom instance or resets a built-in service.
+func (s ConfigSvc) DeleteService(name string) error {
+	a := s.app
+	a.configWriteMu.Lock()
+	defer a.configWriteMu.Unlock()
+
+	next := a.settings()
+	allowed := keys.ForServices(name)
+	if !next.Services.KnowsService(name) || (len(allowed) == 0 && name != "magpie") {
+		return errors.New("该服务不支持删除")
+	}
+	next.Services = next.Services.Clone()
+	if name != "openai" && next.Services.IsOpenAICompatible(name) {
+		next.Services.RemoveOpenAICompatible(name)
+	} else {
+		next.Services.Enabled = slices.DeleteFunc(next.Services.Enabled, func(id string) bool { return id == name })
+		delete(next.Services.TranslationInstructions, name)
+		switch name {
+		case "openai":
+			next.Services.OpenAI = config.OpenAIOptions{}
+		case "magpie":
+			next.Services.Magpie = config.MagpieOptions{}
+		case "siliconflow", "zhipu":
+			*next.Services.Model(name) = ""
+		}
+	}
+	clearKeys := make(map[string]string, len(allowed))
+	for _, key := range allowed {
+		clearKeys[key] = ""
+	}
+	return a.commitService(next, true, clearKeys)
+}
+
+// The caller holds configWriteMu. Restore only completed keyring writes if a
+// later key or the settings file fails, so endpoints and credentials stay paired.
+func (a *application) commitService(next config.Settings, saveOptions bool, credentials map[string]string) error {
+	names := slices.Sorted(maps.Keys(credentials))
 	var original keys.Snapshot
 	if len(names) != 0 {
 		original = a.keys.Snapshot(names)
 		if err := original.Err(names...); err != nil {
-			return settings.ServiceSaveResult{}, usermessage.Explain(err, "无法读取系统凭证，请检查系统凭证存储后重试")
+			return usermessage.Explain(err, "无法读取系统凭证，请检查系统凭证存储后重试")
 		}
 	}
 	var written []string
@@ -124,28 +187,24 @@ func (s ConfigSvc) SaveService(name string, changes settings.ServiceChanges) (se
 		return err
 	}
 	for _, key := range names {
-		value := changes.Credentials[key]
-		if value != "" {
-			value = strings.TrimSpace(value)
-			if value == "" {
-				return settings.ServiceSaveResult{}, rollback(errors.New("请输入凭证"))
-			}
+		value := strings.TrimSpace(credentials[key])
+		if value == "" && credentials[key] != "" {
+			return rollback(errors.New("请输入凭证"))
 		}
 		if value == original.Get(key) {
 			continue
 		}
 		if err := a.keys.Set(key, value); err != nil {
-			return settings.ServiceSaveResult{}, rollback(usermessage.Explain(err, "无法写入系统凭证，请检查系统凭证存储后重试"))
+			return rollback(usermessage.Explain(err, "无法写入系统凭证，请检查系统凭证存储后重试"))
 		}
 		written = append(written, key)
 	}
-	disabled := !slices.Equal(next.Services.Enabled, previous.Services.Enabled)
-	if changes.BaseURL != nil || changes.Port != nil || changes.Model != nil || changes.TranslationInstructions != nil || disabled {
+	if saveOptions {
 		if err := a.saveSettings(config.Normalize(next)); err != nil {
-			return settings.ServiceSaveResult{}, rollback(err)
+			return rollback(err)
 		}
 	}
-	return settings.ServiceSaveResult{Disabled: disabled}, nil
+	return nil
 }
 
 // translationCredentials keeps the saved options and credentials in step for
@@ -182,15 +241,18 @@ func (s ConfigSvc) Credentials(name string) (settings.CredentialStatus, error) {
 	a.configWriteMu.Lock()
 	defer a.configWriteMu.Unlock()
 
-	names := keys.Names
-	if name != "" {
+	cfg := a.settings()
+	var names []string
+	if name == "" {
+		names = keys.NamesFor(cfg.Services.OpenAICompatibleIDs()...)
+	} else {
 		names = keys.ForServices(name)
 	}
 	credentials := a.keys.Snapshot(names)
 	if err := credentials.Err(names...); err != nil {
 		return settings.CredentialStatus{}, errors.New(translate.UserMessage(err))
 	}
-	configured := translate.Configured(a.settings(), credentials)
+	configured := translate.Configured(cfg, credentials)
 	if name != "" {
 		configured = slices.DeleteFunc(configured, func(service string) bool { return service != name })
 	}
@@ -240,6 +302,9 @@ var serviceKeyPages = map[string]string{
 
 // OpenKeyPage opens the service's credential page in the default browser.
 func (ConfigSvc) OpenKeyPage(service string) error {
+	if config.IsOpenAICompatibleID(service) {
+		service = "openai"
+	}
 	page, ok := serviceKeyPages[service]
 	if !ok {
 		return fmt.Errorf("%s 没有需要配置的密钥", service)

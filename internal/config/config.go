@@ -5,9 +5,11 @@ package config
 
 import (
 	"cmp"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -18,17 +20,108 @@ import (
 	"sotto/internal/naming"
 )
 
+const openAICompatiblePrefix = "openai-"
+
 // ServiceSettings configures which translation services run, and the order
 // the bubble shows their cards in.
 type ServiceSettings struct {
 	Enabled                       []string          `json:"enabled"`
 	Order                         []string          `json:"order"`
 	OpenAI                        OpenAIOptions     `json:"openai"`
+	OpenAICompatible              []OpenAIOptions   `json:"openaiCompatible,omitempty"`
 	Magpie                        MagpieOptions     `json:"magpie"`
 	SiliconFlow                   ModelOptions      `json:"siliconflow"`
 	Zhipu                         ModelOptions      `json:"zhipu"`
 	TranslationInstructions       map[string]string `json:"translationInstructions,omitempty"`
 	GlobalTranslationInstructions string            `json:"globalTranslationInstructions,omitempty"`
+}
+
+// Clone isolates editable service options from settings already published to readers.
+func (s ServiceSettings) Clone() ServiceSettings {
+	s.Enabled = slices.Clone(s.Enabled)
+	s.Order = slices.Clone(s.Order)
+	s.OpenAICompatible = slices.Clone(s.OpenAICompatible)
+	s.TranslationInstructions = maps.Clone(s.TranslationInstructions)
+	return s
+}
+
+// IsOpenAICompatibleID reports whether service is the built-in OpenAI ID or a custom instance ID.
+func IsOpenAICompatibleID(service string) bool {
+	return service == "openai" || (strings.HasPrefix(service, openAICompatiblePrefix) && len(service) > len(openAICompatiblePrefix))
+}
+
+// NewOpenAICompatibleID generates a unique service ID for a custom OpenAI-compatible provider.
+func NewOpenAICompatibleID() string {
+	return openAICompatiblePrefix + rand.Text()
+}
+
+func (s ServiceSettings) openAICompatibleIndex(service string) int {
+	for i := range s.OpenAICompatible {
+		if s.OpenAICompatible[i].ID == service {
+			return i
+		}
+	}
+	return -1
+}
+
+// IsOpenAICompatible reports whether service is configured as OpenAI or a custom OpenAI-compatible entry.
+func (s ServiceSettings) IsOpenAICompatible(service string) bool {
+	return service == "openai" || s.openAICompatibleIndex(service) >= 0
+}
+
+// OpenAICompatibleIDs returns the configured custom OpenAI-compatible service IDs.
+func (s ServiceSettings) OpenAICompatibleIDs() []string {
+	if len(s.OpenAICompatible) == 0 {
+		return nil
+	}
+	ids := make([]string, len(s.OpenAICompatible))
+	for i, item := range s.OpenAICompatible {
+		ids[i] = item.ID
+	}
+	return ids
+}
+
+// OpenAIOptionsFor returns the editable options for an existing provider.
+func (s *ServiceSettings) OpenAIOptionsFor(service string) *OpenAIOptions {
+	if service == "openai" {
+		return &s.OpenAI
+	}
+	if idx := s.openAICompatibleIndex(service); idx >= 0 {
+		return &s.OpenAICompatible[idx]
+	}
+	return nil
+}
+
+// OpenAIName returns the display name for an OpenAI-compatible service, or empty for other services.
+func (s ServiceSettings) OpenAIName(service string) string {
+	opts := s.OpenAIOptionsFor(service)
+	if opts == nil {
+		return ""
+	}
+	if name := strings.TrimSpace(opts.Name); name != "" {
+		return name
+	}
+	if service == "openai" {
+		return "OpenAI"
+	}
+	return "OpenAI 兼容"
+}
+
+// RemoveOpenAICompatible removes a custom OpenAI-compatible service and its ordering/instructions.
+func (s *ServiceSettings) RemoveOpenAICompatible(service string) {
+	idx := s.openAICompatibleIndex(service)
+	if idx < 0 {
+		return
+	}
+	s.OpenAICompatible = slices.Delete(s.OpenAICompatible, idx, idx+1)
+	s.Enabled = slices.DeleteFunc(s.Enabled, func(id string) bool { return id == service })
+	s.Order = slices.DeleteFunc(s.Order, func(id string) bool { return id == service })
+	delete(s.TranslationInstructions, service)
+}
+
+// KnowsService reports whether service is a built-in service or a configured OpenAI-compatible instance.
+func (s ServiceSettings) KnowsService(service string) bool {
+	return slices.Contains(builtinServiceOrder, service) || s.openAICompatibleIndex(service) >= 0
 }
 
 // Model returns the editable model, or nil for services with a fixed model.
@@ -43,6 +136,9 @@ func (s *ServiceSettings) Model(service string) *string {
 	case "zhipu":
 		return &s.Zhipu.Model
 	}
+	if idx := s.openAICompatibleIndex(service); idx >= 0 {
+		return &s.OpenAICompatible[idx].Model
+	}
 	return nil
 }
 
@@ -50,7 +146,7 @@ var servicesWithTranslationInstructions = []string{"openai", "magpie", "siliconf
 
 // SupportsTranslationInstructions reports whether a service accepts custom instructions.
 func SupportsTranslationInstructions(service string) bool {
-	return slices.Contains(servicesWithTranslationInstructions, service)
+	return IsOpenAICompatibleID(service) || slices.Contains(servicesWithTranslationInstructions, service)
 }
 
 // TranslationInstructionsFor resolves a service override before the global preference.
@@ -67,7 +163,8 @@ func (s ServiceSettings) TranslationInstructionsFor(service string) string {
 func (s *ServiceSettings) normalizeTranslationInstructions() {
 	s.GlobalTranslationInstructions = strings.TrimSpace(s.GlobalTranslationInstructions)
 	var instructions map[string]string
-	for _, service := range servicesWithTranslationInstructions {
+	candidates := append(slices.Clone(servicesWithTranslationInstructions), s.OpenAICompatibleIDs()...)
+	for _, service := range candidates {
 		value, exists := s.TranslationInstructions[service]
 		if service == "openai" && !exists {
 			value = s.OpenAI.LegacyTranslationInstructions
@@ -94,9 +191,11 @@ type ModelOptions struct {
 	Model string `json:"model"`
 }
 
-// OpenAIOptions configure the OpenAI-compatible service. Its API key is
+// OpenAIOptions configure an OpenAI-compatible service. Its API key is
 // stored in the keyring, not here.
 type OpenAIOptions struct {
+	ID      string `json:"id,omitempty"`
+	Name    string `json:"name,omitempty"`
 	BaseURL string `json:"baseURL"`
 	Model   string `json:"model"`
 	// Normalize moves the original OpenAI-only setting into the per-service map.
@@ -274,12 +373,14 @@ func NormalizeBodyFontSize(size int) int {
 	return max(MinBodyFontSize, min(MaxBodyFontSize, size))
 }
 
+var builtinServiceOrder = []string{"index-translate", "google", "siliconflow", "zhipu", "baidu", "volcengine", "deepl", "openai", "tencent", "youdao", "youdaoweb", "azure", "dictionary", "magpie"}
+
 // Default returns the settings a fresh install starts with.
 func Default() Settings {
 	return Settings{
 		Services: ServiceSettings{
 			Enabled:     []string{"index-translate", "youdaoweb"},
-			Order:       []string{"index-translate", "google", "siliconflow", "zhipu", "baidu", "volcengine", "deepl", "openai", "tencent", "youdao", "youdaoweb", "azure", "dictionary", "magpie"},
+			Order:       slices.Clone(builtinServiceOrder),
 			OpenAI:      OpenAIOptions{BaseURL: "https://api.openai.com/v1", Model: "gpt-4o-mini"},
 			SiliconFlow: ModelOptions{Model: DefaultSiliconFlowModel},
 			Zhipu:       ModelOptions{Model: DefaultZhipuModel},
@@ -354,8 +455,23 @@ func Normalize(s Settings) Settings {
 		s.History.RetentionDays = 30
 	}
 	d := Default()
-	s.Services.Enabled = dedupe(s.Services.Enabled)
-	s.Services.Order = dedupe(s.Services.Order)
+	s.Services.OpenAI = normalizeOpenAIOptions(s.Services.OpenAI, d.Services.OpenAI)
+	s.Services.OpenAI.ID = ""
+	var customOpenAI []OpenAIOptions
+	seenCustom := make(map[string]bool, len(s.Services.OpenAICompatible))
+	for _, item := range s.Services.OpenAICompatible {
+		item.ID = strings.TrimSpace(item.ID)
+		if item.ID == "openai" || !IsOpenAICompatibleID(item.ID) || seenCustom[item.ID] {
+			continue
+		}
+		seenCustom[item.ID] = true
+		customOpenAI = append(customOpenAI, normalizeOpenAIOptions(item, d.Services.OpenAI))
+	}
+	s.Services.OpenAICompatible = customOpenAI
+
+	staleCustom := func(name string) bool { return strings.HasPrefix(name, openAICompatiblePrefix) && !seenCustom[name] }
+	s.Services.Enabled = slices.DeleteFunc(dedupe(s.Services.Enabled), staleCustom)
+	s.Services.Order = slices.DeleteFunc(dedupe(s.Services.Order), staleCustom)
 	for _, name := range s.Services.Enabled {
 		if !slices.Contains(s.Services.Order, name) {
 			s.Services.Order = append(s.Services.Order, name)
@@ -366,13 +482,10 @@ func Normalize(s Settings) Settings {
 			s.Services.Order = append(s.Services.Order, name)
 		}
 	}
-	s.Services.OpenAI.BaseURL = strings.TrimSpace(s.Services.OpenAI.BaseURL)
-	if s.Services.OpenAI.BaseURL == "" {
-		s.Services.OpenAI.BaseURL = d.Services.OpenAI.BaseURL
-	}
-	s.Services.OpenAI.Model = strings.TrimSpace(s.Services.OpenAI.Model)
-	if s.Services.OpenAI.Model == "" {
-		s.Services.OpenAI.Model = d.Services.OpenAI.Model
+	for _, item := range s.Services.OpenAICompatible {
+		if !slices.Contains(s.Services.Order, item.ID) {
+			s.Services.Order = append(s.Services.Order, item.ID)
+		}
 	}
 	s.Services.normalizeTranslationInstructions()
 	s.Services.Magpie.Model = strings.TrimSpace(s.Services.Magpie.Model)
@@ -422,6 +535,19 @@ func validFormats(formats []string) []string {
 		}
 	}
 	return out
+}
+
+func normalizeOpenAIOptions(opts, defaults OpenAIOptions) OpenAIOptions {
+	opts.Name = strings.TrimSpace(opts.Name)
+	opts.BaseURL = strings.TrimSpace(opts.BaseURL)
+	if opts.BaseURL == "" {
+		opts.BaseURL = defaults.BaseURL
+	}
+	opts.Model = strings.TrimSpace(opts.Model)
+	if opts.Model == "" {
+		opts.Model = defaults.Model
+	}
+	return opts
 }
 
 func dedupe(xs []string) []string {

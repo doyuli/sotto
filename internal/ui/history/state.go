@@ -26,6 +26,7 @@ type Actions struct {
 	Speak              func(text, lang string, onDone func(error)) func()
 	Close              func()
 	OpenServices       func()
+	ServiceName        func(string) string
 	DictionaryEligible func(history.Entry) bool                 // runs on a detail worker after source preprocessing
 	Options            func() (providers, copyFormats []string) // current settings, in configured order
 	Retry              func(history.Entry, string) (RetryResult, error)

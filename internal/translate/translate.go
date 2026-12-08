@@ -89,17 +89,27 @@ func defaultTranslators(library *mdict.Library) []Translator {
 	}
 }
 
+func translatorsFor(services config.ServiceSettings, library *mdict.Library) []Translator {
+	all := defaultTranslators(library)
+	for _, item := range services.OpenAICompatible {
+		if item.ID != "" {
+			all = append(all, OpenAI{ID: item.ID})
+		}
+	}
+	return all
+}
+
 // Run translates req with every enabled and available service, calling
 // emit for each result as it arrives. It blocks until all have reported,
 // so callers run it on a goroutine of its own.
 func Run(ctx context.Context, cfg config.Settings, k KeyStore, library *mdict.Library, req Request, emit func(Result)) {
-	RunWith(ctx, defaultTranslators(library), cfg, k, req, emit)
+	RunWith(ctx, translatorsFor(cfg.Services, library), cfg, k, req, emit)
 }
 
 // Configured includes services the user can turn on with the current credentials.
 func Configured(cfg config.Settings, k KeyStore) []string {
 	out := []string{}
-	for _, t := range defaultTranslators(nil) {
+	for _, t := range translatorsFor(cfg.Services, nil) {
 		if t.Available(k, cfg) {
 			out = append(out, t.Name())
 		}
@@ -109,14 +119,14 @@ func Configured(cfg config.Settings, k KeyStore) []string {
 
 // EnabledProviders follows the configured card order, excluding the dictionary.
 func EnabledProviders(settings config.ServiceSettings) []Translator {
-	return slices.DeleteFunc(orderTranslators(defaultTranslators(nil), settings.Order), func(service Translator) bool {
+	return slices.DeleteFunc(orderTranslators(translatorsFor(settings, nil), settings.Order), func(service Translator) bool {
 		return service.Name() == "dictionary" || !contains(settings.Enabled, service.Name())
 	})
 }
 
 // Test runs a fixed translation probe, including for disabled services.
 func Test(ctx context.Context, name string, cfg config.Settings, k KeyStore) error {
-	for _, t := range defaultTranslators(nil) {
+	for _, t := range translatorsFor(cfg.Services, nil) {
 		if t.Name() == name {
 			if err := credentialError(k, name); err != nil {
 				return err
@@ -405,7 +415,7 @@ func credentialError(k KeyStore, service string) error {
 // credential. It never reads unrelated entries from the system keyring.
 func WithoutCredential(cfg config.Settings, name string) []string {
 	var enabled []string
-	for _, t := range orderTranslators(defaultTranslators(nil), cfg.Services.Order) {
+	for _, t := range orderTranslators(translatorsFor(cfg.Services, nil), cfg.Services.Order) {
 		if contains(cfg.Services.Enabled, t.Name()) && t.Available(deletedCredential(name), cfg) {
 			enabled = append(enabled, t.Name())
 		}

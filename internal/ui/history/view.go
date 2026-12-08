@@ -355,7 +355,7 @@ func (v *View) renderRail(c *ui.Context, p palette, rows []railRow) {
 					v.marked(c, p, singleLine.Replace(entry.Text)).FillWidth().MaxLines(2).Ellipsis("…").
 						FontSize(13).FontWeight(400).LineHeight(1.38).TextColor(textColor)
 					if entry.Snippet != "" {
-						spans := []ui.Span{{Text: providerName(entry.SnippetProvider) + " · "}}
+						spans := []ui.Span{{Text: v.providerName(entry.SnippetProvider) + " · "}}
 						spans = append(spans, searchSpans(singleLine.Replace(entry.Snippet), v.query, p.mark, ui.Span{})...)
 						ui.RichText(c, spans...).FillWidth().SingleLine().Ellipsis("…").FontSize(11.5).LineHeight(1.35).TextColor(p.muted)
 					}
@@ -527,7 +527,7 @@ func (v *View) renderDetail(c *ui.Context, p palette, width float32) {
 
 func (v *View) renderResult(c *ui.Context, p palette, entry history.Entry, result history.Result, providers, formats []string, unsaved, defaultCollapsed bool) {
 	provider, text, resultType := result.Provider, result.Text, result.Type
-	name := providerName(provider)
+	name := v.providerName(provider)
 	title, speechName := name, name
 	collapseKey, copyFeedbackKey, copyLabel := provider, "provider:"+provider, "复制 "+name+" 译文"
 	if unsaved {
@@ -780,7 +780,14 @@ func resultSpans(resultType history.ResultType, text, query string, p palette) [
 	return append(spans, searchSpans(definition, query, p.mark, ui.Span{})...)
 }
 
-func providerName(id string) string { return shared.ServiceName(id) }
+func (v *View) providerName(id string) string {
+	if v.actions.ServiceName != nil {
+		if name := v.actions.ServiceName(id); name != "" {
+			return name
+		}
+	}
+	return shared.ServiceName(id)
+}
 
 func (v *View) renderProviders(c *ui.Context, p palette, entry history.Entry, providers []string, pending bool) {
 	if len(providers) == 0 {
@@ -823,7 +830,7 @@ func (v *View) renderProviders(c *ui.Context, p palette, entry history.Entry, pr
 	menu.Popup(func(panel ui.Element) {
 		shared.StylePopup(panel.Label("换源翻译选项").Width(providerMenuWidth).Gap(2), p.panel, p.border)
 		for _, provider := range available {
-			name := providerName(provider)
+			name := v.providerName(provider)
 			c.Key(provider)
 			item := menu.Item().FillWidth().MinHeight(30).Padding(5, 8).Radius(6).
 				Label(name + " · 新增译文").Cursor(ui.CursorPointer).OnClick(func() {
@@ -845,7 +852,7 @@ func (v *View) renderRetryStatus(c *ui.Context, p palette, entry history.Entry, 
 	if retry.provider == "" {
 		return
 	}
-	name := providerName(retry.provider)
+	name := v.providerName(retry.provider)
 	switch {
 	case retry.err != nil || retry.pending && retry.lastErr != nil:
 		title, color, err := name+" 翻译失败", p.error, retry.err

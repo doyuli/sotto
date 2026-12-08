@@ -106,22 +106,24 @@ func (v *View) renderMagpieOptions(c *ui.Context, p settingsPalette, saved confi
 	if len(models) == 1 {
 		models = append([]string{""}, models...)
 	}
-	ui.Row(c.Key("model")).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
-		ui.Text(c, "模型").Width(136).FontSize(13).FontWeight(500).TextColor(p.fg)
-		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-			renderGeneralSelect(c.Key("picker"), p, model, models, func(id string) string {
-				if id != "" {
-					return id
-				}
-				if len(models) == 2 && models[0] == "" {
-					return "自动 · " + models[1]
-				}
-				return "选择模型"
-			}, "选择 Magpie 模型", "Magpie 模型选项", locked || draft.port != nil || len(models) == 0, func(id string) {
-				v.editServiceModel("magpie", id)
+	ui.Column(c.Key("model")).FillWidth().Gap(5).Children(func() {
+		ui.Text(c, "模型").FontSize(13).FontWeight(500).TextColor(p.fg)
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+				renderGeneralSelect(c.Key("picker"), p, model, models, func(id string) string {
+					if id != "" {
+						return id
+					}
+					if len(models) == 2 && models[0] == "" {
+						return "自动 · " + models[1]
+					}
+					return "选择模型"
+				}, "选择 Magpie 模型", "Magpie 模型选项", locked || draft.port != nil || len(models) == 0, func(id string) {
+					v.editServiceModel("magpie", id)
+				})
 			})
+			v.renderSecondaryButtonDisabled(c.Key("refresh"), p, "刷新", "刷新 Magpie 模型", locked || draft.port != nil, v.RefreshMagpieAsync)
 		})
-		v.renderSecondaryButtonDisabled(c.Key("refresh"), p, "刷新", "刷新 Magpie 模型", locked || draft.port != nil, v.RefreshMagpieAsync)
 	})
 }
 

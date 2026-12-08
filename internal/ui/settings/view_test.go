@@ -477,27 +477,27 @@ func TestSettingsViewServicesTab(t *testing.T) {
 		return len(current.Services.Order) >= 2 && current.Services.Order[0] == "openai"
 	}, "expected OpenAI dragged to first position")
 
-	// The service title used to ignore clicks, leaving only the configure button.
+	// Clicking DeepL selects it in the right pane and loads quota.
 	settingsClick(t, tt, "DeepL")
 	waitForCondition(t, time.Second, func() bool {
 		tt.Frame()
 		return tt.HasText("本月已用 1200 / 500000 字符")
 	}, "expected DeepL usage text")
 
-	// Collapsing and expanding the same card must retain its completed quota query.
-	settingsClick(t, tt, "DeepL")
+	// Switching away and back must retain the completed quota query.
+	settingsClick(t, tt, "Google")
 	if tt.HasText("本月已用 1200 / 500000 字符") {
-		t.Fatal("clicking the DeepL header did not collapse the drawer")
+		t.Fatal("switching away from DeepL kept its detail pane visible")
 	}
-	settingsClick(t, tt, "配置DeepL")
+	settingsClick(t, tt, "DeepL")
 	if !tt.HasText("本月已用 1200 / 500000 字符") {
-		t.Fatal("re-expanding DeepL discarded cached usage")
+		t.Fatal("re-selecting DeepL discarded cached usage")
 	}
 	mu.Lock()
 	gotUsageCalls := usageCalls
 	mu.Unlock()
 	if gotUsageCalls != 1 {
-		t.Fatalf("re-expanding DeepL queried usage %d times", gotUsageCalls)
+		t.Fatalf("re-selecting DeepL queried usage %d times", gotUsageCalls)
 	}
 
 	if err := tt.Click("前往控制台获取凭证"); err != nil {
@@ -523,11 +523,10 @@ func TestSettingsViewServicesTab(t *testing.T) {
 		t.Fatalf("testedSvc = %q, want deepl", gotTested)
 	}
 
-	if err := tt.Click("收起DeepL"); err != nil {
-		t.Fatalf("Click 收起DeepL: %v", err)
+	// Open 添加服务, pick Baidu, enter both credentials, save, and verify it moves to the left list.
+	if err := tt.Click("添加服务"); err != nil {
+		t.Fatalf("Click 添加服务: %v", err)
 	}
-
-	// Expand Baidu, enter both credentials, save, and verify configured status updates.
 	if err := tt.Click("配置百度翻译"); err != nil {
 		t.Fatalf("Click 配置百度翻译: %v", err)
 	}
@@ -548,6 +547,10 @@ func TestSettingsViewServicesTab(t *testing.T) {
 		defer mu.Unlock()
 		return slices.Contains(configured, "baidu") && slices.Contains(stored, keys.BaiduAppID) && slices.Contains(stored, keys.BaiduKey)
 	}, "expected credential saved status")
+	tt.Frame()
+	if _, ok := tt.Find("启用百度翻译"); !ok {
+		t.Fatal("expected configured Baidu to appear in the left service list")
+	}
 }
 
 func TestSettingsConsolePageDoesNotBlockUIOrSettingsWrites(t *testing.T) {
@@ -588,13 +591,15 @@ func TestSettingsConsolePageDoesNotBlockUIOrSettingsWrites(t *testing.T) {
 		<-invalidated
 	}
 	tt := ui.NewTester(v.Render, 780, 900)
-	settingsClick(t, tt, "配置OpenAI")
+	settingsClick(t, tt, "添加服务")
+	settingsClick(t, tt, "添加OpenAI 兼容服务")
 	settingsClick(t, tt, "前往控制台获取凭证")
 	if service := <-opened; service != "openai" {
 		t.Fatalf("opened service = %q, want openai", service)
 	}
 
-	// Both the clicks and the persistent write must finish before shell release.
+	// Both closing the modal, switching tabs, and the persistent write must finish before shell release.
+	settingsClick(t, tt, "关闭添加服务")
 	settingsClick(t, tt, "命名转换")
 	settingsClick(t, tt, "切换自动拆分标识符")
 	if settings := <-written; settings.Identifier.AutoSplit {
@@ -821,24 +826,21 @@ func TestSettingsServiceDraftSavesOnlyOnExplicitAction(t *testing.T) {
 	defer v.Dispose()
 	waitSettingsIdle(t, v)
 	tt := ui.NewTester(v.Render, 780, 660)
-	settingsClick(t, tt, "配置OpenAI")
+	settingsClick(t, tt, "OpenAI")
 	settingsClick(t, tt, "编辑Base URL")
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("https://proxy.example/v1")
 	settingsClick(t, tt, "编辑API Key")
 	tt.Type("replacement")
 	tt.Key(0, ui.KeyEnter)
-	// Expanded drawers show dirty state through the action buttons without repeating status text.
-	if tt.HasText("有未保存的更改") {
-		t.Fatal("expanded drawer should not repeat unsaved hint text")
-	}
-	settingsClick(t, tt, "收起OpenAI")
+	// Switch away to Google in the left list; OpenAI's left row should show the unsaved hint without committing.
+	settingsClick(t, tt, "Google")
 	tt.Frame()
 	waitSettingsIdle(t, v)
 	if len(writes) != 0 || !tt.HasText("有未保存的更改") {
-		t.Fatal("collapsing committed or lost the draft")
+		t.Fatal("switching away committed or lost the draft")
 	}
-	settingsClick(t, tt, "配置OpenAI")
+	settingsClick(t, tt, "OpenAI")
 	settingsScrollClick(t, tt, "保存配置", 780, 660)
 	waitSettingsIdle(t, v)
 	tt.Frame()
@@ -878,7 +880,7 @@ func TestSettingsServiceTranslationInstructions(t *testing.T) {
 	const width, height = 780, 660
 	tt := ui.NewTester(v.Render, width, height)
 	click := func(label string) { settingsScrollClick(t, tt, label, width, height) }
-	click("配置OpenAI")
+	click("OpenAI")
 	const field = "编辑自定义翻译指令"
 	click(field)
 	tt.Type("放弃这条指令")
@@ -901,9 +903,8 @@ func TestSettingsServiceTranslationInstructions(t *testing.T) {
 	if writes != 1 || current.Services.TranslationInstructions["openai"] != openAIInstructions {
 		t.Fatalf("saved instructions = %v after %d saves", current.Services.TranslationInstructions, writes)
 	}
-	click("收起OpenAI")
 	indexName := shared.ServiceName("index-translate")
-	click("配置" + indexName)
+	click(indexName)
 	click(field)
 	const indexInstructions = "保留 workspace 原文"
 	tt.Type(indexInstructions)
@@ -914,8 +915,7 @@ func TestSettingsServiceTranslationInstructions(t *testing.T) {
 		current.Services.TranslationInstructions["openai"] != openAIInstructions {
 		t.Fatalf("editing the second service changed another service's instructions: %v", current.Services.TranslationInstructions)
 	}
-	click("收起" + indexName)
-	click("配置OpenAI")
+	click("OpenAI")
 	click(field)
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Key(0, ui.KeyBackspace)
@@ -943,7 +943,7 @@ func TestSettingsServiceDraftDiscardedOnLeave(t *testing.T) {
 			defer v.Dispose()
 			waitSettingsIdle(t, v)
 			tt := ui.NewTester(v.Render, 780, 660)
-			settingsClick(t, tt, "配置OpenAI")
+			settingsClick(t, tt, "OpenAI")
 			settingsClick(t, tt, "编辑Base URL")
 			tt.Key(ui.Cmd, ui.KeyA)
 			tt.Type("https://draft.example/v1")
@@ -958,10 +958,11 @@ func TestSettingsServiceDraftDiscardedOnLeave(t *testing.T) {
 				// Reopening reloads credentials before the OpenAI row appears.
 				drainSettingsTasks(v)
 				tt = ui.NewTester(v.Render, 780, 660)
-				settingsClick(t, tt, "配置OpenAI")
+				settingsClick(t, tt, "OpenAI")
 			} else {
 				settingsClick(t, tt, "通用")
 				settingsClick(t, tt, "翻译服务")
+				settingsClick(t, tt, "OpenAI")
 			}
 			tt.Frame()
 			waitSettingsIdle(t, v)
@@ -1083,7 +1084,7 @@ func TestSettingsViewModelsIndependentAndNormalized(t *testing.T) {
 			waitSettingsIdle(t, v)
 			tt := ui.NewTester(v.Render, 780, 500)
 			click := func(label string) { settingsScrollClick(t, tt, label, 780, 500) }
-			click("配置" + shared.ServiceName(svc))
+			click(shared.ServiceName(svc))
 			click("编辑模型")
 			tt.Key(ui.Cmd, ui.KeyA)
 			tt.Type(" custom-model ")
@@ -1136,7 +1137,7 @@ func TestSettingsViewCredentialClearAndReorderPreserveDraft(t *testing.T) {
 	defer v.Dispose()
 	waitSettingsIdle(t, v)
 	tt := ui.NewTester(v.Render, 780, 900)
-	settingsClick(t, tt, "配置OpenAI")
+	settingsClick(t, tt, "OpenAI")
 	settingsClick(t, tt, "编辑API Key")
 	tt.Type("unfinished-secret")
 	v.mu.Lock()
@@ -1146,18 +1147,18 @@ func TestSettingsViewCredentialClearAndReorderPreserveDraft(t *testing.T) {
 	tt.Frame()
 	v.mu.Lock()
 	draft := v.serviceDrafts["openai"].credentials[keys.OpenAIKey].value
-	expanded := v.expanded["openai"]
+	selected := v.selectedService
 	v.mu.Unlock()
 	if !tt.Focused("编辑API Key") {
 		t.Fatal("reordering lost editor focus")
 	}
-	if current.Services.Order[0] != "openai" || draft != "unfinished-secret" || !expanded || tt.HasText("unfinished-secret") {
-		t.Fatalf("reorder: order=%v draft=%q expanded=%v hasText=%v", current.Services.Order, draft, expanded, tt.HasText("unfinished-secret"))
+	if current.Services.Order[0] != "openai" || draft != "unfinished-secret" || selected != "openai" || tt.HasText("unfinished-secret") {
+		t.Fatalf("reorder: order=%v draft=%q selected=%q hasText=%v", current.Services.Order, draft, selected, tt.HasText("unfinished-secret"))
 	}
 	settingsClick(t, tt, "启用OpenAI")
 	waitSettingsIdle(t, v)
 	tt.Frame()
-	settingsClick(t, tt, "配置OpenAI")
+	settingsClick(t, tt, "OpenAI")
 	v.mu.Lock()
 	draft = v.serviceDrafts["openai"].credentials[keys.OpenAIKey].value
 	v.mu.Unlock()
@@ -1202,7 +1203,7 @@ func TestSettingsUndoCredentialRemovalRestoresReplacement(t *testing.T) {
 	defer v.Dispose()
 	waitSettingsIdle(t, v)
 	tt := ui.NewTester(v.Render, 780, 660)
-	settingsClick(t, tt, "配置OpenAI")
+	settingsClick(t, tt, "OpenAI")
 	settingsClick(t, tt, "编辑API Key")
 	tt.Type("replacement")
 	settingsClick(t, tt, "清除API Key")
@@ -1294,7 +1295,7 @@ func TestSettingsCredentialRemovalSurvivesReadbackFailure(t *testing.T) {
 	}
 
 	tt := ui.NewTester(v.Render, 780, 900)
-	settingsClick(t, tt, "配置OpenAI")
+	settingsClick(t, tt, "OpenAI")
 	if _, found := tt.Find("清除API Key"); found {
 		t.Fatal("the deleted API key still appears saved")
 	}
@@ -1525,7 +1526,7 @@ func TestSettingsViewDragOnlySavesCompletedDrop(t *testing.T) {
 			defer v.Dispose()
 			waitSettingsIdle(t, v)
 			tt := ui.NewTester(v.Render, 780, 900)
-			// The enabled card must accept a header click as well as a reorder drag.
+			// The enabled row must accept a click to select as well as a reorder drag.
 			settingsClick(t, tt, "OpenAI")
 			settingsClick(t, tt, "编辑API Key")
 			tt.Type("draft-secret")
@@ -1562,10 +1563,10 @@ func TestSettingsViewDragOnlySavesCompletedDrop(t *testing.T) {
 			}
 			v.mu.Lock()
 			draft := v.serviceDrafts["openai"].credentials[keys.OpenAIKey].value
-			expanded := v.expanded["openai"]
+			selected := v.selectedService
 			v.mu.Unlock()
-			if draft != "draft-secret" || !expanded || !slices.Contains(current.Services.Enabled, "openai") {
-				t.Fatal("drag lost the drawer, draft or enablement")
+			if draft != "draft-secret" || selected != "openai" || !slices.Contains(current.Services.Enabled, "openai") {
+				t.Fatal("drag lost the selection, draft or enablement")
 			}
 		})
 	}
@@ -1793,11 +1794,17 @@ func TestSettingsConfiguredServiceMovesAheadOfKeylessAfterSave(t *testing.T) {
 		}
 	}
 	assertAbove("启用DeepL", "启用Google")
-	assertAbove("启用Google", "配置百度翻译")
 	if _, available := tt.Find("启用百度翻译"); available {
 		t.Fatal("a partial credential set offered enablement")
 	}
+	if _, inLeft := tt.Find("百度翻译"); inLeft {
+		t.Fatal("unconfigured service appeared in the left service list")
+	}
 	click := func(label string) { settingsScrollClick(t, tt, label, 660, 500) }
+	click("添加服务")
+	if !tt.HasText("凭证待补全") {
+		t.Fatal("expected partial credential hint in Add Service catalog")
+	}
 	click("配置百度翻译")
 	click("编辑密钥")
 	tt.Type("example-key")
@@ -1820,8 +1827,9 @@ func TestSettingsConfiguredServiceMovesAheadOfKeylessAfterSave(t *testing.T) {
 	}
 }
 
-func TestSettingsCredentialRemovalKeepsFocusedServiceVisible(t *testing.T) {
-	// Removing the last required key moved the open editor and its save feedback offscreen.
+func TestSettingsCredentialRemovalRemovesServiceFromLeftList(t *testing.T) {
+	// Removing the last required key returns a built-in service to the Add Service catalog
+	// while keeping the user's current or moved selection clean.
 	for _, moveFocus := range []bool{false, true} {
 		t.Run(fmt.Sprintf("moveFocus=%t", moveFocus), func(t *testing.T) {
 			status := CredentialStatus{Stored: []string{keys.AzureKey, keys.DeeplKey}, Configured: []string{"azure", "deepl"}}
@@ -1843,11 +1851,11 @@ func TestSettingsCredentialRemovalKeepsFocusedServiceVisible(t *testing.T) {
 			waitSettingsIdle(t, v)
 			tt := ui.NewTester(v.Render, 660, 500)
 			click := func(label string) { settingsScrollClick(t, tt, label, 660, 500) }
-			click("配置微软翻译")
+			click("微软翻译")
 			click("清除订阅密钥")
 			click("保存配置")
 			if moveFocus {
-				click("配置DeepL")
+				click("DeepL")
 			}
 			finishSave()
 			waitSettingsIdle(t, v)
@@ -1856,21 +1864,19 @@ func TestSettingsCredentialRemovalKeepsFocusedServiceVisible(t *testing.T) {
 				t.Fatal("service still offers enablement after removing its key")
 			}
 			if moveFocus {
-				if !tt.Focused("收起DeepL") {
-					t.Fatal("save completion took focus from the other service")
+				v.mu.Lock()
+				selected := v.selectedService
+				v.mu.Unlock()
+				if selected != "deepl" {
+					t.Fatalf("save completion took selection from DeepL: %q", selected)
 				}
 				return
 			}
-			if !tt.Focused("收起微软翻译") {
-				t.Fatal("focus did not follow the service to its setup row")
-			}
-			r, ok := tt.Find("配置已保存")
-			if !ok || r.H <= 0 || r.Y < 0 || r.Y+r.H > 500 {
-				t.Fatalf("save feedback outside the viewport: %+v", r)
-			}
-			tt.Key(0, ui.KeySpace)
-			if _, ok := tt.Find("配置微软翻译"); !ok {
-				t.Fatal("the moved drawer could not be collapsed from the keyboard")
+			v.mu.Lock()
+			selected := v.selectedService
+			v.mu.Unlock()
+			if selected == "azure" {
+				t.Fatal("unconfigured service remained selected in the left list")
 			}
 		})
 	}
@@ -1896,9 +1902,6 @@ func TestSettingsServiceSwitchKeepsFocusAcrossGroups(t *testing.T) {
 	if !enabled || !tt.Focused("启用OpenAI") {
 		t.Fatal("focused switch could not move back to enabled group")
 	}
-	if _, ok := tt.Find("配置OpenAI"); !ok {
-		t.Fatal("enabling the service opened its configuration drawer")
-	}
 }
 
 func TestSettingsUsageRejectsOldRequests(t *testing.T) {
@@ -1917,12 +1920,12 @@ func TestSettingsUsageRejectsOldRequests(t *testing.T) {
 			return DeeplUsage{Used: id, Limit: 10}, nil
 		}})
 		defer v.Dispose()
-		v.expanded["deepl"] = true
+		v.selectedService = "deepl"
 		v.loadDeeplUsageAsync()
 		synctest.Wait()
 		// A new window may start a query before the canceled old one returns.
 		v.DetachWindow()
-		v.expanded["deepl"] = true
+		v.selectedService = "deepl"
 		v.loadDeeplUsageAsync()
 		synctest.Wait()
 		close(second)
@@ -1953,7 +1956,7 @@ func TestSettingsDetachRejectsProbeAndUsageResults(t *testing.T) {
 		})
 		defer v.Dispose()
 		v.testConnection("openai")
-		v.expanded["deepl"] = true
+		v.selectedService = "deepl"
 		v.loadDeeplUsageAsync()
 		synctest.Wait()
 		v.DetachWindow()
@@ -1998,7 +2001,7 @@ func TestSettingsServiceSwitchKeepsFocusAfterRollback(t *testing.T) {
 		t.Fatal("rollback lost switch focus")
 	}
 	// Moving focus to another control must still work normally.
-	settingsClick(t, tt, "配置OpenAI")
+	settingsClick(t, tt, "OpenAI")
 	settingsClick(t, tt, "编辑API Key")
 	tt.Frame()
 	if !tt.Focused("编辑API Key") {
@@ -2154,5 +2157,312 @@ func TestSettingsTrayClickActionSelect(t *testing.T) {
 	mu.Unlock()
 	if !slices.Equal(gotSaved, []string{config.TrayActionOcr, config.TrayActionMenu}) || gotAction != config.TrayActionMenu {
 		t.Fatalf("saved tray click actions = %v (current=%q), want [ocr menu]", gotSaved, gotAction)
+	}
+}
+
+func TestSettingsServicesRepeatAddEditReorderAndDeleteOpenAICompatible(t *testing.T) {
+	// Users can add multiple OpenAI-compatible services via 添加服务, edit/enable/reorder them
+	// independently in the two-column layout, and delete an instance via confirmation.
+	var mu sync.Mutex
+	current := config.Default()
+	storedKeys := map[string]string{}
+	v := NewView(TabServices, current, Actions{
+		GetSettings: func() config.Settings {
+			mu.Lock()
+			defer mu.Unlock()
+			return cloneSettings(current)
+		},
+		SaveSettings: func(s config.Settings) error {
+			mu.Lock()
+			defer mu.Unlock()
+			current = config.Normalize(s)
+			return nil
+		},
+		Credentials: func(name string) (CredentialStatus, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			var stored, configured []string
+			for k, val := range storedKeys {
+				if val != "" {
+					stored = append(stored, k)
+				}
+			}
+			for _, id := range current.Services.OpenAICompatibleIDs() {
+				if storedKeys[keys.OpenAIKeyFor(id)] != "" {
+					configured = append(configured, id)
+				}
+			}
+			if name != "" {
+				configured = slices.DeleteFunc(configured, func(s string) bool { return s != name })
+			}
+			return CredentialStatus{Stored: stored, Configured: configured}, nil
+		},
+		SaveService: func(name string, changes ServiceChanges) (ServiceSaveResult, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if changes.Create {
+				current.Services.OpenAICompatible = append(current.Services.OpenAICompatible, config.OpenAIOptions{ID: name})
+			}
+			opts := current.Services.OpenAIOptionsFor(name)
+			if changes.Name != nil {
+				opts.Name = *changes.Name
+			}
+			if changes.BaseURL != nil {
+				opts.BaseURL = *changes.BaseURL
+			}
+			if changes.Model != nil {
+				*current.Services.Model(name) = *changes.Model
+			}
+			for k, val := range changes.Credentials {
+				if val == "" {
+					delete(storedKeys, k)
+				} else {
+					storedKeys[k] = val
+				}
+			}
+			current = config.Normalize(current)
+			return ServiceSaveResult{}, nil
+		},
+		DeleteService: func(name string) error {
+			mu.Lock()
+			defer mu.Unlock()
+			delete(storedKeys, keys.OpenAIKeyFor(name))
+			current.Services.RemoveOpenAICompatible(name)
+			current = config.Normalize(current)
+			return nil
+		},
+	})
+	defer v.Dispose()
+	waitSettingsIdle(t, v)
+
+	const width, height = 900, 660
+	tt := ui.NewTester(v.Render, width, height)
+	click := func(label string) { settingsScrollClick(t, tt, label, width, height) }
+
+	// Unconfigured built-in services should not clutter the left list before adding.
+	if _, found := tt.Find("DeepL"); found {
+		t.Fatal("unconfigured DeepL appeared in the left service list")
+	}
+
+	// Add first OpenAI-compatible service ("DeepSeek").
+	click("添加服务")
+	if !tt.HasText("可重复添加") || !tt.HasText("DeepL") {
+		t.Fatalf("Add Service catalog missing expected items: %v", tt.Texts())
+	}
+	click("添加OpenAI 兼容服务")
+	click("编辑服务名称")
+	tt.Type("DeepSeek")
+	// Saving without API Key reports validation error instead of creating an unconfigured entry.
+	click("保存配置")
+	tt.Frame()
+	if !tt.HasText("请输入 API Key") {
+		t.Fatalf("missing API Key validation feedback: %v", tt.Texts())
+	}
+	click("编辑Base URL")
+	tt.Type("https://api.deepseek.com/v1")
+	click("编辑模型")
+	tt.Type("deepseek-chat")
+	click("编辑API Key")
+	tt.Type("sk-ds")
+	click("保存配置")
+	waitSettingsIdle(t, v)
+	tt.Frame()
+
+	// Add second OpenAI-compatible service ("Local Relay").
+	click("添加服务")
+	click("添加OpenAI 兼容服务")
+	click("编辑服务名称")
+	tt.Type("Local Relay")
+	click("编辑Base URL")
+	tt.Type("http://127.0.0.1:8080/v1")
+	click("编辑模型")
+	tt.Type("qwen")
+	click("编辑API Key")
+	tt.Type("sk-local")
+	click("保存配置")
+	waitSettingsIdle(t, v)
+	tt.Frame()
+
+	mu.Lock()
+	customCount := len(current.Services.OpenAICompatible)
+	mu.Unlock()
+	if customCount != 2 {
+		t.Fatalf("expected 2 custom OpenAI services, got %d", customCount)
+	}
+	if _, ok := tt.Find("启用DeepSeek"); !ok {
+		t.Fatal("DeepSeek missing from left list")
+	}
+	if _, ok := tt.Find("启用Local Relay"); !ok {
+		t.Fatal("Local Relay missing from left list")
+	}
+
+	// Enable DeepSeek and verify it enters 已启用.
+	click("启用DeepSeek")
+	waitSettingsIdle(t, v)
+	tt.Frame()
+	if _, ok := tt.Find("拖动DeepSeek"); !ok {
+		t.Fatal("enabled DeepSeek missing drag handle")
+	}
+
+	// Delete Local Relay via confirmation dialog.
+	click("Local Relay")
+	click("删除Local Relay")
+	tt.Frame()
+	if !tt.HasText("删除「Local Relay」？") {
+		t.Fatalf("missing delete confirmation dialog: %v", tt.Texts())
+	}
+	click("删除")
+	waitSettingsIdle(t, v)
+	tt.Frame()
+
+	mu.Lock()
+	remaining := slices.Clone(current.Services.OpenAICompatible)
+	mu.Unlock()
+	if len(remaining) != 1 || remaining[0].Name != "DeepSeek" {
+		t.Fatalf("unexpected remaining custom services: %+v", remaining)
+	}
+	if _, ok := tt.Find("启用Local Relay"); ok {
+		t.Fatal("deleted service still appears in left list")
+	}
+}
+
+func TestSettingsRecoversOpenAIServiceWithMissingKey(t *testing.T) {
+	// Losing a key used to hide the saved endpoint, leaving only the new-service form.
+	for _, id := range []string{"openai", "openai-relay"} {
+		t.Run(id, func(t *testing.T) {
+			cfg := config.Default()
+			opts := config.OpenAIOptions{Name: "Relay", BaseURL: "https://relay.example/v1", Model: "my-model"}
+			if id == "openai" {
+				cfg.Services.OpenAI = opts
+			} else {
+				opts.ID = id
+				cfg.Services.OpenAICompatible = []config.OpenAIOptions{opts}
+			}
+			cfg = config.Normalize(cfg)
+			var key string
+			v := NewView(TabServices, cfg, Actions{
+				Credentials: func(string) (CredentialStatus, error) {
+					if key == "" {
+						return CredentialStatus{}, nil
+					}
+					return CredentialStatus{Stored: []string{keys.OpenAIKeyFor(id)}, Configured: []string{id}}, nil
+				},
+				SaveService: func(name string, changes ServiceChanges) (ServiceSaveResult, error) {
+					if name != id || changes.Create || changes.Model != nil || changes.BaseURL != nil {
+						return ServiceSaveResult{}, errors.New("expected a credential repair on the existing service")
+					}
+					key = changes.Credentials[keys.OpenAIKeyFor(id)]
+					return ServiceSaveResult{}, nil
+				},
+			})
+			defer v.Dispose()
+			waitSettingsIdle(t, v)
+			tt := ui.NewTester(v.Render, 980, 700)
+			settingsClick(t, tt, "Relay")
+			if _, ok := tt.Find("前往控制台获取凭证"); ok {
+				t.Fatal("custom endpoint offered credentials from the official OpenAI console")
+			}
+			settingsClick(t, tt, "编辑API Key")
+			tt.Type("replacement")
+			settingsClick(t, tt, "保存配置")
+			waitSettingsIdle(t, v)
+			tt.Frame()
+			if _, ok := tt.Find("启用Relay"); !ok || key != "replacement" {
+				t.Fatal("repair did not make the original service available")
+			}
+		})
+	}
+}
+
+func TestSettingsAddedServiceSurvivesUnrelatedCredentialReadFailure(t *testing.T) {
+	// A full keyring read can fail even when saving and checking this provider both succeed.
+	cfg := config.Default()
+	v := NewView(TabServices, cfg, Actions{
+		GetSettings: func() config.Settings { return cfg },
+		Credentials: func(id string) (CredentialStatus, error) {
+			if id == "" {
+				return CredentialStatus{}, errors.New("unrelated key unavailable")
+			}
+			return CredentialStatus{Stored: []string{keys.OpenAIKeyFor(id)}, Configured: []string{id}}, nil
+		},
+		SaveService: func(id string, changes ServiceChanges) (ServiceSaveResult, error) {
+			if !changes.Create || changes.Name == nil || changes.Credentials[keys.OpenAIKeyFor(id)] != "sample" {
+				return ServiceSaveResult{}, errors.New("missing service fields")
+			}
+			cfg.Services.OpenAICompatible = append(cfg.Services.OpenAICompatible, config.OpenAIOptions{ID: id, Name: *changes.Name})
+			cfg = config.Normalize(cfg)
+			return ServiceSaveResult{}, nil
+		},
+	})
+	defer v.Dispose()
+	waitSettingsIdle(t, v)
+	tt := ui.NewTester(v.Render, 980, 700)
+	settingsClick(t, tt, "添加服务")
+	settingsClick(t, tt, "添加OpenAI 兼容服务")
+	settingsClick(t, tt, "编辑服务名称")
+	tt.Type("My Relay")
+	settingsClick(t, tt, "编辑API Key")
+	tt.Type("sample")
+	settingsClick(t, tt, "保存配置")
+	waitSettingsIdle(t, v)
+	tt.Frame()
+	if _, ok := tt.Find("启用My Relay"); !ok {
+		t.Fatal("the individually verified service disappeared from the list after save")
+	}
+	if _, ok := tt.Find("启用DeepL"); ok {
+		t.Fatal("an unverified service became available")
+	}
+}
+
+func TestSettingsCreatedServiceRemainsSelectedDuringQueuedPreference(t *testing.T) {
+	// A queued preference delayed the service readback, so rendering selected a different provider.
+	cfg := config.Default()
+	const id = "openai-relay"
+	created, releaseCreate := make(chan struct{}), make(chan struct{})
+	writing, releaseWrite := make(chan struct{}), make(chan struct{})
+	v := NewView(TabServices, cfg, Actions{
+		GetSettings: func() config.Settings { return cfg },
+		Credentials: func(name string) (CredentialStatus, error) {
+			if name == id {
+				return CredentialStatus{Configured: []string{id}, Stored: []string{keys.OpenAIKeyFor(id)}}, nil
+			}
+			return CredentialStatus{}, nil
+		},
+		SaveService: func(name string, changes ServiceChanges) (ServiceSaveResult, error) {
+			close(created)
+			<-releaseCreate
+			cfg.Services.OpenAICompatible = append(cfg.Services.OpenAICompatible, config.OpenAIOptions{ID: name, Name: *changes.Name})
+			cfg = config.Normalize(cfg)
+			return ServiceSaveResult{}, nil
+		},
+		SaveSettings: func(next config.Settings) error {
+			close(writing)
+			<-releaseWrite
+			cfg = config.Normalize(next)
+			return nil
+		},
+	})
+	defer v.Dispose()
+	waitSettingsIdle(t, v)
+	v.startAddingService(id)
+	v.editServiceName(id, "Relay")
+	v.editServiceCredential(id, keys.OpenAIKeyFor(id), "sample")
+	v.saveService(id)
+	<-created
+	v.mu.Lock()
+	next := cloneSettings(v.settings)
+	next.TargetLanguage = "ja"
+	v.enqueueSaveLocked(next)
+	v.mu.Unlock()
+	close(releaseCreate)
+	<-writing
+	tt := ui.NewTester(v.Render, 980, 700)
+	tt.Frame()
+	_, visible := tt.Find("启用Relay")
+	selected := v.selectedService
+	close(releaseWrite)
+	waitSettingsIdle(t, v)
+	if !visible || selected != id || v.settings.TargetLanguage != "ja" {
+		t.Fatalf("created service visible=%t, selected=%q, target=%q", visible, selected, v.settings.TargetLanguage)
 	}
 }

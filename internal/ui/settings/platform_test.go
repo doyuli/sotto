@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"context"
 	"fmt"
 	"image/png"
 	"os"
@@ -10,6 +11,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/config"
+	"sotto/internal/keys"
+	"sotto/internal/mdict"
 )
 
 func TestSettingsPlatformShortcutPresentation(t *testing.T) {
@@ -65,6 +68,75 @@ func TestSettingsPlatformShortcutPresentation(t *testing.T) {
 					tt.Frame()
 					save("unbound")
 				}
+			})
+		}
+	}
+}
+
+func TestSettingsPlatformServicesPreview(t *testing.T) {
+	output := os.Getenv("SOTTO_SETTINGS_PREVIEW")
+	if output == "" {
+		return
+	}
+	if err := os.MkdirAll(output, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, dark := range []bool{false, true} {
+		for _, size := range [][2]int{{820, 560}, {980, 700}} {
+			width, height := size[0], size[1]
+			t.Run(fmt.Sprintf("dark=%t/width=%d", dark, width), func(t *testing.T) {
+				cfg := config.Default()
+				cfg.Services.OpenAICompatible = []config.OpenAIOptions{
+					{ID: "openai-deepseek", Name: "DeepSeek", BaseURL: "https://api.deepseek.com/v1", Model: "deepseek-chat"},
+				}
+				cfg.Services.Enabled = []string{"index-translate", "youdaoweb", "openai-deepseek"}
+				cfg = config.Normalize(cfg)
+				v := NewView(TabServices, cfg, Actions{
+					Credentials: func(string) (CredentialStatus, error) {
+						return CredentialStatus{
+							Stored:     []string{keys.OpenAIKeyFor("openai-deepseek"), keys.DeeplKey},
+							Configured: []string{"openai-deepseek", "deepl"},
+						}, nil
+					},
+					DeeplUsage: func(context.Context) (DeeplUsage, error) {
+						return DeeplUsage{Used: 12000, Limit: 500000}, nil
+					},
+					MDictBooks: func() []mdict.Book {
+						return []mdict.Book{
+							{ID: "oxford", Title: "牛津高阶英汉双解词典", Path: "/Users/demo/Dicts/oald.mdx"},
+						}
+					},
+					ImportMDict: func(context.Context, string) error { return nil },
+				})
+				defer v.Dispose()
+				waitSettingsIdle(t, v)
+				tt := ui.NewTester(v.Render, width, height)
+				tt.SetDark(dark)
+				tt.Frame()
+				save := func(state string) {
+					t.Helper()
+					f, err := os.Create(filepath.Join(output, fmt.Sprintf("services-%d-dark-%t-%s.png", width, dark, state)))
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer f.Close()
+					if err := png.Encode(f, tt.Image()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				save("bilibili")
+				if width == 980 {
+					settingsClick(t, tt, "Google")
+					save("google")
+					settingsClick(t, tt, "词典")
+					save("dictionary")
+				}
+				settingsClick(t, tt, "DeepSeek")
+				save("selected")
+				settingsClick(t, tt, "添加服务")
+				save("add-catalog")
+				settingsClick(t, tt, "添加OpenAI 兼容服务")
+				save("add-openai")
 			})
 		}
 	}

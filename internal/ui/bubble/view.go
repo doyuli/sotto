@@ -1344,7 +1344,7 @@ func renderCardHeader(c *ui.Context, p bubblePalette, title string, collapsed, s
 func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card *bubbleCard, hit *translate.MDictHit) bool {
 	hasContent := hit != nil || card.Text != ""
 	collapsed := v.collapsed[svc]
-	title := shared.ServiceName(svc)
+	title := shared.ServiceDisplayName(v.settings.Services, svc)
 	var goBack func()
 	if hit != nil {
 		collapsed = v.expandedMDict != hit.ID

@@ -495,3 +495,49 @@ func TestTrayClickActionNormalizeAndRoundTrip(t *testing.T) {
 		t.Fatalf("Load() trayClickAction = %q, err = %v", got.TrayClickAction, err)
 	}
 }
+
+func TestOpenAICompatibleServicesNormalizeAndRemove(t *testing.T) {
+	cfg := Default()
+	cfg.Services.OpenAI.Name = " 官方 OpenAI "
+	cfg.Services.OpenAICompatible = []OpenAIOptions{
+		{ID: "openai-1111", Name: " DeepSeek ", BaseURL: " https://api.deepseek.com/v1 ", Model: " deepseek-chat "},
+		{ID: "openai-1111", Name: "Duplicate"},
+		{ID: "invalid-id", Name: "Invalid"},
+		{ID: "openai-2222", Name: " ", BaseURL: "", Model: ""},
+	}
+	cfg.Services.Enabled = []string{"openai-1111", "openai-stale"}
+	cfg.Services.Order = []string{"openai-stale", "openai-1111"}
+	cfg.Services.TranslationInstructions = map[string]string{
+		"openai-1111":  " 保留代码术语 ",
+		"openai-stale": "should drop",
+	}
+
+	got := Normalize(cfg)
+	if got.Services.OpenAIName("openai") != "官方 OpenAI" {
+		t.Fatalf("primary OpenAI name = %q", got.Services.OpenAIName("openai"))
+	}
+	if len(got.Services.OpenAICompatible) != 2 {
+		t.Fatalf("custom count = %d, want 2: %+v", len(got.Services.OpenAICompatible), got.Services.OpenAICompatible)
+	}
+	if got.Services.OpenAIName("openai-1111") != "DeepSeek" || got.Services.OpenAIName("openai-2222") != "OpenAI 兼容" {
+		t.Fatalf("unexpected custom names: %q / %q", got.Services.OpenAIName("openai-1111"), got.Services.OpenAIName("openai-2222"))
+	}
+	if got.Services.OpenAICompatible[1].BaseURL != Default().Services.OpenAI.BaseURL || got.Services.OpenAICompatible[1].Model != Default().Services.OpenAI.Model {
+		t.Fatalf("empty custom options did not default: %+v", got.Services.OpenAICompatible[1])
+	}
+	if !slices.Equal(got.Services.Enabled, []string{"openai-1111"}) || slices.Contains(got.Services.Order, "openai-stale") {
+		t.Fatalf("stale custom ID was not pruned: enabled=%v order=%v", got.Services.Enabled, got.Services.Order)
+	}
+	if !slices.Contains(got.Services.Order, "openai-2222") {
+		t.Fatalf("custom ID missing from order: %v", got.Services.Order)
+	}
+	if got.Services.TranslationInstructionsFor("openai-1111") != "保留代码术语" || got.Services.TranslationInstructions["openai-stale"] != "" {
+		t.Fatalf("unexpected instructions: %+v", got.Services.TranslationInstructions)
+	}
+
+	got.Services.RemoveOpenAICompatible("openai-1111")
+	if got.Services.IsOpenAICompatible("openai-1111") || slices.Contains(got.Services.Enabled, "openai-1111") ||
+		slices.Contains(got.Services.Order, "openai-1111") || got.Services.TranslationInstructions["openai-1111"] != "" {
+		t.Fatalf("RemoveOpenAICompatible left state behind: %+v", got.Services)
+	}
+}

@@ -14,9 +14,11 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"sotto/internal/config"
 	"sotto/internal/history"
 	"sotto/internal/naming"
 	"sotto/internal/translate"
+	"sotto/internal/ui/shared"
 )
 
 type harness struct {
@@ -224,6 +226,38 @@ func TestHistoryBrowseWithArrowKeysAndCopyFirstTranslation(t *testing.T) {
 				t.Fatalf("Enter copied %q, closed %d windows", h.copied, h.closed)
 			}
 		})
+	}
+}
+
+func TestHistoryCustomProviderLabelAndCopyAfterRemoval(t *testing.T) {
+	// Labels follow configuration changes while copy and retry stay keyed by provider ID.
+	const id = "openai-relay"
+	h := newHarness(t)
+	services := config.ServiceSettings{OpenAICompatible: []config.OpenAIOptions{{ID: id, Name: "First name"}}}
+	h.view.actions.ServiceName = func(id string) string { return shared.ServiceDisplayName(services, id) }
+	h.providers = []string{id}
+	r := h.store.Begin(history.Key{Text: "hello", SourceLang: "en", TargetLang: "ja"}, h.providers)
+	ok, err := h.store.Record(t.Context(), r, id, "こんにちは", history.ResultTranslation)
+	r.Done()
+	if !ok || err != nil {
+		t.Fatalf("fixture: %t, %v", ok, err)
+	}
+	h.open()
+	if !h.ui.HasText("First name") {
+		t.Fatal("saved result did not use its custom display name")
+	}
+	services.OpenAICompatible[0].Name = "New name"
+	h.ui.Frame()
+	h.click("复制 New name 译文")
+	services.RemoveOpenAICompatible(id)
+	h.providers = nil
+	h.ui.Frame()
+	if _, ok := h.ui.Find("重译 OpenAI 兼容 译文"); ok {
+		t.Fatal("removed provider still offers retry")
+	}
+	h.click("复制 OpenAI 兼容 译文")
+	if !slices.Equal(h.copied, []string{"こんにちは", "こんにちは"}) {
+		t.Fatalf("copied %q", h.copied)
 	}
 }
 

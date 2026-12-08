@@ -23,6 +23,7 @@ import (
 	"sotto/internal/selection"
 	"sotto/internal/translate"
 	"sotto/internal/ui/history"
+	"sotto/internal/ui/shared"
 	"sotto/internal/usermessage"
 )
 
@@ -232,6 +233,7 @@ func (a *application) showHistory() {
 		Speak:        a.speaker.Speak,
 		Close:        func() { w.Close() },
 		OpenServices: func() { a.showServiceSettings(w) },
+		ServiceName:  func(id string) string { return shared.ServiceDisplayName(a.settings().Services, id) },
 		Options: func() ([]string, []string) {
 			cfg := a.settings()
 			return enabledHistoryProviders(cfg.Services), cfg.CopyFormats
@@ -315,11 +317,9 @@ func (a *application) showHistory() {
 	a.focusHistory(work)
 }
 
-var knownHistoryProviders = config.Default().Services.Order
-
 func enabledHistoryProviders(services config.ServiceSettings) []string {
 	return slices.DeleteFunc(slices.Clone(services.Order), func(id string) bool {
-		return !slices.Contains(services.Enabled, id) || !slices.Contains(knownHistoryProviders, id)
+		return !slices.Contains(services.Enabled, id) || !services.KnowsService(id)
 	})
 }
 

@@ -5,9 +5,12 @@ package keys
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/egoist/mygo"
+
+	"sotto/internal/config"
 )
 
 // The keyring entries, by service.
@@ -50,10 +53,35 @@ func (Store) Set(name, value string) error {
 	return mygo.Secrets.Set(name, []byte(value))
 }
 
+// OpenAIKeyFor returns the keyring entry name for "openai" or a custom OpenAI-compatible ID.
+func OpenAIKeyFor(service string) string {
+	if config.IsOpenAICompatibleID(service) {
+		return service + "-key"
+	}
+	return ""
+}
+
+// NamesFor returns all built-in keyring entries plus any entries for the given extra services.
+func NamesFor(services ...string) []string {
+	names := slices.Clone(Names)
+	for _, key := range ForServices(services...) {
+		if !slices.Contains(names, key) {
+			names = append(names, key)
+		}
+	}
+	return names
+}
+
 // ForServices includes optional request credentials as well as required ones.
 func ForServices(services ...string) []string {
 	var names []string
 	for _, service := range services {
+		if key := OpenAIKeyFor(service); key != "" {
+			if !slices.Contains(names, key) {
+				names = append(names, key)
+			}
+			continue
+		}
 		for _, name := range serviceKeys[service] {
 			if !slices.Contains(names, name) {
 				names = append(names, name)
@@ -64,7 +92,7 @@ func ForServices(services ...string) []string {
 }
 
 var serviceKeys = map[string][]string{
-	"deepl": {DeeplKey}, "openai": {OpenAIKey},
+	"deepl":       {DeeplKey},
 	"siliconflow": {SiliconFlowKey}, "zhipu": {ZhipuKey},
 	"baidu": {BaiduAppID, BaiduKey}, "tencent": {TencentSecretID, TencentSecretKey},
 	"youdao": {YoudaoAppKey, YoudaoSecret}, "azure": {AzureKey, AzureRegion},
@@ -87,7 +115,7 @@ func (s snapshotData) Get(name string) string { return s.values[name] }
 func (s snapshotData) Err(names ...string) error {
 	var errs []error
 	if len(names) == 0 {
-		names = Names
+		names = slices.Sorted(maps.Keys(s.failures))
 	}
 	for _, name := range names {
 		if err := s.failures[name]; err != nil {

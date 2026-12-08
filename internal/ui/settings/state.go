@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -44,6 +43,7 @@ type Actions struct {
 	SaveOpenAtLogin        func(bool) error
 	Credentials            func(service string) (CredentialStatus, error)
 	SaveService            func(name string, changes ServiceChanges) (ServiceSaveResult, error)
+	DeleteService          func(name string) error
 	TestService            func(ctx context.Context, name string) string
 	DiscoverMagpie         func(context.Context, int) (translate.MagpieGateway, error)
 	OpenKeyPage            func(service string) error
@@ -59,6 +59,8 @@ type Actions struct {
 // ServiceChanges contains only edited fields. Nil options are unchanged,
 // empty options restore defaults, and empty credential values remove credentials.
 type ServiceChanges struct {
+	Create                  bool
+	Name                    *string
 	BaseURL                 *string
 	Port                    *string
 	Model                   *string
@@ -71,6 +73,7 @@ type ServiceSaveResult struct {
 }
 
 type serviceDraft struct {
+	name                    *string
 	baseURL                 *string
 	port                    *string
 	model                   *string
@@ -87,10 +90,6 @@ type serviceTestStatus struct {
 	testing bool
 	result  string
 	isError bool
-}
-
-type serviceRowHandles struct {
-	setup, ready, toggle ui.Handle
 }
 
 type View struct {
@@ -113,7 +112,7 @@ type View struct {
 	usageLoaded      bool
 	windowGeneration uint64
 	probeCancels     map[string]context.CancelFunc
-	serviceHandles   map[string]*serviceRowHandles
+	serviceToggles   map[string]*ui.Handle
 	focusService     string
 
 	openAtLogin              *bool // Last observed system state, independent of the saved preference.
@@ -133,13 +132,16 @@ type View struct {
 	magpie            magpieStatus
 	magpieCancel      context.CancelFunc
 
-	expanded       map[string]bool
-	serviceDrafts  map[string]serviceDraft
-	serviceSaving  map[string]bool
-	testStatuses   map[string]serviceTestStatus
-	deeplUsageText string
-	deeplUsagePct  float64
-	drag           settingsDragState
+	selectedService string
+	addingMode      bool
+	addingService   string
+	deletingService string
+	serviceDrafts   map[string]serviceDraft
+	serviceSaving   map[string]bool
+	testStatuses    map[string]serviceTestStatus
+	deeplUsageText  string
+	deeplUsagePct   float64
+	drag            settingsDragState
 
 	hotkeyListening string
 	hotkeyPending   string
@@ -158,13 +160,12 @@ func NewView(initialTab Tab, cfg config.Settings, actions Actions) *View {
 		probeCancels:     make(map[string]context.CancelFunc),
 		credentialErrors: make(map[string]string),
 		credentialReads:  make(map[string]bool),
-		serviceHandles:   make(map[string]*serviceRowHandles),
+		serviceToggles:   make(map[string]*ui.Handle),
 		activeTab:        initialTab,
 		settings:         cloneSettings(cfg),
 		taskWake:         make(chan struct{}, 1),
 		taskStop:         make(chan struct{}),
 		taskDone:         make(chan struct{}),
-		expanded:         make(map[string]bool),
 		serviceDrafts:    make(map[string]serviceDraft),
 		serviceSaving:    make(map[string]bool),
 		testStatuses:     make(map[string]serviceTestStatus),
@@ -186,9 +187,7 @@ func NewView(initialTab Tab, cfg config.Settings, actions Actions) *View {
 
 func cloneSettings(cfg config.Settings) config.Settings {
 	out := cfg
-	out.Services.Enabled = slices.Clone(cfg.Services.Enabled)
-	out.Services.Order = slices.Clone(cfg.Services.Order)
-	out.Services.TranslationInstructions = maps.Clone(cfg.Services.TranslationInstructions)
+	out.Services = cfg.Services.Clone()
 	out.CopyFormats = slices.Clone(cfg.CopyFormats)
 	return out
 }
@@ -230,6 +229,9 @@ func (v *View) SetActiveTab(tab Tab) {
 			delete(v.testStatuses, name)
 		}
 		clear(v.serviceDrafts)
+		v.addingMode = false
+		v.addingService = ""
+		v.deletingService = ""
 		v.cancelMagpieLocked()
 	}
 	v.activeTab = tab
@@ -484,6 +486,7 @@ func (v *View) runTaskLoop() {
 func (v *View) DetachWindow() {
 	v.mu.Lock()
 	v.windowGeneration++
+	v.credentials = CredentialStatus{}
 	v.credentialsLoaded = false
 	v.historyPrompt = nil
 	v.globalInstructionsDraft = nil
@@ -497,7 +500,10 @@ func (v *View) DetachWindow() {
 	}
 	v.hotkeyListening = ""
 	v.hotkeyEditor = ""
-	v.expanded = make(map[string]bool)
+	v.selectedService = ""
+	v.addingMode = false
+	v.addingService = ""
+	v.deletingService = ""
 	v.testStatuses = make(map[string]serviceTestStatus)
 	v.drag.clear()
 	v.focusService = ""
@@ -525,7 +531,7 @@ func (v *View) refreshCredentialsAsync(name string) {
 			v.applyCredentialStatusLocked(name, status, err)
 		}
 		loadUsage := !disposed && err == nil && (name == "" || name == "deepl") &&
-			v.expanded["deepl"] && slices.Contains(v.credentials.Stored, keys.DeeplKey)
+			!v.addingMode && v.selectedService == "deepl" && slices.Contains(v.credentials.Stored, keys.DeeplKey)
 		v.mu.Unlock()
 		if loadUsage {
 			v.loadDeeplUsageAsync()
@@ -610,8 +616,8 @@ func (v *View) loadDeeplUsageAsync() {
 		return
 	}
 	v.mu.Lock()
-	if v.disposed || !v.expanded["deepl"] || v.usageCancel != nil || v.usageLoaded ||
-		v.serviceSaving["deepl"] || v.credentialErrors["deepl"] != "" {
+	if v.disposed || v.activeTab != TabServices || v.addingMode || v.selectedService != "deepl" ||
+		v.usageCancel != nil || v.usageLoaded || v.serviceSaving["deepl"] || v.credentialErrors["deepl"] != "" {
 		v.mu.Unlock()
 		return
 	}
@@ -648,11 +654,139 @@ func (v *View) loadDeeplUsageAsync() {
 	}()
 }
 
+func credentialFieldsFor(name string) []serviceCredentialField {
+	if fields, ok := serviceCredentialFields[name]; ok {
+		return fields
+	}
+	if key := keys.OpenAIKeyFor(name); key != "" {
+		return []serviceCredentialField{{name: key, label: "API Key", placeholder: "sk-…"}}
+	}
+	return nil
+}
+
+// Saved custom endpoints stay editable even if their key is removed externally.
+func (v *View) needsServiceSetupLocked(name string) bool {
+	services := v.settings.Services
+	if name == "magpie" {
+		return v.magpie.gateway.Port == 0 && services.Magpie == (config.MagpieOptions{}) && services.TranslationInstructions[name] == "" && !slices.Contains(services.Enabled, name)
+	}
+	if config.IsOpenAICompatibleID(name) {
+		legacyConfigured := services.OpenAI != defaultServiceSettings.OpenAI || services.TranslationInstructions["openai"] != "" || slices.Contains(services.Enabled, "openai")
+		if name != "openai" || legacyConfigured {
+			return false
+		}
+	}
+	return len(credentialFieldsFor(name)) != 0 && v.credentialErrors[name] == "" && !slices.Contains(v.credentials.Configured, name)
+}
+
 func (v *View) serviceOnLocked(name string) bool {
-	fields := serviceCredentialFields[name]
+	fields := credentialFieldsFor(name)
 	keyless := len(fields) == 0
 	return slices.Contains(v.settings.Services.Enabled, name) &&
 		(keyless || slices.Contains(v.credentials.Configured, name))
+}
+
+func (v *View) selectService(name string) {
+	v.mu.Lock()
+	if v.disposed {
+		v.mu.Unlock()
+		return
+	}
+	v.addingMode = false
+	v.addingService = ""
+	v.selectedService = name
+	loadUsage := name == "deepl" && slices.Contains(v.credentials.Stored, keys.DeeplKey)
+	v.mu.Unlock()
+	if loadUsage {
+		v.loadDeeplUsageAsync()
+	}
+	if name == "dictionary" {
+		v.RefreshMDictBooks()
+	}
+	if name == "magpie" {
+		v.RefreshMagpieAsync()
+	}
+}
+
+func (v *View) openAddService() {
+	v.mu.Lock()
+	if v.disposed {
+		v.mu.Unlock()
+		return
+	}
+	v.addingMode = true
+	v.addingService = ""
+	v.mu.Unlock()
+}
+
+func (v *View) startAddingService(name string) {
+	v.mu.Lock()
+	if v.disposed {
+		v.mu.Unlock()
+		return
+	}
+	v.addingMode = true
+	v.addingService = name
+	v.mu.Unlock()
+	if name == "magpie" {
+		v.RefreshMagpieAsync()
+	}
+}
+
+func (v *View) backFromAddService() {
+	v.mu.Lock()
+	if v.addingService != "" && !v.serviceSaving[v.addingService] {
+		delete(v.serviceDrafts, v.addingService)
+		delete(v.testStatuses, v.addingService)
+	}
+	v.addingService = ""
+	v.mu.Unlock()
+}
+
+func (v *View) closeAddService() {
+	v.mu.Lock()
+	if v.addingService != "" && v.serviceSaving[v.addingService] {
+		v.mu.Unlock()
+		return
+	}
+	if v.addingService != "" {
+		delete(v.serviceDrafts, v.addingService)
+		delete(v.testStatuses, v.addingService)
+	}
+	v.addingMode = false
+	v.addingService = ""
+	v.mu.Unlock()
+}
+
+func (v *View) canDeleteServiceLocked(name string) bool {
+	if name == "" || v.serviceSaving[name] || v.testStatuses[name].testing {
+		return false
+	}
+	if name == "magpie" {
+		return v.settings.Services.Magpie != (config.MagpieOptions{}) || v.settings.Services.TranslationInstructions[name] != ""
+	}
+	if v.settings.Services.IsOpenAICompatible(name) {
+		return true
+	}
+	fields := credentialFieldsFor(name)
+	return len(fields) > 0 && (slices.Contains(v.credentials.Configured, name) || v.hasStoredCredentialLocked(fields))
+}
+
+func (v *View) hasStoredCredentialLocked(fields []serviceCredentialField) bool {
+	for _, field := range fields {
+		if slices.Contains(v.credentials.Stored, field.name) {
+			return true
+		}
+	}
+	return false
+}
+
+func (v *View) promptDeleteService(name string) {
+	v.mu.Lock()
+	if !v.disposed && v.canDeleteServiceLocked(name) {
+		v.deletingService = name
+	}
+	v.mu.Unlock()
 }
 
 func (v *View) canEditServiceLocked(name string) bool {
@@ -660,7 +794,7 @@ func (v *View) canEditServiceLocked(name string) bool {
 }
 
 func (v *View) updateServiceDraftLocked(name string, draft serviceDraft) {
-	if draft.baseURL == nil && draft.port == nil && draft.model == nil && draft.translationInstructions == nil && len(draft.credentials) == 0 {
+	if draft.name == nil && draft.baseURL == nil && draft.port == nil && draft.model == nil && draft.translationInstructions == nil && len(draft.credentials) == 0 {
 		delete(v.serviceDrafts, name)
 	} else {
 		v.serviceDrafts[name] = draft
@@ -675,26 +809,50 @@ func changedOption(value, saved string) *string {
 	return &value
 }
 
+func (v *View) editServiceName(name, value string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if !v.canEditServiceLocked(name) || !config.IsOpenAICompatibleID(name) {
+		return
+	}
+	saved := ""
+	if opts := v.settings.Services.OpenAIOptionsFor(name); opts != nil {
+		saved = opts.Name
+	}
+	draft := v.serviceDrafts[name]
+	draft.name = changedOption(value, saved)
+	v.updateServiceDraftLocked(name, draft)
+}
+
 func (v *View) editServiceBaseURL(name, value string) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if !v.canEditServiceLocked(name) || name != "openai" {
+	if !v.canEditServiceLocked(name) || !config.IsOpenAICompatibleID(name) {
 		return
 	}
+	saved := ""
+	if opts := v.settings.Services.OpenAIOptionsFor(name); opts != nil {
+		saved = opts.BaseURL
+	}
 	draft := v.serviceDrafts[name]
-	draft.baseURL = changedOption(value, v.settings.Services.OpenAI.BaseURL)
+	draft.baseURL = changedOption(value, saved)
 	v.updateServiceDraftLocked(name, draft)
 }
 
 func (v *View) editServiceModel(name, value string) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	saved := v.settings.Services.Model(name)
-	if !v.canEditServiceLocked(name) || saved == nil {
+	if !v.canEditServiceLocked(name) {
+		return
+	}
+	saved := ""
+	if ptr := v.settings.Services.Model(name); ptr != nil {
+		saved = *ptr
+	} else if !config.IsOpenAICompatibleID(name) {
 		return
 	}
 	draft := v.serviceDrafts[name]
-	draft.model = changedOption(value, *saved)
+	draft.model = changedOption(value, saved)
 	v.updateServiceDraftLocked(name, draft)
 }
 
@@ -704,8 +862,9 @@ func (v *View) editServiceTranslationInstructions(name, value string) {
 	if !v.canEditServiceLocked(name) || !config.SupportsTranslationInstructions(name) {
 		return
 	}
+	saved := v.settings.Services.TranslationInstructions[name]
 	draft := v.serviceDrafts[name]
-	draft.translationInstructions = changedOption(value, v.settings.Services.TranslationInstructions[name])
+	draft.translationInstructions = changedOption(value, saved)
 	v.updateServiceDraftLocked(name, draft)
 }
 
@@ -756,6 +915,28 @@ func (v *View) discardService(name string) {
 	}
 }
 
+// Service edits commit independently of queued preferences. Publish the saved
+// options immediately while preserving pending toggles, ordering and other form edits.
+func (v *View) readServiceSettingsLocked(name string, disabled bool) {
+	if v.actions.GetSettings == nil {
+		return
+	}
+	current := v.actions.GetSettings()
+	if v.pendingWrites == 0 {
+		v.setSettingsLocked(current)
+		return
+	}
+	pending := v.settings
+	current.Services.Order = pending.Services.Order
+	current.Services.Enabled = pending.Services.Enabled
+	if disabled {
+		current.Services.Enabled = slices.DeleteFunc(slices.Clone(current.Services.Enabled), func(id string) bool { return id == name })
+	}
+	pending.Services = current.Services
+	// Normalize adds new instances to the order and prunes deleted ones.
+	v.setSettingsLocked(config.Normalize(pending))
+}
+
 func (v *View) saveService(name string) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -763,8 +944,14 @@ func (v *View) saveService(name string) {
 	if !v.canEditServiceLocked(name) || !dirty {
 		return
 	}
+	create := v.addingService == name && config.IsOpenAICompatibleID(name) && !v.settings.Services.IsOpenAICompatible(name)
+	if create && strings.TrimSpace(draft.credentials[keys.OpenAIKeyFor(name)].value) == "" {
+		v.testStatuses[name] = serviceTestStatus{result: "请输入 API Key", isError: true}
+		return
+	}
 	changes := ServiceChanges{
-		BaseURL: draft.baseURL, Port: draft.port, Model: draft.model,
+		Create: create,
+		Name:   draft.name, BaseURL: draft.baseURL, Port: draft.port, Model: draft.model,
 		TranslationInstructions: draft.translationInstructions,
 	}
 	if len(draft.credentials) != 0 {
@@ -793,20 +980,23 @@ func (v *View) saveService(name string) {
 		var status CredentialStatus
 		var credErr error
 		readCredentials := len(changes.Credentials) != 0 && v.actions.Credentials != nil
+		if changes.Create && writeErr != nil {
+			readCredentials = false
+		}
 		if readCredentials {
 			status, credErr = v.actions.Credentials(name)
 		}
 		v.mu.Lock()
 		disposed := v.disposed
 		if !disposed {
-			v.serviceSaving[name] = false
+			delete(v.serviceSaving, name)
 			if writeErr != nil {
 				v.testStatuses[name] = serviceTestStatus{result: usermessage.Format("保存失败", writeErr), isError: true}
 			} else {
 				delete(v.serviceDrafts, name)
 				v.testStatuses[name] = serviceTestStatus{result: "配置已保存"}
 				if result.Disabled {
-					v.pendingToast = shared.ServiceName(name) + " 已停用"
+					v.pendingToast = shared.ServiceDisplayName(v.settings.Services, name) + " 已停用"
 				}
 			}
 			if readCredentials {
@@ -831,11 +1021,21 @@ func (v *View) saveService(name string) {
 					})
 				}
 			}
-			if v.pendingWrites == 0 && v.actions.GetSettings != nil {
-				v.setSettingsLocked(v.actions.GetSettings())
+			v.readServiceSettingsLocked(name, result.Disabled)
+			if writeErr == nil && v.addingMode && v.addingService == name {
+				fields := credentialFieldsFor(name)
+				ready := len(fields) == 0 || (credErr == nil && slices.Contains(v.credentials.Configured, name))
+				if changes.Create || ready {
+					v.addingMode = false
+					v.addingService = ""
+					v.selectedService = name
+					v.focusService = name
+				} else if credErr == nil {
+					v.testStatuses[name] = serviceTestStatus{result: "已保存部分凭证，请补全其余凭证"}
+				}
 			}
 		}
-		loadUsage := !disposed && credErr == nil && name == "deepl" && v.expanded[name] && slices.Contains(v.credentials.Stored, keys.DeeplKey)
+		loadUsage := !disposed && credErr == nil && name == "deepl" && !v.addingMode && v.selectedService == "deepl" && slices.Contains(v.credentials.Stored, keys.DeeplKey)
 		v.mu.Unlock()
 		if loadUsage {
 			v.loadDeeplUsageAsync()
@@ -844,6 +1044,56 @@ func (v *View) saveService(name string) {
 			v.invalidate()
 		}
 	})
+}
+
+func (v *View) deleteService(name string) {
+	v.mu.Lock()
+	if v.disposed || !v.canDeleteServiceLocked(name) {
+		v.mu.Unlock()
+		return
+	}
+	custom := name != "openai" && v.settings.Services.IsOpenAICompatible(name)
+	if name == "deepl" {
+		v.resetUsageLocked()
+	}
+	displayName := shared.ServiceDisplayName(v.settings.Services, name)
+	v.serviceSaving[name] = true
+	v.enqueueTaskLocked(func() {
+		var err error
+		if v.actions.DeleteService != nil {
+			err = v.actions.DeleteService(name)
+		} else {
+			err = errors.New("无法删除服务")
+		}
+		v.mu.Lock()
+		disposed := v.disposed
+		if !disposed {
+			delete(v.serviceSaving, name)
+			if err != nil {
+				v.pendingToast = usermessage.Format("删除失败", err)
+			} else {
+				delete(v.serviceDrafts, name)
+				delete(v.testStatuses, name)
+				v.applyCredentialStatusLocked(name, CredentialStatus{}, nil)
+				v.readServiceSettingsLocked(name, true)
+				if v.selectedService == name {
+					v.selectedService = ""
+				}
+				if custom {
+					delete(v.serviceToggles, name)
+					delete(v.probeCancels, name)
+					v.pendingToast = displayName + " 已删除"
+				} else {
+					v.pendingToast = displayName + " 配置已移除"
+				}
+			}
+		}
+		v.mu.Unlock()
+		if !disposed {
+			v.invalidate()
+		}
+	})
+	v.mu.Unlock()
 }
 
 func (v *View) testConnection(name string) {
@@ -901,7 +1151,7 @@ func (v *View) applyDragOrderLocked(preview []string) {
 	order := slices.Clone(v.settings.Services.Order)
 	pi := 0
 	for i, s := range order {
-		if _, ok := serviceCredentialFields[s]; ok && v.serviceOnLocked(s) && pi < len(preview) {
+		if v.settings.Services.KnowsService(s) && v.serviceOnLocked(s) && pi < len(preview) {
 			order[i] = preview[pi]
 			pi++
 		}

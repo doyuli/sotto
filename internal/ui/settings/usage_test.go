@@ -26,7 +26,7 @@ func TestSettingsUsageReusesQueryAndCancelsOnClose(t *testing.T) {
 			return DeeplUsage{}, ctx.Err()
 		}})
 		defer v.Dispose()
-		v.expanded["deepl"] = true
+		v.selectedService = "deepl"
 		v.loadDeeplUsageAsync()
 		synctest.Wait()
 		v.loadDeeplUsageAsync()
@@ -42,7 +42,7 @@ func TestSettingsUsageReusesQueryAndCancelsOnClose(t *testing.T) {
 			t.Fatal("completed usage was not reused")
 		}
 		v.DetachWindow()
-		v.expanded["deepl"] = true
+		v.selectedService = "deepl"
 		v.loadDeeplUsageAsync()
 		synctest.Wait()
 		if calls != 2 {
@@ -53,7 +53,7 @@ func TestSettingsUsageReusesQueryAndCancelsOnClose(t *testing.T) {
 		if pending.Err() != context.Canceled {
 			t.Fatal("window closure did not cancel usage request")
 		}
-		v.expanded["deepl"] = true
+		v.selectedService = "deepl"
 		v.loadDeeplUsageAsync()
 		synctest.Wait()
 		v.Dispose()
@@ -81,7 +81,7 @@ func TestSettingsUsageFailureCanRetry(t *testing.T) {
 			return DeeplUsage{Used: 4, Limit: 10}, nil
 		}})
 		defer v.Dispose()
-		v.expanded["deepl"] = true
+		v.selectedService = "deepl"
 		v.loadDeeplUsageAsync()
 		synctest.Wait()
 		if v.deeplUsageText != "额度查询失败" {
@@ -116,7 +116,7 @@ func TestSettingsUsageSaveFinishingAfterCloseDoesNotQuery(t *testing.T) {
 		})
 		defer v.Dispose()
 		synctest.Wait()
-		v.expanded["deepl"] = true
+		v.selectedService = "deepl"
 		v.editServiceCredential("deepl", keys.DeeplKey, "new-key")
 		v.saveService("deepl")
 		synctest.Wait()
@@ -173,7 +173,7 @@ func TestSettingsUsageKeyChangeCancelsAndRejectsOldResult(t *testing.T) {
 				})
 				defer v.Dispose()
 				synctest.Wait()
-				v.expanded["deepl"] = true
+				v.selectedService = "deepl"
 				v.loadDeeplUsageAsync()
 				synctest.Wait()
 				if clear {

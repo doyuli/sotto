@@ -2,8 +2,10 @@ package keys
 
 import (
 	"errors"
-	"github.com/egoist/mygo"
+	"slices"
 	"testing"
+
+	"github.com/egoist/mygo"
 )
 
 func TestSnapshotDistinguishesMissingAndUnreadable(t *testing.T) {
@@ -31,5 +33,27 @@ func TestKeylessSnapshotDoesNotReadSystemCredentials(t *testing.T) {
 	got := snapshot(ForServices("google", "index-translate"), func(string) ([]byte, error) { t.Fatal("read unrelated credentials"); return nil, nil })
 	if got.Err() != nil {
 		t.Fatal(got.Err())
+	}
+}
+
+func TestOpenAICompatibleKeys(t *testing.T) {
+	if got := OpenAIKeyFor("openai"); got != OpenAIKey {
+		t.Fatalf("OpenAIKeyFor(openai) = %q, want %q", got, OpenAIKey)
+	}
+	if got := OpenAIKeyFor("openai-abc123"); got != "openai-abc123-key" {
+		t.Fatalf("OpenAIKeyFor(openai-abc123) = %q", got)
+	}
+	if got := OpenAIKeyFor("google"); got != "" {
+		t.Fatalf("OpenAIKeyFor(google) = %q, want empty", got)
+	}
+	names := NamesFor("openai-abc123", "openai-abc123")
+	if !slices.Equal(names, append(slices.Clone(Names), "openai-abc123-key")) {
+		t.Fatalf("unexpected keyring entries: %v", names)
+	}
+	// An unfiltered status read must surface failures for custom keys too.
+	failure := errors.New("locked")
+	got := snapshot(ForServices("openai-abc123"), func(string) ([]byte, error) { return nil, failure })
+	if !errors.Is(got.Err(), failure) {
+		t.Fatalf("missing custom credential read failure: %v", got.Err())
 	}
 }

@@ -24,6 +24,7 @@ import (
 	"sotto/internal/mdict"
 	"sotto/internal/translate"
 	"sotto/internal/ui/bubble"
+	"sotto/internal/ui/settings"
 )
 
 // Retrying after a user-data path failure used to open the real database with
@@ -279,10 +280,11 @@ func TestHistoryShortcutDoesNotTakeExistingBindingAtStartup(t *testing.T) {
 
 func TestHistoryProviderMenuFollowsEnabledServiceOrder(t *testing.T) {
 	cfg := config.ServiceSettings{
-		Order:   []string{"deepl", "google", "removed-provider", "dictionary", "openai"},
-		Enabled: []string{"openai", "dictionary", "removed-provider", "google"},
+		OpenAICompatible: []config.OpenAIOptions{{ID: "openai-relay"}},
+		Order:            []string{"deepl", "google", "removed-provider", "openai-relay", "dictionary", "openai"},
+		Enabled:          []string{"openai", "dictionary", "removed-provider", "google", "openai-relay"},
 	}
-	if got, want := enabledHistoryProviders(cfg), []string{"google", "dictionary", "openai"}; !slices.Equal(got, want) {
+	if got, want := enabledHistoryProviders(cfg), []string{"google", "openai-relay", "dictionary", "openai"}; !slices.Equal(got, want) {
 		t.Fatalf("enabled history providers=%v, want %v", got, want)
 	}
 }
@@ -360,6 +362,79 @@ func TestHistoryRetranslatesOnlyChosenProvider(t *testing.T) {
 	}
 	if _, err := a.retranslateHistory(ctx, entry, "openai"); !errors.Is(err, history.ErrMissing) || calls.Load() != 2 {
 		t.Fatalf("stale retry contacted provider: %d, %v", calls.Load(), err)
+	}
+}
+
+func TestHistoryCustomServiceRenameRetryAndDelete(t *testing.T) {
+	// Two providers can have the same label. Renaming or removing one must preserve their saved results.
+	const first, second = "openai-alpha", "openai-beta"
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Header.Get("Authorization") != "Bearer alpha" {
+			http.Error(w, "wrong provider", http.StatusUnauthorized)
+			return
+		}
+		io.WriteString(w, `{"choices":[{"finish_reason":"stop","message":{"content":"updated alpha"}}]}`)
+	}))
+	defer server.Close()
+	dir := t.TempDir()
+	ctx := t.Context()
+	cfg := config.Default()
+	cfg.Services.OpenAICompatible = []config.OpenAIOptions{
+		{ID: first, Name: "Relay", BaseURL: server.URL},
+		{ID: second, Name: "Relay", BaseURL: server.URL},
+	}
+	cfg.Services.Enabled = []string{first, second}
+	cfg = config.Normalize(cfg)
+	a := &application{cfg: cfg, cfgPath: filepath.Join(dir, "settings.json"), bubbles: bubble.NewManager(nil, bubble.Actions{}),
+		keys: &serviceTestKeyring{values: map[string]string{keys.OpenAIKeyFor(first): "alpha", keys.OpenAIKeyFor(second): "beta"}}}
+	openStore := func() *history.Store {
+		t.Helper()
+		store, err := history.Open(ctx, dir, historyPolicy(cfg.History), time.Now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return store
+	}
+	a.history = openStore()
+	defer func() { _ = a.history.Close() }()
+	r := a.beginHistory("hello", translate.Request{SourceLang: "en", TargetLang: "ja"}, cfg.Services.Order)
+	a.recordTranslation(ctx, r, translate.Result{Service: first, Text: "old alpha"})
+	a.recordTranslation(ctx, r, translate.Result{Service: second, Text: "old beta"})
+	r.Done()
+	svc := ConfigSvc{a}
+	name := "Renamed"
+	if _, err := svc.SaveService(first, settings.ServiceChanges{Name: &name}); err != nil {
+		t.Fatal(err)
+	}
+	matches, err := a.history.List(ctx, "old beta", history.Cursor{}, 10)
+	if err != nil || len(matches) != 1 || matches[0].SnippetProvider != second {
+		t.Fatalf("search found %+v, %v", matches, err)
+	}
+	entry := matches[0]
+	if _, err := a.retranslateHistory(ctx, entry, first); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteService(first); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.history.Close(); err != nil {
+		t.Fatal(err)
+	}
+	a.history = openStore()
+	a.cfg, err = config.Load(a.cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.retranslateHistory(ctx, entry, first); err == nil || calls.Load() != 1 {
+		t.Fatalf("deleted provider retried: err=%v, calls=%d", err, calls.Load())
+	}
+	for id, want := range map[string]string{first: "updated alpha", second: "old beta"} {
+		got, err := a.history.CopyText(ctx, entry.ID, id)
+		if err != nil || got != want {
+			t.Fatalf("copy %s after reopening: %q, %v", id, got, err)
+		}
 	}
 }
 

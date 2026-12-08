@@ -23,13 +23,19 @@ import (
 // which covers the many relays and local servers that speak the same
 // schema: baseURL and model are the user's to choose.
 type OpenAI struct {
+	ID     string       // empty uses the built-in "openai" service
 	Client *http.Client // nil: the shared client with connection/header timeouts
 }
 
-func (OpenAI) Name() string { return "openai" }
+func (o OpenAI) Name() string {
+	if o.ID != "" {
+		return o.ID
+	}
+	return "openai"
+}
 
-func (OpenAI) Available(k KeyStore, _ config.Settings) bool {
-	return k.Get(keys.OpenAIKey) != ""
+func (o OpenAI) Available(k KeyStore, _ config.Settings) bool {
+	return k.Get(keys.OpenAIKeyFor(o.Name())) != ""
 }
 
 func (o OpenAI) Translate(ctx context.Context, req Request, k KeyStore, cfg config.Settings) (Result, error) {
@@ -41,21 +47,27 @@ func (o OpenAI) Stream(ctx context.Context, req Request, k KeyStore, cfg config.
 }
 
 func (o OpenAI) translate(ctx context.Context, req Request, k KeyStore, cfg config.Settings, stream bool, emit func(Result)) (Result, error) {
-	key := k.Get(keys.OpenAIKey)
+	serviceID := o.Name()
+	opts := cfg.Services.OpenAIOptionsFor(serviceID)
+	if opts == nil {
+		return Result{}, ErrNotConfigured
+	}
+	label := cfg.Services.OpenAIName(serviceID)
+	key := k.Get(keys.OpenAIKeyFor(serviceID))
 	if key == "" {
 		return Result{}, ErrNotConfigured
 	}
 	target := englishName(req.TargetLang)
 	if target == "" {
-		return Result{}, unsupported("OpenAI", req.TargetLang)
+		return Result{}, unsupported(label, req.TargetLang)
 	}
-	base := cfg.Services.OpenAI.BaseURL
+	base := opts.BaseURL
 	if base == "" {
 		base = "https://api.openai.com/v1"
 	}
 	endpoint, err := url.Parse(base)
 	if err != nil {
-		return Result{}, usermessage.Explain(err, "OpenAI："+invalidChatAddress)
+		return Result{}, usermessage.Explain(err, label+"："+invalidChatAddress)
 	}
 	// Keep custom proxy paths verbatim, including escaped and repeated slashes.
 	const completionsPath = "/chat/completions"
@@ -65,22 +77,22 @@ func (o OpenAI) translate(ctx context.Context, req Request, k KeyStore, cfg conf
 	}
 	endpoint.Path += completionsPath
 	endpoint.RawPath = escapedPath + completionsPath
-	model := cfg.Services.OpenAI.Model
+	model := opts.Model
 	if model == "" {
 		model = "gpt-4o-mini"
 	}
 	payload := map[string]any{
 		"model":       model,
-		"messages":    translationMessages(req, target, cfg.Services.TranslationInstructionsFor(o.Name())),
+		"messages":    translationMessages(req, target, cfg.Services.TranslationInstructionsFor(serviceID)),
 		"temperature": 0.1,
 	}
-	choice, err := requestChatCompletion(ctx, o.Client, endpoint.String(), key, payload, "OpenAI", stream, func(text string) {
+	choice, err := requestChatCompletionWithSchema(ctx, o.Client, endpoint.String(), key, payload, label, "OpenAI", stream, func(text string) {
 		if emit != nil {
-			emit(Result{Service: o.Name(), Text: cleanOpenAIText(text), Streaming: true})
+			emit(Result{Service: serviceID, Text: cleanOpenAIText(text), Streaming: true})
 		}
 	})
 	// The reply may wrap the translation in quotes despite the prompt.
-	return Result{Service: o.Name(), Text: cleanOpenAIText(choice.Message.Content)}, err
+	return Result{Service: serviceID, Text: cleanOpenAIText(choice.Message.Content)}, err
 }
 
 func cleanOpenAIText(text string) string {
@@ -113,6 +125,10 @@ const (
 
 // requestChatCompletion shares the wire protocol between independent services.
 func requestChatCompletion(ctx context.Context, client *http.Client, endpoint, key string, payload map[string]any, service string, stream bool, emit func(string)) (choice chatChoice, resultErr error) {
+	return requestChatCompletionWithSchema(ctx, client, endpoint, key, payload, service, service, stream, emit)
+}
+
+func requestChatCompletionWithSchema(ctx context.Context, client *http.Client, endpoint, key string, payload map[string]any, service, schema string, stream bool, emit func(string)) (choice chatChoice, resultErr error) {
 	ctx, activity := newChatActivity(ctx)
 	defer activity.stop()
 	defer func() {
@@ -178,7 +194,7 @@ func requestChatCompletion(ctx context.Context, client *http.Client, endpoint, k
 				body = nil
 			}
 		}
-		return chatChoice{}, chatResponseError(service, resp.StatusCode, key == "", body)
+		return chatChoice{}, chatResponseErrorWithSchema(service, schema, resp.StatusCode, key == "", body)
 	}
 	// Some compatible endpoints ignore stream and return a regular JSON body.
 	// Sniff the body since relays may omit or mislabel the content type.
@@ -222,23 +238,27 @@ func requestChatCompletion(ctx context.Context, client *http.Client, endpoint, k
 			return chatChoice{}, fmt.Errorf("%s：解析响应：%w", service, err)
 		}
 		if len(out.Error) > 0 && string(out.Error) != "null" {
-			return chatChoice{}, chatResponseError(service, http.StatusOK, key == "", body)
+			return chatChoice{}, chatResponseErrorWithSchema(service, schema, http.StatusOK, key == "", body)
 		}
 		if len(out.Choices) == 0 {
 			// Some gateways use code 0 for success; only a non-zero code is an error.
 			if code := strings.Trim(string(out.Code), `"`); code != "" && code != "null" && code != "0" {
-				return chatChoice{}, chatResponseError(service, http.StatusOK, key == "", body)
+				return chatChoice{}, chatResponseErrorWithSchema(service, schema, http.StatusOK, key == "", body)
 			}
 			return chatChoice{}, fmt.Errorf("%s：空响应", service)
 		}
 		return out.Choices[0], chatCompletionError(out.Choices[0], service)
 	}
-	return readChatStream(reader, service, key == "", emit)
+	return readChatStreamWithSchema(reader, service, schema, key == "", emit)
 }
 
 // Each callback is a cumulative snapshot, so Ready can restore a stream without
 // replaying tokens. Only content from the first choice is translation text.
 func readChatStream(reader io.Reader, service string, anonymous bool, emit func(string)) (chatChoice, error) {
+	return readChatStreamWithSchema(reader, service, service, anonymous, emit)
+}
+
+func readChatStreamWithSchema(reader io.Reader, service, schema string, anonymous bool, emit func(string)) (chatChoice, error) {
 	var choice chatChoice
 	var text strings.Builder
 	var data strings.Builder
@@ -267,7 +287,7 @@ func readChatStream(reader io.Reader, service string, anonymous bool, emit func(
 			return false, fmt.Errorf("%s：解析流式响应：%w", service, err)
 		}
 		if len(chunk.Error) > 0 && string(chunk.Error) != "null" {
-			return false, chatResponseError(service, http.StatusOK, anonymous, []byte(payload))
+			return false, chatResponseErrorWithSchema(service, schema, http.StatusOK, anonymous, []byte(payload))
 		}
 		for _, part := range chunk.Choices {
 			if part.Index != 0 {
