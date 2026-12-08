@@ -483,12 +483,42 @@ func (v *View) renderGeneral(c *ui.Context, p settingsPalette) {
 
 	renderSettingsSection(c, p, "应用", func() {
 		v.renderSettingRow(c, p, "主题", "", true, func() {
-			selected := slices.Index(config.Themes, cfg.Theme)
-			if ui.Segmented(c.Key("theme"), &selected, "系统", "浅色", "深色").
-				Label("主题").Changed() {
+			type themeOption struct {
+				value string
+				label string
+			}
+			options := []themeOption{
+				{config.ThemeSystem, "系统"},
+				{config.ThemeLight, "浅色"},
+				{config.ThemeDark, "深色"},
+			}
+			selected := slices.IndexFunc(options, func(option themeOption) bool { return option.value == cfg.Theme })
+			segments := ui.SegmentedBase(c.Key("theme"), &selected, len(options))
+			track := segments.Track.Label("主题").AlignItems(ui.Stretch).
+				Padding(2).Gap(2).Radius(6).Background(p.field).Border(1, p.inputBorder)
+			track.Children(func() {
+				for i, option := range options {
+					segment := segments.Segment(i).Label(option.label).Cursor(ui.CursorPointer).
+						MinWidth(50).MinHeight(24).Padding(2, 8, 4).Radius(5)
+					ink := p.fg
+					switch {
+					case i == selected:
+						segment.Background(p.primaryBg)
+						ink = p.onAccent
+					case segment.Pressed():
+						segment.Background(p.pill)
+					case segment.Hovered():
+						segment.Background(p.hover)
+					}
+					segment.Children(func() {
+						ui.Text(c, option.label).FontSize(13).FontWeight(500).TextColor(ink).SingleLine()
+					})
+				}
+			})
+			if track.Changed() {
 				v.mu.Lock()
 				next := v.settings
-				next.Theme = config.Themes[selected]
+				next.Theme = options[selected].value
 				v.enqueueSaveLocked(next)
 				v.mu.Unlock()
 			}
@@ -1080,73 +1110,77 @@ func (v *View) renderDetailBoxAndActions(c *ui.Context, p settingsPalette, cfg c
 		return draft.credentials[field.name].remove && !slices.Contains(translate.WithoutCredential(cfg, field.name), svc)
 	})
 
-	ui.Column(c).Grow(1).FillWidth().Radius(design.CardRadius).Background(p.card).Border(1, p.border).Shadow(0, 1, 3, 0, p.cardShadow).Clip().Children(func() {
-		ui.Scroll(c.Key("detail-scroll:" + svc)).Grow(1).FillWidth().Children(func() {
-			ui.Column(c).FillWidth().Padding(16, 18).Gap(12).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-					ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
-						ui.Text(c, title).FontSize(15.5).FontWeight(600).TextColor(p.fg).SingleLine().Ellipsis("…")
-						ui.Box(c).Shrink(0).Padding(2, 7).Radius(6).Background(badgeBg).Children(func() {
-							ui.Text(c, badgeText).FontSize(11).FontWeight(500).TextColor(badgeFg).SingleLine()
-						})
+	detail := ui.Scroll(c.Key("detail-scroll:"+svc)).FillWidth().
+		Radius(design.CardRadius).Background(p.card).Border(1, p.border).Shadow(0, 1, 3, 0, p.cardShadow)
+	// The dictionary card fits short lists and scrolls when it runs out of height.
+	if svc != "dictionary" {
+		detail.Grow(1)
+	}
+	detail.Children(func() {
+		ui.Column(c).FillWidth().Padding(16, 18).Gap(12).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+				ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
+					ui.Text(c, title).FontSize(15.5).FontWeight(600).TextColor(p.fg).SingleLine().Ellipsis("…")
+					ui.Box(c).Shrink(0).Padding(2, 7).Radius(6).Background(badgeBg).Children(func() {
+						ui.Text(c, badgeText).FontSize(11).FontWeight(500).TextColor(badgeFg).SingleLine()
 					})
-					if len(fields) != 0 && hasServiceConsole(cfg.Services, svc, draft) {
-						link := ui.ButtonBase(c.Key("console")).Shrink(0).Label("前往控制台获取凭证").Cursor(ui.CursorPointer).Padding(4, 8).Radius(6)
-						if link.Hovered() {
-							link.Background(p.accentSoft)
-						}
-						link.OnClick(func() { v.openKeyPageAsync(svc) })
-						link.Children(func() {
-							txt := ui.Text(c, "前往控制台获取凭证").FontSize(12).FontWeight(500).TextColor(p.accentText).SingleLine()
-							if link.Hovered() {
-								txt.Underline()
-							}
-						})
-					}
 				})
-
-				ui.Box(c).FillWidth().Height(1).Background(p.divider)
-
-				switch svc {
-				case "dictionary":
-					ui.Text(c, "内置英文词典，也可导入本地 MDX 词典在完整气泡中离线查词。").FontSize(12.5).LineHeight(1.5).TextColor(p.muted)
-					if v.actions.ImportMDict != nil {
-						v.renderMDict(c, p)
+				if len(fields) != 0 && hasServiceConsole(cfg.Services, svc, draft) {
+					link := ui.ButtonBase(c.Key("console")).Shrink(0).Label("前往控制台获取凭证").Cursor(ui.CursorPointer).Padding(4, 8).Radius(6)
+					if link.Hovered() {
+						link.Background(p.accentSoft)
 					}
-					return
-				case "google", "youdaoweb":
-					desc := "内置 Google 翻译服务，无需配置凭证，打开左侧开关即可启用。"
-					if svc == "youdaoweb" {
-						desc = "内置有道查词与翻译服务，无需配置凭证；在完整气泡中可查看英文单词释义。"
-					}
-					ui.Text(c, desc).FontSize(13).LineHeight(1.55).TextColor(p.muted)
-					return
-				case "index-translate":
-					ui.Text(c, "内置 Bilibili 翻译接口，无需配置凭证；可在下方设置专属翻译指令。").FontSize(12.5).LineHeight(1.55).TextColor(p.muted)
-				}
-
-				if credErr != "" {
-					ui.Row(c.Key("credential-error")).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-						ui.Text(c, credErr).FontSize(12).TextColor(p.error).Grow(1)
-						v.renderSecondaryButtonDisabled(c, p, "重试", "重试读取"+title+"状态", readingCredentials, func() {
-							v.refreshCredentialsAsync(svc)
-						})
-					})
-				}
-
-				if svc == "magpie" && !isConfigured {
-					ui.Text(c, magpieHint).FontSize(12).TextColor(p.muted)
-				}
-
-				v.renderServiceOptions(c, p, svc, cfg.Services, draft, stored, magpie, locked)
-
-				if svc == "deepl" && slices.Contains(stored, keys.DeeplKey) {
-					ui.Column(c).FillWidth().Gap(4).Children(func() {
-						ui.Text(c, deeplText).FontSize(12).TextColor(p.muted)
-						ui.Progress(c, deeplPct).FillWidth().Height(6)
+					link.OnClick(func() { v.openKeyPageAsync(svc) })
+					link.Children(func() {
+						txt := ui.Text(c, "前往控制台获取凭证").FontSize(12).FontWeight(500).TextColor(p.accentText).SingleLine()
+						if link.Hovered() {
+							txt.Underline()
+						}
 					})
 				}
 			})
+
+			ui.Box(c).FillWidth().Height(1).Background(p.divider)
+
+			switch svc {
+			case "dictionary":
+				ui.Text(c, "内置英文词典，也可导入本地 MDX 词典在完整气泡中离线查词。").FontSize(12.5).LineHeight(1.5).TextColor(p.muted)
+				if v.actions.ImportMDict != nil {
+					v.renderMDict(c, p)
+				}
+				return
+			case "google", "youdaoweb":
+				desc := "内置 Google 翻译服务，无需配置凭证，打开左侧开关即可启用。"
+				if svc == "youdaoweb" {
+					desc = "内置有道查词与翻译服务，无需配置凭证；在完整气泡中可查看英文单词释义。"
+				}
+				ui.Text(c, desc).FontSize(13).LineHeight(1.55).TextColor(p.muted)
+				return
+			case "index-translate":
+				ui.Text(c, "内置 Bilibili 翻译接口，无需配置凭证；可在下方设置专属翻译指令。").FontSize(12.5).LineHeight(1.55).TextColor(p.muted)
+			}
+
+			if credErr != "" {
+				ui.Row(c.Key("credential-error")).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+					ui.Text(c, credErr).FontSize(12).TextColor(p.error).Grow(1)
+					v.renderSecondaryButtonDisabled(c, p, "重试", "重试读取"+title+"状态", readingCredentials, func() {
+						v.refreshCredentialsAsync(svc)
+					})
+				})
+			}
+
+			if svc == "magpie" && !isConfigured {
+				ui.Text(c, magpieHint).FontSize(12).TextColor(p.muted)
+			}
+
+			v.renderServiceOptions(c, p, svc, cfg.Services, draft, stored, magpie, locked)
+
+			if svc == "deepl" && slices.Contains(stored, keys.DeeplKey) {
+				ui.Column(c).FillWidth().Gap(4).Children(func() {
+					ui.Text(c, deeplText).FontSize(12).TextColor(p.muted)
+					ui.Progress(c, deeplPct).FillWidth().Height(6)
+				})
+			}
 		})
 	})
 
@@ -1742,49 +1776,43 @@ func (v *View) renderServiceField(c *ui.Context, p settingsPalette, svc string, 
 	})
 }
 
-func (v *View) renderSecondaryButton(c *ui.Context, p settingsPalette, label string, onClick func()) ui.Element {
-	return v.renderSecondaryButtonDisabled(c, p, label, label, false, onClick)
+func (v *View) renderSecondaryButton(c *ui.Context, p settingsPalette, label string, onClick func()) {
+	v.renderSecondaryButtonDisabled(c, p, label, label, false, onClick)
 }
 
-func (v *View) renderSecondaryButtonDisabled(c *ui.Context, p settingsPalette, textLabel, accessLabel string, disabled bool, onClick func()) ui.Element {
+func settingsButton(c *ui.Context, label string, disabled bool, padH float32, onClick func()) ui.Element {
+	// Extra space below compensates for how Chinese glyphs sit in the line box.
 	btn := ui.ButtonBase(c).
-		Label(accessLabel).
+		Label(label).
 		Disabled(disabled).
 		Cursor(ui.CursorPointer).
-		Padding(6, 11).
+		Padding(5, padH, 7).
 		Radius(6).
-		Background(p.btnFace).
-		Border(1, p.btnBorder)
+		OnClick(onClick)
+	if disabled {
+		btn.Opacity(0.56)
+	}
+	return btn
+}
+
+func (v *View) renderSecondaryButtonDisabled(c *ui.Context, p settingsPalette, textLabel, accessLabel string, disabled bool, onClick func()) {
+	btn := settingsButton(c, accessLabel, disabled, 11, onClick).Background(p.btnFace).Border(1, p.btnBorder)
 	if !disabled {
 		btn.Shadow(0, 1, 2, 0, p.btnShadow)
 		if btn.Hovered() {
 			btn.Background(p.btnHover)
 		}
 	}
-	if disabled {
-		btn.Opacity(0.56)
-	}
-	if btn.Clicked() && onClick != nil {
-		onClick()
-	}
 	btn.Children(func() {
 		ui.Text(c, textLabel).FontSize(12).FontWeight(500).TextColor(p.fg).SingleLine()
 	})
-	return btn
 }
 
-func (v *View) renderPrimaryButtonDisabled(c *ui.Context, p settingsPalette, textLabel, accessLabel string, disabled bool, padH float32, onClick func()) ui.Element {
-	btn := ui.ButtonBase(c).
-		Label(accessLabel).
-		Disabled(disabled).
-		Cursor(ui.CursorPointer).
-		Padding(6, padH).
-		Radius(6).
-		Background(p.primaryBg).
-		Border(1, p.primaryBg)
+func (v *View) renderPrimaryButtonDisabled(c *ui.Context, p settingsPalette, textLabel, accessLabel string, disabled bool, padH float32, onClick func()) {
+	btn := settingsButton(c, accessLabel, disabled, padH, onClick).Background(p.primaryBg).Border(1, p.primaryBg)
 	ink := p.onAccent
 	if disabled {
-		btn.Background(p.btnFace).Border(1, p.btnBorder).Opacity(0.56)
+		btn.Background(p.btnFace).Border(1, p.btnBorder)
 		ink = p.muted
 	} else {
 		btn.Shadow(0, 1, 3, 0, p.btnShadow)
@@ -1793,13 +1821,9 @@ func (v *View) renderPrimaryButtonDisabled(c *ui.Context, p settingsPalette, tex
 			btn.Background(hovered).Border(1, hovered)
 		}
 	}
-	if btn.Clicked() && onClick != nil {
-		onClick()
-	}
 	btn.Children(func() {
 		ui.Text(c, textLabel).FontSize(12).FontWeight(600).TextColor(ink).SingleLine()
 	})
-	return btn
 }
 
 func (v *View) renderNaming(c *ui.Context, p settingsPalette) {

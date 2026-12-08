@@ -89,7 +89,7 @@ func TestSettingsPlatformServicesPreview(t *testing.T) {
 				cfg.Services.OpenAICompatible = []config.OpenAIOptions{
 					{ID: "openai-deepseek", Name: "DeepSeek", BaseURL: "https://api.deepseek.com/v1", Model: "deepseek-chat"},
 				}
-				cfg.Services.Enabled = []string{"index-translate", "youdaoweb", "openai-deepseek"}
+				cfg.Services.Enabled = []string{"index-translate", "dictionary", "youdaoweb", "openai-deepseek"}
 				cfg = config.Normalize(cfg)
 				v := NewView(TabServices, cfg, Actions{
 					Credentials: func(string) (CredentialStatus, error) {
@@ -104,6 +104,10 @@ func TestSettingsPlatformServicesPreview(t *testing.T) {
 					MDictBooks: func() []mdict.Book {
 						return []mdict.Book{
 							{ID: "oxford", Title: "牛津高阶英汉双解词典", Path: "/Users/demo/Dicts/oald.mdx"},
+							{ID: "extended", Title: "OALDPEX En-Cn 精装版反查 V2026.11.23 · 英汉双解与例句", Path: "/Users/demo/Dicts/extended.mdx"},
+							{ID: "ja", Title: "日汉双解学习词典 第二版", Path: "/Users/demo/Dicts/jp.mdx"},
+							{ID: "de", Title: "朗氏德汉双解大词典（修订版）", Path: "/Users/demo/Dicts/de.mdx", Unavailable: true},
+							{ID: "concise", Title: "简明英汉词典", Path: "/Users/demo/Dicts/concise.mdx"},
 						}
 					},
 					ImportMDict: func(context.Context, string) error { return nil },
@@ -128,9 +132,11 @@ func TestSettingsPlatformServicesPreview(t *testing.T) {
 				if width == 980 {
 					settingsClick(t, tt, "Google")
 					save("google")
-					settingsClick(t, tt, "词典")
-					save("dictionary")
 				}
+				settingsClick(t, tt, "词典")
+				drainSettingsTasks(v)
+				tt.Frame()
+				save("dictionary")
 				settingsClick(t, tt, "DeepSeek")
 				save("selected")
 				settingsClick(t, tt, "添加服务")

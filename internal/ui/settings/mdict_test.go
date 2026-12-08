@@ -2,6 +2,7 @@ package settings
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -10,6 +11,38 @@ import (
 	"sotto/internal/config"
 	"sotto/internal/mdict"
 )
+
+func TestMDictSettingsScrollsToLastBook(t *testing.T) {
+	// A compact detail card still needs to scroll when the list exceeds the window.
+	cfg := config.Default()
+	cfg.Services.Enabled = []string{"dictionary"}
+	var books []mdict.Book
+	for i := range 16 {
+		title := fmt.Sprintf("第 %d 本英汉双解词典 · 补充例句与习语扩展版", i+1)
+		books = append(books, mdict.Book{ID: fmt.Sprint(i), Title: title})
+	}
+	last := books[len(books)-1]
+	removed := ""
+	v := NewView(TabServices, cfg, Actions{
+		MDictBooks:  func() []mdict.Book { return books },
+		ImportMDict: func(context.Context, string) error { return nil },
+		RemoveMDict: func(id string) error {
+			removed = id
+			return nil
+		},
+	})
+	t.Cleanup(v.Dispose)
+	const width, height = 820, 560
+	tt := ui.NewTester(v.Render, width, height)
+	drainSettingsTasks(v)
+	tt.Frame()
+	tt.Scroll(width-48, height/2, 0, 1000)
+	settingsClick(t, tt, "移除"+last.Title)
+	drainSettingsTasks(v)
+	if removed != last.ID {
+		t.Fatalf("removed book %q, want %q", removed, last.ID)
+	}
+}
 
 func TestMDictSettingsImportsAndRemovesABook(t *testing.T) {
 	// The existing dictionary drawer owns import status and updates its list
@@ -51,6 +84,9 @@ func TestMDictSettingsImportsAndRemovesABook(t *testing.T) {
 	close(release)
 	drainSettingsTasks(v)
 	tt.Frame()
+	if !tt.HasText("已导入 1 本") {
+		t.Fatal("dictionary count did not update after import")
+	}
 	name, ok := tt.Find("日汉双解学习词典")
 	if !ok {
 		t.Fatal("imported dictionary name is missing")
@@ -65,6 +101,9 @@ func TestMDictSettingsImportsAndRemovesABook(t *testing.T) {
 	tt.Frame()
 	if got := <-removed; got != "japanese" || tt.HasText("日汉双解学习词典") {
 		t.Fatalf("removed %q, view = %v", got, tt.Texts())
+	}
+	if tt.HasText("已导入 1 本") {
+		t.Fatal("dictionary count remained after removing the last book")
 	}
 }
 
