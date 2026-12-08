@@ -266,6 +266,8 @@ var settingsCopyFormats = []copyFormatOption{
 	{style: naming.Kebab, label: "短横线", example: "user-name"},
 }
 
+const settingsContentPadding = 24
+
 func (v *View) Render(c *ui.Context) {
 	p := settingsPaletteForTheme(c.Theme())
 	c.SetTheme(p.theme)
@@ -288,7 +290,7 @@ func (v *View) Render(c *ui.Context) {
 				v.renderServices(c, p)
 			} else {
 				ui.Scroll(c).Grow(1).FillHeight().Children(func() {
-					ui.Column(c).Padding(24, 28).MaxWidth(660).Gap(14).Children(func() {
+					ui.Column(c).FillWidth().Padding(24, settingsContentPadding).Gap(14).Children(func() {
 						switch active {
 						case TabGeneral:
 							v.renderGeneral(c, p)
@@ -701,16 +703,7 @@ func (v *View) renderServices(c *ui.Context, p settingsPalette) {
 		v.RefreshMagpieAsync()
 	}
 
-	winW, _ := c.Size()
-	narrow := winW <= 820
-	listWidth := float32(268)
-	padV, padH := float32(22), float32(28)
-	if narrow {
-		listWidth = 224
-		padV, padH = 16, 18
-	}
-
-	ui.Column(c).Grow(1).FillHeight().Padding(padV, padH).Gap(12).Children(func() {
+	ui.Column(c).Grow(1).FillHeight().Padding(16, settingsContentPadding).Gap(12).Children(func() {
 		ui.Column(c).FillWidth().Gap(3).Children(func() {
 			ui.Text(c, "翻译服务").FontSize(18).FontWeight(600).TextColor(p.fg)
 			ui.Text(c, "开启的服务将在翻译时使用，拖动已启用服务的序号可调整结果顺序").FontSize(12).TextColor(p.muted)
@@ -733,13 +726,13 @@ func (v *View) renderServices(c *ui.Context, p settingsPalette) {
 		}
 
 		ui.Row(c).Grow(1).FillWidth().Gap(14).Children(func() {
-			v.renderServicesMasterColumn(c, p, listWidth, cfg, enabledNames, displayEnabled, disabledNames, loaded, selected, canDelete)
-			v.renderServicesDetailColumn(c, p, narrow, cfg, enabledNames, selected)
+			v.renderServicesMasterColumn(c, p, cfg, enabledNames, displayEnabled, disabledNames, loaded, selected, canDelete)
+			v.renderServicesDetailColumn(c, p, cfg, enabledNames, selected)
 		})
 	})
 }
 
-func (v *View) renderServicesMasterColumn(c *ui.Context, p settingsPalette, width float32, cfg config.Settings, enabledNames, displayEnabled, disabledNames []string, loaded bool, selected string, canDelete bool) {
+func (v *View) renderServicesMasterColumn(c *ui.Context, p settingsPalette, cfg config.Settings, enabledNames, displayEnabled, disabledNames []string, loaded bool, selected string, canDelete bool) {
 	selectedTitle := ""
 	if selected != "" {
 		selectedTitle = shared.ServiceDisplayName(cfg.Services, selected)
@@ -749,7 +742,7 @@ func (v *View) renderServicesMasterColumn(c *ui.Context, p settingsPalette, widt
 		removeLabel = "删除" + selectedTitle
 	}
 
-	ui.Column(c).Width(width).FillHeight().Gap(10).Children(func() {
+	ui.Column(c).Width(224).Shrink(0).FillHeight().Gap(10).Children(func() {
 		ui.Column(c).Grow(1).FillWidth().Radius(design.CardRadius).Background(p.card).Border(1, p.border).Shadow(0, 1, 3, 0, p.cardShadow).Clip().Children(func() {
 			ui.Scroll(c.Key("service-list-scroll")).Grow(1).FillWidth().Children(func() {
 				ui.Column(c).FillWidth().Padding(8).Gap(10).Children(func() {
@@ -1031,7 +1024,7 @@ func (v *View) renderLeftServiceRow(c *ui.Context, p settingsPalette, cfg config
 	return dragging, overTarget
 }
 
-func (v *View) renderServicesDetailColumn(c *ui.Context, p settingsPalette, narrow bool, cfg config.Settings, enabledNames []string, selected string) {
+func (v *View) renderServicesDetailColumn(c *ui.Context, p settingsPalette, cfg config.Settings, enabledNames []string, selected string) {
 	detailKey := "empty"
 	if selected != "" {
 		detailKey = "svc:" + selected
@@ -1046,11 +1039,11 @@ func (v *View) renderServicesDetailColumn(c *ui.Context, p settingsPalette, narr
 			return
 		}
 
-		v.renderDetailBoxAndActions(c, p, narrow, cfg, enabledNames, selected)
+		v.renderDetailBoxAndActions(c, p, cfg, enabledNames, selected)
 	})
 }
 
-func (v *View) renderDetailBoxAndActions(c *ui.Context, p settingsPalette, narrow bool, cfg config.Settings, enabledNames []string, svc string) {
+func (v *View) renderDetailBoxAndActions(c *ui.Context, p settingsPalette, cfg config.Settings, enabledNames []string, svc string) {
 	title := shared.ServiceDisplayName(cfg.Services, svc)
 	v.mu.Lock()
 	fields := credentialFieldsFor(svc)
@@ -1174,13 +1167,7 @@ func (v *View) renderDetailBoxAndActions(c *ui.Context, p settingsPalette, narro
 		color = p.success
 	}
 
-	actionGap := float32(8)
-	savePadH := float32(14)
-	if narrow {
-		actionGap = 6
-		savePadH = 10
-	}
-	ui.Row(c.Key("actions")).FillWidth().Height(28).AlignItems(ui.Center).Gap(actionGap).Children(func() {
+	ui.Row(c.Key("actions")).FillWidth().MinHeight(28).Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
 		v.renderSecondaryButtonDisabled(c.Key("test"), p, "测试连接", "测试连接", !isConfigured || locked || dirty || credErr != "", func() {
 			v.testConnection(svc)
 		})
@@ -1204,7 +1191,7 @@ func (v *View) renderDetailBoxAndActions(c *ui.Context, p settingsPalette, narro
 		if busy {
 			saveText = "保存中…"
 		}
-		v.renderPrimaryButtonDisabled(c.Key("save"), p, saveText, "保存配置", !dirty || locked, savePadH, func() {
+		v.renderPrimaryButtonDisabled(c.Key("save"), p, saveText, "保存配置", !dirty || locked, 10, func() {
 			v.saveService(svc)
 		})
 	})
@@ -1219,6 +1206,7 @@ func (v *View) renderAddServiceDialog(c *ui.Context, p settingsPalette) {
 	addingService := v.addingService
 	loaded := v.credentialsLoaded
 	credErr := v.credentialErrors[""]
+	readingCredentials := v.credentialReads[""]
 	cfg := v.settings
 	stored := v.credentials.Stored
 	var unconfigured []string
@@ -1262,7 +1250,7 @@ func (v *View) renderAddServiceDialog(c *ui.Context, p settingsPalette) {
 
 		ui.Column(c).FillWidth().Gap(12).Children(func() {
 			if addingService == "" {
-				v.renderAddServiceDialogCatalog(c, p, unconfigured, stored, loaded, credErr, panelW, maxH)
+				v.renderAddServiceDialogCatalog(c, p, unconfigured, stored, loaded, credErr, readingCredentials, panelW, maxH)
 			} else {
 				v.renderAddServiceDialogForm(c, p, cfg, addingService, maxH)
 			}
@@ -1274,7 +1262,7 @@ func (v *View) renderAddServiceDialog(c *ui.Context, p settingsPalette) {
 	}
 }
 
-func (v *View) renderAddServiceDialogCatalog(c *ui.Context, p settingsPalette, unconfigured, stored []string, loaded bool, credErr string, panelW, maxH float32) {
+func (v *View) renderAddServiceDialogCatalog(c *ui.Context, p settingsPalette, unconfigured, stored []string, loaded bool, credErr string, readingCredentials bool, panelW, maxH float32) {
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 			ui.Text(c, "添加翻译服务").FontSize(16).FontWeight(600).TextColor(p.fg)
@@ -1305,7 +1293,9 @@ func (v *View) renderAddServiceDialogCatalog(c *ui.Context, p settingsPalette, u
 		ui.Column(c).FillWidth().Gap(14).Children(func() {
 			ui.Column(c).FillWidth().Gap(7).Children(func() {
 				ui.Text(c, "自定义接口").FontSize(12).FontWeight(600).TextColor(p.muted)
-				openAICard := ui.Row(c.Key("add-openai")).
+				openAICard := ui.ButtonBase(c.Key("add-openai")).
+					Label("添加OpenAI 兼容服务").
+					Justify(ui.Start).
 					FillWidth().
 					Padding(11, 14).
 					Radius(8).
@@ -1329,22 +1319,38 @@ func (v *View) renderAddServiceDialogCatalog(c *ui.Context, p settingsPalette, u
 						})
 						ui.Text(c, "支持 OpenAI、DeepSeek、本地模型或自定义兼容接口，可自定义名称").FontSize(12).TextColor(p.muted)
 					})
-					v.renderSecondaryButtonDisabled(c.Key("btn"), p, "添加", "添加OpenAI 兼容服务", false, func() {
-						v.startAddingService(config.NewOpenAICompatibleID())
+					pillBg := p.btnFace
+					if openAICard.Hovered() {
+						pillBg = p.btnHover
+					}
+					ui.Box(c).Shrink(0).Padding(6, 11).Radius(6).Background(pillBg).Border(1, p.btnBorder).Shadow(0, 1, 2, 0, p.btnShadow).Children(func() {
+						ui.Text(c, "添加").FontSize(12).FontWeight(500).TextColor(p.fg).SingleLine()
 					})
 				})
 			})
 
-			if len(unconfigured) == 0 && (!loaded || credErr != "") {
-				return
-			}
-
 			ui.Column(c).FillWidth().Gap(7).Children(func() {
 				ui.Text(c, "内置服务").FontSize(12).FontWeight(600).TextColor(p.muted)
-				if len(unconfigured) == 0 {
-					ui.Box(c).FillWidth().Padding(14, 16).Radius(8).Background(p.card).Border(1, p.tileBorder).Children(func() {
-						ui.Text(c, "其他内置翻译服务均已配置").FontSize(12).TextColor(p.muted)
+				if !loaded || credErr != "" {
+					ui.Row(c.Key("catalog-cred-status")).FillWidth().Padding(10, 12).Radius(8).Background(p.card).Border(1, p.tileBorder).AlignItems(ui.Center).Gap(10).Children(func() {
+						msg := "正在读取其余内置服务状态…"
+						color := p.muted
+						if credErr != "" {
+							msg = credErr
+							color = p.error
+						}
+						ui.Text(c, msg).FontSize(12).TextColor(color).Grow(1)
+						if credErr != "" {
+							v.renderSecondaryButtonDisabled(c, p, "重试", "重试读取服务状态", readingCredentials, v.RefreshCredentialsAsync)
+						}
 					})
+				}
+				if len(unconfigured) == 0 {
+					if loaded && credErr == "" {
+						ui.Box(c).FillWidth().Padding(14, 16).Radius(8).Background(p.card).Border(1, p.tileBorder).Children(func() {
+							ui.Text(c, "其他内置翻译服务均已配置").FontSize(12).TextColor(p.muted)
+						})
+					}
 					return
 				}
 				ui.Grid(c).FillWidth().Columns(cols).Gap(8).Children(func() {

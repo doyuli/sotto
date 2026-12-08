@@ -2466,3 +2466,130 @@ func TestSettingsCreatedServiceRemainsSelectedDuringQueuedPreference(t *testing.
 		t.Fatalf("created service visible=%t, selected=%q, target=%q", visible, selected, v.settings.TargetLanguage)
 	}
 }
+
+func TestSettingsResizeKeepsListWidthAndContentInsets(t *testing.T) {
+	// Crossing a size breakpoint used to shrink the editor as the window grew.
+	v := NewView(TabServices, config.Default(), Actions{
+		Credentials: func(string) (CredentialStatus, error) { return CredentialStatus{}, nil },
+	})
+	defer v.Dispose()
+	waitSettingsIdle(t, v)
+
+	const minWidth, height = 820, 700
+	tt := ui.NewTester(v.Render, minWidth, height)
+	tt.Frame()
+	bounds := func(label string) ui.Rect {
+		t.Helper()
+		rect, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("missing control %q", label)
+		}
+		return rect
+	}
+	// Both editors fill their forms, so their left edge and right inset
+	// stay fixed while their widths grow with the window.
+	checkEditorResize := func(label string, checkList func()) {
+		t.Helper()
+		before := bounds(label)
+		for _, width := range []int{899, 900, 980, 1180, minWidth} {
+			tt.SetSize(width, height)
+			tt.Frame()
+			after := bounds(label)
+			if after.X != before.X || after.W != before.W+float32(width-minWidth) {
+				t.Fatalf("%q at %d DIP: bounds=%+v, initial=%+v", label, width, after, before)
+			}
+			if checkList != nil {
+				checkList()
+			}
+		}
+	}
+
+	serviceRow := bounds("Bilibili")
+	checkEditorResize("编辑自定义翻译指令", func() {
+		after := bounds("Bilibili")
+		if after.X != serviceRow.X || after.W != serviceRow.W {
+			t.Fatalf("service list resized: row=%+v, initial=%+v", after, serviceRow)
+		}
+	})
+
+	settingsClick(t, tt, "通用")
+	checkEditorResize("编辑全局自定义翻译指令", nil)
+}
+
+func TestSettingsServiceSaveFitsSmallWorkArea(t *testing.T) {
+	// Fitting the window to a small display used to clip the Save button.
+	saved := make(chan string, 1)
+	v := NewView(TabServices, config.Default(), Actions{
+		Credentials: func(string) (CredentialStatus, error) { return CredentialStatus{}, nil },
+		SaveService: func(_ string, changes ServiceChanges) (ServiceSaveResult, error) {
+			saved <- *changes.TranslationInstructions
+			return ServiceSaveResult{}, nil
+		},
+	})
+	defer v.Dispose()
+	waitSettingsIdle(t, v)
+
+	tt := ui.NewTester(v.Render, 820, 560)
+	tt.Frame()
+	save, ok := tt.Find("保存配置")
+	if !ok {
+		t.Fatal("missing Save button at the normal minimum width")
+	}
+
+	tt.SetSize(600, 560)
+	tt.Frame()
+	settingsClick(t, tt, "编辑自定义翻译指令")
+	tt.Type("保留术语")
+	narrowSave, ok := tt.Find("保存配置")
+	if !ok || narrowSave.W < save.W {
+		t.Fatalf("Save button clipped on a small display: %+v", narrowSave)
+	}
+	settingsClick(t, tt, "保存配置")
+	waitSettingsIdle(t, v)
+	select {
+	case got := <-saved:
+		if got != "保留术语" {
+			t.Fatalf("saved instructions = %q", got)
+		}
+	default:
+		t.Fatal("clicking Save did not save the draft")
+	}
+}
+
+func TestSettingsAddCatalogShowsCredentialStatusAndRetry(t *testing.T) {
+	// When the keyring fails, the Add Service catalog must still report the failure
+	// and let the user retry loading built-in services.
+	var mu sync.Mutex
+	fail := true
+	v := NewView(TabServices, config.Default(), Actions{
+		Credentials: func(string) (CredentialStatus, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if fail {
+				return CredentialStatus{}, errors.New("keyring locked")
+			}
+			return CredentialStatus{}, nil
+		},
+	})
+	defer v.Dispose()
+	waitSettingsIdle(t, v)
+
+	tt := ui.NewTester(v.Render, 980, 700)
+	settingsClick(t, tt, "添加服务")
+	if !tt.HasText("读取服务状态失败：keyring locked") {
+		t.Fatalf("expected keyring error inside Add Service dialog, texts=%v", tt.Texts())
+	}
+	if _, ok := tt.Find("配置DeepL"); ok {
+		t.Fatal("DeepL should be hidden while keyring read fails")
+	}
+
+	mu.Lock()
+	fail = false
+	mu.Unlock()
+	settingsClick(t, tt, "重试读取服务状态")
+	waitSettingsIdle(t, v)
+	tt.Frame()
+	if _, ok := tt.Find("配置DeepL"); !ok {
+		t.Fatal("retrying credentials inside Add Service dialog did not reveal DeepL")
+	}
+}
