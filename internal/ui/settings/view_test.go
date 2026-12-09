@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"math"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -141,6 +142,33 @@ func TestFontShortcutDefersCredentialReadUntilServicesOpen(t *testing.T) {
 	}
 }
 
+const serviceInstructionsEditor = "编辑自定义翻译指令"
+
+func serviceColumnPositions(t *testing.T, tt *ui.Tester) [2]float32 {
+	t.Helper()
+	var positions [2]float32
+	for index, label := range []string{"拖动Bilibili", serviceInstructionsEditor} {
+		bounds, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("missing service control %q", label)
+		}
+		positions[index] = bounds.Y
+	}
+	return positions
+}
+
+func assertServiceColumnsStayInPlace(t *testing.T, tt *ui.Tester, before [2]float32, transition string) {
+	t.Helper()
+	after := serviceColumnPositions(t, tt)
+	// Text metrics and layout rounding can vary by a fraction of a DIP.
+	const tolerance = 0.5
+	for index, position := range after {
+		if math.Abs(float64(position-before[index])) > tolerance {
+			t.Fatalf("service columns moved %s: Y %v -> %v", transition, before, after)
+		}
+	}
+}
+
 func TestSettingsServicesStayInPlaceWhileCredentialsLoad(t *testing.T) {
 	// Inserting the credential-backed rows used to shift controls already visible during loading.
 	cfg := config.Default()
@@ -158,18 +186,7 @@ func TestSettingsServicesStayInPlaceWhileCredentialsLoad(t *testing.T) {
 
 	tt := ui.NewTester(v.Render, 980, 700)
 	settingsClick(t, tt, "翻译服务")
-	positions := func() [2]float32 {
-		var y [2]float32
-		for i, label := range []string{"拖动Bilibili", "编辑自定义翻译指令"} {
-			bounds, ok := tt.Find(label)
-			if !ok {
-				t.Fatalf("missing service control or detail %q", label)
-			}
-			y[i] = bounds.Y
-		}
-		return y
-	}
-	before := positions()
+	before := serviceColumnPositions(t, tt)
 	if _, ok := tt.Find("启用Google"); ok {
 		t.Fatal("available services appeared before the enabled group was ready")
 	}
@@ -181,9 +198,7 @@ func TestSettingsServicesStayInPlaceWhileCredentialsLoad(t *testing.T) {
 			t.Fatalf("%q did not appear after the credential read", label)
 		}
 	}
-	if after := positions(); before != after {
-		t.Fatalf("service list and detail moved after loading: Y %v -> %v", before, after)
-	}
+	assertServiceColumnsStayInPlace(t, tt, before, "after loading")
 }
 
 func TestSettingsWithoutConfirmedServicesShowsLoading(t *testing.T) {
@@ -300,21 +315,9 @@ func TestSettingsCredentialErrorKeepsServiceEditorFocus(t *testing.T) {
 	defer finishRead()
 
 	tt := ui.NewTester(v.Render, 820, 560)
-	const editor = "编辑自定义翻译指令"
-	positions := func() [2]float32 {
-		var result [2]float32
-		for index, label := range []string{"拖动Bilibili", editor} {
-			bounds, ok := tt.Find(label)
-			if !ok {
-				t.Fatalf("missing control %q", label)
-			}
-			result[index] = bounds.Y
-		}
-		return result
-	}
-	settingsClick(t, tt, editor)
-	before := positions()
-	if !tt.Focused(editor) {
+	settingsClick(t, tt, serviceInstructionsEditor)
+	before := serviceColumnPositions(t, tt)
+	if !tt.Focused(serviceInstructionsEditor) {
 		t.Fatal("service editor did not receive focus")
 	}
 	finishRead()
@@ -326,18 +329,17 @@ func TestSettingsCredentialErrorKeepsServiceEditorFocus(t *testing.T) {
 	if _, ok := tt.Find("启用Google"); !ok {
 		t.Fatal("the credential error hid an available built-in service")
 	}
-	if !tt.Focused(editor) {
+	if !tt.Focused(serviceInstructionsEditor) {
 		t.Fatal("credential error interrupted the focused service editor")
 	}
-	if after := positions(); after != before {
-		t.Fatalf("credential error moved the service columns: %v -> %v", before, after)
-	}
+	assertServiceColumnsStayInPlace(t, tt, before, "after the credential error")
 	settingsClick(t, tt, "重试")
 	drainSettingsTasks(v)
 	tt.Frame()
-	if _, ok := tt.Find("重试"); ok || positions() != before {
-		t.Fatal("successful retry did not clear the error in place")
+	if _, retryVisible := tt.Find("重试"); retryVisible || tt.HasText("读取服务状态失败") {
+		t.Fatal("successful retry did not clear the credential error")
 	}
+	assertServiceColumnsStayInPlace(t, tt, before, "after retry")
 }
 
 func TestSettingsViewGeneralTab(t *testing.T) {
