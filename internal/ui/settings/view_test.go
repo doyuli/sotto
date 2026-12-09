@@ -141,6 +141,140 @@ func TestFontShortcutDefersCredentialReadUntilServicesOpen(t *testing.T) {
 	}
 }
 
+func TestSettingsServicesStayInPlaceWhileCredentialsLoad(t *testing.T) {
+	// Inserting the credential-backed rows used to shift controls already visible during loading.
+	cfg := config.Default()
+	cfg.Services.Enabled = []string{"index-translate", "openai"}
+	release := make(chan struct{})
+	finishRead := sync.OnceFunc(func() { close(release) })
+	v := NewView(TabGeneral, cfg, Actions{
+		Credentials: func(string) (CredentialStatus, error) {
+			<-release
+			return CredentialStatus{Configured: []string{"openai", "baidu"}}, nil
+		},
+	})
+	defer v.Dispose()
+	defer finishRead()
+
+	tt := ui.NewTester(v.Render, 980, 700)
+	settingsClick(t, tt, "翻译服务")
+	positions := func() [2]float32 {
+		var y [2]float32
+		for i, label := range []string{"拖动Bilibili", "编辑自定义翻译指令"} {
+			bounds, ok := tt.Find(label)
+			if !ok {
+				t.Fatalf("missing service control or detail %q", label)
+			}
+			y[i] = bounds.Y
+		}
+		return y
+	}
+	before := positions()
+	if _, ok := tt.Find("启用Google"); ok {
+		t.Fatal("available services appeared before the enabled group was ready")
+	}
+	finishRead()
+	drainSettingsTasks(v)
+	tt.Frame()
+	for _, label := range []string{"拖动OpenAI", "启用百度翻译", "启用Google"} {
+		if _, ok := tt.Find(label); !ok {
+			t.Fatalf("%q did not appear after the credential read", label)
+		}
+	}
+	if after := positions(); before != after {
+		t.Fatalf("service list and detail moved after loading: Y %v -> %v", before, after)
+	}
+}
+
+func TestSettingsWithoutConfirmedServicesShowsLoading(t *testing.T) {
+	// If all enabled services require credentials, the first frame has no service to select.
+	cfg := testSettingsConfig()
+	cfg.Services.Enabled = []string{"openai"}
+	release := make(chan struct{})
+	finishRead := sync.OnceFunc(func() { close(release) })
+	v := NewView(TabServices, cfg, Actions{
+		Credentials: func(string) (CredentialStatus, error) {
+			<-release
+			return CredentialStatus{Configured: []string{"openai"}}, nil
+		},
+	})
+	defer v.Dispose()
+	defer finishRead()
+
+	tt := ui.NewTester(v.Render, 980, 700)
+	if !tt.HasText("正在读取服务状态…") || tt.HasText("从左侧选择服务查看配置，或点击左下角「+」添加新服务") {
+		t.Fatal("the empty service view did not explain that credentials were loading")
+	}
+	finishRead()
+	drainSettingsTasks(v)
+	tt.Frame()
+	if _, ok := tt.Find("编辑API Key"); !ok || tt.HasText("正在读取服务状态…") {
+		t.Fatal("the loading message did not give way to the selected service")
+	}
+}
+
+func TestSettingsDisablingServiceWhileCredentialsLoadKeepsEditor(t *testing.T) {
+	// Disabling a service moves it into the group that waits for credentials.
+	release := make(chan struct{})
+	finishRead := sync.OnceFunc(func() { close(release) })
+	v := NewView(TabServices, config.Default(), Actions{
+		Credentials: func(string) (CredentialStatus, error) {
+			<-release
+			return CredentialStatus{}, nil
+		},
+	})
+	defer v.Dispose()
+	defer finishRead()
+
+	tt := ui.NewTester(v.Render, 980, 700)
+	const editor = "编辑自定义翻译指令"
+	settingsClick(t, tt, editor)
+	tt.Type("保留缩写")
+	settingsClick(t, tt, "启用Bilibili")
+	if _, ok := tt.Find(editor); !ok || !tt.HasText("未启用") {
+		t.Fatal("disabling Bilibili while loading replaced its editor")
+	}
+	finishRead()
+	drainSettingsTasks(v)
+	tt.Frame()
+	if _, ok := tt.Find(editor); !ok || !tt.HasText("有未保存的更改") {
+		t.Fatal("loading did not preserve the disabled service selection and draft")
+	}
+}
+
+func TestSettingsCredentialErrorKeepsServiceEditorFocus(t *testing.T) {
+	// Inserting the error row changed the editor's identity while the user was typing.
+	release := make(chan struct{})
+	finishRead := sync.OnceFunc(func() { close(release) })
+	v := NewView(TabServices, config.Default(), Actions{
+		Credentials: func(string) (CredentialStatus, error) {
+			<-release
+			return CredentialStatus{}, errors.New("keyring locked")
+		},
+	})
+	defer v.Dispose()
+	defer finishRead()
+
+	tt := ui.NewTester(v.Render, 980, 700)
+	const editor = "编辑自定义翻译指令"
+	settingsClick(t, tt, editor)
+	if !tt.Focused(editor) {
+		t.Fatal("service editor did not receive focus")
+	}
+	finishRead()
+	drainSettingsTasks(v)
+	tt.Frame()
+	if !tt.HasText("读取服务状态失败：keyring locked") {
+		t.Fatal("credential error did not appear")
+	}
+	if _, ok := tt.Find("启用Google"); !ok {
+		t.Fatal("the credential error hid an available built-in service")
+	}
+	if !tt.Focused(editor) {
+		t.Fatal("credential error interrupted the focused service editor")
+	}
+}
+
 func TestSettingsViewGeneralTab(t *testing.T) {
 	var mu sync.Mutex
 	saved := []config.Settings{}
@@ -1465,6 +1599,7 @@ func TestSettingsViewDisposedCredentialsCannotUpdateView(t *testing.T) {
 			},
 			Invalidate: func() { invalidations++ },
 		})
+		synctest.Wait()
 		v.Dispose()
 		close(release)
 		synctest.Wait()
@@ -1472,6 +1607,68 @@ func TestSettingsViewDisposedCredentialsCannotUpdateView(t *testing.T) {
 		defer v.mu.Unlock()
 		if v.credentialsLoaded || len(v.credentials.Stored) != 0 || invalidations != 0 {
 			t.Fatal("late credential result updated a disposed view")
+		}
+	})
+}
+
+func TestSettingsCredentialReadBelongsToCurrentWindow(t *testing.T) {
+	// An in-flight read from the closed window could block or overwrite the next read.
+	synctest.Test(t, func(t *testing.T) {
+		previous, current := make(chan struct{}), make(chan struct{})
+		reads := 0
+		v := NewView(TabServices, testSettingsConfig(), Actions{
+			Credentials: func(string) (CredentialStatus, error) {
+				reads++
+				if reads == 1 {
+					<-previous
+					return CredentialStatus{}, errors.New("previous keyring read failed")
+				}
+				<-current
+				return CredentialStatus{Configured: []string{"baidu"}}, nil
+			},
+		})
+		defer v.Dispose()
+		synctest.Wait()
+		v.refreshCredentialsAsync("deepl")
+		v.DetachWindow()
+		v.SetActiveTab(TabServices)
+		close(previous)
+		synctest.Wait()
+		if reads != 2 || !v.credentialReads[""] || v.credentialErrors[""] != "" {
+			t.Error("the previous result interfered with the reopened window's pending read")
+		}
+		close(current)
+		synctest.Wait()
+		if reads != 2 || !v.credentialsLoaded || !slices.Contains(v.credentials.Configured, "baidu") {
+			t.Fatal("the reopened window did not publish its own credential status")
+		}
+	})
+}
+
+func TestSettingsDropRejectsOrderAfterCredentialsAddEnabledService(t *testing.T) {
+	// If credentials finish before a drop is handled, a preview can omit a newly enabled row.
+	synctest.Test(t, func(t *testing.T) {
+		cfg := testSettingsConfig()
+		cfg.Services.Enabled = []string{"google", "openai", "index-translate"}
+		release := make(chan struct{})
+		writes := 0
+		v := NewView(TabServices, cfg, Actions{
+			Credentials: func(string) (CredentialStatus, error) {
+				<-release
+				return CredentialStatus{Configured: []string{"openai"}}, nil
+			},
+			SaveSettings: func(config.Settings) error { writes++; return nil },
+		})
+		defer v.Dispose()
+		close(release)
+		synctest.Wait()
+		v.mu.Lock()
+		v.drag.preview = []string{"index-translate", "google"}
+		v.finishDragLocked()
+		v.mu.Unlock()
+		synctest.Wait()
+		if writes != 0 || !slices.Equal(v.settings.Services.Order, cfg.Services.Order) {
+			t.Fatal("a drop with an outdated preview changed the service order")
 		}
 	})
 }

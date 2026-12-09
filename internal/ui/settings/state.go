@@ -488,6 +488,8 @@ func (v *View) DetachWindow() {
 	v.windowGeneration++
 	v.credentials = CredentialStatus{}
 	v.credentialsLoaded = false
+	clear(v.credentialErrors)
+	clear(v.credentialReads)
 	v.historyPrompt = nil
 	v.globalInstructionsDraft = nil
 	clear(v.serviceDrafts)
@@ -521,24 +523,32 @@ func (v *View) refreshCredentialsAsync(name string) {
 	if v.disposed || v.actions.Credentials == nil || v.credentialReads[name] {
 		return
 	}
+	generation := v.windowGeneration
 	v.credentialReads[name] = true
 	v.enqueueTaskLocked(func() {
+		v.mu.Lock()
+		stale := v.disposed || generation != v.windowGeneration
+		v.mu.Unlock()
+		if stale {
+			return
+		}
+
 		status, err := v.actions.Credentials(name)
 		v.mu.Lock()
-		disposed := v.disposed
-		delete(v.credentialReads, name)
-		if !disposed {
-			v.applyCredentialStatusLocked(name, status, err)
+		// A reopened window may already have queued its own read for this name.
+		if v.disposed || generation != v.windowGeneration {
+			v.mu.Unlock()
+			return
 		}
-		loadUsage := !disposed && err == nil && (name == "" || name == "deepl") &&
+		delete(v.credentialReads, name)
+		v.applyCredentialStatusLocked(name, status, err)
+		loadUsage := err == nil && (name == "" || name == "deepl") &&
 			!v.addingMode && v.selectedService == "deepl" && slices.Contains(v.credentials.Stored, keys.DeeplKey)
 		v.mu.Unlock()
 		if loadUsage {
 			v.loadDeeplUsageAsync()
 		}
-		if !disposed {
-			v.invalidate()
-		}
+		v.invalidate()
 	})
 }
 
@@ -1151,12 +1161,17 @@ func (v *View) applyDragOrderLocked(preview []string) {
 	order := slices.Clone(v.settings.Services.Order)
 	pi := 0
 	for i, s := range order {
-		if v.settings.Services.KnowsService(s) && v.serviceOnLocked(s) && pi < len(preview) {
-			order[i] = preview[pi]
-			pi++
+		if !v.settings.Services.KnowsService(s) || !v.serviceOnLocked(s) {
+			continue
 		}
+		// Credential reads can change the enabled rows between rendering and drop.
+		if pi == len(preview) || !slices.Contains(preview, s) {
+			return
+		}
+		order[i] = preview[pi]
+		pi++
 	}
-	if slices.Equal(order, v.settings.Services.Order) {
+	if pi != len(preview) || slices.Equal(order, v.settings.Services.Order) {
 		return
 	}
 	next := cloneSettings(v.settings)
@@ -1195,10 +1210,8 @@ type settingsDragState struct {
 }
 
 func (d *settingsDragState) clear() { *d = settingsDragState{} }
-func (v *View) finishDragLocked(enabled []string) {
-	if sameServiceSet(v.drag.preview, enabled) {
-		v.applyDragOrderLocked(v.drag.preview)
-	}
+func (v *View) finishDragLocked() {
+	v.applyDragOrderLocked(v.drag.preview)
 	v.drag.clear()
 }
 

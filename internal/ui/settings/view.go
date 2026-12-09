@@ -671,6 +671,7 @@ func (v *View) renderServices(c *ui.Context, p settingsPalette) {
 	loaded := v.credentialsLoaded
 	credErr := v.credentialErrors[""]
 	readingCredentials := v.credentialReads[""]
+	initialLoad := !loaded && readingCredentials && credErr == ""
 	cfg := v.settings
 
 	var enabledNames, configuredDisabled, keylessDisabled []string
@@ -685,7 +686,8 @@ func (v *View) renderServices(c *ui.Context, p settingsPalette) {
 		switch {
 		case v.serviceOnLocked(svc):
 			enabledNames = append(enabledNames, svc)
-		case v.needsServiceSetupLocked(svc):
+		case initialLoad || v.needsServiceSetupLocked(svc):
+			// Keep available rows together so later enabled rows cannot push them down.
 			continue
 		case len(fields) == 0 && svc != "magpie":
 			keylessDisabled = append(keylessDisabled, svc)
@@ -704,8 +706,8 @@ func (v *View) renderServices(c *ui.Context, p settingsPalette) {
 
 	var loadUsage, refreshMDict, refreshMagpie bool
 	inLeftList := slices.Contains(enabledNames, v.selectedService) || slices.Contains(disabledNames, v.selectedService)
-	waitingForKeyed := !loaded && v.selectedService != "" && len(credentialFieldsFor(v.selectedService)) != 0
-	if !inLeftList && !waitingForKeyed {
+	keepSelection := v.selectedService != "" && (initialLoad || !loaded && len(credentialFieldsFor(v.selectedService)) != 0)
+	if !inLeftList && !keepSelection {
 		switch {
 		case len(enabledNames) > 0:
 			v.selectedService = enabledNames[0]
@@ -740,29 +742,21 @@ func (v *View) renderServices(c *ui.Context, p settingsPalette) {
 		})
 		ui.Box(c).FillWidth().Height(1).Background(p.divider)
 
-		if !loaded || credErr != "" {
+		if credErr != "" {
 			ui.Row(c).FillWidth().Padding(10, 14).Radius(10).Background(p.card).Border(1, p.border).AlignItems(ui.Center).Gap(10).Children(func() {
-				msg := "正在读取服务状态…"
-				color := p.muted
-				if credErr != "" {
-					msg = credErr
-					color = p.error
-				}
-				ui.Text(c, msg).FontSize(12).TextColor(color).Grow(1)
-				if credErr != "" {
-					v.renderSecondaryButtonDisabled(c, p, "重试", "重试", readingCredentials, v.RefreshCredentialsAsync)
-				}
+				ui.Text(c, credErr).FontSize(12).TextColor(p.error).Grow(1)
+				v.renderSecondaryButtonDisabled(c, p, "重试", "重试", readingCredentials, v.RefreshCredentialsAsync)
 			})
 		}
 
-		ui.Row(c).Grow(1).FillWidth().Gap(14).Children(func() {
-			v.renderServicesMasterColumn(c, p, cfg, enabledNames, displayEnabled, disabledNames, loaded, selected, canDelete)
-			v.renderServicesDetailColumn(c, p, cfg, enabledNames, selected)
+		ui.Row(c.Key("service-columns")).Grow(1).FillWidth().Gap(14).Children(func() {
+			v.renderServicesMasterColumn(c, p, cfg, displayEnabled, disabledNames, loaded, selected, canDelete)
+			v.renderServicesDetailColumn(c, p, cfg, enabledNames, selected, initialLoad)
 		})
 	})
 }
 
-func (v *View) renderServicesMasterColumn(c *ui.Context, p settingsPalette, cfg config.Settings, enabledNames, displayEnabled, disabledNames []string, loaded bool, selected string, canDelete bool) {
+func (v *View) renderServicesMasterColumn(c *ui.Context, p settingsPalette, cfg config.Settings, displayEnabled, disabledNames []string, loaded bool, selected string, canDelete bool) {
 	selectedTitle := ""
 	if selected != "" {
 		selectedTitle = shared.ServiceDisplayName(cfg.Services, selected)
@@ -776,7 +770,7 @@ func (v *View) renderServicesMasterColumn(c *ui.Context, p settingsPalette, cfg 
 		ui.Column(c).Grow(1).FillWidth().Radius(design.CardRadius).Background(p.card).Border(1, p.border).Shadow(0, 1, 3, 0, p.cardShadow).Clip().Children(func() {
 			ui.Scroll(c.Key("service-list-scroll")).Grow(1).FillWidth().Children(func() {
 				ui.Column(c).FillWidth().Padding(8).Gap(10).Children(func() {
-					v.renderLeftEnabledGroup(c, p, cfg, enabledNames, displayEnabled, loaded, selected)
+					v.renderLeftEnabledGroup(c, p, cfg, displayEnabled, loaded, selected)
 					if len(disabledNames) > 0 {
 						ui.Box(c).FillWidth().Height(1).Background(p.divider)
 						v.renderLeftGroupHeader(c, p, "可启用", len(disabledNames), "")
@@ -841,7 +835,7 @@ func (v *View) renderLeftGroupHeader(c *ui.Context, p settingsPalette, title str
 	})
 }
 
-func (v *View) renderLeftEnabledGroup(c *ui.Context, p settingsPalette, cfg config.Settings, enabledNames, displayEnabled []string, loaded bool, selected string) {
+func (v *View) renderLeftEnabledGroup(c *ui.Context, p settingsPalette, cfg config.Settings, displayEnabled []string, loaded bool, selected string) {
 	title := "已启用"
 	if !loaded {
 		if len(displayEnabled) == 0 {
@@ -863,7 +857,7 @@ func (v *View) renderLeftEnabledGroup(c *ui.Context, p settingsPalette, cfg conf
 	listCol := ui.Column(c.Key("enabled-list")).FillWidth().Gap(2)
 	if droppedSvc, ok := ui.Drop[string](listCol); ok && droppedSvc != "" {
 		v.mu.Lock()
-		v.finishDragLocked(enabledNames)
+		v.finishDragLocked()
 		v.mu.Unlock()
 	}
 	listCol.Children(func() {
@@ -956,7 +950,7 @@ func (v *View) renderLeftServiceRow(c *ui.Context, p settingsPalette, cfg config
 		} else {
 			if droppedSvc, ok := ui.Drop[string](row); ok && droppedSvc != "" {
 				v.mu.Lock()
-				v.finishDragLocked(displayEnabled)
+				v.finishDragLocked()
 				v.mu.Unlock()
 			}
 			if overSvc, over := ui.DragOver[string](row); over && overSvc != "" && overSvc != svc {
@@ -1054,7 +1048,7 @@ func (v *View) renderLeftServiceRow(c *ui.Context, p settingsPalette, cfg config
 	return dragging, overTarget
 }
 
-func (v *View) renderServicesDetailColumn(c *ui.Context, p settingsPalette, cfg config.Settings, enabledNames []string, selected string) {
+func (v *View) renderServicesDetailColumn(c *ui.Context, p settingsPalette, cfg config.Settings, enabledNames []string, selected string, loading bool) {
 	detailKey := "empty"
 	if selected != "" {
 		detailKey = "svc:" + selected
@@ -1062,8 +1056,12 @@ func (v *View) renderServicesDetailColumn(c *ui.Context, p settingsPalette, cfg 
 
 	ui.Column(c.Key("detail:" + detailKey)).Grow(1).MinWidth(0).FillHeight().Gap(10).Children(func() {
 		if selected == "" {
+			message := "从左侧选择服务查看配置，或点击左下角「+」添加新服务"
+			if loading {
+				message = "正在读取服务状态…"
+			}
 			ui.Column(c).Grow(1).FillWidth().Radius(design.CardRadius).Background(p.card).Border(1, p.border).Shadow(0, 1, 3, 0, p.cardShadow).Center().Gap(10).Padding(24).Children(func() {
-				ui.Text(c, "从左侧选择服务查看配置，或点击左下角「+」添加新服务").FontSize(13).TextColor(p.muted).TextAlign(ui.Center)
+				ui.Text(c, message).FontSize(13).TextColor(p.muted).TextAlign(ui.Center)
 			})
 			ui.Box(c).FillWidth().Height(28)
 			return
