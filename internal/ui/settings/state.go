@@ -1154,31 +1154,6 @@ func (v *View) testConnection(name string) {
 	})
 }
 
-func (v *View) applyDragOrderLocked(preview []string) {
-	if len(preview) == 0 {
-		return
-	}
-	order := slices.Clone(v.settings.Services.Order)
-	pi := 0
-	for i, s := range order {
-		if !v.settings.Services.KnowsService(s) || !v.serviceOnLocked(s) {
-			continue
-		}
-		// Credential reads can change the enabled rows between rendering and drop.
-		if pi == len(preview) || !slices.Contains(preview, s) {
-			return
-		}
-		order[i] = preview[pi]
-		pi++
-	}
-	if pi != len(preview) || slices.Equal(order, v.settings.Services.Order) {
-		return
-	}
-	next := cloneSettings(v.settings)
-	next.Services.Order = order
-	v.enqueueSaveLocked(next)
-}
-
 func sameServiceSet(a, b []string) bool {
 	if len(a) != len(b) {
 		return false
@@ -1210,9 +1185,32 @@ type settingsDragState struct {
 }
 
 func (d *settingsDragState) clear() { *d = settingsDragState{} }
+
 func (v *View) finishDragLocked() {
-	v.applyDragOrderLocked(v.drag.preview)
+	preview := v.drag.preview
 	v.drag.clear()
+	if len(preview) == 0 {
+		return
+	}
+
+	next := v.settings
+	order := slices.Clone(next.Services.Order)
+	remaining := preview
+	for index, service := range next.Services.Order {
+		if !next.Services.KnowsService(service) || !v.serviceOnLocked(service) {
+			continue
+		}
+		// Credential reads can change the enabled rows between rendering and drop.
+		if len(remaining) == 0 || !slices.Contains(preview, service) {
+			return
+		}
+		order[index] = remaining[0]
+		remaining = remaining[1:]
+	}
+	if len(remaining) == 0 && !slices.Equal(order, next.Services.Order) {
+		next.Services.Order = order
+		v.enqueueSaveLocked(next)
+	}
 }
 
 // Keep the native loop available while queued writes may marshal back to it.

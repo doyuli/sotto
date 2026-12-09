@@ -671,7 +671,7 @@ func (v *View) renderServices(c *ui.Context, p settingsPalette) {
 	loaded := v.credentialsLoaded
 	credErr := v.credentialErrors[""]
 	readingCredentials := v.credentialReads[""]
-	initialLoad := !loaded && readingCredentials && credErr == ""
+	loading := !loaded && readingCredentials && credErr == ""
 	cfg := v.settings
 
 	var enabledNames, configuredDisabled, keylessDisabled []string
@@ -679,49 +679,53 @@ func (v *View) renderServices(c *ui.Context, p settingsPalette) {
 		if !cfg.Services.KnowsService(svc) {
 			continue
 		}
-		fields := credentialFieldsFor(svc)
-		if !loaded && len(fields) != 0 && !slices.Contains(v.credentials.Configured, svc) {
+		if v.serviceOnLocked(svc) {
+			enabledNames = append(enabledNames, svc)
 			continue
 		}
-		switch {
-		case v.serviceOnLocked(svc):
-			enabledNames = append(enabledNames, svc)
-		case initialLoad || v.needsServiceSetupLocked(svc):
-			// Keep available rows together so later enabled rows cannot push them down.
+		// Keep available rows together so later enabled rows cannot push them down.
+		if loading {
 			continue
-		case len(fields) == 0 && svc != "magpie":
+		}
+		keyless := len(credentialFieldsFor(svc)) == 0
+		if (!loaded && !keyless && !slices.Contains(v.credentials.Configured, svc)) || v.needsServiceSetupLocked(svc) {
+			continue
+		}
+		if keyless && svc != "magpie" {
 			keylessDisabled = append(keylessDisabled, svc)
-		default:
+		} else {
 			configuredDisabled = append(configuredDisabled, svc)
 		}
 	}
 	disabledNames := append(configuredDisabled, keylessDisabled...)
 
 	displayEnabled := enabledNames
-	if sameServiceSet(v.drag.preview, enabledNames) {
-		displayEnabled = slices.Clone(v.drag.preview)
-	} else {
-		v.drag.preview = nil
+	if sameServiceSet(enabledNames, v.drag.preview) {
+		displayEnabled = v.drag.preview
+	} else if len(v.drag.preview) != 0 {
+		v.drag.clear()
 	}
 
 	var loadUsage, refreshMDict, refreshMagpie bool
-	inLeftList := slices.Contains(enabledNames, v.selectedService) || slices.Contains(disabledNames, v.selectedService)
-	keepSelection := v.selectedService != "" && (initialLoad || !loaded && len(credentialFieldsFor(v.selectedService)) != 0)
+	selected := v.selectedService
+	inLeftList := slices.Contains(enabledNames, selected) || slices.Contains(disabledNames, selected)
+	waitingForCredentials := !loaded && (loading || len(credentialFieldsFor(selected)) != 0)
+	keepSelection := waitingForCredentials && cfg.Services.KnowsService(selected)
 	if !inLeftList && !keepSelection {
 		switch {
 		case len(enabledNames) > 0:
-			v.selectedService = enabledNames[0]
+			selected = enabledNames[0]
 		case len(disabledNames) > 0:
-			v.selectedService = disabledNames[0]
+			selected = disabledNames[0]
 		default:
-			v.selectedService = ""
+			selected = ""
 		}
-		loadUsage = v.selectedService == "deepl" && slices.Contains(v.credentials.Stored, keys.DeeplKey)
-		refreshMDict = v.selectedService == "dictionary"
-		refreshMagpie = v.selectedService == "magpie"
+		v.selectedService = selected
+		loadUsage = selected == "deepl" && slices.Contains(v.credentials.Stored, keys.DeeplKey)
+		refreshMDict = selected == "dictionary"
+		refreshMagpie = selected == "magpie"
 	}
 
-	selected := v.selectedService
 	canDelete := v.canDeleteServiceLocked(selected)
 	v.mu.Unlock()
 
@@ -751,7 +755,7 @@ func (v *View) renderServices(c *ui.Context, p settingsPalette) {
 
 		ui.Row(c.Key("service-columns")).Grow(1).FillWidth().Gap(14).Children(func() {
 			v.renderServicesMasterColumn(c, p, cfg, displayEnabled, disabledNames, loaded, selected, canDelete)
-			v.renderServicesDetailColumn(c, p, cfg, enabledNames, selected, initialLoad)
+			v.renderServicesDetailColumn(c, p, cfg, enabledNames, selected, loading)
 		})
 	})
 }

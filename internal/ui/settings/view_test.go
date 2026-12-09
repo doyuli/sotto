@@ -242,6 +242,44 @@ func TestSettingsDisablingServiceWhileCredentialsLoadKeepsEditor(t *testing.T) {
 	}
 }
 
+func TestSettingsRemovedServiceDoesNotStaySelectedWhileCredentialsLoad(t *testing.T) {
+	// Keeping the selection during a read must not retain a removed custom service.
+	const service = "openai-custom"
+	updated := config.Default()
+	cfg := cloneSettings(updated)
+	cfg.Services.OpenAICompatible = []config.OpenAIOptions{{ID: service, Name: "自定义服务"}}
+	cfg.Services.Order = append(cfg.Services.Order, service)
+	cfg.Services.Enabled = append(cfg.Services.Enabled, service)
+	release := make(chan struct{})
+	v := NewView(TabGeneral, cfg, Actions{
+		Credentials: func(name string) (CredentialStatus, error) {
+			if name == "" {
+				<-release
+				return CredentialStatus{}, nil
+			}
+			return CredentialStatus{Configured: []string{service}}, nil
+		},
+	})
+	defer v.Dispose()
+	defer close(release)
+	v.refreshCredentialsAsync(service)
+	drainSettingsTasks(v)
+	v.SetActiveTab(TabServices)
+	tt := ui.NewTester(v.Render, 980, 700)
+	settingsClick(t, tt, "自定义服务")
+	if _, ok := tt.Find("编辑API Key"); !ok {
+		t.Fatal("missing selected custom service editor")
+	}
+	v.ApplyExternalSettings(updated)
+	tt.Frame()
+	if _, ok := tt.Find("编辑API Key"); ok {
+		t.Fatal("the removed service still has an editor")
+	}
+	if _, ok := tt.Find("编辑自定义翻译指令"); !ok {
+		t.Fatal("removing the selected service did not return to the built-in service editor")
+	}
+}
+
 func TestSettingsCredentialErrorKeepsServiceEditorFocus(t *testing.T) {
 	// Inserting the error row changed the editor's identity while the user was typing.
 	release := make(chan struct{})
@@ -1245,6 +1283,7 @@ func TestSettingsViewModelsIndependentAndNormalized(t *testing.T) {
 
 func TestSettingsViewCredentialClearAndReorderPreserveDraft(t *testing.T) {
 	current := testSettingsConfig()
+	current.Services.Order = []string{"google", "deepl", "openai", "baidu", "index-translate"}
 	stored := []string{keys.OpenAIKey}
 	var cleared string
 	v := NewView(TabServices, current, Actions{
@@ -1275,7 +1314,8 @@ func TestSettingsViewCredentialClearAndReorderPreserveDraft(t *testing.T) {
 	settingsClick(t, tt, "编辑API Key")
 	tt.Type("unfinished-secret")
 	v.mu.Lock()
-	v.applyDragOrderLocked([]string{"openai", "google"})
+	v.drag.preview = []string{"openai", "google"}
+	v.finishDragLocked()
 	v.mu.Unlock()
 	waitSettingsIdle(t, v)
 	tt.Frame()
@@ -1286,7 +1326,8 @@ func TestSettingsViewCredentialClearAndReorderPreserveDraft(t *testing.T) {
 	if !tt.Focused("编辑API Key") {
 		t.Fatal("reordering lost editor focus")
 	}
-	if current.Services.Order[0] != "openai" || draft != "unfinished-secret" || selected != "openai" || tt.HasText("unfinished-secret") {
+	wantOrder := []string{"openai", "deepl", "google", "baidu", "index-translate"}
+	if !slices.Equal(current.Services.Order, wantOrder) || draft != "unfinished-secret" || selected != "openai" || tt.HasText("unfinished-secret") {
 		t.Fatalf("reorder: order=%v draft=%q selected=%q hasText=%v", current.Services.Order, draft, selected, tt.HasText("unfinished-secret"))
 	}
 	settingsClick(t, tt, "启用OpenAI")
