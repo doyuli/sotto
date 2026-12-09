@@ -27,8 +27,8 @@ func TestDetect(t *testing.T) {
 		{"punctuation only", "?!...", "unknown"},
 	}
 	for _, tt := range tests {
-		if got := Detect(tt.text); got != tt.want {
-			t.Errorf("Detect(%q) = %q, want %q", tt.text, got, tt.want)
+		if script, dominant := Detect(tt.text); script != tt.want || dominant != tt.want {
+			t.Errorf("Detect(%q) = (%q, %q), want both %q", tt.text, script, dominant, tt.want)
 		}
 	}
 }

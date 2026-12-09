@@ -3,58 +3,67 @@
 // the translation services detect them better than a local heuristic can.
 package langdetect
 
-import "unicode"
+import (
+	"strings"
+	"unicode"
+)
 
-// Detect returns one of "zh", "ja", "ko", "ru", "ar", "th", "he", "el",
-// "latin" (unspecified Latin script) or "unknown".
-func Detect(text string) string {
+// Detect reports the script used for speech and identifier handling, and the
+// dominant script used to choose a translation target. For mixed Han and Latin
+// text, ties favor Latin so that automatic translation targets Chinese.
+func Detect(text string) (script, dominant string) {
 	counts := make(map[string]int)
-	latin := false
+	latinWords := 0
+	inLatinWord := false
 	for _, r := range text {
 		if !unicode.IsLetter(r) {
+			inLatinWord = inLatinWord && continuesLatinWord(r)
 			continue
 		}
-		switch {
-		case unicode.Is(unicode.Hiragana, r) || unicode.Is(unicode.Katakana, r):
-			counts["ja"]++
-		case unicode.Is(unicode.Han, r):
-			counts["zh"]++
-		case unicode.Is(unicode.Hangul, r):
-			counts["ko"]++
-		default:
-			if code, ok := scriptOf(r); ok {
-				counts[code]++
-			} else if unicode.Is(unicode.Latin, r) {
-				latin = true
+		if unicode.Is(unicode.Latin, r) {
+			if !inLatinWord {
+				latinWords++
 			}
+			inLatinWord = true
+			continue
+		}
+		inLatinWord = false
+		if unicode.Is(unicode.Hiragana, r) || unicode.Is(unicode.Katakana, r) {
+			// Even one kana identifies Japanese in kanji-heavy text.
+			return "ja", "ja"
+		}
+		// Count unknown scripts too: their presence excludes the Han/Latin rule.
+		counts[scriptOf(r)]++
+	}
+
+	if han := counts["zh"]; han > 0 && len(counts) == 1 && latinWords >= han {
+		return "zh", "latin"
+	}
+	script = "unknown"
+	if latinWords > 0 {
+		script = "latin"
+	}
+	bestCount := 0
+	for _, candidate := range scripts {
+		if count := counts[candidate.name]; count > bestCount {
+			script, bestCount = candidate.name, count
 		}
 	}
-	// A single kana character marks Japanese even in kanji-heavy text,
-	// while Chinese never contains kana, so kana wins over Han.
-	if counts["ja"] > 0 {
-		return "ja"
-	}
-	best, bestN := "", 0
-	for _, code := range []string{"zh", "ko", "ru", "ar", "th", "he", "el"} {
-		if counts[code] > bestN {
-			best, bestN = code, counts[code]
-		}
-	}
-	if best != "" {
-		return best
-	}
-	if latin {
-		return "latin"
-	}
-	return "unknown"
+	return script, script
 }
 
-// otherScripts are the single-script languages Detect can name, in the
-// priority order ties are resolved by.
-var otherScripts = []struct {
+// Combining marks, digits and joiners keep identifiers and hyphenated words together.
+func continuesLatinWord(r rune) bool {
+	return unicode.IsMark(r) || unicode.IsDigit(r) || strings.ContainsRune("-_'’\u2010\u2011", r)
+}
+
+// Earlier entries win ties between recognized non-Latin scripts.
+var scripts = []struct {
 	name  string
 	table *unicode.RangeTable
 }{
+	{"zh", unicode.Han},
+	{"ko", unicode.Hangul},
 	{"ru", unicode.Cyrillic},
 	{"ar", unicode.Arabic},
 	{"th", unicode.Thai},
@@ -62,11 +71,11 @@ var otherScripts = []struct {
 	{"el", unicode.Greek},
 }
 
-func scriptOf(r rune) (string, bool) {
-	for _, s := range otherScripts {
+func scriptOf(r rune) string {
+	for _, s := range scripts {
 		if unicode.Is(s.table, r) {
-			return s.name, true
+			return s.name
 		}
 	}
-	return "", false
+	return "unknown"
 }

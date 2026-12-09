@@ -184,12 +184,45 @@ func TestPrepareTranslationRequestCleansAndValidatesSource(t *testing.T) {
 	}
 }
 
+func TestAutomaticTargetForMixedHanAndLatin(t *testing.T) {
+	// A Chinese button label used to send the entire English instruction to English.
+	cfg := config.Default()
+	for _, tc := range []struct{ name, text, want string }{
+		{"English instructions with a Chinese button label", "Click **替换原文** with the bubble focused, with auto-hide enabled and disabled.", "zh-HANS"},
+		{"single Han character", "Click 替 to continue.", "zh-HANS"},
+		{"Chinese with a Go reference", "使用 Go 编写", "en"},
+		{"short bilingual greeting", "Hello 你好", "en"},
+		{"OCR acronym without a separator", "查看OCR结果", "en"},
+		{"Chinese screenshot instructions with platform and engine names", "在 Windows 上使用 PP-OCR 识别截图。", "en"},
+		{"bilingual copy action with equal counts", "Click 复制 twice", "zh-HANS"},
+		{"hyphenated term", "启用 auto-hide", "en"},
+		{"nonbreaking hyphen in a term", "启用 auto‑hide", "en"},
+		{"mixed text stays intact with auto split enabled", "getUser中saveFile", "zh-HANS"},
+		{"camel case identifier", "调用 getUserInfo", "en"},
+		{"snake case identifier", "变量 current_user_name", "en"},
+		{"digits inside identifier", "查询 sha256Digest", "en"},
+		{"decomposed Latin letters", "Re\u0301essayer 重试", "en"},
+		{"accented Latin words", "Cliquez ici pour accéder 确认", "zh-HANS"},
+		{"kana takes precedence", "Click Continue to proceed 日本語で", "zh-HANS"},
+		{"other script is present", "Click Continue to proceed 确认 θ", "en"},
+		{"unsupported script is present", "Click Continue to proceed 确认 अ", "en"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := prepareTranslationRequest(tc.text, "auto", "auto", cfg)
+			if err != nil || req.TargetLang != tc.want || req.SourceLang != "auto" || req.Text != tc.text {
+				t.Fatalf("request = %+v, err = %v, want original text, auto source and target %q", req, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestExplicitTargetWins(t *testing.T) {
 	cases := []struct{ script, requested, configured, want string }{
 		{"latin", "en", "zh-HANS", "en"},
 		{"zh", "zh-HANS", "en", "zh-HANS"},
 		{"latin", "", "en", "en"},
 		{"zh", "", "zh-HANS", "en"},
+		{"ja", "", "ja", "zh-HANS"},
 		{"zh", "auto", "zh-HANS", "en"},
 		{"latin", "auto", "en", "zh-HANS"},
 	}

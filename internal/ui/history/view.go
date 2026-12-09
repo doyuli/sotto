@@ -660,7 +660,7 @@ func (v *View) renderResultSpeakButton(c *ui.Context, p palette, entry history.E
 		text, _, _ = strings.Cut(text, "\n")
 		label, tip, lang = wordLabel, "朗读词头", entry.SourceLang
 		if lang == "" || lang == "auto" {
-			lang = langdetect.Detect(text)
+			lang, _ = langdetect.Detect(text)
 			switch lang {
 			case "latin":
 				lang = "en"

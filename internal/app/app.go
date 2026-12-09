@@ -959,10 +959,10 @@ func prepareTranslationRequest(text, source, target string, cfg config.Settings)
 	if err := translate.ValidateInput(text); err != nil {
 		return translate.Request{}, err
 	}
-	detected := langdetect.Detect(text)
+	script, dominant := langdetect.Detect(text)
 	// Identifiers translate better as words: getUserInfo goes to the
 	// services as "get User Info".
-	if cfg.Identifier.AutoSplit && detected == "latin" && naming.DetectStyle(text) != naming.None {
+	if cfg.Identifier.AutoSplit && script == "latin" && naming.DetectStyle(text) != naming.None {
 		text = strings.Join(naming.SplitWords(text), " ")
 		if err := translate.ValidateInput(text); err != nil {
 			return translate.Request{}, err
@@ -972,46 +972,29 @@ func prepareTranslationRequest(text, source, target string, cfg config.Settings)
 		source = "auto"
 	}
 	return translate.Request{
-		Text: text, SourceLang: source, TargetLang: resolveTarget(detected, target, cfg.TargetLanguage),
+		Text: text, SourceLang: source, TargetLang: resolveTarget(dominant, target, cfg.TargetLanguage),
 	}, nil
 }
 
-// defaultTarget flips between Chinese and English: anything but Chinese
-// translates into Chinese, Chinese into English.
-func defaultTarget(detected string) string {
-	if detected == "zh" {
+func resolveTarget(dominant, requested, configured string) string {
+	if requested == "" {
+		requested = configured
+		// A saved default can flip away from the source. An explicit choice always wins.
+		if requested == dominant || (dominant == "zh" && requested == "zh-HANS") {
+			requested = "auto"
+		}
+	}
+	if requested != "auto" {
+		return requested
+	}
+	if dominant == "zh" {
 		return "en"
 	}
 	return "zh-HANS"
-}
-
-// sameLanguage reports whether a langdetect code and an app language
-// code name the same language.
-func sameLanguage(detected, target string) bool {
-	switch {
-	case detected == "zh" && target == "zh-HANS":
-		return true
-	default:
-		return detected == target
-	}
 }
 
 func (a *application) notify(title, body string) {
 	if err := mygo.NewNotification(mygo.NotificationOptions{Title: title, Body: body}).Show(); err != nil {
 		log.Printf("notification: %v", err)
 	}
-}
-
-func resolveTarget(detected, requested, configured string) string {
-	if requested != "" && requested != "auto" {
-		return requested
-	}
-	target := configured
-	if requested == "auto" {
-		target = "auto"
-	}
-	if target == "auto" || sameLanguage(detected, target) {
-		return defaultTarget(detected)
-	}
-	return target
 }

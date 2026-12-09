@@ -329,6 +329,8 @@ func TestMinimalTranslationUsesBubbleLanguageRules(t *testing.T) {
 		{"configured Japanese target", "Review the change.", "ja", "Japanese"},
 		{"French with English target", "Bonjour, comment allez-vous ?", "en", "English"},
 		{"automatic target", "今日は晴れです。", "auto", "Simplified Chinese"},
+		{"automatic target with Chinese button label", "Click 替换原文 to replace the selected text.", "auto", "Simplified Chinese"},
+		{"automatic target with a product name in Chinese", "欢迎使用 Sotto", "auto", "English"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
