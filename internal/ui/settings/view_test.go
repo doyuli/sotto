@@ -281,21 +281,39 @@ func TestSettingsRemovedServiceDoesNotStaySelectedWhileCredentialsLoad(t *testin
 }
 
 func TestSettingsCredentialErrorKeepsServiceEditorFocus(t *testing.T) {
-	// Inserting the error row changed the editor's identity while the user was typing.
+	// An error banner used to shift both columns and interrupt the focused editor.
+	const failure = "keyring locked: the credential store is unavailable until the current user unlocks the system keychain and grants access to stored credentials"
 	release := make(chan struct{})
 	finishRead := sync.OnceFunc(func() { close(release) })
+	first := true
 	v := NewView(TabServices, config.Default(), Actions{
 		Credentials: func(string) (CredentialStatus, error) {
-			<-release
-			return CredentialStatus{}, errors.New("keyring locked")
+			if first {
+				first = false
+				<-release
+				return CredentialStatus{}, errors.New(failure)
+			}
+			return CredentialStatus{}, nil
 		},
 	})
 	defer v.Dispose()
 	defer finishRead()
 
-	tt := ui.NewTester(v.Render, 980, 700)
+	tt := ui.NewTester(v.Render, 820, 560)
 	const editor = "编辑自定义翻译指令"
+	positions := func() [2]float32 {
+		var result [2]float32
+		for index, label := range []string{"拖动Bilibili", editor} {
+			bounds, ok := tt.Find(label)
+			if !ok {
+				t.Fatalf("missing control %q", label)
+			}
+			result[index] = bounds.Y
+		}
+		return result
+	}
 	settingsClick(t, tt, editor)
+	before := positions()
 	if !tt.Focused(editor) {
 		t.Fatal("service editor did not receive focus")
 	}
@@ -310,6 +328,15 @@ func TestSettingsCredentialErrorKeepsServiceEditorFocus(t *testing.T) {
 	}
 	if !tt.Focused(editor) {
 		t.Fatal("credential error interrupted the focused service editor")
+	}
+	if after := positions(); after != before {
+		t.Fatalf("credential error moved the service columns: %v -> %v", before, after)
+	}
+	settingsClick(t, tt, "重试")
+	drainSettingsTasks(v)
+	tt.Frame()
+	if _, ok := tt.Find("重试"); ok || positions() != before {
+		t.Fatal("successful retry did not clear the error in place")
 	}
 }
 

@@ -266,7 +266,14 @@ var settingsCopyFormats = []copyFormatOption{
 	{style: naming.Kebab, label: "短横线", example: "user-name"},
 }
 
-const settingsContentPadding = 24
+const (
+	settingsContentPadding   = 24
+	settingsPageGap          = 16
+	settingsSectionGap       = 8
+	settingsHeadingGap       = 4
+	settingsPageTitleSize    = 18
+	settingsSectionTitleSize = 16
+)
 
 func (v *View) Render(c *ui.Context) {
 	p := settingsPaletteForTheme(c.Theme())
@@ -290,7 +297,7 @@ func (v *View) Render(c *ui.Context) {
 				v.renderServices(c, p)
 			} else {
 				ui.Scroll(c).Grow(1).FillHeight().Children(func() {
-					ui.Column(c).FillWidth().Padding(24, settingsContentPadding).Gap(14).Children(func() {
+					ui.Column(c).FillWidth().Padding(settingsContentPadding).Gap(settingsPageGap).Children(func() {
 						switch active {
 						case TabGeneral:
 							v.renderGeneral(c, p)
@@ -382,9 +389,9 @@ func (v *View) renderGeneral(c *ui.Context, p settingsPalette) {
 	}
 	v.mu.Unlock()
 
-	ui.Text(c, "通用").FontSize(18).FontWeight(600).TextColor(p.fg)
+	renderSettingsHeading(c, p, "通用", "", settingsPageTitleSize)
 
-	renderSettingsSection(c, p, "翻译行为", func() {
+	renderSettingsSection(c, p, "翻译行为", "", func() {
 		v.renderSettingRow(c, p, "默认翻译到", "未指定目标时气泡首选的翻译语言", true, func() {
 			renderGeneralSelect(c.Key("target-language"), p, cfg.TargetLanguage, targetLanguageOptions, targetLanguageLabel, "选择默认翻译语言", "默认翻译语言选项", false, func(code string) {
 				v.mu.Lock()
@@ -481,7 +488,7 @@ func (v *View) renderGeneral(c *ui.Context, p settingsPalette) {
 		})
 	})
 
-	renderSettingsSection(c, p, "应用", func() {
+	renderSettingsSection(c, p, "应用", "", func() {
 		v.renderSettingRow(c, p, "主题", "", true, func() {
 			type themeOption struct {
 				value string
@@ -606,9 +613,28 @@ func renderTranslationInstructionsInput(c *ui.Context, p settingsPalette, title,
 	})
 }
 
-func renderSettingsSection(c *ui.Context, p settingsPalette, title string, rows func()) {
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		ui.Text(c, title).FontSize(16).FontWeight(600).TextColor(p.fg)
+func settingsTitle(c *ui.Context, p settingsPalette, title string, size float32) ui.Element {
+	return ui.Text(c, title).FontSize(size).FontWeight(600).TextColor(p.fg)
+}
+
+func settingsDescription(c *ui.Context, message string, color ui.Color) ui.Element {
+	return ui.Text(c, message).FillWidth().FontSize(12).LineHeight(1.5).TextColor(color)
+}
+
+func renderSettingsHeading(c *ui.Context, p settingsPalette, title, description string, size float32) {
+	if description == "" {
+		settingsTitle(c, p, title, size)
+		return
+	}
+	ui.Column(c).FillWidth().Gap(settingsHeadingGap).Children(func() {
+		settingsTitle(c, p, title, size)
+		settingsDescription(c, description, p.muted)
+	})
+}
+
+func renderSettingsSection(c *ui.Context, p settingsPalette, title, description string, rows func()) {
+	ui.Column(c).FillWidth().Gap(settingsSectionGap).Children(func() {
+		renderSettingsHeading(c, p, title, description, settingsSectionTitleSize)
 		ui.Column(c).FillWidth().Radius(design.CardRadius).Background(p.card).Border(1, p.border).Shadow(0, 1, 3, 0, p.cardShadow).Clip().Children(rows)
 	})
 }
@@ -739,20 +765,23 @@ func (v *View) renderServices(c *ui.Context, p settingsPalette) {
 		v.RefreshMagpieAsync()
 	}
 
-	ui.Column(c).Grow(1).FillHeight().Padding(16, settingsContentPadding).Gap(12).Children(func() {
-		ui.Column(c).FillWidth().Gap(3).Children(func() {
-			ui.Text(c, "翻译服务").FontSize(18).FontWeight(600).TextColor(p.fg)
-			ui.Text(c, "开启的服务将在翻译时使用，拖动已启用服务的序号可调整结果顺序").FontSize(12).TextColor(p.muted)
-		})
-		ui.Box(c).FillWidth().Height(1).Background(p.divider)
-
-		if credErr != "" {
-			ui.Row(c).FillWidth().Padding(10, 14).Radius(10).Background(p.card).Border(1, p.border).AlignItems(ui.Center).Gap(10).Children(func() {
-				ui.Text(c, credErr).FontSize(12).TextColor(p.error).Grow(1)
-				v.renderSecondaryButtonDisabled(c, p, "重试", "重试", readingCredentials, v.RefreshCredentialsAsync)
+	ui.Column(c).Grow(1).FillHeight().Padding(settingsContentPadding).Gap(settingsPageGap).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(settingsHeadingGap).Children(func() {
+				settingsTitle(c, p, "翻译服务", settingsPageTitleSize)
+				message, color := "开启的服务将在翻译时使用，拖动已启用服务的序号可调整结果顺序", p.muted
+				if credErr != "" {
+					message, color = credErr, p.error
+				}
+				subtitle := settingsDescription(c, message, color).SingleLine().Ellipsis("…")
+				if subtitle.Truncated() {
+					subtitle.Tooltip(message)
+				}
 			})
-		}
-
+			if credErr != "" {
+				v.renderSecondaryButtonDisabled(c.Key("retry-credentials"), p, "重试", "重试", readingCredentials, v.RefreshCredentialsAsync)
+			}
+		})
 		ui.Row(c.Key("service-columns")).Grow(1).FillWidth().Gap(14).Children(func() {
 			v.renderServicesMasterColumn(c, p, cfg, displayEnabled, disabledNames, loaded, selected, canDelete)
 			v.renderServicesDetailColumn(c, p, cfg, enabledNames, selected, loading)
@@ -773,7 +802,7 @@ func (v *View) renderServicesMasterColumn(c *ui.Context, p settingsPalette, cfg 
 	ui.Column(c).Width(224).Shrink(0).FillHeight().Gap(10).Children(func() {
 		ui.Column(c).Grow(1).FillWidth().Radius(design.CardRadius).Background(p.card).Border(1, p.border).Shadow(0, 1, 3, 0, p.cardShadow).Clip().Children(func() {
 			ui.Scroll(c.Key("service-list-scroll")).Grow(1).FillWidth().Children(func() {
-				ui.Column(c).FillWidth().Padding(8).Gap(10).Children(func() {
+				ui.Column(c).FillWidth().Padding(8).Gap(settingsSectionGap).Children(func() {
 					v.renderLeftEnabledGroup(c, p, cfg, displayEnabled, loaded, selected)
 					if len(disabledNames) > 0 {
 						ui.Box(c).FillWidth().Height(1).Background(p.divider)
@@ -831,7 +860,8 @@ func (v *View) renderServicesMasterColumn(c *ui.Context, p settingsPalette, cfg 
 
 func (v *View) renderLeftGroupHeader(c *ui.Context, p settingsPalette, title string, count int, hint string) {
 	ui.Row(c).FillWidth().Padding(4, 6, 0, 6).AlignItems(ui.Center).Gap(6).Children(func() {
-		ui.Text(c, fmt.Sprintf("%s · %d", title, count)).FontSize(11.5).FontWeight(600).TextColor(p.muted).SingleLine()
+		settingsTitle(c, p, title, settingsSectionTitleSize).SingleLine()
+		ui.Text(c, fmt.Sprintf("· %d", count)).FontSize(12).TextColor(p.muted).SingleLine()
 		if hint != "" && count > 0 {
 			ui.Spacer(c)
 			ui.Text(c, hint).FontSize(11).TextColor(p.muted).SingleLine()
@@ -1122,7 +1152,7 @@ func (v *View) renderDetailBoxAndActions(c *ui.Context, p settingsPalette, cfg c
 		ui.Column(c).FillWidth().Padding(16, 18).Gap(12).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
 				ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
-					ui.Text(c, title).FontSize(15.5).FontWeight(600).TextColor(p.fg).SingleLine().Ellipsis("…")
+					settingsTitle(c, p, title, settingsSectionTitleSize).SingleLine().Ellipsis("…")
 					ui.Box(c).Shrink(0).Padding(2, 7).Radius(6).Background(badgeBg).Children(func() {
 						ui.Text(c, badgeText).FontSize(11).FontWeight(500).TextColor(badgeFg).SingleLine()
 					})
@@ -1833,9 +1863,9 @@ func (v *View) renderNaming(c *ui.Context, p settingsPalette) {
 	cfg := cloneSettings(v.settings)
 	v.mu.Unlock()
 
-	ui.Text(c, "命名转换").FontSize(18).FontWeight(600).TextColor(p.fg)
+	renderSettingsHeading(c, p, "命名转换", "", settingsPageTitleSize)
 
-	ui.Column(c).Radius(design.CardRadius).Background(p.card).Border(1, p.border).Clip().Children(func() {
+	renderSettingsSection(c, p, "文本处理", "", func() {
 		autoSplit := cfg.Identifier.AutoSplit
 		v.renderSettingRow(c, p, "自动拆分标识符", "英文输入自动识别 camelCase / snake_case / kebab-case 并拆词后翻译", true, func() {
 			sw := ui.Switch(c, &autoSplit).Label("切换自动拆分标识符")
@@ -1885,12 +1915,7 @@ func (v *View) renderNaming(c *ui.Context, p settingsPalette) {
 		})
 	})
 
-	ui.Column(c).Padding(8, 0, 0, 0).Gap(4).Children(func() {
-		ui.Text(c, "复制格式").FontSize(13).FontWeight(600).TextColor(p.fg)
-		ui.Text(c, "英语译文下方会显示已开启的复制格式").FontSize(12).TextColor(p.muted)
-	})
-
-	ui.Column(c).Radius(design.CardRadius).Background(p.card).Border(1, p.border).Clip().Children(func() {
+	renderSettingsSection(c, p, "复制格式", "英语译文下方会显示已开启的复制格式", func() {
 		for i, opt := range settingsCopyFormats {
 			divider := i < len(settingsCopyFormats)-1
 

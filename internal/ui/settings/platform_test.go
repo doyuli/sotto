@@ -15,6 +15,18 @@ import (
 	"sotto/internal/mdict"
 )
 
+func writeSettingsPreview(t *testing.T, tt *ui.Tester, path string) {
+	t.Helper()
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if err := png.Encode(file, tt.Image()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSettingsPlatformShortcutPresentation(t *testing.T) {
 	themes, widths := []bool{false}, []int{780}
 	if os.Getenv("SOTTO_SETTINGS_PREVIEW") != "" {
@@ -40,14 +52,8 @@ func TestSettingsPlatformShortcutPresentation(t *testing.T) {
 					}
 					save := func(state string) {
 						t.Helper()
-						f, err := os.Create(filepath.Join(output, fmt.Sprintf("settings-%d-dark-%t-%s.png", width, dark, state)))
-						if err != nil {
-							t.Fatal(err)
-						}
-						defer f.Close()
-						if err := png.Encode(f, tt.Image()); err != nil {
-							t.Fatal(err)
-						}
+						name := fmt.Sprintf("settings-%d-dark-%t-%s.png", width, dark, state)
+						writeSettingsPreview(t, tt, filepath.Join(output, name))
 					}
 					save("idle")
 					if err := tt.Click("翻译面板手动设置"); err != nil {
@@ -69,6 +75,31 @@ func TestSettingsPlatformShortcutPresentation(t *testing.T) {
 					save("unbound")
 				}
 			})
+		}
+	}
+}
+
+func TestSettingsPlatformGeneralAndNamingPreview(t *testing.T) {
+	output := os.Getenv("SOTTO_SETTINGS_PREVIEW")
+	if output == "" {
+		return
+	}
+	if err := os.MkdirAll(output, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tab := range []Tab{TabGeneral, TabNaming} {
+		for _, dark := range []bool{false, true} {
+			for _, width := range []int{660, 980} {
+				name := fmt.Sprintf("%s-%d-dark-%t", tab, width, dark)
+				t.Run(name, func(t *testing.T) {
+					v := NewView(tab, config.Default(), Actions{})
+					defer v.Dispose()
+					tt := ui.NewTester(v.Render, width, 700)
+					tt.SetDark(dark)
+					tt.Frame()
+					writeSettingsPreview(t, tt, filepath.Join(output, name+".png"))
+				})
+			}
 		}
 	}
 }
@@ -119,14 +150,8 @@ func TestSettingsPlatformServicesPreview(t *testing.T) {
 				tt.Frame()
 				save := func(state string) {
 					t.Helper()
-					f, err := os.Create(filepath.Join(output, fmt.Sprintf("services-%d-dark-%t-%s.png", width, dark, state)))
-					if err != nil {
-						t.Fatal(err)
-					}
-					defer f.Close()
-					if err := png.Encode(f, tt.Image()); err != nil {
-						t.Fatal(err)
-					}
+					name := fmt.Sprintf("services-%d-dark-%t-%s.png", width, dark, state)
+					writeSettingsPreview(t, tt, filepath.Join(output, name))
 				}
 				save("bilibili")
 				if width == 980 {

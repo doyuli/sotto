@@ -33,7 +33,7 @@ func (v *View) renderHistorySettings(c *ui.Context, p settingsPalette, cfg confi
 	busy := v.historyBusy
 	v.mu.Unlock()
 
-	renderSettingsSection(c, p, "翻译历史", func() {
+	renderSettingsSection(c, p, "翻译历史", "", func() {
 		enabled := cfg.Enabled
 		v.renderSettingRow(c, p, "记录翻译历史", "原文和译文保存在本机。关闭后仍可查看已有记录", true, func() {
 			ui.Switch(c, &enabled).Label("切换记录翻译历史").Disabled(busy).OnClick(func() {

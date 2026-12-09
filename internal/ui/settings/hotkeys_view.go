@@ -26,86 +26,87 @@ func (v *View) renderHotkeys(c *ui.Context, p settingsPalette) {
 		}
 	}
 
-	ui.Text(c, "快捷键").FontSize(18).FontWeight(600).TextColor(p.fg)
-	ui.Text(c, "点击组合键开始录制，按 Esc 取消。设置成功后立即生效，失败时保留原快捷键").FontSize(12).LineHeight(1.6).TextColor(p.muted)
-	ui.Column(c).FillWidth().Radius(design.CardRadius).Background(p.card).Border(1, p.border).Children(func() {
-		for i, item := range settingsHotkeys {
-			current := hotkeyValue(cfg, item.id)
-			recording := listening == item.id
-			saving := pending == item.id
-			// Lock other rows as a group without dimming their controls.
-			ui.Column(c.Key(item.id)).Disabled(pending != "" && !saving).DimDisabled(false).
-				FillWidth().Padding(14, 16).Gap(8).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-					ui.Text(c, item.label).Grow(1).FontSize(13).FontWeight(500).TextColor(p.fg)
-					text := displayHotkey(current)
-					if recording {
-						text = "按下组合键…"
-					} else if saving {
-						text = "正在保存…"
-					}
-					tip := "点击后按下新组合键"
-					if !recording && !saving {
-						tip = text + "。" + tip
-					}
-					btn := ui.ButtonBase(c.Key("recorder")).Bind(v.hotkeyRecorders[item.id]).
-						HandleInput(func(ev ui.InputEvent) bool { return v.captureHotkey(item.id, ev) }).
-						Label(item.label+"快捷键").Tooltip(tip).Disabled(saving).
-						Cursor(ui.CursorPointer).MinWidth(132).MaxWidth(164).Padding(7, 12).Radius(8).Center()
-					if recording {
-						btn.Background(p.accentSoft).Border(1, p.accent)
-					} else if btn.Hovered() {
-						btn.Background(p.hover).Border(1, p.border)
-					} else {
-						btn.Background(p.field).Border(1, p.border)
-					}
-					if btn.Clicked() {
-						v.mu.Lock()
-						v.hotkeyListening = item.id
-						v.hotkeyEditor = ""
-						v.hotkeyConflicts[item.id] = ""
-						v.mu.Unlock()
-						v.hotkeyRecorders[item.id].Focus(c)
-						c.AnimationFrame()
-					}
-					btn.Children(func() { ui.Text(c, text).FontSize(12).TextColor(p.fg).SingleLine() })
-					v.renderSecondaryButtonDisabled(c.Key("manual"), p, "手动设置", item.label+"手动设置", saving, func() {
-						parsed, err := hotkey.Parse(current, runtime.GOOS)
-						if err != nil {
-							parsed = hotkey.Shortcut{}
+	renderSettingsHeading(c, p, "快捷键", "点击组合键开始录制，按 Esc 取消。设置成功后立即生效，失败时保留原快捷键", settingsPageTitleSize)
+	ui.Column(c).FillWidth().Gap(settingsSectionGap).Children(func() {
+		ui.Column(c).FillWidth().Radius(design.CardRadius).Background(p.card).Border(1, p.border).Children(func() {
+			for i, item := range settingsHotkeys {
+				current := hotkeyValue(cfg, item.id)
+				recording := listening == item.id
+				saving := pending == item.id
+				// Lock other rows as a group without dimming their controls.
+				ui.Column(c.Key(item.id)).Disabled(pending != "" && !saving).DimDisabled(false).
+					FillWidth().Padding(14, 16).Gap(8).Children(func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+						ui.Text(c, item.label).Grow(1).FontSize(13).FontWeight(500).TextColor(p.fg)
+						text := displayHotkey(current)
+						if recording {
+							text = "按下组合键…"
+						} else if saving {
+							text = "正在保存…"
 						}
-						v.mu.Lock()
-						v.hotkeyListening = ""
-						v.hotkeyEditor = item.id
-						v.hotkeyDraft = parsed
-						v.hotkeyConflicts[item.id] = ""
-						v.mu.Unlock()
+						tip := "点击后按下新组合键"
+						if !recording && !saving {
+							tip = text + "。" + tip
+						}
+						btn := ui.ButtonBase(c.Key("recorder")).Bind(v.hotkeyRecorders[item.id]).
+							HandleInput(func(ev ui.InputEvent) bool { return v.captureHotkey(item.id, ev) }).
+							Label(item.label+"快捷键").Tooltip(tip).Disabled(saving).
+							Cursor(ui.CursorPointer).MinWidth(132).MaxWidth(164).Padding(7, 12).Radius(8).Center()
+						if recording {
+							btn.Background(p.accentSoft).Border(1, p.accent)
+						} else if btn.Hovered() {
+							btn.Background(p.hover).Border(1, p.border)
+						} else {
+							btn.Background(p.field).Border(1, p.border)
+						}
+						if btn.Clicked() {
+							v.mu.Lock()
+							v.hotkeyListening = item.id
+							v.hotkeyEditor = ""
+							v.hotkeyConflicts[item.id] = ""
+							v.mu.Unlock()
+							v.hotkeyRecorders[item.id].Focus(c)
+							c.AnimationFrame()
+						}
+						btn.Children(func() { ui.Text(c, text).FontSize(12).TextColor(p.fg).SingleLine() })
+						v.renderSecondaryButtonDisabled(c.Key("manual"), p, "手动设置", item.label+"手动设置", saving, func() {
+							parsed, err := hotkey.Parse(current, runtime.GOOS)
+							if err != nil {
+								parsed = hotkey.Shortcut{}
+							}
+							v.mu.Lock()
+							v.hotkeyListening = ""
+							v.hotkeyEditor = item.id
+							v.hotkeyDraft = parsed
+							v.hotkeyConflicts[item.id] = ""
+							v.mu.Unlock()
+						})
+						v.renderSecondaryButtonDisabled(c.Key("clear"), p, "清除", "清除"+item.label+"快捷键", current == "" || saving, func() {
+							v.mu.Lock()
+							v.submitHotkeyLocked(item.id, "")
+							v.mu.Unlock()
+						})
 					})
-					v.renderSecondaryButtonDisabled(c.Key("clear"), p, "清除", "清除"+item.label+"快捷键", current == "" || saving, func() {
-						v.mu.Lock()
-						v.submitHotkeyLocked(item.id, "")
-						v.mu.Unlock()
-					})
+					if message := conflicts[item.id]; message != "" {
+						ui.Text(c, message).FillWidth().FontSize(12).LineHeight(1.6).TextColor(p.error)
+					}
+					if item.id == "selection" && current == "" && !selectionButton {
+						ui.Text(c, "可在「通用」中开启「划词后显示翻译按钮」").FillWidth().FontSize(12).LineHeight(1.6).TextColor(p.muted)
+					}
+					if recording {
+						ui.Text(c, "按住修饰键，再按主键；没有反应时可改用手动设置").FontSize(12).TextColor(p.muted)
+					}
+					if editor == item.id {
+						v.renderHotkeyPicker(c, p, item, draft, saving)
+					}
 				})
-				if message := conflicts[item.id]; message != "" {
-					ui.Text(c, message).FillWidth().FontSize(12).LineHeight(1.6).TextColor(p.error)
+				if i < len(settingsHotkeys)-1 {
+					ui.Box(c).FillWidth().Height(1).Background(p.border)
 				}
-				if item.id == "selection" && current == "" && !selectionButton {
-					ui.Text(c, "可在「通用」中开启「划词后显示翻译按钮」").FillWidth().FontSize(12).LineHeight(1.6).TextColor(p.muted)
-				}
-				if recording {
-					ui.Text(c, "按住修饰键，再按主键；没有反应时可改用手动设置").FontSize(12).TextColor(p.muted)
-				}
-				if editor == item.id {
-					v.renderHotkeyPicker(c, p, item, draft, saving)
-				}
-			})
-			if i < len(settingsHotkeys)-1 {
-				ui.Box(c).FillWidth().Height(1).Background(p.border)
 			}
-		}
+		})
+		settingsDescription(c, "组合键没有被识别？使用“手动设置”选择键位。系统或其他应用可能会优先处理某些组合键", p.muted)
 	})
-	ui.Text(c, "组合键没有被识别？使用“手动设置”选择键位。系统或其他应用可能会优先处理某些组合键").FontSize(12).LineHeight(1.6).TextColor(p.muted)
 }
 
 func (v *View) renderHotkeyPicker(c *ui.Context, p settingsPalette, item hotkeyItem, draft hotkey.Shortcut, busy bool) {
