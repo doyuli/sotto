@@ -58,6 +58,8 @@
 | AI 大模型 | OpenAI 兼容接口、硅基流动 (SiliconFlow)、智谱 AI (Zhipu) | 支持流式输出、自定义 Base URL / 模型名与自定义翻译指令（可全局配置或按服务覆盖），轻松接入 DeepSeek、Qwen、GLM 等 |
 | 专业机翻 API | DeepL (Free / Pro)、火山引擎、百度翻译、腾讯云 TMT、网易有道、微软 Azure | 按需填写自有密钥，稳定高速对照 |
 
+开启“覆盖内置提示词”后，Sotto 只使用你的指令，例如“用 `{target}` 概括以下内容：`{text}`”。`{source}` 和 `{target}` 分别表示源语言和目标语言，省略 `{text}` 时，Sotto 会自动附上原文。
+
 > [!NOTE]
 > 离线词典与截图 OCR 均在本地完成；在线翻译文本仅发送至你主动启用的对应服务商。
 

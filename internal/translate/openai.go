@@ -83,7 +83,7 @@ func (o OpenAI) translate(ctx context.Context, req Request, k KeyStore, cfg conf
 	}
 	payload := map[string]any{
 		"model":       model,
-		"messages":    translationMessages(req, target, cfg.Services.TranslationInstructionsFor(serviceID)),
+		"messages":    translationMessages(req, target, cfg.Services.PromptFor(serviceID)),
 		"temperature": 0.1,
 	}
 	choice, err := requestChatCompletionWithSchema(ctx, o.Client, endpoint.String(), key, payload, label, "OpenAI", stream, func(text string) {

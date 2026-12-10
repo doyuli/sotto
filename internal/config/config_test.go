@@ -390,7 +390,7 @@ func TestLegacyOpenAITranslationInstructions(t *testing.T) {
 	cfg.Services.OpenAI.LegacyTranslationInstructions = "Use the project glossary"
 	cfg.Services.TranslationInstructions = map[string]string{"openai": "  ", "google": "Unused"}
 	cfg = Normalize(cfg)
-	if len(cfg.Services.TranslationInstructions) != 0 || cfg.Services.TranslationInstructionsFor("openai") != "Use a formal tone" {
+	if len(cfg.Services.TranslationInstructions) != 0 || cfg.Services.PromptFor("openai").Text != "Use a formal tone" {
 		t.Fatalf("normalization restored a cleared or unsupported override: %+v", cfg.Services)
 	}
 }
@@ -531,7 +531,7 @@ func TestOpenAICompatibleServicesNormalizeAndRemove(t *testing.T) {
 	if !slices.Contains(got.Services.Order, "openai-2222") {
 		t.Fatalf("custom ID missing from order: %v", got.Services.Order)
 	}
-	if got.Services.TranslationInstructionsFor("openai-1111") != "保留代码术语" || got.Services.TranslationInstructions["openai-stale"] != "" {
+	if got.Services.PromptFor("openai-1111").Text != "保留代码术语" || got.Services.TranslationInstructions["openai-stale"] != "" {
 		t.Fatalf("unexpected instructions: %+v", got.Services.TranslationInstructions)
 	}
 

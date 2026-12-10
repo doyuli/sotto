@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -98,6 +99,13 @@ func TestSettingsPlatformGeneralAndNamingPreview(t *testing.T) {
 					tt.SetDark(dark)
 					tt.Frame()
 					writeSettingsPreview(t, tt, filepath.Join(output, name+".png"))
+					if tab == TabGeneral {
+						settingsScrollClick(t, tt, "编辑全局自定义翻译指令", width, 700)
+						tt.Type("用 {target} 总结以下内容：{text}")
+						settingsScrollClick(t, tt, "切换覆盖内置提示词", width, 700)
+						tt.Advance(200 * time.Millisecond)
+						writeSettingsPreview(t, tt, filepath.Join(output, name+"-instructions.png"))
+					}
 				})
 			}
 		}

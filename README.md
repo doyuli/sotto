@@ -58,6 +58,8 @@ Toggle engines, drag to reorder cards, or configure custom LLM endpoints right i
 | AI LLMs | OpenAI-Compatible, SiliconFlow, Zhipu AI | Streaming responses with custom Base URLs, models (DeepSeek, Qwen, GLM, etc.), and global or per-service translation instructions |
 | Machine Translation APIs | DeepL (Free / Pro), Volcengine (ByteDance), Baidu Translate, Tencent Cloud (TMT), Youdao, Microsoft Azure | Bring your own API keys for fast, reliable side-by-side comparison |
 
+Enable **Override built-in prompt** to use only your instructions, such as `Summarize in {target}: {text}`. Use `{source}` and `{target}` for the source and target languages. If you omit `{text}`, Sotto includes the original text automatically.
+
 > [!NOTE]
 > Dictionary lookups and screen OCR run entirely locally. Online translation text is sent only to the providers you explicitly enable.
 

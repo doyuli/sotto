@@ -472,12 +472,12 @@ func (v *View) renderGeneral(c *ui.Context, p settingsPalette) {
 			})
 		})
 
-		value := cfg.Services.GlobalTranslationInstructions
+		value := cfg.Services.GlobalPrompt()
 		if globalInstructions != nil {
 			value = *globalInstructions
 		}
 		ui.Box(c.Key("global-translation-instructions")).FillWidth().Padding(13, 16).Children(func() {
-			renderTranslationInstructions(c.Key("editor"), p, 156, 16, "全局自定义翻译指令", "对 AI 翻译生效，可单独覆盖",
+			renderTranslationInstructions(c.Key("editor"), p, 136, 16, "全局自定义翻译指令", "各 AI 服务可单独设置",
 				value, savingGlobalInstructions, v.editGlobalTranslationInstructions, func() {
 					ui.Row(c.Key("actions")).FillWidth().Justify(ui.End).Children(func() {
 						v.renderSecondaryButtonDisabled(c, p, "保存指令", "保存全局翻译指令",
@@ -567,33 +567,33 @@ func (v *View) renderGeneral(c *ui.Context, p settingsPalette) {
 	}
 }
 
-func renderTranslationInstructions(c *ui.Context, p settingsPalette, labelWidth, gap float32, title, help, value string, disabled bool, onChange func(string), footer func()) {
+const instructionVariables = "{source} 源语言  {target} 目标语言  {text} 原文"
+
+func renderTranslationInstructions(c *ui.Context, p settingsPalette, labelWidth, gap float32, title, help string, value config.Prompt, disabled bool, onChange func(config.Prompt), footer func()) {
 	ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(gap).Children(func() {
 		ui.Column(c).Width(labelWidth).Padding(6, 0, 0, 0).Gap(2).Children(func() {
 			ui.Text(c, title).FontSize(13).FontWeight(500).TextColor(p.fg)
 			ui.Text(c, help).FontSize(12).LineHeight(1.5).TextColor(p.muted)
 		})
-		renderTranslationInstructionsInput(c, p, title, value, 4, true, disabled, onChange, footer)
+		renderTranslationInstructionsInput(c, p, title, value, 4, true, disabled, false, onChange, footer)
 	})
 }
 
-func renderStackedTranslationInstructions(c *ui.Context, p settingsPalette, title, help, value string, minLines int, disabled bool, onChange func(string), footer func()) {
+func renderStackedTranslationInstructions(c *ui.Context, p settingsPalette, title, help string, value config.Prompt, minLines int, disabled, inheritedOverride bool, onChange func(config.Prompt)) {
 	ui.Column(c).FillWidth().Gap(4).Children(func() {
 		ui.Text(c, title).FontSize(13).FontWeight(500).TextColor(p.fg)
-		renderTranslationInstructionsInput(c, p, title, value, minLines, false, disabled, onChange, footer)
-		if help != "" {
-			ui.Text(c, help).FontSize(11.5).TextColor(p.muted).SingleLine().Ellipsis("…")
-		}
+		renderTranslationInstructionsInput(c, p, title, value, minLines, false, disabled, inheritedOverride, onChange, nil)
+		ui.Text(c, help).FontSize(11.5).TextColor(p.muted)
 	})
 }
 
-func renderTranslationInstructionsInput(c *ui.Context, p settingsPalette, title, value string, minLines int, growWidth, disabled bool, onChange func(string), footer func()) {
+func renderTranslationInstructionsInput(c *ui.Context, p settingsPalette, title string, value config.Prompt, minLines int, growWidth, disabled, inheritedOverride bool, onChange func(config.Prompt), footer func()) {
 	col := ui.Column(c).FillWidth().Gap(8)
 	if growWidth {
 		col.Grow(1).MinWidth(0)
 	}
 	col.Children(func() {
-		input := ui.TextArea(c.Key("input"), &value).
+		input := ui.TextArea(c.Key("input"), &value.Text).
 			Label("编辑"+title).
 			Placeholder("例如：\n保留专业术语与代码标识符原文\n将 workspace 统一译为「工作区」").
 			PlaceholderColor(p.placeholder).
@@ -607,6 +607,19 @@ func renderTranslationInstructionsInput(c *ui.Context, p settingsPalette, title,
 		if input.Changed() && !disabled {
 			onChange(value)
 		}
+		ui.Text(c, instructionVariables).FontSize(11.5).TextColor(p.muted)
+		ui.Row(c.Key("override")).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Text(c, "覆盖内置提示词").FontSize(13).TextColor(p.fg).Grow(1)
+			blank := strings.TrimSpace(value.Text) == ""
+			on := value.Override
+			if blank {
+				on = inheritedOverride
+			}
+			ui.Switch(c.Key("switch"), &on).Label("切换覆盖内置提示词").Disabled(disabled || blank).OnClick(func() {
+				value.Override = on
+				onChange(value)
+			})
+		})
 		if footer != nil {
 			footer()
 		}
@@ -1679,7 +1692,7 @@ func (v *View) renderServiceOptions(c *ui.Context, p settingsPalette, svc string
 	}
 
 	if config.SupportsTranslationInstructions(svc) {
-		value := saved.TranslationInstructions[svc]
+		value := saved.ServicePrompt(svc)
 		if draft.translationInstructions != nil {
 			value = *draft.translationInstructions
 		}
@@ -1687,8 +1700,8 @@ func (v *View) renderServiceOptions(c *ui.Context, p settingsPalette, svc string
 		if svc == "index-translate" {
 			minLines = 5
 		}
-		renderStackedTranslationInstructions(c.Key("translation-instructions"), p, "自定义翻译指令", "可覆盖全局自定义翻译指令，留空则沿用",
-			value, minLines, locked, func(value string) { v.editServiceTranslationInstructions(svc, value) }, nil)
+		renderStackedTranslationInstructions(c.Key("translation-instructions"), p, "自定义翻译指令", "留空时，指令和开关均沿用全局设置",
+			value, minLines, locked, saved.GlobalOverrideBuiltinPrompt, func(value config.Prompt) { v.editServiceTranslationInstructions(svc, value) })
 	}
 
 	if note, ok := serviceNotes[svc]; ok {

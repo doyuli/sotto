@@ -36,7 +36,7 @@ type Actions struct {
 	SaveSettings           func(config.Settings) error
 	SaveMinimalTranslation func(bool) error
 	SaveBodyFontSize       func(int) error
-	SaveGlobalInstructions func(string) error
+	SaveGlobalInstructions func(config.Prompt) error
 	SaveHistory            func(config.HistorySettings, int64) error
 	ClearHistory           func() error
 	ReadOpenAtLogin        func() bool
@@ -64,7 +64,7 @@ type ServiceChanges struct {
 	BaseURL                 *string
 	Port                    *string
 	Model                   *string
-	TranslationInstructions *string
+	TranslationInstructions *config.Prompt
 	Credentials             map[string]string
 }
 
@@ -77,7 +77,7 @@ type serviceDraft struct {
 	baseURL                 *string
 	port                    *string
 	model                   *string
-	translationInstructions *string
+	translationInstructions *config.Prompt
 	credentials             map[string]credentialDraft
 }
 
@@ -117,7 +117,7 @@ type View struct {
 
 	openAtLogin              *bool // Last observed system state, independent of the saved preference.
 	savingOpenAtLogin        bool
-	globalInstructionsDraft  *string
+	globalInstructionsDraft  *config.Prompt
 	savingGlobalInstructions bool
 	historyBusy              bool
 	historyPrompt            *historyConfirmation
@@ -371,11 +371,11 @@ func (v *View) setBodyFontSizeLocked(size int) {
 	})
 }
 
-func (v *View) editGlobalTranslationInstructions(value string) {
+func (v *View) editGlobalTranslationInstructions(value config.Prompt) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if !v.disposed && !v.savingGlobalInstructions {
-		v.globalInstructionsDraft = changedOption(value, v.settings.Services.GlobalTranslationInstructions)
+		v.globalInstructionsDraft = changedOption(value, v.settings.Services.GlobalPrompt())
 	}
 }
 
@@ -386,7 +386,7 @@ func (v *View) saveGlobalTranslationInstructions() {
 	if v.disposed || v.savingGlobalInstructions || v.globalInstructionsDraft == nil || save == nil {
 		return
 	}
-	value := strings.TrimSpace(*v.globalInstructionsDraft)
+	value := v.globalInstructionsDraft.Trimmed()
 	v.savingGlobalInstructions = true
 	v.enqueueSettingsWriteLocked(v.settings, func() error {
 		err := save(value)
@@ -394,7 +394,8 @@ func (v *View) saveGlobalTranslationInstructions() {
 		defer v.mu.Unlock()
 		v.savingGlobalInstructions = false
 		if err == nil {
-			v.settings.Services.GlobalTranslationInstructions = value
+			v.settings.Services.GlobalTranslationInstructions = value.Text
+			v.settings.Services.GlobalOverrideBuiltinPrompt = value.Override
 			v.globalInstructionsDraft = nil
 			v.pendingToast = "全局翻译指令已保存"
 		}
@@ -812,7 +813,7 @@ func (v *View) updateServiceDraftLocked(name string, draft serviceDraft) {
 	delete(v.testStatuses, name)
 }
 
-func changedOption(value, saved string) *string {
+func changedOption[T comparable](value, saved T) *T {
 	if value == saved {
 		return nil
 	}
@@ -866,13 +867,13 @@ func (v *View) editServiceModel(name, value string) {
 	v.updateServiceDraftLocked(name, draft)
 }
 
-func (v *View) editServiceTranslationInstructions(name, value string) {
+func (v *View) editServiceTranslationInstructions(name string, value config.Prompt) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if !v.canEditServiceLocked(name) || !config.SupportsTranslationInstructions(name) {
 		return
 	}
-	saved := v.settings.Services.TranslationInstructions[name]
+	saved := v.settings.Services.ServicePrompt(name)
 	draft := v.serviceDrafts[name]
 	draft.translationInstructions = changedOption(value, saved)
 	v.updateServiceDraftLocked(name, draft)

@@ -216,7 +216,7 @@ func TestSaveServiceTranslationInstructions(t *testing.T) {
 	}
 	for name, instructions := range want {
 		value := " \n" + instructions + "\t "
-		if _, err := svc.SaveService(name, settings.ServiceChanges{TranslationInstructions: &value}); err != nil {
+		if _, err := svc.SaveService(name, settings.ServiceChanges{TranslationInstructions: &config.Prompt{Text: value, Override: true}}); err != nil {
 			t.Fatalf("save %s instructions: %v", name, err)
 		}
 	}
@@ -226,19 +226,19 @@ func TestSaveServiceTranslationInstructions(t *testing.T) {
 	}
 	snapshot := a.settings()
 	value := " \n\t "
-	changes := settings.ServiceChanges{TranslationInstructions: &value}
+	changes := settings.ServiceChanges{TranslationInstructions: &config.Prompt{Text: value, Override: true}}
 	if _, err := svc.SaveService("google", changes); err == nil {
 		t.Fatal("accepted instructions for a service without model prompts")
 	}
 	if _, err := svc.SaveService("openai", changes); err != nil {
 		t.Fatal(err)
 	}
-	if !maps.Equal(snapshot.Services.TranslationInstructions, want) {
+	if !snapshot.Services.PromptFor("openai").Override || !maps.Equal(snapshot.Services.TranslationInstructions, want) {
 		t.Fatalf("clearing instructions altered an earlier snapshot: %v", snapshot.Services.TranslationInstructions)
 	}
 	delete(want, "openai")
 	saved, err = config.Load(a.cfgPath)
-	if err != nil || !maps.Equal(saved.Services.TranslationInstructions, want) || saved.Services.GlobalTranslationInstructions != cfg.Services.GlobalTranslationInstructions {
+	if err != nil || !maps.Equal(saved.Services.TranslationInstructions, want) || saved.Services.PromptFor("openai").Override || !saved.Services.PromptFor("magpie").Override || saved.Services.GlobalTranslationInstructions != cfg.Services.GlobalTranslationInstructions {
 		t.Fatalf("instructions after clearing OpenAI = %v, err: %v", saved.Services.TranslationInstructions, err)
 	}
 }
@@ -252,11 +252,11 @@ func TestSaveGlobalTranslationInstructions(t *testing.T) {
 	}
 	svc := ConfigSvc{a}
 	const instructions = "Use a neutral tone\nKeep placeholders"
-	if err := svc.SaveGlobalTranslationInstructions(" \n" + instructions + " \t"); err != nil {
+	if err := svc.SaveGlobalTranslationInstructions(config.Prompt{Text: " \n" + instructions + " \t", Override: true}); err != nil {
 		t.Fatal(err)
 	}
 	override := "Preserve identifiers"
-	if _, err := svc.SaveService("openai", settings.ServiceChanges{TranslationInstructions: &override}); err != nil {
+	if _, err := svc.SaveService("openai", settings.ServiceChanges{TranslationInstructions: &config.Prompt{Text: override}}); err != nil {
 		t.Fatal(err)
 	}
 	cfg.TargetLanguage = "ja"
@@ -264,15 +264,15 @@ func TestSaveGlobalTranslationInstructions(t *testing.T) {
 		t.Fatal(err)
 	}
 	saved, err := config.Load(a.cfgPath)
-	if err != nil || saved.TargetLanguage != "ja" || saved.Services.GlobalTranslationInstructions != instructions ||
-		saved.Services.TranslationInstructionsFor("openai") != override || saved.Services.TranslationInstructionsFor("google") != "" {
+	if err != nil || saved.TargetLanguage != "ja" || !saved.Services.PromptFor("magpie").Override || saved.Services.PromptFor("openai").Override || saved.Services.GlobalTranslationInstructions != instructions ||
+		saved.Services.PromptFor("openai").Text != override || saved.Services.PromptFor("google").Text != "" {
 		t.Fatalf("unexpected saved configuration: %+v, err: %v", saved, err)
 	}
-	if err := svc.SaveGlobalTranslationInstructions(" \n"); err != nil {
+	if err := svc.SaveGlobalTranslationInstructions(config.Prompt{Text: " \n", Override: true}); err != nil {
 		t.Fatal(err)
 	}
 	saved, err = config.Load(a.cfgPath)
-	if err != nil || saved.Services.GlobalTranslationInstructions != "" || saved.Services.TranslationInstructionsFor("openai") != override {
+	if err != nil || saved.Services.GlobalOverrideBuiltinPrompt || saved.Services.GlobalTranslationInstructions != "" || saved.Services.PromptFor("openai").Text != override {
 		t.Fatalf("clearing the global instruction changed an override: %+v, err: %v", saved, err)
 	}
 }

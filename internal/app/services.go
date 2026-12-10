@@ -34,17 +34,18 @@ func (s ConfigSvc) Set(settings config.Settings) error {
 	return s.app.updateSettings(settings)
 }
 
-func (s ConfigSvc) SaveGlobalTranslationInstructions(value string) error {
+func (s ConfigSvc) SaveGlobalTranslationInstructions(value config.Prompt) error {
 	a := s.app
 	a.configWriteMu.Lock()
 	defer a.configWriteMu.Unlock()
 
 	cfg := a.settings()
-	value = strings.TrimSpace(value)
-	if cfg.Services.GlobalTranslationInstructions == value {
+	value = value.Trimmed()
+	if cfg.Services.GlobalPrompt() == value {
 		return nil
 	}
-	cfg.Services.GlobalTranslationInstructions = value
+	cfg.Services.GlobalTranslationInstructions = value.Text
+	cfg.Services.GlobalOverrideBuiltinPrompt = value.Override
 	return a.saveSettings(cfg)
 }
 
@@ -107,10 +108,7 @@ func (s ConfigSvc) SaveService(name string, changes settings.ServiceChanges) (se
 		if !config.SupportsTranslationInstructions(name) {
 			return settings.ServiceSaveResult{}, errors.New("该服务不支持自定义翻译指令")
 		}
-		if next.Services.TranslationInstructions == nil {
-			next.Services.TranslationInstructions = make(map[string]string)
-		}
-		next.Services.TranslationInstructions[name] = *changes.TranslationInstructions
+		next.Services.SetServicePrompt(name, *changes.TranslationInstructions)
 	}
 	allowed := keys.ForServices(name)
 	for key := range changes.Credentials {
@@ -150,6 +148,7 @@ func (s ConfigSvc) DeleteService(name string) error {
 	} else {
 		next.Services.Enabled = slices.DeleteFunc(next.Services.Enabled, func(id string) bool { return id == name })
 		delete(next.Services.TranslationInstructions, name)
+		delete(next.Services.OverrideBuiltinPrompt, name)
 		switch name {
 		case "openai":
 			next.Services.OpenAI = config.OpenAIOptions{}

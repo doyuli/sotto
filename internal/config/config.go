@@ -33,6 +33,8 @@ type ServiceSettings struct {
 	SiliconFlow                   ModelOptions      `json:"siliconflow"`
 	Zhipu                         ModelOptions      `json:"zhipu"`
 	TranslationInstructions       map[string]string `json:"translationInstructions,omitempty"`
+	OverrideBuiltinPrompt         map[string]bool   `json:"overrideBuiltinPrompt,omitempty"`
+	GlobalOverrideBuiltinPrompt   bool              `json:"globalOverrideBuiltinPrompt,omitempty"`
 	GlobalTranslationInstructions string            `json:"globalTranslationInstructions,omitempty"`
 }
 
@@ -41,6 +43,7 @@ func (s ServiceSettings) Clone() ServiceSettings {
 	s.Enabled = slices.Clone(s.Enabled)
 	s.Order = slices.Clone(s.Order)
 	s.OpenAICompatible = slices.Clone(s.OpenAICompatible)
+	s.OverrideBuiltinPrompt = maps.Clone(s.OverrideBuiltinPrompt)
 	s.TranslationInstructions = maps.Clone(s.TranslationInstructions)
 	return s
 }
@@ -117,6 +120,7 @@ func (s *ServiceSettings) RemoveOpenAICompatible(service string) {
 	s.Enabled = slices.DeleteFunc(s.Enabled, func(id string) bool { return id == service })
 	s.Order = slices.DeleteFunc(s.Order, func(id string) bool { return id == service })
 	delete(s.TranslationInstructions, service)
+	delete(s.OverrideBuiltinPrompt, service)
 }
 
 // KnowsService reports whether service is a built-in service or a configured OpenAI-compatible instance.
@@ -149,34 +153,76 @@ func SupportsTranslationInstructions(service string) bool {
 	return IsOpenAICompatibleID(service) || slices.Contains(servicesWithTranslationInstructions, service)
 }
 
-// TranslationInstructionsFor resolves a service override before the global preference.
-func (s ServiceSettings) TranslationInstructionsFor(service string) string {
+// Prompt keeps the mode and instructions together when inheriting global settings.
+type Prompt struct {
+	Text     string
+	Override bool
+}
+
+func (s ServiceSettings) GlobalPrompt() Prompt {
+	return Prompt{Text: s.GlobalTranslationInstructions, Override: s.GlobalOverrideBuiltinPrompt}
+}
+
+func (s ServiceSettings) ServicePrompt(service string) Prompt {
+	return Prompt{Text: s.TranslationInstructions[service], Override: s.OverrideBuiltinPrompt[service]}
+}
+
+func (s *ServiceSettings) SetServicePrompt(name string, p Prompt) {
+	p = p.Trimmed()
+	if p.Text == "" {
+		delete(s.TranslationInstructions, name)
+	} else {
+		if s.TranslationInstructions == nil {
+			s.TranslationInstructions = make(map[string]string)
+		}
+		s.TranslationInstructions[name] = p.Text
+	}
+	if !p.Override {
+		delete(s.OverrideBuiltinPrompt, name)
+		return
+	}
+	if s.OverrideBuiltinPrompt == nil {
+		s.OverrideBuiltinPrompt = make(map[string]bool)
+	}
+	s.OverrideBuiltinPrompt[name] = true
+}
+
+func (s ServiceSettings) PromptFor(service string) Prompt {
 	if !SupportsTranslationInstructions(service) {
-		return ""
+		return Prompt{}
 	}
-	if instructions := strings.TrimSpace(s.TranslationInstructions[service]); instructions != "" {
-		return instructions
+	p := s.ServicePrompt(service)
+	if strings.TrimSpace(p.Text) == "" {
+		p = s.GlobalPrompt()
 	}
-	return strings.TrimSpace(s.GlobalTranslationInstructions)
+	return p.Trimmed()
+}
+
+func (p Prompt) Trimmed() Prompt {
+	p.Text = strings.TrimSpace(p.Text)
+	if p.Text == "" {
+		p.Override = false
+	}
+	return p
 }
 
 func (s *ServiceSettings) normalizeTranslationInstructions() {
 	s.GlobalTranslationInstructions = strings.TrimSpace(s.GlobalTranslationInstructions)
-	var instructions map[string]string
+	if s.GlobalTranslationInstructions == "" {
+		s.GlobalOverrideBuiltinPrompt = false
+	}
+	// Rebuild both maps without mutating snapshots held by readers.
+	var normalized ServiceSettings
 	candidates := append(slices.Clone(servicesWithTranslationInstructions), s.OpenAICompatibleIDs()...)
 	for _, service := range candidates {
-		value, exists := s.TranslationInstructions[service]
-		if service == "openai" && !exists {
-			value = s.OpenAI.LegacyTranslationInstructions
+		prompt := s.ServicePrompt(service)
+		if _, exists := s.TranslationInstructions[service]; service == "openai" && !exists {
+			prompt.Text = s.OpenAI.LegacyTranslationInstructions
 		}
-		if value = strings.TrimSpace(value); value != "" {
-			if instructions == nil {
-				instructions = make(map[string]string)
-			}
-			instructions[service] = value
-		}
+		normalized.SetServicePrompt(service, prompt)
 	}
-	s.TranslationInstructions = instructions
+	s.TranslationInstructions = normalized.TranslationInstructions
+	s.OverrideBuiltinPrompt = normalized.OverrideBuiltinPrompt
 	s.OpenAI.LegacyTranslationInstructions = ""
 }
 

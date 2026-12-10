@@ -419,12 +419,13 @@ func TestSettingsGlobalTranslationInstructions(t *testing.T) {
 	var attempts int
 	v := NewView(TabGeneral, current, Actions{
 		GetSettings: func() config.Settings { return current },
-		SaveGlobalInstructions: func(value string) error {
+		SaveGlobalInstructions: func(value config.Prompt) error {
 			attempts++
 			if attempts == 1 {
 				return errors.New("disk full")
 			}
-			current.Services.GlobalTranslationInstructions = value
+			current.Services.GlobalTranslationInstructions = value.Text
+			current.Services.GlobalOverrideBuiltinPrompt = value.Override
 			return nil
 		},
 	})
@@ -439,6 +440,7 @@ func TestSettingsGlobalTranslationInstructions(t *testing.T) {
 	tt.Type("保留品牌名")
 	tt.Key(0, ui.KeyEnter)
 	tt.Type("使用简洁措辞")
+	click("切换覆盖内置提示词")
 	drainSettingsTasks(v)
 	if attempts != 0 {
 		t.Fatal("typing committed an unfinished instruction")
@@ -453,7 +455,7 @@ func TestSettingsGlobalTranslationInstructions(t *testing.T) {
 	click(save)
 	drainSettingsTasks(v)
 	tt.Frame()
-	if attempts != 2 || current.Services.GlobalTranslationInstructions != instructions {
+	if attempts != 2 || !current.Services.GlobalOverrideBuiltinPrompt || current.Services.GlobalTranslationInstructions != instructions {
 		t.Fatalf("retry saved %q after %d attempts", current.Services.GlobalTranslationInstructions, attempts)
 	}
 	click(field)
@@ -461,7 +463,7 @@ func TestSettingsGlobalTranslationInstructions(t *testing.T) {
 	tt.Key(0, ui.KeyBackspace)
 	click(save)
 	drainSettingsTasks(v)
-	if attempts != 3 || current.Services.GlobalTranslationInstructions != "" {
+	if attempts != 3 || current.Services.GlobalOverrideBuiltinPrompt || current.Services.GlobalTranslationInstructions != "" {
 		t.Fatal("clearing the global instruction did not save the blank value")
 	}
 }
@@ -1065,10 +1067,8 @@ func TestSettingsServiceTranslationInstructions(t *testing.T) {
 				t.Error("service save did not include the instruction edit")
 				return ServiceSaveResult{}, nil
 			}
-			instructions := make(map[string]string, len(current.Services.TranslationInstructions)+1)
-			maps.Copy(instructions, current.Services.TranslationInstructions)
-			instructions[name] = *changes.TranslationInstructions
-			current.Services.TranslationInstructions = instructions
+			current.Services = current.Services.Clone()
+			current.Services.SetServicePrompt(name, *changes.TranslationInstructions)
 			current = config.Normalize(current)
 			return ServiceSaveResult{}, nil
 		},
@@ -1104,6 +1104,14 @@ func TestSettingsServiceTranslationInstructions(t *testing.T) {
 	if writes != 1 || current.Services.TranslationInstructions["openai"] != openAIInstructions {
 		t.Fatalf("saved instructions = %v after %d saves", current.Services.TranslationInstructions, writes)
 	}
+	// A mode-only edit must be saved along with the unchanged text.
+	click("切换覆盖内置提示词")
+	click("保存配置")
+	drainSettingsTasks(v)
+	tt.Frame()
+	if writes != 2 || current.Services.ServicePrompt("openai") != (config.Prompt{Text: openAIInstructions, Override: true}) {
+		t.Fatal("mode-only edit was lost")
+	}
 	indexName := shared.ServiceName("index-translate")
 	click(indexName)
 	click(field)
@@ -1112,7 +1120,7 @@ func TestSettingsServiceTranslationInstructions(t *testing.T) {
 	click("保存配置")
 	drainSettingsTasks(v)
 	tt.Frame()
-	if writes != 2 || current.Services.TranslationInstructions["index-translate"] != indexInstructions ||
+	if writes != 3 || current.Services.PromptFor("index-translate").Override || current.Services.TranslationInstructions["index-translate"] != indexInstructions ||
 		current.Services.TranslationInstructions["openai"] != openAIInstructions {
 		t.Fatalf("editing the second service changed another service's instructions: %v", current.Services.TranslationInstructions)
 	}
@@ -1122,7 +1130,7 @@ func TestSettingsServiceTranslationInstructions(t *testing.T) {
 	tt.Key(0, ui.KeyBackspace)
 	click("保存配置")
 	drainSettingsTasks(v)
-	if writes != 3 || !maps.Equal(current.Services.TranslationInstructions, map[string]string{"index-translate": indexInstructions}) {
+	if writes != 4 || current.Services.OverrideBuiltinPrompt["openai"] || !maps.Equal(current.Services.TranslationInstructions, map[string]string{"index-translate": indexInstructions}) {
 		t.Fatalf("clearing OpenAI changed the wrong instructions: %v", current.Services.TranslationInstructions)
 	}
 }
@@ -2789,7 +2797,7 @@ func TestSettingsServiceSaveFitsSmallWorkArea(t *testing.T) {
 	v := NewView(TabServices, config.Default(), Actions{
 		Credentials: func(string) (CredentialStatus, error) { return CredentialStatus{}, nil },
 		SaveService: func(_ string, changes ServiceChanges) (ServiceSaveResult, error) {
-			saved <- *changes.TranslationInstructions
+			saved <- changes.TranslationInstructions.Text
 			return ServiceSaveResult{}, nil
 		},
 	})

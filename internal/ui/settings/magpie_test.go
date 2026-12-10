@@ -164,7 +164,7 @@ func TestSettingsCanConfigureMagpieWithLockedKeyring(t *testing.T) {
 	v := NewView(TabServices, cfg, Actions{
 		GetSettings: func() config.Settings { return cfg },
 		SaveService: func(_ string, changes ServiceChanges) (ServiceSaveResult, error) {
-			cfg.Services.TranslationInstructions = map[string]string{"magpie": *changes.TranslationInstructions}
+			cfg.Services.TranslationInstructions = map[string]string{"magpie": changes.TranslationInstructions.Text}
 			return ServiceSaveResult{}, nil
 		},
 		Credentials: func(string) (CredentialStatus, error) { return CredentialStatus{}, errors.New("locked") },
