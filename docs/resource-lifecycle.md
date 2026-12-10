@@ -40,7 +40,7 @@ macOS bridge calls use `macnative.Pool` to drain autoreleased objects. The code 
 
 ### Application quit
 
-App quit cancels active entry work, dismisses selection UI, and closes result windows. The settings controller stops accepting tasks and drains queued writes while the main thread continues processing native calls. The app closes speech, unregisters global hotkeys and listeners, cancels macOS update work, and closes the history store after the app loop returns. [Quit handlers](../internal/app/app.go) · [Settings shutdown](../internal/ui/settings/state.go) · [macOS updater](../internal/platform/updates_darwin.go) · [History shutdown](../internal/app/run.go)
+App quit cancels active entry work, dismisses selection UI, and closes result windows. The settings controller stops accepting tasks and drains queued writes while the main thread continues processing native calls. The app closes speech, unregisters global hotkeys and listeners, and closes the history store after the app loop returns. [Quit handlers](../internal/app/app.go) · [Settings shutdown](../internal/ui/settings/state.go) · [History shutdown](../internal/app/run.go)
 
 ### History record retention
 

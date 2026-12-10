@@ -396,7 +396,7 @@ func TestSettingsViewGeneralTab(t *testing.T) {
 		t.Fatalf("Click 切换气泡失焦自动隐藏: %v", err)
 	}
 	settingsScrollClick(t, tt, "切换开机自启", 780, 600)
-	settingsScrollClick(t, tt, "切换自动更新", 780, 600)
+	settingsScrollClick(t, tt, "切换自动检查更新", 780, 600)
 
 	waitForCondition(t, time.Second, func() bool {
 		mu.Lock()

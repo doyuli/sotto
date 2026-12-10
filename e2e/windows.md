@@ -151,7 +151,3 @@ Requires a Windows desktop session.
 - Check all four tabs, long service lists, and minimum window size in both themes at 100% / 125% / 150% / 200% scaling.
 - Operate controls with Tab, Shift+Tab, Enter, Space, and Esc. Check focus and credential drafts after drag reordering and service-group changes.
 - Actually save and clear keys, then restart to check Windows Credential Manager persistence. Model and address fields remain locked during connection tests; results after window closure must not affect the new window.
-
-## Manual Native Updater Acceptance
-
-- In a Windows build with updates configured, open “检查更新…” from the tray and verify that the native updater displays status and release notes. Use a test update to check download progress, installation, and the restart action.

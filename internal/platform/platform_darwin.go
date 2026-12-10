@@ -56,7 +56,3 @@ func ShowBubbleWindow(w *mygo.Window, trigger string) {
 		w.ShowInactive()
 	}
 }
-
-func UpdateDescription() string {
-	return "后台检查新版本，有更新时从菜单栏确认安装"
-}

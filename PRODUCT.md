@@ -6,14 +6,13 @@ Windows 10/11 (amd64 and arm64) and macOS 14+ on Apple silicon (arm64). Both pla
 
 ## Stack
 
-Both desktop apps use a pure-Go backend (`CGO_ENABLED=0`) and MyGo for native screenshot selection, translation bubbles, and settings. The Windows updater uses `mygo/ui`. Expanded MDict entries show their original layout in a system WebView when visible, with WebView2 on Windows. If the preview fails, the card shows the native text definition.
+Both desktop apps use a pure-Go backend (`CGO_ENABLED=0`) and MyGo for native screenshot selection, translation bubbles, settings, and updates. Expanded MDict entries show their original layout in a system WebView when visible, with WebView2 on Windows. If the preview fails, the card shows the native text definition.
 
 On macOS, `purego` and `purego/objc` bridge Accessibility selection with a guarded pasteboard
 fallback, ScreenCaptureKit capture, Vision OCR, and system speech. Sotto runs
 as an accessory app without a Dock icon. Nonactivating panels
-appear in the current full-screen Space; only explicit input, settings and
-screenshot actions take keyboard focus. Background results never activate the
-app.
+appear in the current full-screen Space. Background translation results never
+activate the app.
 
 ## Platform capabilities
 
@@ -25,7 +24,6 @@ app.
 | Speech | SAPI | AVFoundation |
 | Credentials | Credential Manager | Keychain |
 | Default shortcuts | Ctrl+Alt+A/S/D/F/H | Option+A/S/D/F/H |
-| Updates | Native update window | Menu bar discovery and explicit installation |
 | Permissions | System access policies | Accessibility and screen recording |
 
 Explicitly saved shortcuts remain unchanged, including earlier Alt+A/S/D combinations. Missing values use platform defaults; defaults are not inferred from saved values for migration.

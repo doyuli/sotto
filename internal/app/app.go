@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/updater"
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/config"
@@ -127,8 +128,7 @@ func (a *application) ready() {
 	mygo.Theme.SetSource(mygo.ThemeSource(cfg.Theme))
 	a.startHistory(cfg.History)
 
-	// Restore checks without overwriting choices made in the update window.
-	platform.SetAutomaticUpdates(cfg.AutoUpdate)
+	updater.SetAutomaticChecks(cfg.AutoUpdate)
 	if err := mygo.App.SetOpenAtLogin(cfg.OpenAtLogin); err != nil {
 		log.Printf("set open at login: %v", err)
 	}
@@ -261,7 +261,7 @@ func (a *application) applySettings(s config.Settings) {
 	a.mu.Unlock()
 
 	if s.AutoUpdate != old.AutoUpdate {
-		platform.SetAutomaticUpdates(s.AutoUpdate)
+		updater.SetAutomaticChecks(s.AutoUpdate)
 	}
 	if s.Theme != old.Theme && mygo.App.IsReady() {
 		mygo.Theme.SetSource(mygo.ThemeSource(s.Theme))
@@ -580,7 +580,7 @@ func (a *application) refreshTrayMode() {
 	a.refreshTrayMenu()
 }
 
-// refreshTrayMenu publishes current mode, shortcut, update and window state.
+// refreshTrayMenu publishes current mode, shortcut and window state.
 func (a *application) refreshTrayMenu() {
 	if trayMenuOnDemand {
 		return
@@ -597,7 +597,7 @@ func (a *application) trayMenu() *mygo.Menu {
 		Label: "设置", Click: func(*mygo.MenuItem, *mygo.Window) { a.showSettings(nil) },
 	})
 	items = append(items, a.platformMenuItems()...)
-	items = append(items, platform.UpdateMenuItem(a.refreshTrayMenu), mygo.Separator(), &mygo.MenuItem{Label: "退出 Sotto", Role: mygo.RoleQuit})
+	items = append(items, updater.MenuItem(), mygo.Separator(), &mygo.MenuItem{Label: "退出 Sotto", Role: mygo.RoleQuit})
 	return mygo.NewMenu(items)
 }
 

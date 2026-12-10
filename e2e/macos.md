@@ -54,7 +54,6 @@ Run the [Translation History checklist](README.md#translation-history) with a bu
 | Keychain is available | Save/delete keys, close/reopen settings, and restart the app | Credential persistence remains separate from settings JSON; drafts/stale requests do not leak into the new window |
 | System speech is available | Speak repeatedly, replace requests, and quit while work is queued | The latest request supersedes older requests; quitting does not deadlock; queued work does not speak after closure |
 | Settings saves are pending and several windows are open | Quit from the tray/menu bar | Tasks drain in order, all OnClose handlers allow closure, and the process actually exits |
-| Dedicated signed-installation test environment | Check updates, retry failures, download, install, and restart; disable automatic checks | Background work only discovers versions; installation requires a click; disabling automatic checks stops future scheduling, and quitting cancels in-flight requests |
 
 ## Selection Replacement
 

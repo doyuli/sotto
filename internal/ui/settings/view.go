@@ -15,7 +15,6 @@ import (
 	"sotto/internal/languages"
 	"sotto/internal/mdict"
 	"sotto/internal/naming"
-	"sotto/internal/platform"
 	"sotto/internal/translate"
 	"sotto/internal/ui/shared"
 )
@@ -550,15 +549,14 @@ func (v *View) renderGeneral(c *ui.Context, p settingsPalette) {
 		})
 
 		autoUpdate := cfg.AutoUpdate
-		v.renderSettingRow(c, p, "自动更新", platform.UpdateDescription(), false, func() {
-			sw := ui.Switch(c, &autoUpdate).Label("切换自动更新")
-			if sw.Changed() {
+		v.renderSettingRow(c, p, "自动检查更新", "", false, func() {
+			ui.Switch(c.Key("auto-update"), &autoUpdate).Label("切换自动检查更新").OnClick(func() {
 				v.mu.Lock()
-				next := cloneSettings(v.settings)
+				defer v.mu.Unlock()
+				next := v.settings
 				next.AutoUpdate = autoUpdate
 				v.enqueueSaveLocked(next)
-				v.mu.Unlock()
-			}
+			})
 		})
 	})
 	v.renderHistorySettings(c, p, cfg.History)
