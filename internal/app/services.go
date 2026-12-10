@@ -40,12 +40,11 @@ func (s ConfigSvc) SaveGlobalTranslationInstructions(value config.Prompt) error 
 	defer a.configWriteMu.Unlock()
 
 	cfg := a.settings()
-	value = value.Trimmed()
-	if cfg.Services.GlobalPrompt() == value {
+	previous := cfg.Services.GlobalPrompt()
+	cfg.Services.SetGlobalPrompt(value)
+	if cfg.Services.GlobalPrompt() == previous {
 		return nil
 	}
-	cfg.Services.GlobalTranslationInstructions = value.Text
-	cfg.Services.GlobalOverrideBuiltinPrompt = value.Override
 	return a.saveSettings(cfg)
 }
 
@@ -147,8 +146,7 @@ func (s ConfigSvc) DeleteService(name string) error {
 		next.Services.RemoveOpenAICompatible(name)
 	} else {
 		next.Services.Enabled = slices.DeleteFunc(next.Services.Enabled, func(id string) bool { return id == name })
-		delete(next.Services.TranslationInstructions, name)
-		delete(next.Services.OverrideBuiltinPrompt, name)
+		next.Services.SetServicePrompt(name, config.Prompt{})
 		switch name {
 		case "openai":
 			next.Services.OpenAI = config.OpenAIOptions{}

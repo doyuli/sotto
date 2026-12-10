@@ -1262,12 +1262,12 @@ func settingsScrollClick(t *testing.T, tt *ui.Tester, label string, width, heigh
 		if !ok {
 			t.Fatalf("missing control %q", label)
 		}
-		if bounds.Y >= 8 && bounds.Y+bounds.H <= float32(height)-8 {
+		if bounds.W > 0 && bounds.H > 0 && bounds.Y >= 8 && bounds.Y+bounds.H <= float32(height)-8 {
 			settingsClick(t, tt, label)
 			return
 		}
 		dy := bounds.Y + bounds.H/2 - float32(height)/2
-		tt.Scroll(float32(width)-24, float32(height)/2, 0, dy)
+		tt.Scroll(min(bounds.X+bounds.W/2, float32(width)-1), float32(height)/2, 0, dy)
 	}
 	t.Fatalf("control %q is still outside the viewport after scrolling", label)
 }

@@ -119,8 +119,7 @@ func (s *ServiceSettings) RemoveOpenAICompatible(service string) {
 	s.OpenAICompatible = slices.Delete(s.OpenAICompatible, idx, idx+1)
 	s.Enabled = slices.DeleteFunc(s.Enabled, func(id string) bool { return id == service })
 	s.Order = slices.DeleteFunc(s.Order, func(id string) bool { return id == service })
-	delete(s.TranslationInstructions, service)
-	delete(s.OverrideBuiltinPrompt, service)
+	s.SetServicePrompt(service, Prompt{})
 }
 
 // KnowsService reports whether service is a built-in service or a configured OpenAI-compatible instance.
@@ -163,6 +162,12 @@ func (s ServiceSettings) GlobalPrompt() Prompt {
 	return Prompt{Text: s.GlobalTranslationInstructions, Override: s.GlobalOverrideBuiltinPrompt}
 }
 
+func (s *ServiceSettings) SetGlobalPrompt(prompt Prompt) {
+	prompt = prompt.Trimmed()
+	s.GlobalTranslationInstructions = prompt.Text
+	s.GlobalOverrideBuiltinPrompt = prompt.Override
+}
+
 func (s ServiceSettings) ServicePrompt(service string) Prompt {
 	return Prompt{Text: s.TranslationInstructions[service], Override: s.OverrideBuiltinPrompt[service]}
 }
@@ -191,11 +196,10 @@ func (s ServiceSettings) PromptFor(service string) Prompt {
 	if !SupportsTranslationInstructions(service) {
 		return Prompt{}
 	}
-	p := s.ServicePrompt(service)
-	if strings.TrimSpace(p.Text) == "" {
-		p = s.GlobalPrompt()
+	if prompt := s.ServicePrompt(service).Trimmed(); prompt.Text != "" {
+		return prompt
 	}
-	return p.Trimmed()
+	return s.GlobalPrompt().Trimmed()
 }
 
 func (p Prompt) Trimmed() Prompt {
@@ -207,22 +211,19 @@ func (p Prompt) Trimmed() Prompt {
 }
 
 func (s *ServiceSettings) normalizeTranslationInstructions() {
-	s.GlobalTranslationInstructions = strings.TrimSpace(s.GlobalTranslationInstructions)
-	if s.GlobalTranslationInstructions == "" {
-		s.GlobalOverrideBuiltinPrompt = false
-	}
+	s.SetGlobalPrompt(s.GlobalPrompt())
 	// Rebuild both maps without mutating snapshots held by readers.
-	var normalized ServiceSettings
+	previous := *s
+	s.TranslationInstructions = nil
+	s.OverrideBuiltinPrompt = nil
 	candidates := append(slices.Clone(servicesWithTranslationInstructions), s.OpenAICompatibleIDs()...)
 	for _, service := range candidates {
-		prompt := s.ServicePrompt(service)
-		if _, exists := s.TranslationInstructions[service]; service == "openai" && !exists {
+		prompt := previous.ServicePrompt(service)
+		if _, exists := previous.TranslationInstructions[service]; service == "openai" && !exists {
 			prompt.Text = s.OpenAI.LegacyTranslationInstructions
 		}
-		normalized.SetServicePrompt(service, prompt)
+		s.SetServicePrompt(service, prompt)
 	}
-	s.TranslationInstructions = normalized.TranslationInstructions
-	s.OverrideBuiltinPrompt = normalized.OverrideBuiltinPrompt
 	s.OpenAI.LegacyTranslationInstructions = ""
 }
 

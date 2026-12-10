@@ -394,8 +394,7 @@ func (v *View) saveGlobalTranslationInstructions() {
 		defer v.mu.Unlock()
 		v.savingGlobalInstructions = false
 		if err == nil {
-			v.settings.Services.GlobalTranslationInstructions = value.Text
-			v.settings.Services.GlobalOverrideBuiltinPrompt = value.Override
+			v.settings.Services.SetGlobalPrompt(value)
 			v.globalInstructionsDraft = nil
 			v.pendingToast = "全局翻译指令已保存"
 		}

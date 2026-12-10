@@ -387,10 +387,11 @@ func TestLegacyOpenAITranslationInstructions(t *testing.T) {
 	}
 	// A cleared override must inherit the global setting even if the old field is present.
 	cfg.Services.GlobalTranslationInstructions = "Use a formal tone"
+	cfg.Services.GlobalOverrideBuiltinPrompt = true
 	cfg.Services.OpenAI.LegacyTranslationInstructions = "Use the project glossary"
 	cfg.Services.TranslationInstructions = map[string]string{"openai": "  ", "google": "Unused"}
 	cfg = Normalize(cfg)
-	if len(cfg.Services.TranslationInstructions) != 0 || cfg.Services.PromptFor("openai").Text != "Use a formal tone" {
+	if len(cfg.Services.TranslationInstructions) != 0 || cfg.Services.PromptFor("openai") != (Prompt{Text: "Use a formal tone", Override: true}) {
 		t.Fatalf("normalization restored a cleared or unsupported override: %+v", cfg.Services)
 	}
 }
@@ -511,6 +512,7 @@ func TestOpenAICompatibleServicesNormalizeAndRemove(t *testing.T) {
 		"openai-1111":  " 保留代码术语 ",
 		"openai-stale": "should drop",
 	}
+	cfg.Services.OverrideBuiltinPrompt = map[string]bool{"openai-1111": true, "openai-stale": true, "openai-2222": true}
 
 	got := Normalize(cfg)
 	if got.Services.OpenAIName("openai") != "官方 OpenAI" {
@@ -531,13 +533,13 @@ func TestOpenAICompatibleServicesNormalizeAndRemove(t *testing.T) {
 	if !slices.Contains(got.Services.Order, "openai-2222") {
 		t.Fatalf("custom ID missing from order: %v", got.Services.Order)
 	}
-	if got.Services.PromptFor("openai-1111").Text != "保留代码术语" || got.Services.TranslationInstructions["openai-stale"] != "" {
+	if got.Services.PromptFor("openai-1111") != (Prompt{Text: "保留代码术语", Override: true}) || len(got.Services.OverrideBuiltinPrompt) != 1 || got.Services.TranslationInstructions["openai-stale"] != "" {
 		t.Fatalf("unexpected instructions: %+v", got.Services.TranslationInstructions)
 	}
 
 	got.Services.RemoveOpenAICompatible("openai-1111")
 	if got.Services.IsOpenAICompatible("openai-1111") || slices.Contains(got.Services.Enabled, "openai-1111") ||
-		slices.Contains(got.Services.Order, "openai-1111") || got.Services.TranslationInstructions["openai-1111"] != "" {
+		slices.Contains(got.Services.Order, "openai-1111") || got.Services.ServicePrompt("openai-1111") != (Prompt{}) {
 		t.Fatalf("RemoveOpenAICompatible left state behind: %+v", got.Services)
 	}
 }
