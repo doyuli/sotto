@@ -30,7 +30,7 @@ func (v *View) renderHotkeys(c *ui.Context, p settingsPalette) {
 	ui.Column(c).FillWidth().Gap(settingsSectionGap).Children(func() {
 		ui.Column(c).FillWidth().Radius(design.CardRadius).Background(p.card).Border(1, p.border).Children(func() {
 			for i, item := range settingsHotkeys {
-				current := hotkeyValue(cfg, item.id)
+				current := cfg.Get(item.id)
 				recording := listening == item.id
 				saving := pending == item.id
 				// Lock other rows as a group without dimming their controls.

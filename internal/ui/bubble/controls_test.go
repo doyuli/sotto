@@ -213,7 +213,7 @@ func TestBubbleOpeningFitsStatusActions(t *testing.T) {
 			clicks := 0
 			v := newBubbleView(1, cfg, bubbleViewActions{
 				close:    func(string, int64, int64) bool { clicks++; return true },
-				startOCR: func() { clicks++ },
+				startOCR: func(string) { clicks++ },
 			})
 			v.applyState(BubbleState{
 				SessionID: "opening", Trigger: tc.trigger, Phase: tc.status.Phase,

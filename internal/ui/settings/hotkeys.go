@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"sotto/internal/config"
+
 	"sotto/internal/hotkey"
 	"sotto/internal/usermessage"
 )
@@ -16,6 +16,7 @@ type hotkeyItem struct{ id, label string }
 var settingsHotkeys = []hotkeyItem{
 	{"panel", "翻译面板"},
 	{"ocr", "截图翻译"},
+	{"ocrText", "截图识字"},
 	{"selection", "划词翻译"},
 	{"minimalTranslation", "简约翻译模式"},
 	{"history", "翻译历史"},
@@ -156,7 +157,7 @@ func (v *View) submitHotkeyLocked(id, value string) {
 		}
 		value = parsed.String()
 		for _, item := range settingsHotkeys {
-			if item.id != id && hotkey.Canonical(hotkeyValue(v.settings.Hotkeys, item.id), runtime.GOOS) == value {
+			if item.id != id && hotkey.Canonical(v.settings.Hotkeys.Get(item.id), runtime.GOOS) == value {
 				v.hotkeyConflicts[id] = "该组合键已用于" + item.label + "，请换一个组合键"
 				return
 			}
@@ -217,21 +218,6 @@ func (v *View) submitHotkeyLocked(id, value string) {
 	})
 }
 
-func hotkeyValue(h config.HotkeySettings, id string) string {
-	switch id {
-	case "panel":
-		return h.Panel
-	case "selection":
-		return h.Selection
-	case "ocr":
-		return h.Ocr
-	case "minimalTranslation":
-		return h.MinimalTranslation
-	case "history":
-		return h.History
-	}
-	return ""
-}
 func formatHotkeyKey(key ui.Key) string {
 	switch {
 	case key >= ui.KeyA && key <= ui.KeyZ:

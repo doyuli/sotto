@@ -46,6 +46,40 @@ func (b testShortcutRegistry) Register(shortcut string, _ func()) error {
 
 func (b testShortcutRegistry) Unregister(shortcut string) { delete(b.held, shortcut) }
 
+func TestOCRTextShortcutPersistsIndependently(t *testing.T) {
+	// An older config must not allocate a new shortcut or replace screenshot translation.
+	cfg := config.Default()
+	backend := testShortcutRegistry{held: map[string]bool{}}
+	path := filepath.Join(t.TempDir(), "settings.json")
+	a := &application{
+		cfg: cfg, cfgPath: path, bubbles: bubble.NewManager(nil, bubble.Actions{}), shortcutBackend: backend,
+	}
+	if err := a.applyHotkeys(cfg.Hotkeys); err != nil {
+		t.Fatal(err)
+	}
+	if a.hotkeys["ocrText"] != "" {
+		t.Fatal("recognized-text shortcut registered at startup with defaults")
+	}
+	if err := a.updateHotkey("ocrText", cfg.Hotkeys.Ocr); err == nil {
+		t.Fatal("recognized-text shortcut took the screenshot translation binding")
+	}
+	const key = "Ctrl+Shift+K"
+	if err := a.updateHotkey("ocrText", key); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := config.Load(path)
+	if err != nil || saved.Hotkeys.OcrText != key || !backend.held[key] {
+		t.Fatalf("binding = %q, registered = %v, load error = %v", saved.Hotkeys.OcrText, backend.held[key], err)
+	}
+	if err := a.updateHotkey("ocrText", ""); err != nil {
+		t.Fatal(err)
+	}
+	saved, err = config.Load(path)
+	if err != nil || saved.Hotkeys.OcrText != "" || backend.held[key] || saved.Hotkeys.Ocr != cfg.Hotkeys.Ocr || !backend.held[cfg.Hotkeys.Ocr] {
+		t.Fatalf("cleared shortcuts = %+v, registrations = %v, load error = %v", saved.Hotkeys, backend.held, err)
+	}
+}
+
 func TestClearHotkeyReleasesRegistrationAndSurvivesSettingsSave(t *testing.T) {
 	// Clearing a field must release the reservation immediately and keep it
 	// released across an ordinary settings save and the next startup.
@@ -115,13 +149,13 @@ func TestHotkeyRegistrationFailureShowsOnlyUserMessage(t *testing.T) {
 	// MyGo's error used to appear after the Chinese hint in settings and startup notifications.
 	cfg := config.Default()
 	cfg.Hotkeys.Panel = "Ctrl+K"
-	values := hotkeyValues(canonicalHotkeys(cfg.Hotkeys))
+	values := canonicalHotkeys(cfg.Hotkeys)
 	for _, tc := range []struct{ action, label string }{
 		{"panel", "翻译面板"},
 		{"minimalTranslation", "简约翻译模式"},
 	} {
 		t.Run(tc.action, func(t *testing.T) {
-			accel := values[tc.action]
+			accel := values.Get(tc.action)
 			a := &application{cfg: cfg, shortcutBackend: failingShortcutBackend{
 				shortcut: accel,
 				err:      fmt.Errorf("%w: mygo: cannot register %q: hotkey is already registered", hotkey.ErrSystemRegistration, accel),
@@ -145,7 +179,7 @@ func TestTrayAdvertisesOnlyRegisteredSelectionShortcut(t *testing.T) {
 	// from an open settings tab or advertising the dead shortcut.
 	cfg := config.Default()
 	cfg.Hotkeys.Selection = "Ctrl+Shift+D"
-	key := hotkeyValues(canonicalHotkeys(cfg.Hotkeys))["selection"]
+	key := canonicalHotkeys(cfg.Hotkeys).Selection
 	a := &application{cfg: cfg, shortcutBackend: failingShortcutBackend{
 		shortcut: key, err: hotkey.ErrSystemRegistration,
 	}}
@@ -169,7 +203,7 @@ func TestTrayAdvertisesOnlyRegisteredSelectionShortcut(t *testing.T) {
 func TestMinimalTranslationToggleSurvivesQueuedSettingsSave(t *testing.T) {
 	// A general settings snapshot taken before the shortcut must not undo it.
 	cfg := config.Default()
-	accel := hotkeyValues(canonicalHotkeys(cfg.Hotkeys))["minimalTranslation"]
+	accel := canonicalHotkeys(cfg.Hotkeys).MinimalTranslation
 	a := &application{
 		cfg:     cfg,
 		cfgPath: filepath.Join(t.TempDir(), "settings.json"),

@@ -49,8 +49,8 @@ func SettingsWindow(o mygo.WindowOptions) mygo.WindowOptions {
 	return o
 }
 
-func ShowBubbleWindow(w *mygo.Window, trigger string) {
-	if trigger == "input" {
+func ShowBubbleWindow(w *mygo.Window, focus bool) {
+	if focus {
 		w.Show()
 	} else {
 		w.ShowInactive()

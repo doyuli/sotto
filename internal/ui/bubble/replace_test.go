@@ -19,7 +19,7 @@ func TestBubbleReplacesWithChosenCompletedTranslation(t *testing.T) {
 		replaceText: func(_ string, _ int64, text string) {
 			written = append(written, text)
 		},
-		copyText: func(_ *ui.Context, text string) error { copied = text; return nil },
+		copyText: func(text string) error { copied = text; return nil },
 	})
 	v.applyState(BubbleState{SessionID: "sel", ShowID: 1, ReqID: "run", Trigger: "selection", CanReplace: true,
 		Text: "hello", Settings: cfg}, false)

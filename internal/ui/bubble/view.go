@@ -140,7 +140,7 @@ type bubbleViewActions struct {
 	cancel              func(sessionID string, revision int64)
 	setPinned           func(sessionID string, showID int64, pinned bool) bool
 	close               func(sessionID string, showID, revision int64) bool
-	startOCR            func()
+	startOCR            func(trigger string)
 	openSettings        func()
 	openServiceSettings func()
 	adjustBodyFontSize  func(int)
@@ -148,7 +148,7 @@ type bubbleViewActions struct {
 	// Completion callbacks run on the UI thread after background work.
 	replaceText        func(sessionID string, showID int64, text string)
 	discardReplacement func(sessionID string, showID int64)
-	copyText           func(c *ui.Context, text string) error
+	copyText           func(text string) error
 	playAudio          func(url string, onDone func(error)) func()
 	speakText          func(text, lang string, onDone func(error)) func()
 	onHeightMeasured   func(bubbleHeightMeasurement)
@@ -228,6 +228,7 @@ type bubbleView struct {
 
 	playback    shared.Playback
 	speechError bool
+	copyError   string
 
 	replacementSource string
 
@@ -254,8 +255,10 @@ func (v *bubbleView) applyState(st BubbleState, focus bool) {
 		return
 	}
 	v.stopPlayback()
-	if st.SessionID != v.sessionID || st.ShowID != v.showID {
+	samePresentation := st.SessionID == v.sessionID && st.ShowID == v.showID
+	if !samePresentation {
 		v.collapsed = make(map[string]bool)
+		v.copyError = ""
 	}
 	v.selectMDict("")
 	v.generation = st.Generation
@@ -278,6 +281,9 @@ func (v *bubbleView) applyState(st BubbleState, focus bool) {
 	v.detected = ""
 	v.revision = max(0, st.Revision)
 	v.submittedText = st.Text
+	if st.Trigger == TriggerOCRText {
+		v.submittedText = ""
+	}
 	v.composerText = st.Text
 	v.lastComposer = st.Text
 	v.replacementSource = ""
@@ -302,13 +308,14 @@ func (v *bubbleView) applyState(st BubbleState, focus bool) {
 
 	v.cards = make(map[string]*bubbleCard)
 	v.serviceReqIDs = make(map[string]string)
-	if st.ReqID != "" && st.Text != "" {
+	if st.ReqID != "" && v.submittedText != "" {
 		for _, svc := range v.activeConfiguredServices() {
 			v.setPendingCard(svc)
 		}
 	}
 
-	v.pendingFocus = focus || st.Trigger == "input"
+	// A fast recognition can complete before the first frame focuses the editor.
+	v.pendingFocus = focus || st.Trigger == "input" || (samePresentation && v.pendingFocus)
 	v.pendingScrollTop = true
 	v.resetScrollbars = true
 	v.composerScroll.X, v.composerScroll.Y = 0, 0
@@ -487,7 +494,8 @@ func (v *bubbleView) isRecognizing() bool {
 }
 
 func (v *bubbleView) isDirty() bool {
-	return v.submittedText != "" && strings.TrimSpace(v.composerText) != strings.TrimSpace(v.submittedText)
+	return v.submittedText != "" &&
+		strings.TrimSpace(v.composerText) != strings.TrimSpace(v.submittedText)
 }
 
 func (v *bubbleView) editHintInHeader() bool {
@@ -503,6 +511,12 @@ func (v *bubbleView) statusMessage() string {
 	}
 	if v.message != "" {
 		return v.message
+	}
+	if v.trigger == TriggerOCRText {
+		if strings.TrimSpace(v.composerText) == "" {
+			return "可重新框选或输入文字"
+		}
+		return "按 Enter 复制并关闭"
 	}
 	if v.trigger == "ocr" {
 		return "识别文字可直接修改，按 Enter 重新翻译"
@@ -588,6 +602,9 @@ func (v *bubbleView) StartRun(text string, service string) {
 	}
 	if trimmed == "" {
 		v.clearRun()
+		return
+	}
+	if v.trigger == TriggerOCRText {
 		return
 	}
 	if err := translate.ValidateInput(text); err != nil {
@@ -685,7 +702,7 @@ func (v *bubbleView) clearComposer(c *ui.Context) {
 func (v *bubbleView) clearRun() {
 	v.stopPlayback()
 	v.selectMDict("")
-	if v.sessionID != "" {
+	if v.sessionID != "" && v.trigger != TriggerOCRText {
 		v.revision++
 		v.stateRevision = v.revision
 		if v.actions.cancel != nil {
@@ -781,15 +798,30 @@ func (v *bubbleView) closeBubble() {
 }
 
 func (v *bubbleView) copyAndToast(c *ui.Context, text string, toast string) {
-	if v.actions.copyText != nil {
-		if err := v.actions.copyText(c, text); err != nil {
-			c.Toast(usermessage.Format("复制失败", err))
-			return
-		}
-	} else {
-		c.WriteClipboard(text)
+	if err := v.writeClipboard(c.Services(), text); err != nil {
+		toast = usermessage.Format("复制失败", err)
 	}
 	c.Toast(toast)
+}
+
+func (v *bubbleView) writeClipboard(services ui.Services, text string) error {
+	if v.actions.copyText != nil {
+		return v.actions.copyText(text)
+	}
+	services.WriteClipboard(text)
+	return nil
+}
+
+func (v *bubbleView) copySourceAndClose(services ui.Services, text string) {
+	if v.isRecognizing() || strings.TrimSpace(text) == "" {
+		return
+	}
+	if err := v.writeClipboard(services, text); err != nil {
+		v.copyError = usermessage.Format("复制失败", err)
+		services.Invalidate()
+		return
+	}
+	v.closeBubble()
 }
 
 func (v *bubbleView) stopPlayback() {
@@ -799,6 +831,7 @@ func (v *bubbleView) stopPlayback() {
 
 func (v *bubbleView) onHidden() {
 	v.stopPlayback()
+	v.copyError = ""
 	v.setMDictVisible(false)
 }
 
@@ -867,12 +900,20 @@ func (v *bubbleView) render(c *ui.Context) {
 		v.speechError = false
 		c.Toast("朗读不可用")
 	}
+	if v.copyError != "" {
+		c.Toast(v.copyError)
+		v.copyError = ""
+	}
 	p := paletteForTheme(c.Theme())
 	c.SetTheme(p.theme)
 
 	if v.composerText != v.lastComposer {
 		v.lastComposer = v.composerText
 		v.revokeEditedSelection(v.composerText)
+		if v.trigger == TriggerOCRText {
+			// A manual correction replaces the previous recognition error.
+			v.phase, v.message = "", ""
+		}
 		if strings.TrimSpace(v.composerText) == "" {
 			v.StartRun("", "")
 		} else {
@@ -900,7 +941,9 @@ func (v *bubbleView) render(c *ui.Context) {
 						v.renderComposer(c, p)
 						v.renderComposerTools(c, p)
 						v.renderBanners(c, p)
-						hasResult = v.renderResults(c, p)
+						if v.trigger != TriggerOCRText {
+							hasResult = v.renderResults(c, p)
+						}
 					})
 				})
 			})
@@ -1067,31 +1110,43 @@ func (v *bubbleView) renderBanners(c *ui.Context, p bubblePalette) {
 			})
 			if v.isRecognizing() {
 				v.renderLinkButton(c, p, "取消识别", v.closeBubble)
-			} else if v.trigger == "ocr" && (v.phase == "" || retryScreenshot) {
-				v.renderLinkButton(c, p, "重新框选", v.actions.startOCR)
+			} else if (v.trigger == "ocr" || v.trigger == TriggerOCRText) && (v.phase == "" || retryScreenshot) {
+				v.renderLinkButton(c, p, "重新框选", func() { v.startScreenshot(v.trigger) })
 			} else if v.trigger == "selection" && retryScreenshot {
-				v.renderLinkButton(c, p, "截图翻译", v.actions.startOCR)
+				v.renderLinkButton(c, p, "截图翻译", func() { v.startScreenshot("ocr") })
 			}
 		})
 	})
 }
 
+func (v *bubbleView) startScreenshot(trigger string) {
+	if v.actions.startOCR != nil {
+		v.actions.startOCR(trigger)
+	}
+}
+
 func (v *bubbleView) renderComposer(c *ui.Context, p bubblePalette) {
-	placeholder := "输入要翻译的文本，回车翻译…"
+	label, placeholder := "要翻译的原文", "输入要翻译的文本，回车翻译…"
+	maxLines, maxHeight := 5, min(112, v.maxHeight*0.18)
+	if v.trigger == TriggerOCRText {
+		label, placeholder = "识别原文", "识别文字将显示在这里"
+		maxLines, maxHeight = 32, max(24, v.maxHeight-100)
+	}
 	if v.isRecognizing() {
 		placeholder = "识别完成后可修改原文"
 	}
 	box := ui.Column(c.Key("composer")).Padding(2, 0, 2, 0)
 	box.Children(func() {
 		theme := v.inputScrollbar.themed(c, &v.composerScroll, p.theme)
+		services := c.Services()
 		ui.Themed(c, theme).Background(ui.Transparent).Children(func() {
 			ui.TextAreaBase(c, &v.composerText).
 				Bind(&v.composerHandle).
 				TrackScroll(&v.composerScroll).
 				KeepScrollbars(true).
-				Label("要翻译的原文").
-				Lines(1, 5).
-				MaxHeight(float32(min(112, v.maxHeight*0.18))).
+				Label(label).
+				Lines(1, maxLines).
+				MaxHeight(float32(maxHeight)).
 				Padding(2, 0, 2, 0).
 				Placeholder(placeholder).
 				PlaceholderColor(p.muted).
@@ -1107,7 +1162,11 @@ func (v *bubbleView) renderComposer(c *ui.Context, p bubblePalette) {
 						return true
 					}
 					if k.Key == ui.KeyEnter && k.Mods == 0 {
-						v.submitComposer(k.Text())
+						if v.trigger == TriggerOCRText {
+							v.copySourceAndClose(services, k.Text())
+						} else {
+							v.submitComposer(k.Text())
+						}
 						return true
 					}
 					return false
@@ -1122,9 +1181,11 @@ func (v *bubbleView) renderComposer(c *ui.Context, p bubblePalette) {
 
 func (v *bubbleView) renderComposerTools(c *ui.Context, p bubblePalette) {
 	ui.Row(c).Padding(0).Margin(0, -4, 0, -5).MinHeight(26).AlignItems(ui.Center).Gap(2).Children(func() {
-		v.renderLanguageMenu(c.Key("source"), p, true)
-		v.renderSwapButton(c, p)
-		v.renderLanguageMenu(c.Key("target"), p, false)
+		if v.trigger != TriggerOCRText {
+			v.renderLanguageMenu(c.Key("source"), p, true)
+			v.renderSwapButton(c, p)
+			v.renderLanguageMenu(c.Key("target"), p, false)
+		}
 		ui.Spacer(c.Key("actions-spacer"))
 		hasText := strings.TrimSpace(v.composerText) != ""
 		hasClear := v.composerText != "" && !v.isRecognizing()

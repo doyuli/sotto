@@ -35,7 +35,7 @@ func (m *Manager) StartRun(win *mygo.Window, req RunReq) (context.Context, bool)
 		if b.win != win {
 			continue
 		}
-		if b.closeClaimed || req.SessionID != b.sessionID {
+		if b.closeClaimed || req.SessionID != b.sessionID || b.trigger == TriggerOCRText {
 			return nil, false
 		}
 		if req.Service == "" {
@@ -205,6 +205,9 @@ func (b *bubble) stopPresentation() RunStoppedMsg {
 	b.canShow = func() bool { return false }
 	if b.phase == "recognizing" {
 		b.phase, b.message = PhaseScreenshotRetry, "已取消识别，可重新框选或直接输入"
+		if b.trigger == TriggerOCRText {
+			b.message = "已取消识别，可重新框选"
+		}
 	}
 	return RunStoppedMsg{SessionID: b.sessionID, ShowID: b.showID, Revision: b.revision}
 }

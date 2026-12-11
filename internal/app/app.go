@@ -157,7 +157,7 @@ func (a *application) ready() {
 		PlayAudio:           a.speaker.PlayAudio,
 		Run:                 a.runTranslation,
 		Settings:            a.settings,
-		StartOCR:            func() { a.startEntry("ocr") },
+		StartOCR:            a.startEntry,
 		OpenSettings:        a.showSettings,
 		OpenServiceSettings: a.showServiceSettings,
 		AdjustBodyFontSize:  a.adjustBodyFontSize,
@@ -333,7 +333,7 @@ func (a *application) startEntryWithSelection(action string, grab func(context.C
 		a.snip.Hide()
 		a.bubbles.HideTransient()
 		go a.grabSelection(task, grab)
-	case "ocr":
+	case "ocr", bubble.TriggerOCRText:
 		a.snip.HideStale()
 		a.bubbles.HideTransient()
 		a.startScreenshot(task)
@@ -345,7 +345,9 @@ func (a *application) beginEntry(action string) *entryTask {
 	if cfg.MinimalAutoHide {
 		a.stopMinimalJobs()
 	}
-	return a.entry.begin(action != "panel" && cfg.MinimalTranslation)
+	task := a.entry.begin(action != "panel" && action != bubble.TriggerOCRText && cfg.MinimalTranslation)
+	task.ocrText = action == bubble.TriggerOCRText
+	return task
 }
 
 const selectionReadTimeout = 5 * time.Second

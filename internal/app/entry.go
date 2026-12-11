@@ -24,6 +24,7 @@ type entryTask struct {
 	gate      *entryGate
 	workspace uint64
 	minimal   bool
+	ocrText   bool
 	cursor    mygo.Point
 }
 

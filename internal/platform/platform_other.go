@@ -10,7 +10,7 @@ func Init()                                                  {}
 func WorkspaceGeneration() uint64                            { return 0 }
 func PermissionMessage(error) string                         { return "" }
 func SettingsWindow(o mygo.WindowOptions) mygo.WindowOptions { return o }
-func ShowBubbleWindow(w *mygo.Window, trigger string)        { w.Show() }
+func ShowBubbleWindow(w *mygo.Window, _ bool)                { w.Show() }
 func ConfigureScreenshotWindow(w *mygo.Window, bounds mygo.Rectangle) error {
 	w.SetBounds(bounds)
 	return nil

@@ -131,7 +131,7 @@ func TestMinimalJobsSurviveModeSwitch(t *testing.T) {
 
 func TestNewEntryDismissesAutoHidingMinimalResults(t *testing.T) {
 	// A slow selection used to surface after opening the panel or starting another translation.
-	for _, action := range []string{"panel", "selection", "ocr"} {
+	for _, action := range []string{"panel", "selection", "ocr", "ocrText"} {
 		t.Run(action, func(t *testing.T) {
 			for _, autoHide := range []bool{true, false} {
 				a := &application{cfg: config.Settings{MinimalTranslation: true, MinimalAutoHide: autoHide}}
@@ -140,7 +140,10 @@ func TestNewEntryDismissesAutoHidingMinimalResults(t *testing.T) {
 				if !ok {
 					t.Fatal("minimal job rejected")
 				}
-				a.beginEntry(action)
+				next := a.beginEntry(action)
+				if action == "ocrText" && (next.minimal || screenshotTrigger(next) != bubble.TriggerOCRText) {
+					t.Fatal("screenshot recognition did not keep its own mode")
+				}
 				if canceled := ctx.Err() != nil; canceled != autoHide {
 					t.Errorf("auto-hide=%t: previous translation canceled=%t", autoHide, canceled)
 				}

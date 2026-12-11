@@ -226,33 +226,53 @@ type IdentifierSettings struct {
 type HotkeySettings struct {
 	Panel              string
 	Ocr                string
+	OcrText            string
 	Selection          string
 	MinimalTranslation string
 	History            string
 }
 
-// Set updates a known action and reports whether the action exists.
-func (h *HotkeySettings) Set(id, value string) bool {
+func (h *HotkeySettings) binding(id string) *string {
 	switch id {
 	case "panel":
-		h.Panel = value
+		return &h.Panel
 	case "selection":
-		h.Selection = value
+		return &h.Selection
 	case "ocr":
-		h.Ocr = value
+		return &h.Ocr
+	case "ocrText":
+		return &h.OcrText
 	case "minimalTranslation":
-		h.MinimalTranslation = value
+		return &h.MinimalTranslation
 	case "history":
-		h.History = value
+		return &h.History
 	default:
+		return nil
+	}
+}
+
+// Get returns the configured accelerator, or an empty string for an unbound action.
+func (h HotkeySettings) Get(id string) string {
+	if binding := h.binding(id); binding != nil {
+		return *binding
+	}
+	return ""
+}
+
+// Set updates a known action and reports whether the action exists.
+func (h *HotkeySettings) Set(id, value string) bool {
+	binding := h.binding(id)
+	if binding == nil {
 		return false
 	}
+	*binding = value
 	return true
 }
 
 type hotkeySettingsJSON struct {
 	Panel              *string `json:"panel"`
 	Ocr                *string `json:"ocr"`
+	OcrText            *string `json:"ocrText"`
 	Selection          *string `json:"selection"`
 	MinimalTranslation *string `json:"minimalTranslation"`
 	History            *string `json:"history"`
@@ -268,6 +288,7 @@ func (h HotkeySettings) jsonValues() hotkeySettingsJSON {
 	return hotkeySettingsJSON{
 		Panel:              encode(h.Panel),
 		Ocr:                encode(h.Ocr),
+		OcrText:            encode(h.OcrText),
 		Selection:          encode(h.Selection),
 		MinimalTranslation: encode(h.MinimalTranslation),
 		History:            encode(h.History),
@@ -295,6 +316,7 @@ func (h *HotkeySettings) UnmarshalJSON(data []byte) error {
 	*h = HotkeySettings{
 		Panel:              decode(stored.Panel, defaults.Panel),
 		Ocr:                decode(stored.Ocr, defaults.Ocr),
+		OcrText:            decode(stored.OcrText, defaults.OcrText),
 		Selection:          decode(stored.Selection, defaults.Selection),
 		MinimalTranslation: decode(stored.MinimalTranslation, defaults.MinimalTranslation),
 		History:            decode(stored.History, defaults.History),

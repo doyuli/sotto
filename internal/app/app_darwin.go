@@ -65,12 +65,7 @@ func (a *application) readyPlatform() {
 func (a *application) startScreenshot(task *entryTask) {
 	go func() {
 		if err := macnative.RequireScreenRecording(true); err != nil {
-			message := screenRecordingFailureMessage(err)
-			if task.minimal {
-				a.showMinimalEntryError(task, task.source(), message)
-				return
-			}
-			a.bubbles.ShowTask(a.settings(), "ocr", "", nil, bubble.TaskStatus{Phase: "error", Message: message}, task.Valid, nil)
+			a.showScreenshotFailure(task, bubble.TaskStatus{Phase: "error", Message: screenRecordingFailureMessage(err)})
 			return
 		}
 		mygo.RunOnMain(func() {

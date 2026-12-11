@@ -26,7 +26,7 @@ type Actions struct {
 	Speak               func(text, lang string, onDone func(error)) func()
 	Run                 func(win *mygo.Window, req RunReq)
 	Settings            func() config.Settings
-	StartOCR            func()
+	StartOCR            func(trigger string)
 	OpenSettings        func(source *mygo.Window)
 	OpenServiceSettings func(source *mygo.Window)
 	AdjustBodyFontSize  func(int)
@@ -81,6 +81,7 @@ type bubble struct {
 	// Native readiness gates first presentation; the view owns content measurement.
 	ready             bool
 	presentationShown bool
+	focusOnShow       bool
 	offBlur           func() // unregisters focus hiding; Pin calls it
 	// offWindowLeave belongs to the main thread, like the window it watches.
 	offWindowLeave func()
@@ -196,9 +197,13 @@ func (b *bubble) dismissInput(visible bool) bool {
 // PhaseScreenshotRetry marks a capture failure that a new screenshot can resolve.
 const PhaseScreenshotRetry = "screenshot-retry"
 
+// TriggerOCRText displays recognized text for editing and copying.
+const TriggerOCRText = "ocrText"
+
 // TaskStatus describes the banner for an entry or a completed capture.
 type TaskStatus struct {
 	Phase, Message     string
+	Focus              bool // Take the keyboard for an explicit screenshot submission.
 	Replacement        *selection.Replacement
 	ReplacementContext context.Context
 }
@@ -234,6 +239,8 @@ func (m *Manager) ShowTask(cfg config.Settings, trigger, text string, anchor *An
 		b.present()
 		b.canShow = valid
 		b.workspace = platform.WorkspaceGeneration()
+		focus := trigger == "input" || status.Focus
+		b.focusOnShow = focus
 		m.mu.Unlock()
 		// Reset geometry and native view state before presenting the reused window.
 		b.stopHeightAnimation()
@@ -247,7 +254,7 @@ func (m *Manager) ShowTask(cfg config.Settings, trigger, text string, anchor *An
 		view := b.view
 		m.mu.Unlock()
 		if view != nil {
-			view.applyState(state, trigger == "input")
+			view.applyState(state, focus)
 			b.win.Invalidate()
 		}
 		shown = Shown{Win: b.win, ReqID: state.ReqID, Text: state.Text}
@@ -439,11 +446,12 @@ func (m *Manager) showWin(b *bubble) {
 	}
 	m.mu.Lock()
 	show := b.claimShow()
+	focus := b.focusOnShow
 	m.mu.Unlock()
 	if !show {
 		return
 	}
-	platform.ShowBubbleWindow(b.win, b.trigger)
+	platform.ShowBubbleWindow(b.win, focus)
 	log.Printf("bubble: show id=%d show=%d visible=%t focused=%t", b.id, b.showID, b.win.IsVisible(), b.win.IsFocused())
 	m.refreshWindowLeave(b)
 }
@@ -556,11 +564,7 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 				b.discardReplacement()
 			}
 		},
-		startOCR: func() {
-			if m.actions.StartOCR != nil {
-				m.actions.StartOCR()
-			}
-		},
+		startOCR:            m.actions.StartOCR,
 		openSettings:        bindToWindow(m.actions.OpenSettings),
 		openServiceSettings: bindToWindow(m.actions.OpenServiceSettings),
 		adjustBodyFontSize:  m.actions.AdjustBodyFontSize,
@@ -575,7 +579,7 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 				ScrollToContainer: true,
 			})
 		},
-		copyText: func(_ *ui.Context, text string) error {
+		copyText: func(text string) error {
 			if err := mygo.Clipboard.Write(transfer.TextData(text)); err != nil {
 				log.Printf("write clipboard: %v", err)
 				return usermessage.Explain(err, "请稍后重试")

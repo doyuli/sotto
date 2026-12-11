@@ -14,29 +14,21 @@ import (
 	"sotto/internal/usermessage"
 )
 
-var hotkeyActions = []string{"panel", "selection", "ocr", "minimalTranslation", "history"}
+var hotkeyActions = []string{"panel", "selection", "ocr", "ocrText", "minimalTranslation", "history"}
 var hotkeyLabels = map[string]string{
 	"panel":              "翻译面板",
 	"selection":          "划词翻译",
 	"ocr":                "截图翻译",
+	"ocrText":            "截图识字",
 	"minimalTranslation": "简约翻译模式",
 	"history":            "翻译历史",
 }
 
-func hotkeyValues(h config.HotkeySettings) map[string]string {
-	return map[string]string{
-		"panel": h.Panel, "selection": h.Selection, "ocr": h.Ocr, "minimalTranslation": h.MinimalTranslation,
-		"history": h.History,
-	}
-}
 func canonicalHotkeys(h config.HotkeySettings) config.HotkeySettings {
-	return config.HotkeySettings{
-		Panel:              hotkey.Canonical(h.Panel, runtime.GOOS),
-		Selection:          hotkey.Canonical(h.Selection, runtime.GOOS),
-		Ocr:                hotkey.Canonical(h.Ocr, runtime.GOOS),
-		MinimalTranslation: hotkey.Canonical(h.MinimalTranslation, runtime.GOOS),
-		History:            hotkey.Canonical(h.History, runtime.GOOS),
+	for _, action := range hotkeyActions {
+		h.Set(action, hotkey.Canonical(h.Get(action), runtime.GOOS))
 	}
+	return h
 }
 
 // Dispatch by committed accelerator, not by the callback's original action.
@@ -66,7 +58,7 @@ func (a *application) onShortcut(accel string) func() {
 			a.toggleHistory()
 		case "panel":
 			a.togglePanel()
-		case "selection", "ocr":
+		case "selection", "ocr", "ocrText":
 			a.startEntry(action)
 		}
 	}
@@ -105,10 +97,10 @@ func (a *application) applyHotkeys(cfg config.HotkeySettings) error {
 	active := map[string]string{}
 	failures := map[string]string{}
 	var errs []error
-	values := hotkeyValues(canonicalHotkeys(cfg))
+	cfg = canonicalHotkeys(cfg)
 	owners := map[string]string{}
 	for _, action := range hotkeyActions {
-		accel := values[action]
+		accel := cfg.Get(action)
 		if accel == "" {
 			continue
 		}
@@ -157,8 +149,8 @@ func (a *application) updateHotkey(action, value string) error {
 			return err
 		}
 		value = parsed.String()
-		for other, configured := range hotkeyValues(s.Hotkeys) {
-			if other != action && configured == value {
+		for _, other := range hotkeyActions {
+			if other != action && s.Hotkeys.Get(other) == value {
 				return fmt.Errorf("该组合键已用于%s，请更换组合键", hotkeyLabels[other])
 			}
 		}

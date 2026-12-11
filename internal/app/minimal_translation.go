@@ -148,7 +148,7 @@ func (a *application) minimalScreenshot(ctx context.Context, shot *snip.Capture,
 		log.Printf("capture: %v", err)
 		return translate.Result{Err: capture.UserMessage(err)}
 	}
-	text, status := recognizeScreenshot(ctx, img, shot.PreparedOCR)
+	text, status := recognizeScreenshot(ctx, img, shot.PreparedOCR, true)
 	if text == "" {
 		return translate.Result{Err: status.Message}
 	}

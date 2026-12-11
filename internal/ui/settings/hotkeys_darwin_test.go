@@ -49,7 +49,7 @@ func TestSettingsCapturesCommandOptionShortcuts(t *testing.T) {
 				t.Fatal(err)
 			}
 			tt.Key(ui.Super|ui.Alt, tc.key)
-			waitForCondition(t, time.Second, func() bool { mu.Lock(); defer mu.Unlock(); return hotkeyValue(current.Hotkeys, tc.action) == tc.want }, "Command+Option shortcut was not saved")
+			waitForCondition(t, time.Second, func() bool { mu.Lock(); defer mu.Unlock(); return current.Hotkeys.Get(tc.action) == tc.want }, "Command+Option shortcut was not saved")
 			tt.Frame()
 			if tt.HasText("按下组合键…") || !tt.HasText(displayHotkey(tc.want)) {
 				t.Fatalf("recorder did not settle: %v", tt.Texts())
