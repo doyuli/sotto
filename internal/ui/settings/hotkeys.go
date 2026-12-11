@@ -16,8 +16,8 @@ type hotkeyItem struct{ id, label string }
 var settingsHotkeys = []hotkeyItem{
 	{"panel", "翻译面板"},
 	{"ocr", "截图翻译"},
-	{"ocrText", "截图识字"},
 	{"selection", "划词翻译"},
+	{"ocrText", "截图识字"},
 	{"minimalTranslation", "简约翻译模式"},
 	{"history", "翻译历史"},
 }
