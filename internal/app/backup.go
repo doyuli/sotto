@@ -132,9 +132,9 @@ func (a *application) restoreSettingsBackup(ctx context.Context, file *config.Ba
 		}
 		return mygo.Dialog.Message(opts)
 	}
-	detail := "将恢复偏好、服务配置和快捷键，并在本机保留恢复前的设置。"
+	detail := "将恢复偏好、服务配置和快捷键，并在本机保留恢复前的设置"
 	if len(credentials) != 0 {
-		detail += " 备份包含服务凭证。遇到本机已有凭证时会再次确认。"
+		detail += "。此备份包含服务凭证，覆盖本机已有凭证前会再次确认"
 	}
 	answer, err := confirm(mygo.MessageOptions{
 		Type: mygo.MessageQuestion, Title: "从备份恢复设置？",
@@ -163,7 +163,7 @@ func (a *application) restoreSettingsBackup(ctx context.Context, file *config.Ba
 			reply, err := confirm(mygo.MessageOptions{
 				Type: mygo.MessageWarning, Title: "覆盖本机已有凭证？",
 				Message:      "这些服务已保存本机凭证",
-				Detail:       strings.Join(names, "、") + "。覆盖将用备份中的整组凭证替换本机凭证。",
+				Detail:       strings.Join(names, "、") + "\n选择覆盖后，将用备份中的整组凭证替换本机凭证",
 				Buttons:      []string{"保留本机凭证", "覆盖已有凭证", "取消恢复"},
 				CancelButton: 2, DestructiveButtons: []int{1},
 			})
@@ -254,10 +254,10 @@ func (a *application) commitSettingsBackup(ctx context.Context, cfg config.Setti
 	a.applySettings(cfg)
 	message := "已恢复设置"
 	if err := os.Rename(staged, filepath.Join(filepath.Dir(a.cfgPath), previousSettingsBackup)); err != nil {
-		message += "。恢复前的设置已另存为 " + filepath.Base(staged)
+		message += "，恢复前的设置已另存为 " + filepath.Base(staged)
 	}
 	if len(disabled) != 0 {
-		message += "。请在服务设置中检查凭证并启用 " + strings.Join(disabled, "、")
+		message += "，请在服务设置中检查凭证并启用 " + strings.Join(disabled, "、")
 	}
 	if cleanupErr != nil {
 		message += "。历史清理未完成"

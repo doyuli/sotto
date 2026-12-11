@@ -62,7 +62,7 @@ type backupPayload struct {
 
 func (f *BackupFile) Encrypted() bool { return len(f.Ciphertext) != 0 }
 
-var ErrBackupUnlock = usermessage.New("备份密码不正确，或文件已损坏")
+var ErrBackupUnlock = usermessage.New("备份密码不正确或文件已损坏")
 
 func ValidBackupPassword(password string) bool {
 	return utf8.RuneCountInString(strings.TrimSpace(password)) >= BackupPasswordMin
