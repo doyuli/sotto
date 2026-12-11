@@ -181,15 +181,18 @@ func TestLoadDamagedKeepsBackup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(s, Default()) {
-		t.Errorf("damaged file should give defaults, got %+v", s)
+	want := Default()
+	want.History = HistorySettings{}
+	if !reflect.DeepEqual(s, want) {
+		t.Fatalf("unsafe defaults after damage: %+v", s)
 	}
-	if _, err := os.Stat(path + ".bak"); err != nil {
-		t.Errorf("damaged file was not kept as .bak: %v", err)
+	damaged, err := os.ReadFile(path + ".bak")
+	if err != nil || string(damaged) != "{not json" {
+		t.Fatalf("damaged contents = %q, %v", damaged, err)
 	}
-	// And the file now holds valid defaults.
-	if _, err := Load(path); err != nil {
-		t.Errorf("reload after repair: %v", err)
+	reloaded, err := Load(path)
+	if err != nil || reloaded.History != want.History {
+		t.Fatalf("reloaded policy = %+v, %v", reloaded.History, err)
 	}
 }
 
@@ -539,5 +542,23 @@ func TestOpenAICompatibleServicesNormalizeAndRemove(t *testing.T) {
 	if got.Services.IsOpenAICompatible("openai-1111") || slices.Contains(got.Services.Enabled, "openai-1111") ||
 		slices.Contains(got.Services.Order, "openai-1111") || got.Services.TranslationInstructions["openai-1111"] != "" {
 		t.Fatalf("RemoveOpenAICompatible left state behind: %+v", got.Services)
+	}
+}
+
+func TestLoadPreservesDamagedSettingsWhenBackupFails(t *testing.T) {
+	// A failed diagnostic copy must not destroy the only remaining original.
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(path, []byte("{broken"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path+".bak", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err == nil {
+		t.Fatal("ignored backup failure")
+	}
+	content, err := os.ReadFile(path)
+	if err != nil || string(content) != "{broken" {
+		t.Fatalf("original = %q, %v", content, err)
 	}
 }

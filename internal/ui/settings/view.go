@@ -282,6 +282,7 @@ func (v *View) Render(c *ui.Context) {
 	toastMsg := v.pendingToast
 	v.pendingToast = ""
 	active := v.activeTab
+	backupBusy := v.backupCancel != nil
 	v.mu.Unlock()
 
 	if toastMsg != "" {
@@ -289,7 +290,7 @@ func (v *View) Render(c *ui.Context) {
 	}
 
 	c.Root().Background(p.panel).Padding(0).Children(func() {
-		ui.Row(c).Fill().Children(func() {
+		ui.Row(c).Fill().Disabled(backupBusy).Children(func() {
 			v.renderSidebar(c, p, active)
 			ui.Box(c).Width(1).FillHeight().Background(p.border)
 			if active == TabServices {
@@ -312,6 +313,7 @@ func (v *View) Render(c *ui.Context) {
 		v.renderHistoryConfirmation(c, p)
 		v.renderAddServiceDialog(c, p)
 		v.renderDeleteServiceConfirmation(c, p)
+		v.renderBackupForm(c, p)
 	})
 }
 
@@ -560,6 +562,7 @@ func (v *View) renderGeneral(c *ui.Context, p settingsPalette) {
 		})
 	})
 	v.renderHistorySettings(c, p, cfg.History)
+	v.renderBackupSettings(c, p)
 	if version := mygo.App.Version(); version != "" {
 		ui.Text(c, "Sotto v"+version).FillWidth().TextAlign(ui.Center).FontSize(12).TextColor(p.muted)
 	}

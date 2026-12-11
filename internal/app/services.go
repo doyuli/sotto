@@ -177,6 +177,17 @@ func (a *application) commitService(next config.Settings, saveOptions bool, cred
 			return usermessage.Explain(err, "无法读取系统凭证，请检查系统凭证存储后重试")
 		}
 	}
+	return a.writeCredentials(original, credentials, func() error {
+		if saveOptions {
+			return a.saveSettings(config.Normalize(next))
+		}
+		return nil
+	})
+}
+
+// The caller holds configWriteMu and supplies the snapshot used to approve
+// the changes, so rollback uses the same credential values.
+func (a *application) writeCredentials(original keys.Snapshot, credentials map[string]string, persist func() error) error {
 	var written []string
 	rollback := func(err error) error {
 		for _, key := range slices.Backward(written) {
@@ -186,7 +197,7 @@ func (a *application) commitService(next config.Settings, saveOptions bool, cred
 		}
 		return err
 	}
-	for _, key := range names {
+	for _, key := range slices.Sorted(maps.Keys(credentials)) {
 		value := strings.TrimSpace(credentials[key])
 		if value == "" && credentials[key] != "" {
 			return rollback(errors.New("请输入凭证"))
@@ -199,10 +210,8 @@ func (a *application) commitService(next config.Settings, saveOptions bool, cred
 		}
 		written = append(written, key)
 	}
-	if saveOptions {
-		if err := a.saveSettings(config.Normalize(next)); err != nil {
-			return rollback(err)
-		}
+	if err := persist(); err != nil {
+		return rollback(err)
 	}
 	return nil
 }

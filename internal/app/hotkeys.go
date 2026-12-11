@@ -149,10 +149,8 @@ func (a *application) updateHotkey(action, value string) error {
 			return err
 		}
 		value = parsed.String()
-		for _, other := range hotkeyActions {
-			if other != action && s.Hotkeys.Get(other) == value {
-				return fmt.Errorf("该组合键已用于%s，请更换组合键", hotkeyLabels[other])
-			}
+		if err := checkHotkeyConflict(s.Hotkeys, action, value); err != nil {
+			return err
 		}
 	}
 	if !s.Hotkeys.Set(action, value) {
@@ -183,6 +181,15 @@ func (a *application) updateHotkey(action, value string) error {
 	}
 	a.applySettings(s)
 	a.refreshTrayMenu()
+	return nil
+}
+
+func checkHotkeyConflict(settings config.HotkeySettings, action, value string) error {
+	for _, other := range hotkeyActions {
+		if other != action && settings.Get(other) == value {
+			return fmt.Errorf("该组合键已用于%s，请更换组合键", hotkeyLabels[other])
+		}
+	}
 	return nil
 }
 

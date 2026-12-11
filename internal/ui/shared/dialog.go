@@ -20,6 +20,8 @@ type ConfirmDialogOptions struct {
 	CancelLabel  string
 	ConfirmLabel string
 	Colors       ConfirmDialogColors
+	Content      func()
+	Disabled     bool
 	OnConfirm    func()
 	OnCancel     func()
 }
@@ -54,18 +56,23 @@ func ConfirmDialog(c *ui.Context, open *bool, opts ConfirmDialogOptions) ui.Elem
 		ui.Column(c).FillWidth().Gap(18).Children(func() {
 			ui.Column(c).FillWidth().Gap(6).Children(func() {
 				ui.Text(c, opts.Title).FontSize(16).FontWeight(600).TextColor(colors.Text)
-				ui.Text(c, opts.Message).FillWidth().FontSize(13).LineHeight(1.55).TextColor(colors.Muted)
+				if opts.Message != "" {
+					ui.Text(c, opts.Message).FillWidth().FontSize(13).LineHeight(1.55).TextColor(colors.Muted)
+				}
 			})
+			if opts.Content != nil {
+				opts.Content()
+			}
 
 			ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Gap(8).Children(func() {
 				style := dialogButtonStyle(colors)
-				dialogButton(c.Key("cancel"), opts.CancelLabel, true, style, func() {
+				dialogButton(c.Key("cancel"), opts.CancelLabel, true, false, style, func() {
 					*open = false
 					if opts.OnCancel != nil {
 						opts.OnCancel()
 					}
 				})
-				dialogButton(c.Key("confirm"), opts.ConfirmLabel, false, style, func() {
+				dialogButton(c.Key("confirm"), opts.ConfirmLabel, false, opts.Disabled, style, func() {
 					*open = false
 					if opts.OnConfirm != nil {
 						opts.OnConfirm()
@@ -114,13 +121,14 @@ func dialogButtonStyle(colors ConfirmDialogColors) buttonColors {
 	}
 }
 
-func dialogButton(c *ui.Context, label string, autoFocus bool, style buttonColors, onClick func()) {
+func dialogButton(c *ui.Context, label string, autoFocus, disabled bool, style buttonColors, onClick func()) {
 	btn := ui.ButtonBase(c).
 		Label(label).
 		Radius(7).
 		MinHeight(30).
 		Padding(0, 14).
 		Border(1, style.border).
+		Disabled(disabled).
 		FocusRing(true).
 		Cursor(ui.CursorPointer)
 	if autoFocus {

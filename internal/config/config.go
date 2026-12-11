@@ -4,6 +4,7 @@
 package config
 
 import (
+	"bytes"
 	"cmp"
 	"crypto/rand"
 	"encoding/json"
@@ -420,8 +421,8 @@ func Default() Settings {
 }
 
 // Load returns the settings stored at path, or the defaults when the file
-// is missing or damaged. A damaged file is kept beside it as .bak and
-// replaced with the defaults.
+// is missing. Damaged settings are preserved in .bak before resetting
+// preferences with history recording and expiry disabled.
 func Load(path string) (Settings, error) {
 	s := Default()
 	data, err := os.ReadFile(path)
@@ -431,9 +432,13 @@ func Load(path string) (Settings, error) {
 	if err != nil {
 		return s, err
 	}
-	if err := json.Unmarshal(data, &s); err != nil {
-		_ = os.WriteFile(path+".bak", data, 0o600)
+	if err := json.Unmarshal(data, &s); err != nil || bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		if err := writeSettingsFile(path+".bak", data); err != nil {
+			return Default(), fmt.Errorf("preserve damaged settings: %w", err)
+		}
 		s = Default()
+		// An unreadable policy cannot authorize recording or pruning existing history.
+		s.History = HistorySettings{}
 		return s, Save(path, s)
 	}
 	return Normalize(s), nil
@@ -445,25 +450,34 @@ func Save(path string, s Settings) error {
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "settings-*.tmp")
+	return writeSettingsFile(path, append(data, '\n'))
+}
+
+func writeSettingsFile(path string, data []byte) error {
+	name, err := stageFile(filepath.Dir(path), "settings-*.tmp", data)
 	if err != nil {
 		return err
 	}
+	defer os.Remove(name)
+	return os.Rename(name, path)
+}
+
+func stageFile(dir, pattern string, data []byte) (string, error) {
+	tmp, err := os.CreateTemp(dir, pattern)
+	if err != nil {
+		return "", err
+	}
 	name := tmp.Name()
-	if _, err := tmp.Write(append(data, '\n')); err != nil {
+	if _, err := tmp.Write(data); err != nil {
 		tmp.Close()
 		os.Remove(name)
-		return err
+		return "", err
 	}
 	if err := tmp.Close(); err != nil {
 		os.Remove(name)
-		return err
+		return "", err
 	}
-	if err := os.Rename(name, path); err != nil {
-		os.Remove(name)
-		return err
-	}
-	return nil
+	return name, nil
 }
 
 // Normalize returns s with missing or invalid values replaced by defaults:

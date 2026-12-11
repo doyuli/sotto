@@ -54,6 +54,9 @@ type Actions struct {
 	MDictBooks             func() []mdict.Book
 	ImportMDict            func(context.Context, string) error
 	RemoveMDict            func(string) error
+	ExportBackup           func(context.Context, string) (bool, error)
+	OpenBackup             func(context.Context) (*config.BackupFile, error)
+	RestoreBackup          func(context.Context, *config.BackupFile, string) (string, error)
 }
 
 // ServiceChanges contains only edited fields. Nil options are unchanged,
@@ -124,6 +127,8 @@ type View struct {
 	mdictBooks               []mdict.Book
 	mdictCancel              context.CancelFunc
 	mdictError               string
+	backupForm               *backupForm
+	backupCancel             context.CancelFunc
 
 	credentialsLoaded bool
 	credentials       CredentialStatus
@@ -199,6 +204,7 @@ func (v *View) Dispose() {
 		return
 	}
 	v.disposed = true
+	v.cancelBackupLocked()
 	clear(v.serviceDrafts)
 	v.resetUsageLocked()
 	v.cancelMagpieLocked()
@@ -486,6 +492,7 @@ func (v *View) runTaskLoop() {
 func (v *View) DetachWindow() {
 	v.mu.Lock()
 	v.windowGeneration++
+	v.cancelBackupLocked()
 	v.credentials = CredentialStatus{}
 	v.credentialsLoaded = false
 	clear(v.credentialErrors)
@@ -496,21 +503,25 @@ func (v *View) DetachWindow() {
 	v.resetUsageLocked()
 	v.cancelMagpieLocked()
 	v.magpie = magpieStatus{}
-	for name, cancel := range v.probeCancels {
-		cancel()
-		delete(v.probeCancels, name)
-	}
+	v.resetServiceProbesLocked()
 	v.hotkeyListening = ""
 	v.hotkeyEditor = ""
 	v.selectedService = ""
 	v.addingMode = false
 	v.addingService = ""
 	v.deletingService = ""
-	v.testStatuses = make(map[string]serviceTestStatus)
 	v.drag.clear()
 	v.focusService = ""
 	v.hotkeyConflicts = make(map[string]string)
 	v.mu.Unlock()
+}
+
+func (v *View) resetServiceProbesLocked() {
+	for name, cancel := range v.probeCancels {
+		cancel()
+		delete(v.probeCancels, name)
+	}
+	clear(v.testStatuses)
 }
 
 func (v *View) RefreshCredentialsAsync() {
@@ -1138,7 +1149,7 @@ func (v *View) testConnection(name string) {
 				errMsg = v.actions.TestService(networkCtx, name)
 			}
 			v.mu.Lock()
-			disposed = v.disposed || generation != v.windowGeneration
+			disposed = v.disposed || generation != v.windowGeneration || ctx.Err() != nil
 			if !disposed {
 				if errMsg != "" {
 					v.testStatuses[name] = serviceTestStatus{result: errMsg, isError: true}

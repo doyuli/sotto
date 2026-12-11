@@ -846,6 +846,9 @@ func (a *application) settingsController() *settings.View {
 		DeeplUsage:             svc.DeeplUsage,
 		SaveHotkey:             a.updateHotkey,
 		HotkeyErrors:           a.shortcutErrors,
+		ExportBackup:           a.exportSettingsBackup,
+		OpenBackup:             a.openSettingsBackup,
+		RestoreBackup:          a.restoreSettingsBackup,
 		Invalidate: func() {
 			a.mu.Lock()
 			w := a.settingsWin
