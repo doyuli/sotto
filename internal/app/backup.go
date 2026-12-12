@@ -15,7 +15,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"sotto/internal/config"
-	"sotto/internal/history"
+
 	"sotto/internal/hotkey"
 	"sotto/internal/keys"
 	"sotto/internal/ui/shared"
@@ -27,7 +27,7 @@ const previousSettingsBackup = "settings-before-restore.sotto-backup"
 var backupFileFilters = []mygo.FileFilter{{Name: "Sotto 设置备份", Extensions: []string{config.BackupExtension}}}
 
 func backupDialogFilename(now time.Time, goos string) string {
-	name := "Sotto-" + now.Format(time.DateOnly)
+	name := "Sotto-" + now.Format("2006-01-02-1504")
 	// NSSavePanel supplies the extension from the selected content type.
 	if goos == "darwin" {
 		return name
@@ -81,7 +81,7 @@ func (a *application) exportSettingsBackup(ctx context.Context, password string)
 	if ctx.Err() != nil {
 		return false, nil
 	}
-	if err := config.SaveBackup(path, cfg, credentials, password); err != nil {
+	if err := config.SaveBackup(path, cfg, credentials, password, mygo.App.Version()); err != nil {
 		return false, fmt.Errorf("export settings backup: %w", err)
 	}
 	return true, nil
@@ -101,10 +101,26 @@ func (a *application) openSettingsBackup(ctx context.Context) (*config.BackupFil
 	return config.OpenBackup(paths[0])
 }
 
+func (a *application) previousBackup(ctx context.Context) (*config.BackupFile, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if a.cfgPath == "" {
+		return nil, errSettingsReadOnly
+	}
+	file, err := config.OpenBackup(filepath.Join(filepath.Dir(a.cfgPath), previousSettingsBackup))
+	if err != nil {
+		return nil, usermessage.Explain(err, "无法读取自动备份，请重新打开设置或选择其他备份")
+	}
+	if file.Encrypted() {
+		return nil, usermessage.New("自动备份格式无效")
+	}
+	return file, nil
+}
+
 type backupChoices struct {
 	keepHotkeys bool
 	replace     map[string]bool // A missing entry requires a new decision.
-	history     int64
 }
 
 type backupCredentialConflicts []string
@@ -112,9 +128,11 @@ type backupCredentialConflicts []string
 func (backupCredentialConflicts) Error() string { return "备份中的服务已有本机凭证" }
 
 func restoreBackupPrompt(source, target string, hasCredentials bool) mygo.MessageOptions {
-	detail := "恢复前会自动保存当前设置，快照不含服务凭证"
+	detail := "保留本机的开机自启和历史记录设置\n恢复前会自动备份当前设置，备份不含服务凭证"
 	if hasCredentials {
 		detail += "\n覆盖本机凭证前会再次确认"
+	} else {
+		detail += "\n保留本机凭证，缺少凭证的服务需重新配置"
 	}
 	return mygo.MessageOptions{
 		Type: mygo.MessageQuestion, Title: "从备份恢复",
@@ -145,7 +163,11 @@ func (a *application) restoreSettingsBackup(ctx context.Context, file *config.Ba
 		}
 		return mygo.Dialog.Message(opts)
 	}
-	answer, err := confirm(restoreBackupPrompt(file.Platform, runtime.GOOS, len(credentials) != 0))
+	prompt := restoreBackupPrompt(file.Platform, runtime.GOOS, len(credentials) != 0)
+	if !file.CreatedAt.IsZero() {
+		prompt.Detail = "备份时间 " + file.CreatedAt.Local().Format("2006-01-02 15:04") + "\n" + prompt.Detail
+	}
+	answer, err := confirm(prompt)
 	if err != nil || answer.Button != 0 {
 		return "", err
 	}
@@ -153,7 +175,6 @@ func (a *application) restoreSettingsBackup(ctx context.Context, file *config.Ba
 	for ctx.Err() == nil {
 		result, err := a.commitSettingsBackup(ctx, cfg, credentials, choices)
 		var conflicts backupCredentialConflicts
-		var retention *history.Confirmation
 		switch {
 		case errors.As(err, &conflicts):
 			names := make([]string, 0, len(conflicts))
@@ -178,22 +199,21 @@ func (a *application) restoreSettingsBackup(ctx context.Context, file *config.Ba
 			for _, service := range conflicts {
 				choices.replace[service] = reply.Button == 1
 			}
-		case errors.As(err, &retention):
-			reply, err := confirm(mygo.MessageOptions{
-				Type: mygo.MessageWarning, Title: "缩短历史保留期限",
-				Message: fmt.Sprintf("缩短保留期限将永久删除 %d 条原文及其译文", retention.Count),
-				Buttons: []string{"删除并恢复", "取消恢复"}, DefaultButton: 1, CancelButton: 1,
-				DestructiveButtons: []int{0},
-			})
-			if err != nil || reply.Button != 0 {
-				return "", err
-			}
-			choices.history = retention.Count
 		default:
 			return result, err
 		}
 	}
 	return "", nil
+}
+
+// Restoring preferences must never prune this device's history or change its login item.
+func restorePreferences(previous, imported config.Settings, keepHotkeys bool) config.Settings {
+	imported.History = previous.History
+	imported.App.OpenAtLogin = previous.App.OpenAtLogin
+	if keepHotkeys {
+		imported.Hotkeys = previous.Hotkeys
+	}
+	return imported
 }
 
 func (a *application) commitSettingsBackup(ctx context.Context, cfg config.Settings, credentials map[string]string, choices backupChoices) (string, error) {
@@ -230,39 +250,19 @@ func (a *application) commitSettingsBackup(ctx context.Context, cfg config.Setti
 		services = append(services, next)
 	}
 	cfg.Services = services
-	if choices.keepHotkeys {
-		cfg.Hotkeys = previous.Hotkeys
-	}
+	cfg = restorePreferences(previous, cfg, choices.keepHotkeys)
 	var staged string
-	persist := func() error {
-		return a.commitBackupHotkeys(&cfg, previous.Hotkeys, func() error {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			var err error
-			staged, err = config.StagePreviousSettings(filepath.Dir(a.cfgPath), previous)
-			if err != nil {
-				return usermessage.Explain(err, "无法保存当前设置，已取消恢复")
-			}
-			return a.writeCredentials(original, writes, func() error { return a.persistSettings(cfg) })
-		})
-	}
-	var cleanupErr error
-	if cfg.History == previous.History {
-		err = persist()
-	} else if a.history == nil {
-		err = history.ErrUnavailable
-	} else {
-		saved := false
-		err = a.history.UpdatePolicy(context.Background(), historyPolicy(cfg.History), choices.history, func() error {
-			err := persist()
-			saved = err == nil
+	err = a.commitBackupHotkeys(&cfg, previous.Hotkeys, func() error {
+		if err := ctx.Err(); err != nil {
 			return err
-		})
-		if saved {
-			cleanupErr, err = err, nil
 		}
-	}
+		var err error
+		staged, err = config.StagePreviousSettings(filepath.Dir(a.cfgPath), previous, mygo.App.Version())
+		if err != nil {
+			return usermessage.Explain(err, usermessage.Format("无法保存当前设置，已取消恢复", err))
+		}
+		return a.writeCredentials(original, writes, func() error { return a.persistSettings(cfg) })
+	})
 	if err != nil {
 		if staged != "" {
 			_ = os.Remove(staged)
@@ -280,13 +280,7 @@ func (a *application) commitSettingsBackup(ctx context.Context, cfg config.Setti
 	if len(disabled) != 0 {
 		message += "，请检查凭证后启用 " + strings.Join(disabled, "、")
 	}
-	if cleanupErr != nil {
-		message += "，历史清理未完成"
-	}
 	if mygo.App.IsReady() {
-		if cfg.App.OpenAtLogin != mygo.App.OpenAtLogin() && mygo.App.SetOpenAtLogin(cfg.App.OpenAtLogin) != nil {
-			message += "，请在系统设置中检查启动项"
-		}
 		mygo.RunOnMain(a.refreshTrayMenu)
 	}
 	return message, nil

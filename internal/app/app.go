@@ -93,16 +93,16 @@ func (a *application) isQuitting() bool {
 }
 
 // Return a writable path only after loading the user's own settings succeeds.
-func loadUserSettings(dir string, pathErr error) (config.Settings, string, error) {
+func loadUserSettings(dir string, pathErr error) (config.Settings, string, bool, error) {
 	if pathErr != nil {
-		return config.Default(), "", fmt.Errorf("locate user settings: %w", pathErr)
+		return config.Default(), "", false, fmt.Errorf("locate user settings: %w", pathErr)
 	}
 	path := filepath.Join(dir, "settings.json")
-	cfg, err := config.Load(path)
+	cfg, reset, err := config.LoadWithStatus(path)
 	if err != nil {
-		return cfg, "", err
+		return cfg, "", false, err
 	}
-	return cfg, path, nil
+	return cfg, path, reset, nil
 }
 
 // ready assembles the app on the main thread once MyGo is up.
@@ -123,11 +123,13 @@ func (a *application) ready() {
 			})
 		}
 	}
-	cfg, path, err := loadUserSettings(dir, pathErr)
+	cfg, path, reset, err := loadUserSettings(dir, pathErr)
 	a.cfgPath = path
 	if err != nil {
 		log.Printf("settings: %v", err)
 		a.notify("Sotto", usermessage.Format("无法加载设置", err))
+	} else if reset {
+		a.notify("设置文件损坏", "原文件已保存为 settings.json.bak，已恢复默认设置并暂停历史记录，可在「通用」中从备份恢复")
 	}
 	cfg.Hotkeys = canonicalHotkeys(cfg.Hotkeys)
 	a.cfg = cfg
@@ -716,6 +718,7 @@ func (a *application) showSettingsWindow(source *mygo.Window, tab settings.Tab) 
 		sv.SetActiveTab(tab)
 	}
 	sv.RefreshOpenAtLogin()
+	sv.RefreshPreviousBackup()
 	if win != nil {
 		presentSettingsWindow(win, work)
 		return
@@ -868,6 +871,7 @@ func (a *application) settingsController() *settings.View {
 		HotkeyErrors:           a.shortcutErrors,
 		ExportBackup:           a.exportSettingsBackup,
 		OpenBackup:             a.openSettingsBackup,
+		PreviousBackup:         a.previousBackup,
 		RestoreBackup:          a.restoreSettingsBackup,
 		Invalidate: func() {
 			a.mu.Lock()
