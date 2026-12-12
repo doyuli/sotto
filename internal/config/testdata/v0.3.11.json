@@ -1,0 +1,79 @@
+{
+  "services": {
+    "enabled": [
+      "google",
+      "openai-work"
+    ],
+    "order": [
+      "openai-work",
+      "index-translate",
+      "google",
+      "siliconflow",
+      "zhipu",
+      "baidu",
+      "volcengine",
+      "deepl",
+      "openai",
+      "tencent",
+      "youdao",
+      "youdaoweb",
+      "azure",
+      "dictionary",
+      "magpie"
+    ],
+    "openai": {
+      "baseURL": "https://api.openai.com/v1",
+      "model": "gpt-4o-mini"
+    },
+    "openaiCompatible": [
+      {
+        "id": "openai-work",
+        "name": "Work",
+        "baseURL": "https://example.org/v1",
+        "model": "work"
+      }
+    ],
+    "magpie": {},
+    "siliconflow": {
+      "model": "tencent/Hunyuan-MT-7B"
+    },
+    "zhipu": {
+      "model": "glm-4.7-flash"
+    },
+    "translationInstructions": {
+      "openai-work": "Keep identifiers"
+    },
+    "globalTranslationInstructions": "Keep formatting"
+  },
+  "targetLanguage": "zh-HANS",
+  "identifier": {
+    "autoSplit": true,
+    "stripCodeComments": false,
+    "flattenNewlines": false,
+    "stripMarkdown": false
+  },
+  "copyFormats": [],
+  "hotkeys": {
+    "panel": null,
+    "ocr": "Option+S",
+    "selection": "Option+D",
+    "minimalTranslation": "Option+F",
+    "history": "Option+H"
+  },
+  "history": {
+    "enabled": false,
+    "retentionDays": 0
+  },
+  "bubble": {
+    "autoHide": true
+  },
+  "bodyFontSize": 14,
+  "theme": "system",
+  "trayClickAction": "panel",
+  "minimalTranslation": true,
+  "selectionButton": false,
+  "protectClipboard": false,
+  "minimalAutoHide": false,
+  "openAtLogin": true,
+  "autoUpdate": false
+}

@@ -17,10 +17,10 @@ import (
 
 func TestBackupDialogFilename(t *testing.T) {
 	// Supplying the suffix in the macOS name field caused the panel to append it twice.
-	date := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	date := time.Date(2026, 12, 11, 15, 30, 0, 0, time.UTC)
 	for platform, want := range map[string]string{
-		"darwin":  "Sotto-2026-12-11",
-		"windows": "Sotto-2026-12-11.sotto-backup",
+		"darwin":  "Sotto-2026-12-11-1530",
+		"windows": "Sotto-2026-12-11-1530.sotto-backup",
 	} {
 		if got := backupDialogFilename(date, platform); got != want {
 			t.Errorf("%s suggested filename = %q, want %q", platform, got, want)
@@ -88,7 +88,7 @@ func TestRestoreBackupRequiresCredentialConfirmation(t *testing.T) {
 			if err != nil || saved.Translation.TargetLanguage != "ja" || a.settings().Translation.TargetLanguage != "ja" {
 				t.Fatalf("restore did not publish the committed settings: %v", err)
 			}
-			backup, err := config.OpenBackup(filepath.Join(dir, previousSettingsBackup))
+			backup, err := a.previousBackup(t.Context())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -109,7 +109,7 @@ func TestRestoreBackupRollsBackCredentialsAndHotkeys(t *testing.T) {
 	last := current
 	last.Translation.TargetLanguage = "fr"
 	recoveryPath := filepath.Join(dir, previousSettingsBackup)
-	if err := config.SaveBackup(recoveryPath, last, nil, ""); err != nil {
+	if err := config.SaveBackup(recoveryPath, last, nil, "", "test"); err != nil {
 		t.Fatal(err)
 	}
 	blockedPath := filepath.Join(dir, "settings.json")
@@ -163,7 +163,7 @@ func TestRestoreBackupWithoutCredentialsDisablesChangedEndpoint(t *testing.T) {
 	}
 }
 
-func TestRestoreBackupRequiresHistoryDeletionApproval(t *testing.T) {
+func TestRestoreBackupPreservesDevicePreferences(t *testing.T) {
 	// Restoring a shorter retention preference must not silently prune local translations.
 	ctx := t.Context()
 	dir := t.TempDir()
@@ -187,19 +187,23 @@ func TestRestoreBackupRequiresHistoryDeletionApproval(t *testing.T) {
 	}
 	next := current
 	next.History.RetentionDays = 30
-	_, err = a.commitSettingsBackup(ctx, next, nil, backupChoices{})
-	var confirmation *history.Confirmation
-	if !errors.As(err, &confirmation) || confirmation.Count != 1 {
-		t.Fatalf("expected confirmation for one record, got %v", err)
-	}
-	if count, err := store.Count(ctx); err != nil || count != 1 || a.settings().History != current.History {
-		t.Fatalf("unapproved restore mutated history: count=%d, err=%v", count, err)
-	}
-	if _, err := a.commitSettingsBackup(ctx, next, nil, backupChoices{history: confirmation.Count}); err != nil {
+	next.History.Enabled = false
+	next.App.OpenAtLogin = true
+	next.Translation.TargetLanguage = "ja"
+	if _, err := a.commitSettingsBackup(ctx, next, nil, backupChoices{}); err != nil {
 		t.Fatal(err)
 	}
-	if count, err := store.Count(ctx); err != nil || count != 0 || a.settings().History != next.History {
-		t.Fatalf("approved restore did not apply retention: count=%d, err=%v", count, err)
+	if count, err := store.Count(ctx); err != nil || count != 1 {
+		t.Fatalf("restore pruned history: count=%d, err=%v", count, err)
+	}
+	saved, err := config.Load(a.cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, got := range []config.Settings{saved, a.settings()} {
+		if got.History != current.History || got.App.OpenAtLogin != current.App.OpenAtLogin || got.Translation.TargetLanguage != "ja" {
+			t.Fatal("restore changed device preferences or skipped translation preferences")
+		}
 	}
 }
 
@@ -311,5 +315,54 @@ func TestRestoreSkipsUnpairedCustomKey(t *testing.T) {
 	}
 	if a.settings().Services.Find(id) != nil || len(store.writes) > 0 {
 		t.Fatal("an orphaned key was paired with an imported URL")
+	}
+}
+
+func TestRestoreRejectsInvalidCredentialsBeforeMutation(t *testing.T) {
+	// A decryptable backup can still contain a key for an unknown service.
+	dir := t.TempDir()
+	path := filepath.Join(dir, "invalid.sotto-backup")
+	next := config.Default()
+	next.Translation.TargetLanguage = "ja"
+	if err := config.SaveBackup(path, next, map[string]string{"unknown-service-key": "synthetic"}, "sample", "test"); err != nil {
+		t.Fatal(err)
+	}
+	file, err := config.OpenBackup(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := config.Default()
+	a := &application{cfg: current, cfgPath: filepath.Join(dir, "settings.json"), keys: &unusedKeyring{t}}
+	if _, err := a.restoreSettingsBackup(t.Context(), file, "sample"); err == nil {
+		t.Fatal("accepted an unknown key")
+	}
+	if a.settings().Translation.TargetLanguage != current.Translation.TargetLanguage {
+		t.Fatal("changed current preferences")
+	}
+	for _, name := range []string{a.cfgPath, filepath.Join(dir, previousSettingsBackup)} {
+		if _, err := os.Stat(name); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("unexpected write to %s: %v", name, err)
+		}
+	}
+}
+
+func TestRestoreRequiresUsableRecoveryPoint(t *testing.T) {
+	// A local prompt can load but fail restore validation. Never commit a rollback file we cannot read.
+	dir := t.TempDir()
+	previous := config.Default()
+	previous.Services.Find("openai").Prompt = config.PromptSettings{Mode: config.Custom}
+	store := &serviceTestKeyring{values: map[string]string{}}
+	a := &application{cfg: previous, cfgPath: filepath.Join(dir, "settings.json"), keys: store}
+	if err := config.Save(a.cfgPath, previous); err != nil {
+		t.Fatal(err)
+	}
+	next := config.Default()
+	next.Translation.TargetLanguage = "ja"
+	if _, err := a.commitSettingsBackup(t.Context(), next, map[string]string{keys.OpenAIKey: "synthetic"}, backupChoices{}); !errors.Is(err, config.ErrEmptyCustomPrompt) {
+		t.Fatalf("expected unusable snapshot rejection, got %v", err)
+	}
+	saved, err := config.Load(a.cfgPath)
+	if err != nil || saved.Translation.TargetLanguage != previous.Translation.TargetLanguage || len(store.writes) != 0 {
+		t.Fatalf("failed recovery snapshot changed settings or keys, err=%v", err)
 	}
 }

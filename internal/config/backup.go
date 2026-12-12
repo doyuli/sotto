@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"sotto/internal/usermessage"
@@ -33,22 +34,28 @@ type BackupFile struct {
 	plain      *Settings
 	Format     string          `json:"format"`
 	Version    int             `json:"version"`
+	CreatedAt  time.Time       `json:"createdAt,omitzero"`
+	AppVersion string          `json:"appVersion,omitempty"`
 	Platform   string          `json:"platform"`
 	Settings   json.RawMessage `json:"settings,omitempty"`
 	Salt       []byte          `json:"salt,omitempty"`
 	Ciphertext []byte          `json:"ciphertext,omitempty"`
 }
 
-func newBackup(cfg Settings) (BackupFile, error) {
+func newBackup(cfg Settings, appVersion string) (BackupFile, error) {
 	data, err := json.Marshal(cfg)
 	if err != nil {
 		return BackupFile{}, fmt.Errorf("encode backup settings: %w", err)
 	}
-	return BackupFile{Format: backupFormat, Version: backupVersion, Platform: runtime.GOOS, Settings: data}, nil
+	// Both automatic and manual recovery points must pass the import checks.
+	if _, err := decodeBackupSettings(data); err != nil {
+		return BackupFile{}, fmt.Errorf("validate exported settings: %w", err)
+	}
+	return BackupFile{AppVersion: appVersion, CreatedAt: time.Now().UTC(), Format: backupFormat, Version: backupVersion, Platform: runtime.GOOS, Settings: data}, nil
 }
 
 func (f *BackupFile) associatedData() []byte {
-	return fmt.Appendf(nil, "%s/v%d/%s", f.Format, f.Version, f.Platform)
+	return fmt.Appendf(nil, "%s/v%d/%s/%s/%s", f.Format, f.Version, f.Platform, f.CreatedAt.UTC().Format(time.RFC3339Nano), f.AppVersion)
 }
 
 type backupPayload struct {
@@ -66,8 +73,8 @@ func ValidBackupPassword(password string) bool {
 
 // StagePreviousSettings keeps the prior recovery point intact until restore commits.
 // If promotion fails the staged file is itself a usable, settings-only backup.
-func StagePreviousSettings(dir string, cfg Settings) (string, error) {
-	file, err := newBackup(cfg)
+func StagePreviousSettings(dir string, cfg Settings, appVersion string) (string, error) {
+	file, err := newBackup(cfg, appVersion)
 	if err != nil {
 		return "", err
 	}
@@ -78,18 +85,13 @@ func StagePreviousSettings(dir string, cfg Settings) (string, error) {
 	return stageFile(dir, "settings-before-restore-*."+BackupExtension, data)
 }
 
-func SaveBackup(path string, cfg Settings, credentials map[string]string, password string) error {
+func SaveBackup(path string, cfg Settings, credentials map[string]string, password, appVersion string) error {
 	if !strings.EqualFold(filepath.Ext(path), "."+BackupExtension) {
 		return usermessage.New("请选择 .sotto-backup 文件")
 	}
-	file, err := newBackup(cfg)
+	file, err := newBackup(cfg, appVersion)
 	if err != nil {
 		return err
-	}
-	// A hand-edited setting can load locally but fail stricter restore checks.
-	// Check the actual serialized settings before replacing an existing backup.
-	if _, err := decodeBackupSettings(file.Settings); err != nil {
-		return fmt.Errorf("validate exported settings: %w", err)
 	}
 	if password != "" {
 		if !ValidBackupPassword(password) {
@@ -201,67 +203,70 @@ func (f *BackupFile) Decode(password string) (Settings, map[string]string, error
 }
 
 func decodeBackupSettings(data []byte) (Settings, error) {
-	// Check the snapshot before local-file defaults can hide missing preferences.
-	var doc map[string]any
+	// Check presence only where defaults could hide missing sections or change
+	// sensitive behavior. decodeV2 handles types and ordinary preference defaults.
+	var doc struct {
+		Version     int                        `json:"schemaVersion"`
+		App         map[string]json.RawMessage `json:"app"`
+		Appearance  map[string]json.RawMessage `json:"appearance"`
+		Selection   map[string]json.RawMessage `json:"selection"`
+		Translation struct {
+			Input       map[string]json.RawMessage `json:"input"`
+			Bubble      map[string]json.RawMessage `json:"bubble"`
+			Minimal     map[string]json.RawMessage `json:"minimal"`
+			CopyFormats []string                   `json:"copyFormats"`
+		} `json:"translation"`
+		Hotkeys  map[string]json.RawMessage `json:"hotkeys"`
+		Services []struct {
+			ID      string         `json:"id"`
+			Enabled *bool          `json:"enabled"`
+			Manual  *bool          `json:"manual"`
+			Options ServiceOptions `json:"options"`
+		} `json:"services"`
+		History struct {
+			Enabled *bool `json:"enabled"`
+			Days    *int  `json:"retentionDays"`
+		} `json:"history"`
+	}
 	if err := jsonv2.Unmarshal(data, &doc); err != nil {
-		return Settings{}, fmt.Errorf("read backup sections: %w", err)
+		return Settings{}, usermessage.Explain(err, "备份中的设置格式无效，请选择其他备份")
 	}
-	if doc["schemaVersion"] != float64(schemaVersion) {
-		return Settings{}, usermessage.New("不支持此设置版本")
+	if doc.Version != schemaVersion {
+		return Settings{}, usermessage.New("不支持此设置版本，请检查备份或升级 Sotto")
 	}
-	has := func(value any, fields ...string) bool {
-		section, _ := value.(map[string]any)
-		for _, field := range fields {
-			if section[field] == nil {
-				return false
-			}
-		}
-		return true
-	}
-	translation, _ := doc["translation"].(map[string]any)
-	if !has(doc["app"], "openAtLogin", "autoUpdate", "trayClickAction") ||
-		!has(doc["appearance"], "theme", "bodyFontSize") ||
-		!has(doc["selection"], "showButton", "protectClipboard") ||
-		!has(translation, "targetLanguage", "displayMode", "instructions", "copyFormats") ||
-		!has(translation["input"], "splitIdentifiers", "stripCommentMarkers", "stripMarkdown", "flattenNewlines") ||
-		!has(translation["bubble"], "autoHide") || !has(translation["minimal"], "autoHide") {
+	t := doc.Translation
+	if len(doc.App) == 0 || len(doc.Appearance) == 0 || len(doc.Selection) == 0 ||
+		len(t.Input) == 0 || len(t.Bubble) == 0 || len(t.Minimal) == 0 || t.CopyFormats == nil {
 		return Settings{}, usermessage.New("偏好设置不完整")
 	}
 	// Null is a saved unbound shortcut. A missing action would restore a default.
-	hotkeys, _ := doc["hotkeys"].(map[string]any)
 	for _, action := range []string{"panel", "ocr", "ocrText", "selection", "minimalTranslation", "history"} {
-		if _, ok := hotkeys[action]; !ok {
+		if _, ok := doc.Hotkeys[action]; !ok {
 			return Settings{}, usermessage.New("快捷键设置不完整")
 		}
 	}
-	services, _ := doc["services"].([]any)
-	ids := make(map[string]bool, len(services))
-	for _, value := range services {
-		service, _ := value.(map[string]any)
-		id, _ := service["id"].(string)
-		if !has(service, "enabled", "manual") {
+	ids := make(map[string]bool, len(doc.Services))
+	for _, service := range doc.Services {
+		id := service.ID
+		if service.Enabled == nil || service.Manual == nil {
 			return Settings{}, usermessage.New("服务配置不完整")
 		}
-		// Normalization would otherwise pair an imported key with the default URL.
-		options, _ := service["options"].(map[string]any)
-		if IsOpenAICompatibleID(id) {
-			baseURL, _ := options["baseURL"].(string)
-			if strings.TrimSpace(baseURL) == "" {
-				return Settings{}, usermessage.New("缺少服务地址")
-			}
+		// Never pair an imported key with a normalized fallback endpoint.
+		if IsOpenAICompatibleID(id) && strings.TrimSpace(service.Options.BaseURL) == "" {
+			return Settings{}, usermessage.New("缺少服务地址")
 		}
-		if (IsOpenAICompatibleID(id) || id == "siliconflow" || id == "zhipu") && options["model"] == nil {
+		if (IsOpenAICompatibleID(id) || id == "siliconflow" || id == "zhipu") && strings.TrimSpace(service.Options.Model) == "" {
 			return Settings{}, usermessage.New("缺少服务模型")
 		}
 		ids[id] = true
 	}
-	for _, id := range builtinServiceOrder {
+	// Only the built-ins shipped with the first backup format are mandatory.
+	for _, id := range initialServiceOrder {
 		if !ids[id] {
 			return Settings{}, usermessage.New("服务配置不完整")
 		}
 	}
-	history, _ := doc["history"].(map[string]any)
-	if !has(history, "enabled", "retentionDays") {
+	if doc.History.Enabled == nil || doc.History.Days == nil {
 		return Settings{}, usermessage.New("历史记录设置不完整")
 	}
 	cfg, err := decodeV2(data)
@@ -273,7 +278,7 @@ func decodeBackupSettings(data []byte) (Settings, error) {
 			return Settings{}, err
 		}
 	}
-	if history["retentionDays"] != float64(cfg.History.RetentionDays) {
+	if *doc.History.Days != cfg.History.RetentionDays {
 		return Settings{}, usermessage.New("历史保留期限无效")
 	}
 	return cfg, nil

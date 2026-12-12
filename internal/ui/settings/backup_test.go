@@ -3,7 +3,10 @@ package settings
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -92,5 +95,37 @@ func TestSettingsBackupRetriesOnlyUnlockErrors(t *testing.T) {
 	}
 	if _, ok := tt.Find("备份密码"); ok || attempt != 2 {
 		t.Fatal("non-password error restarted the unlock dialog")
+	}
+}
+
+func TestRestorePreviousSettings(t *testing.T) {
+	// The recovery point must go through the normal restore flow without opening a picker.
+	file := &config.BackupFile{CreatedAt: time.Date(2026, 12, 12, 15, 30, 0, 0, time.Local)}
+	restored := false
+	v := NewView(TabGeneral, config.Default(), Actions{
+		ExportBackup:   func(context.Context, string) (bool, error) { return false, nil },
+		OpenBackup:     func(context.Context) (*config.BackupFile, error) { t.Error("opened file picker"); return nil, nil },
+		PreviousBackup: func(context.Context) (*config.BackupFile, error) { return file, nil },
+		RestoreBackup: func(_ context.Context, got *config.BackupFile, password string) (string, error) {
+			restored = got == file && password == ""
+			return "", nil
+		},
+	})
+	t.Cleanup(v.Dispose)
+	v.RefreshPreviousBackup()
+	drainSettingsTasks(v)
+	const width, height = 820, 560
+	tt := ui.NewTester(v.Render, width, height)
+	settingsScrollClick(t, tt, "恢复此备份", width, height)
+	drainSettingsTasks(v)
+	tt.Frame()
+	if !restored {
+		t.Fatal("snapshot was not restored")
+	}
+	if output := os.Getenv("SOTTO_SETTINGS_PREVIEW"); output != "" {
+		if err := os.MkdirAll(output, 0755); err != nil {
+			t.Fatal(err)
+		}
+		writeSettingsPreview(t, tt, filepath.Join(output, "previous.png"))
 	}
 }

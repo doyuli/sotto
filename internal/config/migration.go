@@ -9,79 +9,69 @@ import (
 	"strings"
 )
 
-func migrateV1ToV2(data []byte) (Settings, error) {
-	type openAI struct {
-		ID           string `json:"id"`
-		Name         string `json:"name"`
-		BaseURL      string `json:"baseURL"`
-		Model        string `json:"model"`
-		Instructions string `json:"translationInstructions"`
+// Keep the v0.3.11 defaults independent of future installation defaults.
+type legacyOpenAI struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	BaseURL      string `json:"baseURL"`
+	Model        string `json:"model"`
+	Instructions string `json:"translationInstructions"`
+}
+
+type legacySettings struct {
+	Services struct {
+		Enabled, Order   []string
+		OpenAI           legacyOpenAI
+		OpenAICompatible []legacyOpenAI
+		Magpie           struct {
+			Port  int
+			Model string
+		}
+		SiliconFlow, Zhipu            struct{ Model string }
+		TranslationInstructions       map[string]string
+		GlobalTranslationInstructions string
 	}
-	var old struct {
-		Services struct {
-			Enabled, Order   []string
-			OpenAI           openAI
-			OpenAICompatible []openAI
-			Magpie           struct {
-				Port  int
-				Model string
-			}
-			SiliconFlow, Zhipu            struct{ Model string }
-			TranslationInstructions       map[string]string
-			GlobalTranslationInstructions string
-		}
-		Identifier struct {
-			AutoSplit, StripCodeComments, StripMarkdown, FlattenNewlines bool
-		}
-		Bubble  struct{ AutoHide bool }
-		History struct {
-			Enabled       bool
-			RetentionDays int
-		}
-		Hotkeys                                                                                         json.RawMessage
-		TargetLanguage, Theme, TrayClickAction                                                          string
-		CopyFormats                                                                                     []string
-		BodyFontSize                                                                                    int
-		MinimalTranslation, MinimalAutoHide, SelectionButton, ProtectClipboard, OpenAtLogin, AutoUpdate bool
+	Identifier struct {
+		AutoSplit, StripCodeComments, StripMarkdown, FlattenNewlines bool
 	}
-	// Sparse files inherit the defaults of the format they were written in.
-	builtins := []string{"index-translate", "google", "siliconflow", "zhipu", "baidu", "volcengine", "deepl", "openai", "tencent", "youdao", "youdaoweb", "azure", "dictionary", "magpie"}
+	Bubble  struct{ AutoHide bool }
+	History struct {
+		Enabled       bool
+		RetentionDays int
+	}
+	Hotkeys                                json.RawMessage
+	TargetLanguage, Theme, TrayClickAction string
+	CopyFormats                            []string
+	BodyFontSize                           int
+	MinimalTranslation, MinimalAutoHide    bool
+	SelectionButton, ProtectClipboard      bool
+	OpenAtLogin, AutoUpdate                bool
+}
+
+func defaultLegacySettings() legacySettings {
+	var old legacySettings
 	old.Services.Enabled = []string{"index-translate", "youdaoweb"}
-	old.Services.Order = slices.Clone(builtins)
+	old.Services.Order = slices.Clone(initialServiceOrder)
 	old.Identifier.AutoSplit = true
 	old.Bubble.AutoHide = true
 	old.History.Enabled, old.History.RetentionDays = true, 30
 	old.TargetLanguage, old.Theme, old.TrayClickAction = "zh-HANS", "system", "panel"
 	old.BodyFontSize = 14
 	old.CopyFormats = []string{"lowerCamel", "upperCamel", "snake", "constant", "kebab"}
+	return old
+}
+
+func migrateV1ToV2(data []byte) (Settings, error) {
+	old := defaultLegacySettings()
 	if err := json.Unmarshal(data, &old); err != nil {
 		return Settings{}, fmt.Errorf("decode v1 settings: %w", err)
 	}
 
-	defaults := HotkeySettings{Panel: "Ctrl+Alt+A", Ocr: "Ctrl+Alt+S", Selection: "Ctrl+Alt+D", MinimalTranslation: "Ctrl+Alt+F", History: "Ctrl+Alt+H"}
-	if runtime.GOOS == "darwin" {
-		defaults = HotkeySettings{Panel: "Option+A", Ocr: "Option+S", Selection: "Option+D", MinimalTranslation: "Option+F", History: "Option+H"}
+	hotkeys, err := migrateLegacyHotkeys(old.Hotkeys, runtime.GOOS)
+	if err != nil {
+		return Settings{}, err
 	}
-	cfg := Settings{Hotkeys: defaults}
-	if len(old.Hotkeys) != 0 {
-		stored := defaults.jsonValues()
-		if err := json.Unmarshal(old.Hotkeys, &stored); err != nil {
-			return Settings{}, fmt.Errorf("decode v1 hotkeys: %w", err)
-		}
-		cfg.Hotkeys = stored.bindings()
-		for _, entry := range []struct {
-			id    string
-			value *string
-		}{
-			{"panel", stored.Panel}, {"ocr", stored.Ocr}, {"ocrText", stored.OcrText},
-			{"selection", stored.Selection}, {"minimalTranslation", stored.MinimalTranslation}, {"history", stored.History},
-		} {
-			if entry.value != nil && *entry.value == "" {
-				cfg.Hotkeys.Set(entry.id, defaults.Get(entry.id))
-			}
-		}
-	}
-
+	cfg := Settings{Hotkeys: hotkeys, Services: migrateLegacyServices(old)}
 	cfg.App = AppSettings{OpenAtLogin: old.OpenAtLogin, AutoUpdate: old.AutoUpdate, TrayClickAction: old.TrayClickAction}
 	cfg.Appearance = AppearanceSettings{Theme: old.Theme, BodyFontSize: old.BodyFontSize}
 	cfg.Selection = SelectionSettings{ShowButton: old.SelectionButton, ProtectClipboard: old.ProtectClipboard}
@@ -93,7 +83,38 @@ func migrateV1ToV2(data []byte) (Settings, error) {
 	t.Input = InputSettings{SplitIdentifiers: old.Identifier.AutoSplit, StripCommentMarkers: old.Identifier.StripCodeComments,
 		StripMarkdown: old.Identifier.StripMarkdown, FlattenNewlines: old.Identifier.FlattenNewlines}
 
-	custom := make(map[string]openAI)
+	return Normalize(cfg), nil
+}
+
+func migrateLegacyHotkeys(data json.RawMessage, goos string) (HotkeySettings, error) {
+	defaults := HotkeySettings{Panel: "Ctrl+Alt+A", Ocr: "Ctrl+Alt+S", Selection: "Ctrl+Alt+D", MinimalTranslation: "Ctrl+Alt+F", History: "Ctrl+Alt+H"}
+	if goos == "darwin" {
+		defaults = HotkeySettings{Panel: "Option+A", Ocr: "Option+S", Selection: "Option+D", MinimalTranslation: "Option+F", History: "Option+H"}
+	}
+	if len(data) == 0 {
+		return defaults, nil
+	}
+	stored := defaults.jsonValues()
+	if err := json.Unmarshal(data, &stored); err != nil {
+		return HotkeySettings{}, fmt.Errorf("decode v1 hotkeys: %w", err)
+	}
+	// V1 treated empty strings as defaults and null as explicitly unbound.
+	binding := func(value *string, fallback string) string {
+		if value == nil {
+			return ""
+		}
+		return cmp.Or(*value, fallback)
+	}
+	return HotkeySettings{
+		Panel: binding(stored.Panel, defaults.Panel), Ocr: binding(stored.Ocr, defaults.Ocr),
+		OcrText: binding(stored.OcrText, defaults.OcrText), Selection: binding(stored.Selection, defaults.Selection),
+		MinimalTranslation: binding(stored.MinimalTranslation, defaults.MinimalTranslation), History: binding(stored.History, defaults.History),
+	}, nil
+}
+
+func migrateLegacyServices(old legacySettings) ServiceSettings {
+	var services ServiceSettings
+	custom := make(map[string]legacyOpenAI)
 	var customIDs []string
 	for _, item := range old.Services.OpenAICompatible {
 		id := strings.TrimSpace(item.ID)
@@ -104,21 +125,21 @@ func migrateV1ToV2(data []byte) (Settings, error) {
 		custom[id] = item
 		customIDs = append(customIDs, id)
 	}
-	for _, ids := range [][]string{old.Services.Order, old.Services.Enabled, builtins, customIDs} {
+	for _, ids := range [][]string{old.Services.Order, old.Services.Enabled, initialServiceOrder, customIDs} {
 		for _, id := range ids {
-			if id == "" || strings.TrimSpace(id) != id || cfg.Services.Find(id) != nil {
+			if id == "" || strings.TrimSpace(id) != id || services.Find(id) != nil {
 				continue
 			}
 			if strings.HasPrefix(id, openAICompatiblePrefix) && custom[id].ID == "" {
 				continue
 			}
-			item := defaultService(id)
-			item.Enabled = slices.Contains(old.Services.Enabled, id)
+			item := Service{ID: id, Provider: id, Enabled: slices.Contains(old.Services.Enabled, id)}
 			if options, ok := custom[id]; ok {
 				item.Provider, item.Name, item.BaseURL, item.Model = compatibleProvider, options.Name, options.BaseURL, options.Model
 			}
 			switch id {
 			case "openai":
+				item.Provider = compatibleProvider
 				options := old.Services.OpenAI
 				item.Name, item.BaseURL, item.Model = options.Name, options.BaseURL, options.Model
 			case "magpie":
@@ -132,15 +153,15 @@ func migrateV1ToV2(data []byte) (Settings, error) {
 				item.BaseURL = cmp.Or(strings.TrimSpace(item.BaseURL), "https://api.openai.com/v1")
 				item.Model = cmp.Or(strings.TrimSpace(item.Model), "gpt-4o-mini")
 			}
-			if SupportsTranslationInstructions(id) {
+			if item.Provider == compatibleProvider || id == "magpie" || id == "siliconflow" || id == "zhipu" || id == "index-translate" {
 				value, exists := old.Services.TranslationInstructions[id]
 				if id == "openai" && !exists {
 					value = old.Services.OpenAI.Instructions
 				}
 				item.Prompt.Translate = value
 			}
-			cfg.Services = append(cfg.Services, item)
+			services = append(services, item)
 		}
 	}
-	return Normalize(cfg), nil
+	return services
 }

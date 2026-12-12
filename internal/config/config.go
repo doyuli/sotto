@@ -17,6 +17,7 @@ import (
 
 	"sotto/internal/languages"
 	"sotto/internal/naming"
+	"sotto/internal/usermessage"
 )
 
 const openAICompatiblePrefix = "openai-"
@@ -413,7 +414,8 @@ func NormalizeBodyFontSize(size int) int {
 	return max(MinBodyFontSize, min(MaxBodyFontSize, size))
 }
 
-var builtinServiceOrder = []string{"index-translate", "google", "siliconflow", "zhipu", "baidu", "volcengine", "deepl", "openai", "tencent", "youdao", "youdaoweb", "azure", "dictionary", "magpie"}
+// Extend the current catalog here without changing the frozen import baseline.
+var builtinServiceOrder = slices.Clone(initialServiceOrder)
 
 func defaultService(id string) Service {
 	item := Service{ID: id, Provider: id}
@@ -455,34 +457,49 @@ func Default() Settings {
 // is missing. Damaged settings are preserved in .bak before resetting
 // preferences with history recording and expiry disabled.
 func Load(path string) (Settings, error) {
+	s, _, err := LoadWithStatus(path)
+	return s, err
+}
+
+// LoadWithStatus reports a successful reset separately so the replacement remains writable.
+func LoadWithStatus(path string) (cfg Settings, reset bool, err error) {
 	s := Default()
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return s, Save(path, s)
+		return s, false, Save(path, s)
 	}
 	if err != nil {
-		return s, err
+		return s, false, err
 	}
 	loaded, version, err := decodeSettings(data)
 	// A recognized legacy document may contain values the migration cannot
 	// interpret. Keep the original in place so a later launch can retry.
-	if err != nil && (version == 1 || errors.Is(err, errSettingsVersion)) {
-		return s, err
+	if err != nil && version == 1 {
+		return s, false, usermessage.Explain(err, "旧版设置无法转换，原文件已保留，请用旧版检查设置后重试")
+	}
+	if errors.Is(err, errSettingsVersion) {
+		return s, false, err
 	}
 	if err != nil {
 		if err := writeSettingsFile(path+".bak", data); err != nil {
-			return s, fmt.Errorf("preserve damaged settings: %w", err)
+			return s, false, fmt.Errorf("preserve damaged settings: %w", err)
 		}
 		// An unreadable policy cannot authorize recording or pruning existing history.
 		s.History = HistorySettings{}
-		return s, Save(path, s)
+		err = Save(path, s)
+		return s, err == nil, err
 	}
 	if version != schemaVersion {
+		// Keep the exact source for downgrades, including fields unknown to this build.
+		original := strings.TrimSuffix(path, filepath.Ext(path)) + ".v1.json"
+		if err := writeSettingsFile(original, data); err != nil {
+			return loaded, false, usermessage.Explain(err, "无法备份旧版设置，已取消升级，请检查目录权限和剩余空间后重启")
+		}
 		if err := Save(path, loaded); err != nil {
-			return loaded, fmt.Errorf("migrate settings: %w", err)
+			return loaded, false, usermessage.Explain(err, "无法保存新版设置，原文件已保留，请检查目录权限和剩余空间后重启")
 		}
 	}
-	return loaded, nil
+	return loaded, false, nil
 }
 
 // Save atomically writes s to path, through a temporary file.

@@ -15,6 +15,9 @@ import (
 const schemaVersion = 2
 const compatibleProvider = "openai-compatible"
 
+// Frozen service list shared by v0.3.11 and the first public backup format.
+var initialServiceOrder = []string{"index-translate", "google", "siliconflow", "zhipu", "baidu", "volcengine", "deepl", "openai", "tencent", "youdao", "youdaoweb", "azure", "dictionary", "magpie"}
+
 var errSettingsVersion = usermessage.New("设置版本无效或当前版本不支持，请检查文件或升级 Sotto")
 
 // settingsDocument uses the v2 field tags without recursing into Settings' JSON methods.

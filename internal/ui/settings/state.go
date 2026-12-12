@@ -55,6 +55,7 @@ type Actions struct {
 	ImportMDict            func(context.Context, string) error
 	RemoveMDict            func(string) error
 	ExportBackup           func(context.Context, string) (bool, error)
+	PreviousBackup         func(context.Context) (*config.BackupFile, error)
 	OpenBackup             func(context.Context) (*config.BackupFile, error)
 	RestoreBackup          func(context.Context, *config.BackupFile, string) (string, error)
 }
@@ -134,6 +135,7 @@ type View struct {
 	mdictCancel              context.CancelFunc
 	mdictError               string
 	backupForm               *backupForm
+	previousBackupLabel      string
 	backupCancel             context.CancelFunc
 
 	credentialsLoaded bool

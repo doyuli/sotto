@@ -27,10 +27,35 @@ func (v *View) cancelBackupLocked() {
 	v.backupForm = nil
 }
 
+// Validate the snapshot off the UI thread. Reopen it on click in case it changed.
+func (v *View) RefreshPreviousBackup() {
+	read := v.actions.PreviousBackup
+	if read == nil {
+		return
+	}
+	v.enqueueTask(func() {
+		file, err := read(context.Background())
+		label := ""
+		if err == nil && file != nil {
+			label = "不含服务凭证"
+			if !file.CreatedAt.IsZero() {
+				label = file.CreatedAt.Local().Format("2006-01-02 15:04") + " · " + label
+			}
+		}
+		v.mu.Lock()
+		v.previousBackupLabel = label
+		v.mu.Unlock()
+		v.invalidate()
+	})
+}
+
 func (v *View) renderBackupSettings(c *ui.Context, p settingsPalette) {
 	if v.actions.ExportBackup == nil || v.actions.OpenBackup == nil || v.actions.RestoreBackup == nil {
 		return
 	}
+	v.mu.Lock()
+	previous := v.previousBackupLabel
+	v.mu.Unlock()
 	renderSettingsSection(c, p, "设置备份", "", func() {
 		renderSettingRow(c, p, "备份与恢复", "备份偏好、服务配置和快捷键，不含翻译历史和本地词典", false, func() {
 			ui.Row(c).Gap(8).Children(func() {
@@ -44,6 +69,11 @@ func (v *View) renderBackupSettings(c *ui.Context, p settingsPalette) {
 				p.button(c.Key("restore"), "从备份恢复", false, v.openBackup)
 			})
 		})
+		if previous != "" {
+			renderSettingRow(c, p, "恢复前的自动备份", previous, false, func() {
+				p.button(c.Key("previous"), "恢复此备份", false, func() { v.openBackupWith(v.actions.PreviousBackup) })
+			})
+		}
 	})
 }
 
@@ -77,7 +107,7 @@ func (v *View) renderBackupForm(c *ui.Context, p settingsPalette) {
 				}
 				if form.file == nil && form.includeKeys {
 					settingsTextInput(c.Key("repeat"), &form.repeat).Label("确认密码").Placeholder("确认密码").Password().FillWidth()
-					ui.Text(c, fmt.Sprintf("密码至少 %d 个字符，恢复时需输入此密码", config.BackupPasswordMin)).FillWidth().FontSize(12).TextColor(p.muted)
+					ui.Text(c, fmt.Sprintf("密码至少 %d 个字符，忘记密码后无法找回", config.BackupPasswordMin)).FillWidth().FontSize(12).TextColor(p.muted)
 				}
 			})
 		},
@@ -118,6 +148,10 @@ func (v *View) renderBackupForm(c *ui.Context, p settingsPalette) {
 }
 
 func (v *View) openBackup() {
+	v.openBackupWith(v.actions.OpenBackup)
+}
+
+func (v *View) openBackupWith(open func(context.Context) (*config.BackupFile, error)) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.runBackupLocked(func(ctx context.Context) (*backupForm, string, error) {
@@ -133,7 +167,7 @@ func (v *View) openBackup() {
 		case services:
 			return nil, "", usermessage.New("请先保存或放弃「翻译服务」中的修改")
 		}
-		file, err := v.actions.OpenBackup(ctx)
+		file, err := open(ctx)
 		if file == nil || err != nil || ctx.Err() != nil {
 			return nil, "", err
 		}
@@ -188,7 +222,7 @@ func (v *View) runBackupLocked(job func(context.Context) (*backupForm, string, e
 		}
 		v.mu.Unlock()
 		if refresh {
-			v.RefreshOpenAtLogin()
+			v.RefreshPreviousBackup()
 		}
 		v.invalidate()
 	})

@@ -178,7 +178,10 @@ func TestLoadDamagedKeepsBackup(t *testing.T) {
 	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s, err := Load(path)
+	s, reset, err := LoadWithStatus(path)
+	if !reset {
+		t.Fatal("reset was not reported")
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +194,10 @@ func TestLoadDamagedKeepsBackup(t *testing.T) {
 	if err != nil || string(damaged) != "{not json" {
 		t.Fatalf("damaged contents = %q, %v", damaged, err)
 	}
-	reloaded, err := Load(path)
+	reloaded, reset, err := LoadWithStatus(path)
+	if reset {
+		t.Fatal("reset reported twice")
+	}
 	if err != nil || !reflect.DeepEqual(reloaded.History, want.History) {
 		t.Fatalf("reloaded policy = %+v, %v", reloaded.History, err)
 	}

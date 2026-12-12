@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"testing"
 )
 
@@ -37,7 +38,7 @@ func TestBackupRoundTrip(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "preferences."+BackupExtension)
-			if err := SaveBackup(path, cfg, tc.credentials, tc.password); err != nil {
+			if err := SaveBackup(path, cfg, tc.credentials, tc.password, "test"); err != nil {
 				t.Fatal(err)
 			}
 			raw, err := os.ReadFile(path)
@@ -50,6 +51,9 @@ func TestBackupRoundTrip(t *testing.T) {
 			file, err := OpenBackup(path)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if file.CreatedAt.IsZero() || file.AppVersion != "test" {
+				t.Fatal("missing backup metadata")
 			}
 			if file.Platform != runtime.GOOS {
 				t.Fatalf("backup platform = %q, want %q", file.Platform, runtime.GOOS)
@@ -73,6 +77,11 @@ func TestBackupRoundTrip(t *testing.T) {
 				t.Fatalf("changed platform was not detected: %v", err)
 			}
 			file.Platform = runtime.GOOS
+			file.AppVersion = "changed"
+			if _, _, err := file.Decode(password); !errors.Is(err, ErrBackupUnlock) {
+				t.Fatal("accepted modified metadata")
+			}
+			file.AppVersion = "test"
 			file.Ciphertext[len(file.Ciphertext)-1] ^= 1
 			if _, _, err := file.Decode(password); err == nil {
 				t.Fatal("opened encrypted backup after tampering")
@@ -85,7 +94,7 @@ func TestBackupRequiresSourcePlatform(t *testing.T) {
 	// Reject incomplete headers before offering a password or choosing shortcut defaults.
 	path := filepath.Join(t.TempDir(), "missing-platform.sotto-backup")
 	for _, password := range []string{"", "sample"} {
-		if err := SaveBackup(path, Default(), nil, password); err != nil {
+		if err := SaveBackup(path, Default(), nil, password, "test"); err != nil {
 			t.Fatal(err)
 		}
 		data, err := os.ReadFile(path)
@@ -117,10 +126,10 @@ func TestBackupRequiresSourcePlatform(t *testing.T) {
 
 func TestBackupRejectsInvalidFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "preferences."+BackupExtension)
-	if err := SaveBackup(path, Default(), map[string]string{"openai-key": "secret"}, ""); err == nil {
+	if err := SaveBackup(path, Default(), map[string]string{"openai-key": "secret"}, "", "test"); err == nil {
 		t.Fatal("accepted an unencrypted backup with credentials")
 	}
-	if err := SaveBackup(path, Default(), nil, "只有五个字"); err == nil {
+	if err := SaveBackup(path, Default(), nil, "只有五个字", "test"); err == nil {
 		t.Fatal("accepted a five-character backup password")
 	}
 	for _, data := range []string{
@@ -151,10 +160,10 @@ func TestPlainBackupEmbedsSettingsFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	backup := filepath.Join(dir, "saved.sotto-backup")
-	if err := SaveBackup(backup, cfg, nil, ""); err != nil {
+	if err := SaveBackup(backup, cfg, nil, "", "test"); err != nil {
 		t.Fatal(err)
 	}
-	staged, err := StagePreviousSettings(dir, cfg)
+	staged, err := StagePreviousSettings(dir, cfg, "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +196,7 @@ func TestPlainBackupEmbedsSettingsFile(t *testing.T) {
 
 func TestBackupRejectsUnsupportedVersions(t *testing.T) {
 	// The envelope version is authenticated independently of the settings schema.
-	file, err := newBackup(Default())
+	file, err := newBackup(Default(), "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +229,7 @@ func TestBackupRejectsUnsupportedVersions(t *testing.T) {
 		`{"schemaVersion":3}`,
 		`{"schemaVersion":2,"services":[],"hotkeys":{},"history":{}}`,
 	} {
-		file.Ciphertext = aead.Seal(nil, nil, []byte(`{"settings":`+settings+`}`), []byte("sotto-settings/v1/"+runtime.GOOS))
+		file.Ciphertext = aead.Seal(nil, nil, []byte(`{"settings":`+settings+`}`), file.associatedData())
 		if _, _, err := file.Decode(password); err == nil || errors.Is(err, ErrBackupUnlock) {
 			t.Fatalf("invalid settings after decryption: %s, %v", settings, err)
 		}
@@ -238,7 +247,7 @@ func TestBackupRejectsPartialSettings(t *testing.T) {
 	cfg.History = HistorySettings{}
 	cfg.Services = cfg.Services.WithEnabled()
 	cfg.Translation.CopyFormats = []string{}
-	file, err := newBackup(cfg)
+	file, err := newBackup(cfg, "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +301,7 @@ func TestPlainBackupReturnsIndependentSettings(t *testing.T) {
 	cfg := Default()
 	cfg.Services.Find("openai").Prompt.Translate = "original"
 	path := filepath.Join(t.TempDir(), "saved.sotto-backup")
-	if err := SaveBackup(path, cfg, nil, ""); err != nil {
+	if err := SaveBackup(path, cfg, nil, "", "test"); err != nil {
 		t.Fatal(err)
 	}
 	file, err := OpenBackup(path)
@@ -332,15 +341,45 @@ func TestInvalidPromptOnlyBlocksAffectedServiceAndRestore(t *testing.T) {
 	if _, err := decodeBackupSettings(data); err == nil {
 		t.Fatal("invalid custom prompt accepted for restore")
 	}
+	if _, err := StagePreviousSettings(t.TempDir(), got, "test"); err == nil {
+		t.Fatal("staged an unrestorable snapshot")
+	}
 	// A failed export must leave the previous recovery point usable.
 	backup := filepath.Join(t.TempDir(), "previous."+BackupExtension)
-	if err := SaveBackup(backup, Default(), nil, ""); err != nil {
+	if err := SaveBackup(backup, Default(), nil, "", "test"); err != nil {
 		t.Fatal(err)
 	}
-	if err := SaveBackup(backup, got, nil, ""); err == nil {
+	if err := SaveBackup(backup, got, nil, "", "test"); err == nil {
 		t.Fatal("exported an unrestorable backup")
 	}
 	if _, err := OpenBackup(backup); err != nil {
 		t.Fatalf("lost the existing backup: %v", err)
+	}
+}
+
+func TestBackupSurvivesNewDefaults(t *testing.T) {
+	// Adding a built-in used to invalidate every previously exported snapshot.
+	file, err := newBackup(Default(), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := builtinServiceOrder
+	t.Cleanup(func() { builtinServiceOrder = old })
+	builtinServiceOrder = append(slices.Clone(old), "future-service")
+	var doc map[string]any
+	if err := json.Unmarshal(file.Settings, &doc); err != nil {
+		t.Fatal(err)
+	}
+	delete(doc["appearance"].(map[string]any), "bodyFontSize")
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := decodeBackupSettings(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if svc := cfg.Services.Find("future-service"); svc == nil || svc.Enabled || cfg.Appearance.BodyFontSize != DefaultBodyFontSize {
+		t.Fatal("new service or preference was not safely defaulted")
 	}
 }

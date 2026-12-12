@@ -29,7 +29,7 @@ func TestMissingUserDirectoryLeavesWorkingDirectorySettingsAlone(t *testing.T) {
 	if err := os.WriteFile("settings.json", []byte(legacy), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, path, err := loadUserSettings("", os.ErrNotExist)
+	cfg, path, _, err := loadUserSettings("", os.ErrNotExist)
 	if !errors.Is(err, os.ErrNotExist) || path != "" || cfg.Translation.TargetLanguage != config.Default().Translation.TargetLanguage {
 		t.Fatalf("fallback: path=%q language=%q err=%v", path, cfg.Translation.TargetLanguage, err)
 	}
