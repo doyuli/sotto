@@ -128,11 +128,11 @@ type backupCredentialConflicts []string
 func (backupCredentialConflicts) Error() string { return "备份中的服务已有本机凭证" }
 
 func restoreBackupPrompt(source, target string, hasCredentials bool) mygo.MessageOptions {
-	detail := "保留本机的开机自启和历史记录设置\n恢复前会自动备份当前设置，备份不含服务凭证"
+	detail := "恢复前会自动备份当前设置，不含服务凭证\n"
 	if hasCredentials {
-		detail += "\n覆盖本机凭证前会再次确认"
+		detail += "保留开机自启和历史记录设置，覆盖凭证前会再次确认"
 	} else {
-		detail += "\n保留本机凭证，缺少凭证的服务需重新配置"
+		detail += "保留本机的开机自启、历史记录设置和服务凭证"
 	}
 	return mygo.MessageOptions{
 		Type: mygo.MessageQuestion, Title: "从备份恢复",
@@ -163,11 +163,7 @@ func (a *application) restoreSettingsBackup(ctx context.Context, file *config.Ba
 		}
 		return mygo.Dialog.Message(opts)
 	}
-	prompt := restoreBackupPrompt(file.Platform, runtime.GOOS, len(credentials) != 0)
-	if !file.CreatedAt.IsZero() {
-		prompt.Detail = "备份时间 " + file.CreatedAt.Local().Format("2006-01-02 15:04") + "\n" + prompt.Detail
-	}
-	answer, err := confirm(prompt)
+	answer, err := confirm(restoreBackupPrompt(file.Platform, runtime.GOOS, len(credentials) != 0))
 	if err != nil || answer.Button != 0 {
 		return "", err
 	}
