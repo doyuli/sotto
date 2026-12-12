@@ -62,9 +62,22 @@ func TestMigrationBackupFailurePreservesOriginal(t *testing.T) {
 func TestReleasedHotkeyDefaults(t *testing.T) {
 	// Legacy empty strings inherit platform defaults, null remains unbound.
 	for goos, prefix := range map[string]string{"windows": "Ctrl+Alt+", "darwin": "Option+"} {
-		got, err := migrateLegacyHotkeys([]byte(`{"panel":"","history":null}`), goos)
+		got, err := migrateLegacyHotkeys([]byte(`{"panel":"","history":null}`), goos, defaultHotkeys(goos))
 		if err != nil || got.Panel != prefix+"A" || got.Ocr != prefix+"S" || got.History != "" || got.OcrText != "" {
 			t.Fatalf("%s: %+v %v", goos, got, err)
+		}
+	}
+}
+
+func TestMigrationKeepsNewShortcutDefault(t *testing.T) {
+	// v0.3.11 predates screenshot recognition, so its settings should inherit
+	// the current default for the missing shortcut.
+	for _, goos := range []string{"windows", "darwin"} {
+		current := defaultHotkeys(goos)
+		current.OcrText = current.Ocr
+		got, err := migrateLegacyHotkeys([]byte(`{"ocr":null}`), goos, current)
+		if err != nil || got.Ocr != "" || got.OcrText != current.OcrText {
+			t.Fatalf("%s: hotkeys = %+v, err = %v", goos, got, err)
 		}
 	}
 }

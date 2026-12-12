@@ -67,30 +67,38 @@ func migrateV1ToV2(data []byte) (Settings, error) {
 		return Settings{}, fmt.Errorf("decode v1 settings: %w", err)
 	}
 
-	hotkeys, err := migrateLegacyHotkeys(old.Hotkeys, runtime.GOOS)
+	// Only overwrite preferences that existed in v1 so new fields inherit current defaults.
+	cfg := Default()
+	hotkeys, err := migrateLegacyHotkeys(old.Hotkeys, runtime.GOOS, cfg.Hotkeys)
 	if err != nil {
 		return Settings{}, err
 	}
-	cfg := Settings{Hotkeys: hotkeys, Services: migrateLegacyServices(old)}
-	cfg.App = AppSettings{OpenAtLogin: old.OpenAtLogin, AutoUpdate: old.AutoUpdate, TrayClickAction: old.TrayClickAction}
-	cfg.Appearance = AppearanceSettings{Theme: old.Theme, BodyFontSize: old.BodyFontSize}
-	cfg.Selection = SelectionSettings{ShowButton: old.SelectionButton, ProtectClipboard: old.ProtectClipboard}
-	cfg.History = HistorySettings{Enabled: old.History.Enabled, RetentionDays: old.History.RetentionDays}
+	cfg.Hotkeys = hotkeys
+	cfg.Services = migrateLegacyServices(old)
+	cfg.App.OpenAtLogin, cfg.App.AutoUpdate = old.OpenAtLogin, old.AutoUpdate
+	cfg.App.TrayClickAction = old.TrayClickAction
+	cfg.Appearance.Theme, cfg.Appearance.BodyFontSize = old.Theme, old.BodyFontSize
+	cfg.Selection.ShowButton, cfg.Selection.ProtectClipboard = old.SelectionButton, old.ProtectClipboard
+	cfg.History.Enabled, cfg.History.RetentionDays = old.History.Enabled, old.History.RetentionDays
 	t := &cfg.Translation
 	t.TargetLanguage, t.Instructions, t.CopyFormats = old.TargetLanguage, old.Services.GlobalTranslationInstructions, old.CopyFormats
 	t.SetMinimal(old.MinimalTranslation)
 	t.Bubble.AutoHide, t.Minimal.AutoHide = old.Bubble.AutoHide, old.MinimalAutoHide
-	t.Input = InputSettings{SplitIdentifiers: old.Identifier.AutoSplit, StripCommentMarkers: old.Identifier.StripCodeComments,
-		StripMarkdown: old.Identifier.StripMarkdown, FlattenNewlines: old.Identifier.FlattenNewlines}
+	t.Input.SplitIdentifiers = old.Identifier.AutoSplit
+	t.Input.StripCommentMarkers = old.Identifier.StripCodeComments
+	t.Input.StripMarkdown = old.Identifier.StripMarkdown
+	t.Input.FlattenNewlines = old.Identifier.FlattenNewlines
 
 	return Normalize(cfg), nil
 }
 
-func migrateLegacyHotkeys(data json.RawMessage, goos string) (HotkeySettings, error) {
-	defaults := HotkeySettings{Panel: "Ctrl+Alt+A", Ocr: "Ctrl+Alt+S", Selection: "Ctrl+Alt+D", MinimalTranslation: "Ctrl+Alt+F", History: "Ctrl+Alt+H"}
+func migrateLegacyHotkeys(data json.RawMessage, goos string, defaults HotkeySettings) (HotkeySettings, error) {
+	prefix := "Ctrl+Alt+"
 	if goos == "darwin" {
-		defaults = HotkeySettings{Panel: "Option+A", Ocr: "Option+S", Selection: "Option+D", MinimalTranslation: "Option+F", History: "Option+H"}
+		prefix = "Option+"
 	}
+	defaults.Panel, defaults.Ocr, defaults.Selection = prefix+"A", prefix+"S", prefix+"D"
+	defaults.MinimalTranslation, defaults.History = prefix+"F", prefix+"H"
 	if len(data) == 0 {
 		return defaults, nil
 	}
@@ -105,11 +113,13 @@ func migrateLegacyHotkeys(data json.RawMessage, goos string) (HotkeySettings, er
 		}
 		return cmp.Or(*value, fallback)
 	}
-	return HotkeySettings{
-		Panel: binding(stored.Panel, defaults.Panel), Ocr: binding(stored.Ocr, defaults.Ocr),
-		OcrText: binding(stored.OcrText, defaults.OcrText), Selection: binding(stored.Selection, defaults.Selection),
-		MinimalTranslation: binding(stored.MinimalTranslation, defaults.MinimalTranslation), History: binding(stored.History, defaults.History),
-	}, nil
+	defaults.Panel = binding(stored.Panel, defaults.Panel)
+	defaults.Ocr = binding(stored.Ocr, defaults.Ocr)
+	defaults.OcrText = binding(stored.OcrText, defaults.OcrText)
+	defaults.Selection = binding(stored.Selection, defaults.Selection)
+	defaults.MinimalTranslation = binding(stored.MinimalTranslation, defaults.MinimalTranslation)
+	defaults.History = binding(stored.History, defaults.History)
+	return defaults, nil
 }
 
 func migrateLegacyServices(old legacySettings) ServiceSettings {
@@ -133,13 +143,13 @@ func migrateLegacyServices(old legacySettings) ServiceSettings {
 			if strings.HasPrefix(id, openAICompatiblePrefix) && custom[id].ID == "" {
 				continue
 			}
-			item := Service{ID: id, Provider: id, Enabled: slices.Contains(old.Services.Enabled, id)}
+			item := defaultService(id)
+			item.Enabled = slices.Contains(old.Services.Enabled, id)
 			if options, ok := custom[id]; ok {
 				item.Provider, item.Name, item.BaseURL, item.Model = compatibleProvider, options.Name, options.BaseURL, options.Model
 			}
 			switch id {
 			case "openai":
-				item.Provider = compatibleProvider
 				options := old.Services.OpenAI
 				item.Name, item.BaseURL, item.Model = options.Name, options.BaseURL, options.Model
 			case "magpie":
