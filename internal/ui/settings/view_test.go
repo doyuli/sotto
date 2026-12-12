@@ -3243,7 +3243,9 @@ func TestLongServiceNameKeepsExecutionSwitchInPlace(t *testing.T) {
 			t.Fatal("missing execution switch")
 		}
 		settingsClick(t, tt, title)
-		if long, ok := tt.Find(toggle); !ok || long != short {
+		// Mixed CJK and Latin titles can shift vertical centering by a fraction of a DIP on Windows.
+		long, ok := tt.Find(toggle)
+		if !ok || long.X != short.X || long.W != short.W || long.H != short.H || math.Abs(float64(long.Y-short.Y)) > 0.5 {
 			t.Fatalf("switch moved at width %d: %+v -> %+v", width, short, long)
 		}
 		tt.ClickAt(short.X+short.W/2, short.Y+short.H/2)
