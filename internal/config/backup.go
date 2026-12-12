@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"unicode/utf8"
 
@@ -32,6 +33,7 @@ type BackupFile struct {
 	plain      *Settings
 	Format     string          `json:"format"`
 	Version    int             `json:"version"`
+	Platform   string          `json:"platform,omitempty"`
 	Settings   json.RawMessage `json:"settings,omitempty"`
 	Salt       []byte          `json:"salt,omitempty"`
 	Ciphertext []byte          `json:"ciphertext,omitempty"`
@@ -42,11 +44,17 @@ func newBackup(cfg Settings) (BackupFile, error) {
 	if err != nil {
 		return BackupFile{}, fmt.Errorf("encode backup settings: %w", err)
 	}
-	return BackupFile{Format: backupFormat, Version: backupVersion, Settings: data}, nil
+	return BackupFile{Format: backupFormat, Version: backupVersion, Platform: runtime.GOOS, Settings: data}, nil
 }
 
 func (f *BackupFile) associatedData() []byte {
-	return fmt.Appendf(nil, "%s/v%d", f.Format, f.Version)
+	header := fmt.Appendf(nil, "%s/v%d", f.Format, f.Version)
+	// Authenticate the restore default while keeping platform-less backups readable.
+	if f.Platform != "" {
+		header = append(header, '/')
+		header = append(header, f.Platform...)
+	}
+	return header
 }
 
 type backupPayload struct {

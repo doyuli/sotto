@@ -27,7 +27,8 @@ On both platforms, use a disposable OS account with test credentials and a tempo
 - Upgrade from v0.3.11 with recording off, unlimited retention, a cleared shortcut and a custom service. Restart twice and verify the preferences and service order survive in one `settings.json`.
 - Export a settings-only backup and a backup with credentials. Verify each save dialog adds the extension once. Try an incorrect password, then the original six-character password. Cancel at each confirmation and verify the settings and keys remain unchanged.
 - Restore a backup with a different OpenAI endpoint twice, keeping the local key. Restart and check that the local address remains. Repeat with credential replacement and verify the imported address and key are paired. Check that the recovery snapshot contains no credentials.
-- Restore with **保留本机快捷键** selected. Verify the original registrations still work. Restore a shorter history retention period and verify that declining deletion leaves history and settings intact.
+- Restore a backup from the same platform and check that **保留本机快捷键** starts unchecked. Transfer a backup between Windows and macOS in each direction and verify it starts checked. Restore once with local shortcuts, then uncheck it and verify compatible bindings use the target platform’s modifier names.
+- Restore a shorter history retention period and verify that declining deletion leaves history and settings intact.
 
 ## Translation History
 

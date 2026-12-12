@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"testing"
 )
 
@@ -49,6 +50,9 @@ func TestBackupRoundTrip(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if file.Platform != runtime.GOOS {
+				t.Fatalf("backup platform = %q, want %q", file.Platform, runtime.GOOS)
+			}
 			got, savedKeys, err := file.Decode(tc.password)
 			if err != nil || !reflect.DeepEqual(got, cfg) || !reflect.DeepEqual(savedKeys, tc.credentials) {
 				t.Fatalf("backup round trip did not preserve settings and credentials: %v", err)
@@ -59,6 +63,11 @@ func TestBackupRoundTrip(t *testing.T) {
 			if _, _, err := file.Decode("incorrect password"); err == nil {
 				t.Fatal("opened encrypted backup with a wrong password")
 			}
+			file.Platform = ""
+			if _, _, err := file.Decode(password); !errors.Is(err, ErrBackupUnlock) {
+				t.Fatalf("removed platform was not detected: %v", err)
+			}
+			file.Platform = runtime.GOOS
 			file.Ciphertext[len(file.Ciphertext)-1] ^= 1
 			if _, _, err := file.Decode(password); err == nil {
 				t.Fatal("opened encrypted backup after tampering")
@@ -125,12 +134,13 @@ func TestPlainBackupEmbedsSettingsFile(t *testing.T) {
 		}
 		var b struct {
 			Version  int
+			Platform string
 			Settings map[string]any
 		}
 		if err := json.Unmarshal(data, &b); err != nil {
 			t.Fatal(err)
 		}
-		if b.Version != 1 || b.Settings["schemaVersion"] != float64(2) || !reflect.DeepEqual(b.Settings, want) {
+		if b.Version != 1 || b.Platform != runtime.GOOS || b.Settings["schemaVersion"] != float64(2) || !reflect.DeepEqual(b.Settings, want) {
 			t.Fatalf("backup differs from local settings: %s", data)
 		}
 	}
@@ -158,6 +168,8 @@ func TestBackupRejectsUnsupportedVersions(t *testing.T) {
 	}
 
 	file.Version = 1
+	// Before platform hints, the authenticated header contained only format and version.
+	file.Platform = ""
 	file.Settings = nil
 	file.Salt = []byte("0123456789abcdef")
 	const password = "sample"

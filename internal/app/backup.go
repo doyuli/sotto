@@ -111,6 +111,19 @@ type backupCredentialConflicts []string
 
 func (backupCredentialConflicts) Error() string { return "备份中的服务已有本机凭证" }
 
+func restoreBackupPrompt(source, target string, hasCredentials bool) mygo.MessageOptions {
+	detail := "恢复前会自动保存当前设置，快照不含服务凭证"
+	if hasCredentials {
+		detail += "\n覆盖本机凭证前会再次确认"
+	}
+	return mygo.MessageOptions{
+		Type: mygo.MessageQuestion, Title: "从备份恢复",
+		Message: "要用备份替换当前设置吗？", Detail: detail, Buttons: []string{"继续恢复", "取消"},
+		DefaultButton: 1, CancelButton: 1, CheckboxLabel: "保留本机快捷键",
+		CheckboxChecked: source != "" && source != target,
+	}
+}
+
 func (a *application) restoreSettingsBackup(ctx context.Context, file *config.BackupFile, password string) (string, error) {
 	if a.cfgPath == "" {
 		return "", usermessage.New("未能读取设置，请重启 Sotto 后重试")
@@ -132,15 +145,7 @@ func (a *application) restoreSettingsBackup(ctx context.Context, file *config.Ba
 		}
 		return mygo.Dialog.Message(opts)
 	}
-	detail := "恢复前会自动保存当前设置，快照不含服务凭证"
-	if len(credentials) != 0 {
-		detail += "\n覆盖本机凭证前会再次确认"
-	}
-	answer, err := confirm(mygo.MessageOptions{
-		Type: mygo.MessageQuestion, Title: "从备份恢复",
-		Message: "要用备份替换当前设置吗？", Detail: detail, Buttons: []string{"继续恢复", "取消"},
-		DefaultButton: 1, CancelButton: 1, CheckboxLabel: "保留本机快捷键",
-	})
+	answer, err := confirm(restoreBackupPrompt(file.Platform, runtime.GOOS, len(credentials) != 0))
 	if err != nil || answer.Button != 0 {
 		return "", err
 	}

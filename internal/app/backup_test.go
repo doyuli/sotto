@@ -28,6 +28,25 @@ func TestBackupDialogFilename(t *testing.T) {
 	}
 }
 
+func TestRestoreBackupHotkeyDefault(t *testing.T) {
+	// Importing Windows defaults on macOS used to replace Option shortcuts with Ctrl+Option.
+	for _, tc := range []struct {
+		source, target string
+		keep           bool
+	}{
+		{"windows", "darwin", true}, {"darwin", "windows", true},
+		{"windows", "windows", false}, {"darwin", "darwin", false},
+		{"", "windows", false}, {"", "darwin", false},
+	} {
+		for _, credentials := range []bool{false, true} {
+			prompt := restoreBackupPrompt(tc.source, tc.target, credentials)
+			if prompt.CheckboxChecked != tc.keep {
+				t.Errorf("%q to %s, credentials=%t: keep shortcuts = %t", tc.source, tc.target, credentials, prompt.CheckboxChecked)
+			}
+		}
+	}
+}
+
 func TestRestoreBackupRequiresCredentialConfirmation(t *testing.T) {
 	for _, replace := range []bool{false, true} {
 		name := "keep"
