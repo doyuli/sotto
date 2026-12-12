@@ -5,11 +5,11 @@
 <h1 align="center">Sotto</h1>
 
 <p align="center">
-  <strong>Select, snip, compare side by side — a lightweight native translator for Windows &amp; macOS</strong>
+  <strong>划词、截图、多引擎同屏对比——为 Windows 与 macOS 打造的轻量桌面翻译助手</strong>
 </p>
 
 <p align="center">
-  <strong>English</strong> · <a href="README_CN.md">简体中文</a>
+  <strong>简体中文</strong> · <a href="README_EN.md">English</a>
 </p>
 
 <p align="center">
@@ -20,120 +20,138 @@
 </p>
 
 <p align="center">
-  Non-intrusive Selection · Offline Screen OCR · Streaming Multi-Engine Comparison · Minimal Overlays · Identifier Naming Styles
+  无感划词 · 本地离线 OCR · 多引擎流式对比 · 简约无打扰浮窗 · 开发者命名转换
 </p>
 
 <p align="center">
-  <img src="docs/images/modes-preview.png" width="100%" alt="Sotto Bubble Mode and Minimal Translation Mode preview">
+  <img src="docs/images/modes-preview.png" width="100%" alt="Sotto 气泡模式与简约翻译模式预览">
 </p>
 
-## Features
+## 核心亮点
 
-### 1. Dual Modes: Deep Comparison or Quiet Reading
-- Bubble Mode: Query multiple translation engines concurrently with live streaming results; fold or retry individual cards, pin the window in place, play TTS, and replace the original selected text with a click.
-- Minimal Translation Mode: Display selection and snip results as compact, text-only floating overlays right beside your target region. Multiple results coexist independently with smooth scrolling and drag-to-reposition, keeping reading and side-by-side work distraction-free—while the input shortcut still summons the full bubble anytime.
+### 1. 双重形态：深度对照，或安静阅读
+- 完整气泡模式：同时查看多个服务的流式结果，也可按需执行单个服务，支持折叠、重试、固定气泡、朗读和一键用译文替换选中文本。
+- 简约翻译模式：划词或截图直接在目标旁浮现纯译文浮窗，支持多个结果独立并存、自由拖拽与平滑滚动，阅读外文文档或对照数据时零干扰；输入快捷键随时仍可呼出完整气泡。
 
-### 2. Crafted for Code & Daily Reading
-- Identifier Naming Styles: Copy English translations with one click into `camelCase`, `PascalCase`, `snake_case`, `CONSTANT_CASE`, or `kebab-case`.
-- Smart Text Preprocessing: Optionally auto-split `camelCase`/`snake_case` identifiers, strip code comments and Markdown syntax, or flatten line breaks from PDFs and docs before translating.
-- Search local history by original text or translation. Use the arrow keys to select an entry and press `Enter` to copy the first translation. You can also listen to it or translate the original with another service.
+### 2. 为代码与高频读写打磨的细节
+- 截图识字：框选屏幕区域即可在本地提取文字，直接在气泡中校对、复制，全程无需调用翻译服务。
+- 一键生成变量名：英文释义可直接复制为 `camelCase`、`PascalCase`、`snake_case`、`CONSTANT_CASE`、`kebab-case` 五种编程命名格式。
+- 智能文本预处理：在「设置 → 文本处理」中按需开启自动拆分驼峰/下划线标识符、剥离代码注释与 Markdown 符号、自动合并 PDF/文档断行，告别手动整理文本。
+- 按原文或译文搜索本地历史，方向键选中记录，回车复制首条译文，也支持朗读和换源翻译。
 
-### 3. Native, Lightweight & Private by Default
-- Pure-Go Native UI: Built with `CGO_ENABLED=0` with no bundled browser runtime—the system WebView (WebView2 on Windows) is loaded only on demand when viewing an imported MDict entry. Runs as a menu-bar accessory with no Dock icon on macOS; non-activating result overlays stay out of your focus and dismiss automatically on blur.
-- Clipboard-Friendly Selection: Reads selected text via OS accessibility APIs (Windows UIA / macOS AX) first, preserving your existing clipboard whenever possible; optional clipboard protection skips simulated copy when a full backup cannot be prepared.
-- Offline Screen OCR & Dictionaries: Windows embeds PP-OCR (with WinRT fallback) and macOS uses native Apple Vision—screenshots never leave your machine. A bundled offline dictionary gives instant phonetics and Chinese definitions for single English words, and you can import local MDX/MDD dictionaries under Settings → Translation Services → Dictionary to render full entries with companion styles and audio.
-- Zero Telemetry & OS Keyring: Zero analytics or tracking; API keys live securely in Windows Credential Manager or macOS Keychain.
+### 3. 原生轻量，隐私从不妥协
+- 纯 Go 原生界面：全栈 `CGO_ENABLED=0` 构建，无需捆绑浏览器运行时，仅在查看导入的 MDict 词条时按需调用系统 WebView（Windows 为 WebView2）；macOS 无 Dock 图标、菜单栏常驻，译文浮窗默认不抢占当前窗口焦点，失焦即收。
+- 无感划词，守护剪贴板：优先通过系统无障碍接口（Windows UIA / macOS AX）直接读取选中文本，尽最大可能保持原剪贴板内容完整；也可开启「划词时保护剪贴板」，在无法完整备份时跳过模拟复制。
+- 完全离线的截图 OCR 与词典：Windows 内置 PP-OCR（及 WinRT 兜底），macOS 原生调用 Apple Vision，截图全程本地识别；内置离线英汉词典可秒查单英文词的音标与释义，也支持在「设置 → 翻译服务 → 词典」导入本地 MDX/MDD 词典，离线展示原版排版与配套音频。
+- 零遥测与系统级密钥托管：无任何埋点上报，所有 API 密钥均加密存储在 Windows 凭据管理器或 macOS 钥匙串中。
 
 <p align="center">
-  <img src="docs/images/dictionary-history-preview.png" width="100%" alt="Sotto Dictionary Lookup and Translation History preview">
+  <img src="docs/images/dictionary-history-preview.png" width="100%" alt="Sotto 词典查词与本地翻译历史预览">
 </p>
 
-## Translation Engines
+## 翻译引擎与能力
 
-Toggle engines, drag to reorder cards, or configure custom LLM endpoints right inside Settings:
+可在「设置」中一键开关任意引擎、拖拽排序卡片，或配置自定义大模型接口：
 
-| Category | Supported Services | Details |
+| 分类 | 支持服务 | 亮点说明 |
 | :--- | :--- | :--- |
-| Keyless · Ready Out of the Box | Offline Dictionary, Youdao Dictionary & Translation, Bilibili (Index), Google Translate, Magpie | Offline dictionary (bundled + imported MDX/MDD) works without network, while online lookups include UK/US pronunciations and bilingual examples; Magpie auto-discovers local gateway models and routes |
-| AI LLMs | OpenAI-Compatible, SiliconFlow, Zhipu AI | Streaming responses with custom Base URLs, models (DeepSeek, Qwen, GLM, etc.), and global or per-service translation instructions |
-| Machine Translation APIs | DeepL (Free / Pro), Volcengine (ByteDance), Baidu Translate, Tencent Cloud (TMT), Youdao, Microsoft Azure | Bring your own API keys for fast, reliable side-by-side comparison |
+| 免密钥 · 即装即用 | 离线词典、有道查词与翻译、Bilibili (Index)、Google 翻译、Magpie | 离线词典（内置 + 导入 MDX/MDD）免网可查，在线查词支持英/美音发音与双语例句；Magpie 可自动发现本地网关模型与路由 |
+| AI 大模型 | OpenAI 兼容接口、硅基流动 (SiliconFlow)、智谱 AI (Zhipu) | 支持流式输出、自定义 Base URL / 模型名与自定义翻译指令（可全局配置或按服务覆盖），轻松接入 DeepSeek、Qwen、GLM 等 |
+| 专业机翻 API | DeepL (Free / Pro)、火山引擎、百度翻译、腾讯云 TMT、网易有道、微软 Azure | 按需填写自有密钥，稳定高速对照 |
 
-### AI modes
+### 自动翻译，按需总结
 
-In **Settings → Translation Services**, choose **Translate** (default), **Polish**, **Summarize**, or **Custom** for each supported AI service.
+在「设置 → 翻译服务」中，新服务默认自动执行，你可以保留 Google 翻译的默认设置，把一个 AI 服务设为「总结」并关闭「自动执行」。划词后先看译文，需要摘要时再点击完整气泡里对应卡片上的「执行」。
 
-New services run automatically by default. To run one on demand, turn off **Automatic execution** in its details and click **Run** on its bubble card. Minimal mode uses the first available translation service set to run automatically.
+简约模式只使用第一个可用的自动翻译服务，跳过手动执行的服务、离线词典和非翻译模式。
 
-> Polish, Summarize, and Custom send the full input to the service. Backups include prompts, so keep secrets out of them.
+### AI 处理模式与提示词
 
-## Shortcuts & Usage
+支持的 AI 服务可分别选择**翻译**（默认）、**润色**、**总结**或**自定义**。润色会保留原文语言，总结默认使用原文语言，也可以在补充指令中指定输出语言。
 
-You can change or clear each global shortcut in Settings → Shortcuts.
+自定义模式可使用内置模板，也可以直接写提示词，例如 `将以下内容从 {{source}} 翻译成 {{target}}，保留代码块：{{text}}`。
 
-| Action | Windows Default | macOS Default | Description |
+`{{source}}` 代表源语言（自动检测时为 `auto`），`{{target}}` 代表目标语言，`{{text}}` 代表原文。省略 `{{text}}` 时，Sotto 会自动在提示词末尾附上原文。
+
+> 润色、总结和自定义模式会发送完整原文。提示词会随设置备份，请勿写入密钥。
+
+## 快捷键与上手
+
+每个全局快捷键都可以在「设置 → 快捷键」中单独设置或清除，「截图识字」默认未绑定，首次使用前需自行设置。
+
+| 功能 | Windows 默认 | macOS 默认 | 作用 |
 | :--- | :--- | :--- | :--- |
-| Open Translation Panel | `Ctrl + Alt + A` | `⌥ Option + A` | Toggle the input bubble (`Enter` to translate, `Shift + Enter` for newline) |
-| Screen Snip Translation | `Ctrl + Alt + S` | `⌥ Option + S` | Capture any screen region for local OCR and instant translation |
-| Selection Translation | `Ctrl + Alt + D` | `⌥ Option + D` | Read highlighted text in the active app and pop up results beside it |
-| Toggle Minimal Mode | `Ctrl + Alt + F` | `⌥ Option + F` | Switch future selection/snip results between full Bubble and text-only Overlay |
-| Open Translation History | `Ctrl + Alt + H` | `⌥ Option + H` | Toggle Translation History to search, copy, or retranslate with another service |
+| 翻译面板 | `Ctrl + Alt + A` | `⌥ Option + A` | 呼出 / 关闭输入气泡，`Enter` 翻译、`Shift + Enter` 换行 |
+| 截图翻译 | `Ctrl + Alt + S` | `⌥ Option + S` | 框选屏幕任意区域，本地 OCR 识别并即时翻译 |
+| 划词翻译 | `Ctrl + Alt + D` | `⌥ Option + D` | 直接读取当前选中的文本，在光标旁弹出结果 |
+| 截图识字 | 未绑定 | 未绑定 | 框选后按 `Enter` 复制并关闭气泡，点击「复制原文」则保留气泡 |
+| 简约翻译模式 | `Ctrl + Alt + F` | `⌥ Option + F` | 在“完整气泡”与“纯译文浮窗”间切换后续划词/截图的呈现形态 |
+| 翻译历史 | `Ctrl + Alt + H` | `⌥ Option + H` | 打开 / 关闭「翻译历史」，支持检索、复制和换源翻译 |
 
-- Selection Button: Optionally show a floating translation button beside highlighted text in Settings to translate with a click.
-- Bubble Window: Automatically hides on blur, or click the pin icon to keep it visible; press `Esc` to close.
-- Minimal Overlay: Drag anywhere to move, scroll smoothly through long results, and press `Esc` or right-click to dismiss—or enable auto-hide on blur in Settings.
+- 划词按钮：可在设置中开启「划词后显示翻译按钮」，鼠标选中文字后点击选区旁按钮直接翻译。
+- 气泡窗口：失焦自动收起，点击右上角图钉可钉住常驻；按 `Esc` 关闭。
+- 简约浮窗：按住任意位置拖拽，长文内部滚动，按 `Esc` 或鼠标右键关闭，也可在设置中开启失焦自动隐藏。
 
-## Download & Installation
+## 设置备份与恢复
 
-Download the package for your platform from [GitHub Releases](https://github.com/doyuli/sotto/releases/latest):
+在「设置 → 通用 → 设置备份」中点击「备份设置」，换机时选择「从备份恢复」，打开保存的 `.sotto-backup` 文件即可。备份包含偏好、快捷键和翻译服务配置，不含翻译历史和本地词典。
 
-| OS | Architecture | Package |
+- 在 Windows 和 macOS 之间迁移时，默认勾选「保留本机快捷键」，如需使用备份中的快捷键，可取消勾选。
+- **服务凭证**默认不导出，若要一并迁移 API 密钥等凭证，请开启「包含服务凭证」并设置备份密码。恢复时若与本机凭证冲突，可选择保留或覆盖。
+- 恢复前，Sotto 会自动备份当前设置，如需回退，可在同一页面点击「恢复此备份」。自动备份不含服务凭证，无法找回被覆盖的密钥。
+
+## 下载与安装
+
+前往 [GitHub Releases](https://github.com/doyuli/sotto/releases/latest) 下载对应安装包：
+
+| 系统 | 架构 | 安装包 |
 | :--- | :--- | :--- |
 | Windows 10 / 11 | x64 (`x86_64`) | `sotto-setup-<version>-amd64.exe` |
 | Windows 10 / 11 | ARM64 (`arm64`) | `sotto-setup-<version>-arm64.exe` |
 | macOS 14+ | Apple Silicon (`arm64`) | `sotto-<version>-arm64.dmg` |
 
 <details>
-<summary>macOS First-Launch Guide (Gatekeeper & Permissions)</summary>
+<summary>macOS 首次启动指引（权限与安全性放行）</summary>
 
-1. Gatekeeper Approval: The macOS build uses ad-hoc signing. After dragging Sotto to `Applications`, if Gatekeeper blocks the first launch, open System Settings → Privacy & Security and click "Open Anyway" ([Apple Support](https://support.apple.com/en-us/102445)).
-2. Permissions: Selection translation requires Accessibility permission; screen snip OCR requires Screen Recording permission.
+1. 安全性放行：当前 macOS 安装包采用 ad-hoc 签名。拖入 `Applications` 首次打开若被拦截，请前往「系统设置 → 隐私与安全性」点击“仍要打开”（详见 [Apple 官方说明](https://support.apple.com/zh-cn/102445)）。
+2. 系统权限：划词翻译需要「辅助功能 (Accessibility)」权限；截图 OCR 需要「屏幕录制 (Screen Recording)」权限。
 
 </details>
 
-## Development & Building
+## 本地开发与构建
 
-Requires [Go](https://go.dev/) >= 1.27.3 and [Bun](https://bun.sh/):
+需要 [Go](https://go.dev/) >= 1.27.3 与 [Bun](https://bun.sh/)：
 
 ```bash
-bun install                 # Install MyGo CLI toolchain
-bun run dev                 # Run desktop app with hot reload
-CGO_ENABLED=0 go test ./... # Run unit tests and UI regression cases
-bunx mygo vet .             # Check MyGo UI usage and lifetimes
+bun install                 # 安装 MyGo CLI 工具链
+bun run dev                 # 启动热重载桌面开发环境
+CGO_ENABLED=0 go test ./... # 运行单元测试与 UI 回归用例
+bunx mygo vet .             # 检查 MyGo 原生组件与生命周期规范
 ```
 
 <details>
-<summary>Release Builds & E2E Testing</summary>
+<summary>发布构建与端到端测试</summary>
 
 ```bash
-bun run build:win   # Build Windows x64/arm64 executables, OCR assets, and NSIS installers
-bun run build:mac   # Build Apple Silicon .app bundle and DMG (run on macOS)
+bun run build:win   # 构建 Windows x64 / arm64 可执行文件、OCR 资源与 NSIS 安装包
+bun run build:mac   # 构建 Apple Silicon .app 与 DMG（需在 macOS 下运行）
 ```
 
-- For single-architecture Windows builds, use `bun run build:win:x64` or `bun run build:win:arm64` (add `-skip-installer` to skip NSIS packaging). For local macOS `.app` verification, run `bun run build:mac -skip-dmg -skip-notarize`.
-- See [e2e/README.md](e2e/README.md) for platform probes and desktop acceptance tests.
+- 单独构建 Windows 单架构可使用 `bun run build:win:x64` 或 `bun run build:win:arm64`（附加 `-skip-installer` 可跳过安装包生成）；macOS 本地验证可用 `bun run build:mac -skip-dmg -skip-notarize`。
+- 平台原生探针与桌面端到端验收请参阅 [e2e/README.md](e2e/README.md)。
 
 </details>
 
 ---
 
-## Acknowledgments
+## 致谢
 
-- [Easydict](https://github.com/tisfeng/Easydict): For inspiring Sotto's multi-engine comparison design and user experience.
-- [Mygo](https://mygo.egoist.dev/): The lightweight, modern Go desktop UI framework powering Sotto.
-- [LINUX DO](https://linux.do/): For the community's support of Sotto.
+- [Easydict](https://github.com/tisfeng/Easydict)：为 Sotto 的设计交互与多服务对比体验提供了灵感与范式。
+- [Mygo](https://mygo.egoist.dev/)：提供了轻量优雅的 Go 桌面 UI 应用框架支持。
+- [LINUX DO](https://linux.do/)：社区为 Sotto 提供了支持。
 
 ---
 
-## License
+## 开源许可
 
-GPL-3.0-only. See [LICENSE](LICENSE).
+GPL-3.0-only。详见 [LICENSE](LICENSE)。

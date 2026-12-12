@@ -6,7 +6,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths-ignore:
       - README.md
-      - README_CN.md
+      - README_EN.md
       - AGENTS.md
       - DESIGN.md
       - PRODUCT.md
@@ -19,7 +19,7 @@ on:
     branches: [main]
     paths-ignore:
       - README.md
-      - README_CN.md
+      - README_EN.md
       - AGENTS.md
       - DESIGN.md
       - PRODUCT.md

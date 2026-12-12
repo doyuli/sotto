@@ -19,7 +19,7 @@ bun run build:mac -skip-dmg -skip-notarize  # Apple silicon .app
 bun run build:win:x64 -skip-installer       # Windows x64 executable and runtime assets
 ```
 
-Use `build:win:arm64` for Windows ARM64. See the [build instructions](README.md#development--building) for release packaging and the [verification guide](e2e/README.md) for platform probes and desktop smoke tests.
+Use `build:win:arm64` for Windows ARM64. See the [build instructions](README_EN.md#development--building) for release packaging and the [verification guide](e2e/README.md) for platform probes and desktop smoke tests.
 
 ## Hard Rules
 
