@@ -32,13 +32,13 @@ func TestKeylessTranslationDoesNotWaitForSettingsCredentialRead(t *testing.T) {
 	defer a.configWriteMu.Unlock()
 
 	for _, retry := range []string{"", "google"} {
-		services := config.Default().Services
+		cfg := config.Default()
 		if retry != "" {
-			services.Enabled = []string{"openai", retry}
+			cfg.Services = cfg.Services.WithEnabled("openai", retry)
 		}
 		done := make(chan error, 1)
 		go func() {
-			_, err := a.translationCredentials(t.Context(), &services, retry)
+			_, err := a.translationCredentials(t.Context(), &cfg, retry)
 			done <- err
 		}()
 		select {
@@ -55,8 +55,8 @@ func TestKeylessTranslationDoesNotWaitForSettingsCredentialRead(t *testing.T) {
 func TestCanceledTranslationSkipsKeyringAfterAcquiringLock(t *testing.T) {
 	// A request canceled behind a settings read must stop before any keyring access.
 	a := &application{keys: &unusedKeyring{t: t}}
-	services := config.Default().Services
-	services.Enabled = []string{"openai"}
+	cfg := config.Default()
+	cfg.Services = cfg.Services.WithEnabled("openai")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
@@ -65,7 +65,7 @@ func TestCanceledTranslationSkipsKeyringAfterAcquiringLock(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		close(started)
-		_, err := a.translationCredentials(ctx, &services, "")
+		_, err := a.translationCredentials(ctx, &cfg, "")
 		done <- err
 	}()
 	<-started
@@ -97,17 +97,19 @@ func (k *unusedKeyring) Set(string, string) error {
 func TestSettingsPreserveServicesWithoutReadingKeyring(t *testing.T) {
 	// Saving an unrelated setting must not erase enabled services on keyring failure.
 	cfg := config.Default()
-	cfg.Services.Enabled = []string{"openai", "deepl", "azure"}
+	cfg.Services = cfg.Services.WithEnabled("openai", "deepl", "azure")
 	keyring := &unusedKeyring{t: t}
 	a := &application{cfg: cfg, cfgPath: filepath.Join(t.TempDir(), "settings.json"), keys: keyring, bubbles: bubble.NewManager(nil, bubble.Actions{})}
 	changed := cfg
-	changed.TargetLanguage = "ja"
+	changed.Translation.TargetLanguage = "ja"
 	if err := a.updateSettings(changed); err != nil {
 		t.Fatal(err)
 	}
 	saved, err := config.Load(a.cfgPath)
-	if err != nil || !slices.Equal(saved.Services.Enabled, cfg.Services.Enabled) {
-		t.Fatalf("saved=%v err=%v", saved.Services.Enabled, err)
+	savedIDs := slices.Sorted(slices.Values(saved.Services.EnabledIDs()))
+	wantIDs := slices.Sorted(slices.Values(cfg.Services.EnabledIDs()))
+	if err != nil || !slices.Equal(savedIDs, wantIDs) || !slices.Equal(saved.Services.IDs(), cfg.Services.IDs()) {
+		t.Fatalf("saved=%v err=%v", saved.Services.EnabledIDs(), err)
 	}
 }
 
@@ -185,15 +187,15 @@ func TestSaveMagpieServiceOptionsWithoutCredentials(t *testing.T) {
 		t.Fatal("saved an invalid TCP port")
 	}
 	saved, err := config.Load(a.cfgPath)
-	if err != nil || saved.Services.Magpie != (config.MagpieOptions{Port: 4425, Model: "group/translation"}) ||
-		saved.Services.OpenAI != cfg.Services.OpenAI {
+	if err != nil || saved.Services.MagpieOptions() != (config.MagpieOptions{Port: 4425, Model: "group/translation"}) ||
+		saved.Services.Find("openai").ServiceOptions != cfg.Services.Find("openai").ServiceOptions {
 		t.Fatalf("saved services: %+v, err: %v", saved.Services, err)
 	}
 	auto := ""
 	if _, err := svc.SaveService("magpie", settings.ServiceChanges{Port: &auto, Model: &auto}); err != nil {
 		t.Fatal(err)
 	}
-	if got := a.settings().Services.Magpie; got != (config.MagpieOptions{}) {
+	if got := a.settings().Services.MagpieOptions(); got != (config.MagpieOptions{}) {
 		t.Fatalf("clearing options did not restore discovery: %+v", got)
 	}
 }
@@ -201,7 +203,7 @@ func TestSaveMagpieServiceOptionsWithoutCredentials(t *testing.T) {
 func TestSaveServiceTranslationInstructions(t *testing.T) {
 	// Saving or clearing a service's instructions must preserve other requests' snapshots.
 	cfg := config.Default()
-	cfg.Services.GlobalTranslationInstructions = "Use a neutral tone"
+	cfg.Translation.Instructions = "Use a neutral tone"
 	a := &application{
 		cfg: cfg, cfgPath: filepath.Join(t.TempDir(), "settings.json"),
 		keys: &unusedKeyring{t: t}, bubbles: bubble.NewManager(nil, bubble.Actions{}),
@@ -221,8 +223,8 @@ func TestSaveServiceTranslationInstructions(t *testing.T) {
 		}
 	}
 	saved, err := config.Load(a.cfgPath)
-	if err != nil || !maps.Equal(saved.Services.TranslationInstructions, want) {
-		t.Fatalf("saved instructions = %v, err: %v", saved.Services.TranslationInstructions, err)
+	if err != nil || !maps.Equal(serviceInstructions(saved.Services), want) {
+		t.Fatalf("saved instructions = %v, err: %v", serviceInstructions(saved.Services), err)
 	}
 	snapshot := a.settings()
 	value := " \n\t "
@@ -233,13 +235,13 @@ func TestSaveServiceTranslationInstructions(t *testing.T) {
 	if _, err := svc.SaveService("openai", changes); err != nil {
 		t.Fatal(err)
 	}
-	if !maps.Equal(snapshot.Services.TranslationInstructions, want) {
-		t.Fatalf("clearing instructions altered an earlier snapshot: %v", snapshot.Services.TranslationInstructions)
+	if !maps.Equal(serviceInstructions(snapshot.Services), want) {
+		t.Fatalf("clearing instructions altered an earlier snapshot: %v", serviceInstructions(snapshot.Services))
 	}
 	delete(want, "openai")
 	saved, err = config.Load(a.cfgPath)
-	if err != nil || !maps.Equal(saved.Services.TranslationInstructions, want) || saved.Services.GlobalTranslationInstructions != cfg.Services.GlobalTranslationInstructions {
-		t.Fatalf("instructions after clearing OpenAI = %v, err: %v", saved.Services.TranslationInstructions, err)
+	if err != nil || !maps.Equal(serviceInstructions(saved.Services), want) || saved.Translation.Instructions != cfg.Translation.Instructions {
+		t.Fatalf("instructions after clearing OpenAI = %v, err: %v", serviceInstructions(saved.Services), err)
 	}
 }
 
@@ -259,20 +261,20 @@ func TestSaveGlobalTranslationInstructions(t *testing.T) {
 	if _, err := svc.SaveService("openai", settings.ServiceChanges{TranslationInstructions: &override}); err != nil {
 		t.Fatal(err)
 	}
-	cfg.TargetLanguage = "ja"
+	cfg.Translation.TargetLanguage = "ja"
 	if err := svc.Set(cfg); err != nil {
 		t.Fatal(err)
 	}
 	saved, err := config.Load(a.cfgPath)
-	if err != nil || saved.TargetLanguage != "ja" || saved.Services.GlobalTranslationInstructions != instructions ||
-		saved.Services.TranslationInstructionsFor("openai") != override || saved.Services.TranslationInstructionsFor("google") != "" {
+	if err != nil || saved.Translation.TargetLanguage != "ja" || saved.Translation.Instructions != instructions ||
+		saved.TranslationInstructionsFor("openai") != override || saved.TranslationInstructionsFor("google") != "" {
 		t.Fatalf("unexpected saved configuration: %+v, err: %v", saved, err)
 	}
 	if err := svc.SaveGlobalTranslationInstructions(" \n"); err != nil {
 		t.Fatal(err)
 	}
 	saved, err = config.Load(a.cfgPath)
-	if err != nil || saved.Services.GlobalTranslationInstructions != "" || saved.Services.TranslationInstructionsFor("openai") != override {
+	if err != nil || saved.Translation.Instructions != "" || saved.TranslationInstructionsFor("openai") != override {
 		t.Fatalf("clearing the global instruction changed an override: %+v, err: %v", saved, err)
 	}
 }
@@ -293,7 +295,7 @@ func TestSaveServiceRollsBackWhenSettingsWriteFails(t *testing.T) {
 		t.Fatal("save succeeded without a settings directory")
 	}
 	if keyring.values[keys.OpenAIKey] != "old-key" || !slices.Equal(keyring.writes, []string{"new-key", "old-key"}) ||
-		a.settings().Services.OpenAI != cfg.Services.OpenAI {
+		a.settings().Services.Find("openai").ServiceOptions != cfg.Services.Find("openai").ServiceOptions {
 		t.Fatal("failed save did not restore the previous key and configuration")
 	}
 	a.cfgPath = filepath.Join(root, "settings.json")
@@ -301,7 +303,7 @@ func TestSaveServiceRollsBackWhenSettingsWriteFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	saved, err := config.Load(a.cfgPath)
-	if err != nil || saved.Services.OpenAI.BaseURL != baseURL || keyring.values[keys.OpenAIKey] != "new-key" {
+	if err != nil || saved.Services.Find("openai").BaseURL != baseURL || keyring.values[keys.OpenAIKey] != "new-key" {
 		t.Fatalf("retry did not commit both fields: %v", err)
 	}
 }
@@ -309,7 +311,7 @@ func TestSaveServiceRollsBackWhenSettingsWriteFails(t *testing.T) {
 func TestSaveServiceRollsBackMultipleCredentials(t *testing.T) {
 	// A failed second credential write cannot leave half of a credential pair configured.
 	keyring := &serviceTestKeyring{values: map[string]string{}, fail: keys.BaiduKey}
-	a := &application{cfg: config.Default(), keys: keyring}
+	a := &application{cfg: config.Default(), cfgPath: filepath.Join(t.TempDir(), "settings.json"), keys: keyring}
 	changes := settings.ServiceChanges{
 		Credentials: map[string]string{keys.BaiduAppID: "id", keys.BaiduKey: "key"},
 	}
@@ -321,7 +323,7 @@ func TestSaveServiceRollsBackMultipleCredentials(t *testing.T) {
 func TestSaveServiceRemovingCredentialUpdatesEnablement(t *testing.T) {
 	// Only removing a required credential disables a service.
 	cfg := config.Default()
-	cfg.Services.Enabled = []string{"openai", "deepl", "azure"}
+	cfg.Services = cfg.Services.WithEnabled("openai", "deepl", "azure")
 	keyring := &serviceTestKeyring{values: map[string]string{
 		keys.AzureKey: "azure-key", keys.AzureRegion: "region", keys.OpenAIKey: "openai-key",
 	}}
@@ -334,7 +336,7 @@ func TestSaveServiceRemovingCredentialUpdatesEnablement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Disabled || !slices.Equal(a.settings().Services.Enabled, cfg.Services.Enabled) ||
+	if result.Disabled || !slices.Equal(a.settings().Services.EnabledIDs(), cfg.Services.EnabledIDs()) ||
 		keyring.values[keys.AzureRegion] != "" || keyring.values[keys.AzureKey] != "azure-key" {
 		t.Fatal("optional region removal did not preserve the key and enablement")
 	}
@@ -346,8 +348,8 @@ func TestSaveServiceRemovingCredentialUpdatesEnablement(t *testing.T) {
 		t.Fatal("required credential removal did not delete the key and report disablement")
 	}
 	saved, err := config.Load(a.cfgPath)
-	if err != nil || !slices.Equal(saved.Services.Enabled, []string{"deepl", "azure"}) {
-		t.Fatalf("removal changed unrelated services: %v, %v", saved.Services.Enabled, err)
+	if err != nil || !slices.Equal(saved.Services.EnabledIDs(), []string{"deepl", "azure"}) {
+		t.Fatalf("removal changed unrelated services: %v, %v", saved.Services.EnabledIDs(), err)
 	}
 }
 
@@ -391,7 +393,7 @@ func TestCreateAndDeleteMultipleOpenAICompatibleServices(t *testing.T) {
 		t.Fatal(err)
 	}
 	if saved.Services.IsOpenAICompatible("openai-1111") || !saved.Services.IsOpenAICompatible("openai-2222") {
-		t.Fatalf("unexpected custom OpenAI services after delete: %+v", saved.Services.OpenAICompatible)
+		t.Fatalf("unexpected custom OpenAI services after delete: %+v", saved.Services)
 	}
 	if keyring.values[keys.OpenAIKeyFor("openai-1111")] != "" || keyring.values[keys.OpenAIKeyFor("openai-2222")] != "sk-2" {
 		t.Fatalf("unexpected keyring values after delete: %+v", keyring.values)
@@ -407,9 +409,9 @@ func TestCustomServiceRejectsStaleEditsAndRollsBackDelete(t *testing.T) {
 	// A retried create or an edit submitted after deletion must not replace credentials.
 	const id = "openai-relay"
 	cfg := config.Default()
-	cfg.Services.OpenAICompatible = []config.OpenAIOptions{{ID: id, Name: "Relay", Model: "model"}}
-	cfg.Services.Enabled = []string{id}
-	cfg.Services.TranslationInstructions = map[string]string{id: "short"}
+	cfg.Services = append(cfg.Services, config.Service{ID: id, Provider: "openai-compatible", Name: "Relay", ServiceOptions: config.ServiceOptions{Model: "model"}})
+	cfg.Services = cfg.Services.WithEnabled(id)
+	cfg.Services.Find(id).Instructions = "short"
 	cfg = config.Normalize(cfg)
 	key := keys.OpenAIKeyFor(id)
 	keyring := &serviceTestKeyring{values: map[string]string{key: "saved"}}
@@ -424,7 +426,7 @@ func TestCustomServiceRejectsStaleEditsAndRollsBackDelete(t *testing.T) {
 		t.Fatal("deleted service without a writable settings directory")
 	}
 	after := a.settings().Services
-	if !after.IsOpenAICompatible(id) || !slices.Contains(after.Enabled, id) || after.TranslationInstructions[id] != "short" || keyring.values[key] != "saved" {
+	if !after.IsOpenAICompatible(id) || !after.IsEnabled(id) || after.InstructionsFor(id) != "short" || keyring.values[key] != "saved" {
 		t.Fatal("failed deletion changed the active service")
 	}
 	a.cfgPath = filepath.Join(root, "settings.json")
@@ -434,5 +436,59 @@ func TestCustomServiceRejectsStaleEditsAndRollsBackDelete(t *testing.T) {
 	change.Create = false
 	if _, err := svc.SaveService(id, change); err == nil || keyring.values[key] != "" || a.settings().Services.IsOpenAICompatible(id) {
 		t.Fatal("stale save recreated a deleted service")
+	}
+}
+
+func serviceInstructions(services config.ServiceSettings) map[string]string {
+	out := make(map[string]string)
+	for _, item := range services {
+		if item.Instructions != "" {
+			out[item.ID] = item.Instructions
+		}
+	}
+	return out
+}
+
+func TestReadOnlySettingsProtectCredentials(t *testing.T) {
+	// A key-only edit previously bypassed the check on the settings file.
+	svc := ConfigSvc{&application{cfg: config.Default(), keys: &unusedKeyring{t}}}
+	for _, value := range []string{"new", ""} {
+		_, err := svc.SaveService("openai", settings.ServiceChanges{Credentials: map[string]string{keys.OpenAIKey: value}})
+		if !errors.Is(err, errSettingsReadOnly) {
+			t.Fatalf("credential-only edit in read-only mode: %v", err)
+		}
+	}
+	if err := svc.DeleteService("openai"); !errors.Is(err, errSettingsReadOnly) {
+		t.Fatalf("delete in read-only mode: %v", err)
+	}
+}
+
+func TestTranslationRefreshesInstructionsWithCredentials(t *testing.T) {
+	// A restore between input preparation and dispatch could pair the previous
+	// global instructions with a newly configured endpoint.
+	before := config.Default()
+	before.Services = before.Services.WithEnabled("openai")
+	before.Translation.Instructions = "before"
+	current := before.Clone()
+	current.Translation.Instructions = "after"
+	current.Services.Find("openai").BaseURL = "https://relay.example/v1"
+	a := &application{cfg: current, keys: &serviceTestKeyring{values: map[string]string{keys.OpenAIKey: "new"}}}
+	for _, mode := range []string{"full", "retry", "minimal"} {
+		cfg := before
+		var credentials keys.Snapshot
+		var err error
+		switch mode {
+		case "full":
+			credentials, err = a.translationCredentials(t.Context(), &cfg, "")
+		case "retry":
+			credentials, err = a.translationCredentials(t.Context(), &cfg, "openai")
+		case "minimal":
+			_, credentials, err = a.pickMinimalProvider(t.Context(), &cfg)
+		}
+		if err != nil || credentials == nil || credentials.Get(keys.OpenAIKey) != "new" ||
+			cfg.Services.Find("openai").BaseURL != current.Services.Find("openai").BaseURL ||
+			cfg.TranslationInstructionsFor("openai") != "after" {
+			t.Fatalf("%s mixed settings across a restore: %v", mode, err)
+		}
 	}
 }

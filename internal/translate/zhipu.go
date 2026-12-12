@@ -41,13 +41,13 @@ func (z Zhipu) translate(ctx context.Context, req Request, k KeyStore, cfg confi
 	if target == "" {
 		return Result{}, unsupported(service, req.TargetLang)
 	}
-	model := strings.TrimSpace(cfg.Services.Zhipu.Model)
+	model := strings.TrimSpace(cfg.Services.ModelName(z.Name()))
 	if model == "" {
 		model = config.DefaultZhipuModel
 	}
 	payload := map[string]any{
 		"model":       model,
-		"messages":    translationMessages(req, target, cfg.Services.TranslationInstructionsFor(z.Name())),
+		"messages":    translationMessages(req, target, cfg.TranslationInstructionsFor(z.Name())),
 		"temperature": 0.1,
 	}
 	// Disable reasoning only for known hybrid text models. Other models keep

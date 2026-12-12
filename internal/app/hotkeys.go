@@ -85,7 +85,7 @@ func (a *application) toggleMinimalTranslation() {
 	a.refreshTrayMenu()
 	message := usermessage.Format("切换简约翻译失败", err)
 	mygo.RunOnMain(func() {
-		if !a.isQuitting() && a.settings().MinimalTranslation == enabled {
+		if !a.isQuitting() && a.settings().Translation.IsMinimal() == enabled {
 			a.overlays.ShowStatus(message)
 		}
 	})

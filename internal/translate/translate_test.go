@@ -39,8 +39,7 @@ func TestRunFanOut(t *testing.T) {
 		fakeTranslator{name: "off", res: Result{Service: "off", Text: "不应出现"}},
 	}
 	cfg := config.Default()
-	cfg.Services.Enabled = []string{"a", "b", "c"}
-	cfg.Services.Order = []string{"b", "a", "c", "off"}
+	cfg.Services = config.ServiceSettings{{ID: "b", Enabled: true}, {ID: "a", Enabled: true}, {ID: "c", Enabled: true}, {ID: "off"}}
 	k := fakeKeys{"a": "1", "b": "2", "c": "3"} // "off" has no key: unavailable
 
 	var mu sync.Mutex
@@ -54,7 +53,7 @@ func TestRunFanOut(t *testing.T) {
 		t.Fatalf("results = %v, want 3", got)
 	}
 	// Results arrive in completion order, so only the set is fixed here;
-	// the card order itself is TestOrderTranslatorsAppendsUnnamed's.
+	// the card order itself is TestEnabledTranslatorsFollowSettingsOrder's.
 	var names []string
 	for _, r := range got {
 		names = append(names, r.Service)
@@ -74,7 +73,7 @@ func TestRunFanOut(t *testing.T) {
 func TestRunAllEnabled(t *testing.T) {
 	all := []Translator{fakeTranslator{name: "a", res: Result{Service: "a", Text: "甲"}}}
 	cfg := config.Default()
-	cfg.Services.Enabled = []string{"a"}
+	cfg.Services = config.ServiceSettings{{ID: "a", Enabled: true}}
 	var count int
 	RunWith(context.Background(), all, cfg, fakeKeys{"a": "1"}, Request{TargetLang: "en"}, func(Result) { count++ })
 	if count != 1 {
@@ -82,18 +81,18 @@ func TestRunAllEnabled(t *testing.T) {
 	}
 }
 
-func TestOrderTranslatorsAppendsUnnamed(t *testing.T) {
+func TestEnabledTranslatorsFollowSettingsOrder(t *testing.T) {
 	all := []Translator{
 		fakeTranslator{name: "a"},
 		fakeTranslator{name: "b"},
 		fakeTranslator{name: "c"},
 	}
-	got := orderTranslators(all, []string{"c", "a"})
+	got := enabledTranslators(all, config.ServiceSettings{{ID: "c", Enabled: true}, {ID: "a", Enabled: true}, {ID: "b"}})
 	var names []string
 	for _, t := range got {
 		names = append(names, t.Name())
 	}
-	if !reflect.DeepEqual(names, []string{"c", "a", "b"}) {
+	if !reflect.DeepEqual(names, []string{"c", "a"}) {
 		t.Errorf("order = %v", names)
 	}
 }
@@ -136,7 +135,7 @@ func TestRunWithMergesChunks(t *testing.T) {
 	text := strings.Repeat("这是一个很长的段落。", 300) // 3000 runes
 	rec := &recordingTranslator{name: "x"}
 	cfg := config.Default()
-	cfg.Services.Enabled = []string{rec.Name()}
+	cfg.Services = config.ServiceSettings{{ID: rec.Name(), Enabled: true}}
 	var res Result
 	RunWith(context.Background(), []Translator{rec}, cfg, fakeKeys{}, Request{Text: text, TargetLang: "en"}, func(r Result) { res = r })
 	if res.Err != "" || res.Streaming {

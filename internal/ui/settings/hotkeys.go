@@ -175,7 +175,7 @@ func (v *View) submitHotkeyLocked(id, value string) {
 			err = v.actions.SaveHotkey(id, value)
 		} else if v.actions.SaveSettings != nil {
 			v.mu.Lock()
-			next := cloneSettings(v.settings)
+			next := v.settings.Clone()
 			v.mu.Unlock()
 			if v.actions.GetSettings != nil {
 				next = v.actions.GetSettings()

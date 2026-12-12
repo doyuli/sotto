@@ -30,7 +30,7 @@ func (v *View) RefreshMagpieAsync() {
 }
 
 func (v *View) refreshMagpieLocked() {
-	port := v.settings.Services.Magpie.Port
+	port := v.settings.Services.MagpieOptions().Port
 	if v.disposed || v.activeTab != TabServices || v.actions.DiscoverMagpie == nil ||
 		(v.magpieCancel != nil && v.magpie.requestedPort == port) {
 		return
@@ -63,7 +63,7 @@ func (v *View) magpieReadyLocked() bool {
 }
 
 func (v *View) magpieReadinessLocked() (bool, string) {
-	options := v.settings.Services.Magpie
+	options := v.settings.Services.MagpieOptions()
 	switch {
 	case v.magpie.requestedPort != options.Port:
 		return false, "正在检测本机网关…"
@@ -134,7 +134,7 @@ func (v *View) editMagpiePort(value string) {
 		return
 	}
 	draft := v.serviceDrafts["magpie"]
-	draft.port = changedOption(value, magpiePortText(v.settings.Services.Magpie.Port))
+	draft.port = changedOption(value, magpiePortText(v.settings.Services.MagpieOptions().Port))
 	v.updateServiceDraftLocked("magpie", draft)
 }
 

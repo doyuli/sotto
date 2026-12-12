@@ -167,7 +167,7 @@ func NewView(initialTab Tab, cfg config.Settings, actions Actions) *View {
 		credentialReads:  make(map[string]bool),
 		serviceToggles:   make(map[string]*ui.Handle),
 		activeTab:        initialTab,
-		settings:         cloneSettings(cfg),
+		settings:         cfg.Clone(),
 		taskWake:         make(chan struct{}, 1),
 		taskStop:         make(chan struct{}),
 		taskDone:         make(chan struct{}),
@@ -188,13 +188,6 @@ func NewView(initialTab Tab, cfg config.Settings, actions Actions) *View {
 		v.RefreshMagpieAsync()
 	}
 	return v
-}
-
-func cloneSettings(cfg config.Settings) config.Settings {
-	out := cfg
-	out.Services = cfg.Services.Clone()
-	out.CopyFormats = slices.Clone(cfg.CopyFormats)
-	return out
 }
 
 func (v *View) Dispose() {
@@ -270,8 +263,8 @@ func (v *View) ApplyExternalSettings(cfg config.Settings) {
 
 // A readback can apply a saved port after another pending write has finished.
 func (v *View) setSettingsLocked(cfg config.Settings) {
-	portChanged := v.settings.Services.Magpie.Port != cfg.Services.Magpie.Port
-	v.settings = cloneSettings(cfg)
+	portChanged := v.settings.Services.MagpieOptions().Port != cfg.Services.MagpieOptions().Port
+	v.settings = cfg.Clone()
 	if portChanged {
 		v.refreshMagpieLocked()
 	}
@@ -308,8 +301,8 @@ func (v *View) enqueueTask(task func()) {
 }
 
 func (v *View) enqueueSaveLocked(next config.Settings) {
-	previousEnabled := v.settings.Services.Enabled
-	snap := cloneSettings(next)
+	previous := v.settings.Services
+	snap := next.Clone()
 	v.enqueueSettingsWriteLocked(next, func() error {
 		if v.actions.SaveSettings == nil {
 			return nil
@@ -320,17 +313,14 @@ func (v *View) enqueueSaveLocked(next config.Settings) {
 			snap.Hotkeys = current.Hotkeys
 			// Apply only this action's enablement change. A queued service
 			// save may have removed credentials and disabled another service.
-			desired := snap.Services
-			snap.Services = current.Services
-			snap.Services.Order = desired.Order
-			snap.Services.Enabled = slices.DeleteFunc(slices.Clone(current.Services.Enabled), func(name string) bool {
-				return slices.Contains(previousEnabled, name) && !slices.Contains(desired.Enabled, name)
-			})
-			for _, name := range desired.Enabled {
-				if !slices.Contains(previousEnabled, name) && !slices.Contains(snap.Services.Enabled, name) {
-					snap.Services.Enabled = append(snap.Services.Enabled, name)
+			desired := snap.Services.Clone()
+			for i := range desired {
+				id := desired[i].ID
+				if previous.IsEnabled(id) == desired[i].Enabled {
+					desired[i].Enabled = current.Services.IsEnabled(id)
 				}
 			}
+			snap.Services = current.Services.ApplyLayout(desired)
 		}
 		return v.actions.SaveSettings(snap)
 	})
@@ -340,7 +330,7 @@ func (v *View) enqueueSaveLocked(next config.Settings) {
 func (v *View) AdjustBodyFontSize(step int) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	current := config.NormalizeBodyFontSize(v.settings.BodyFontSize)
+	current := config.NormalizeBodyFontSize(v.settings.Appearance.BodyFontSize)
 	size := max(config.MinBodyFontSize, min(config.MaxBodyFontSize, current+step))
 	v.setBodyFontSizeLocked(size)
 }
@@ -353,10 +343,10 @@ func (v *View) setBodyFontSize(size int) {
 
 func (v *View) setBodyFontSizeLocked(size int) {
 	next := v.settings
-	if v.disposed || size == config.NormalizeBodyFontSize(next.BodyFontSize) {
+	if v.disposed || size == config.NormalizeBodyFontSize(next.Appearance.BodyFontSize) {
 		return
 	}
-	next.BodyFontSize = size
+	next.Appearance.BodyFontSize = size
 	save := v.actions.SaveBodyFontSize
 	if save == nil {
 		v.enqueueSaveLocked(next)
@@ -364,13 +354,13 @@ func (v *View) setBodyFontSizeLocked(size int) {
 	}
 	// A drag or key repeat only needs one pending write behind any in-flight save.
 	if v.fontSaveQueued {
-		v.settings.BodyFontSize = size
+		v.settings.Appearance.BodyFontSize = size
 		return
 	}
 	v.fontSaveQueued = true
 	v.enqueueSettingsWriteLocked(next, func() error {
 		v.mu.Lock()
-		latest := v.settings.BodyFontSize
+		latest := v.settings.Appearance.BodyFontSize
 		v.fontSaveQueued = false
 		v.mu.Unlock()
 		return save(latest)
@@ -381,7 +371,7 @@ func (v *View) editGlobalTranslationInstructions(value string) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if !v.disposed && !v.savingGlobalInstructions {
-		v.globalInstructionsDraft = changedOption(value, v.settings.Services.GlobalTranslationInstructions)
+		v.globalInstructionsDraft = changedOption(value, v.settings.Translation.Instructions)
 	}
 }
 
@@ -400,7 +390,7 @@ func (v *View) saveGlobalTranslationInstructions() {
 		defer v.mu.Unlock()
 		v.savingGlobalInstructions = false
 		if err == nil {
-			v.settings.Services.GlobalTranslationInstructions = value
+			v.settings.Translation.Instructions = value
 			v.globalInstructionsDraft = nil
 			v.pendingToast = "全局翻译指令已保存"
 		}
@@ -421,7 +411,7 @@ func (v *View) enqueueOpenAtLoginLocked(enabled bool) {
 		return
 	}
 	next := v.settings
-	next.OpenAtLogin = enabled
+	next.App.OpenAtLogin = enabled
 	read, save := v.actions.ReadOpenAtLogin, v.actions.SaveOpenAtLogin
 	if read == nil || save == nil {
 		v.enqueueToggleLocked(next, enabled, save)
@@ -689,11 +679,11 @@ func credentialFieldsFor(name string) []serviceCredentialField {
 func (v *View) needsServiceSetupLocked(name string) bool {
 	services := v.settings.Services
 	if name == "magpie" {
-		return v.magpie.gateway.Port == 0 && services.Magpie == (config.MagpieOptions{}) && services.TranslationInstructions[name] == "" && !slices.Contains(services.Enabled, name)
+		return v.magpie.gateway.Port == 0 && services.MagpieOptions() == (config.MagpieOptions{}) && services.InstructionsFor(name) == "" && !services.IsEnabled(name)
 	}
 	if config.IsOpenAICompatibleID(name) {
-		legacyConfigured := services.OpenAI != defaultServiceSettings.OpenAI || services.TranslationInstructions["openai"] != "" || slices.Contains(services.Enabled, "openai")
-		if name != "openai" || legacyConfigured {
+		configured := services.HasCustomOpenAIOptions() || services.InstructionsFor("openai") != "" || services.IsEnabled("openai")
+		if name != "openai" || configured {
 			return false
 		}
 	}
@@ -703,7 +693,7 @@ func (v *View) needsServiceSetupLocked(name string) bool {
 func (v *View) serviceOnLocked(name string) bool {
 	fields := credentialFieldsFor(name)
 	keyless := len(fields) == 0
-	return slices.Contains(v.settings.Services.Enabled, name) &&
+	return v.settings.Services.IsEnabled(name) &&
 		(keyless || slices.Contains(v.credentials.Configured, name))
 }
 
@@ -784,7 +774,7 @@ func (v *View) canDeleteServiceLocked(name string) bool {
 		return false
 	}
 	if name == "magpie" {
-		return v.settings.Services.Magpie != (config.MagpieOptions{}) || v.settings.Services.TranslationInstructions[name] != ""
+		return v.settings.Services.MagpieOptions() != (config.MagpieOptions{}) || v.settings.Services.InstructionsFor(name) != ""
 	}
 	if v.settings.Services.IsOpenAICompatible(name) {
 		return true
@@ -883,7 +873,7 @@ func (v *View) editServiceTranslationInstructions(name, value string) {
 	if !v.canEditServiceLocked(name) || !config.SupportsTranslationInstructions(name) {
 		return
 	}
-	saved := v.settings.Services.TranslationInstructions[name]
+	saved := v.settings.Services.InstructionsFor(name)
 	draft := v.serviceDrafts[name]
 	draft.translationInstructions = changedOption(value, saved)
 	v.updateServiceDraftLocked(name, draft)
@@ -948,13 +938,12 @@ func (v *View) readServiceSettingsLocked(name string, disabled bool) {
 		return
 	}
 	pending := v.settings
-	current.Services.Order = pending.Services.Order
-	current.Services.Enabled = pending.Services.Enabled
+	pending.Services = current.Services.ApplyLayout(pending.Services)
 	if disabled {
-		current.Services.Enabled = slices.DeleteFunc(slices.Clone(current.Services.Enabled), func(id string) bool { return id == name })
+		if item := pending.Services.Find(name); item != nil {
+			item.Enabled = false
+		}
 	}
-	pending.Services = current.Services
-	// Normalize adds new instances to the order and prunes deleted ones.
 	v.setSettingsLocked(config.Normalize(pending))
 }
 
@@ -1205,9 +1194,10 @@ func (v *View) finishDragLocked() {
 	}
 
 	next := v.settings
-	order := slices.Clone(next.Services.Order)
+	order := next.Services.IDs()
 	remaining := preview
-	for index, service := range next.Services.Order {
+	for index, item := range next.Services {
+		service := item.ID
 		if !next.Services.KnowsService(service) || !v.serviceOnLocked(service) {
 			continue
 		}
@@ -1218,8 +1208,8 @@ func (v *View) finishDragLocked() {
 		order[index] = remaining[0]
 		remaining = remaining[1:]
 	}
-	if len(remaining) == 0 && !slices.Equal(order, next.Services.Order) {
-		next.Services.Order = order
+	if len(remaining) == 0 && !slices.Equal(order, next.Services.IDs()) {
+		next.Services = next.Services.Reorder(order...)
 		v.enqueueSaveLocked(next)
 	}
 }

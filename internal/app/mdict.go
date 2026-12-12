@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"slices"
 
 	"github.com/egoist/mygo"
 
@@ -51,8 +50,9 @@ func (a *application) importMDict(ctx context.Context, replaceID string) error {
 		a.configWriteMu.Lock()
 		defer a.configWriteMu.Unlock()
 		cfg := a.settings()
-		if !slices.Contains(cfg.Services.Enabled, "dictionary") {
-			cfg.Services.Enabled = append(slices.Clone(cfg.Services.Enabled), "dictionary")
+		if !cfg.Services.IsEnabled("dictionary") {
+			cfg.Services = cfg.Services.Clone()
+			cfg.Services.Find("dictionary").Enabled = true
 			if err := a.saveSettings(cfg); err != nil {
 				return usermessage.Explain(err, "词典已导入，自动启用失败")
 			}

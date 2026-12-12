@@ -16,7 +16,7 @@ import (
 
 func TestDictionaryWord(t *testing.T) {
 	cfg := config.Default()
-	cfg.Services.Enabled = []string{"dictionary"}
+	cfg.Services = cfg.Services.WithEnabled("dictionary")
 	for _, tc := range []struct {
 		word   string
 		target string
@@ -72,7 +72,7 @@ func TestRunWithOmitsDictionaryMissAlongsideTranslation(t *testing.T) {
 		Dictionary{},
 	}
 	cfg := config.Default()
-	cfg.Services.Enabled = []string{"a", "dictionary"}
+	cfg.Services = config.ServiceSettings{{ID: "a", Enabled: true}, {ID: "dictionary", Provider: "dictionary", Enabled: true}}
 	results := make(chan Result, len(all))
 	RunWith(t.Context(), all, cfg, fakeKeys{"a": "1"}, Request{Text: "zzznodictionaryentry"}, func(r Result) {
 		results <- r

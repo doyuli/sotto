@@ -41,10 +41,10 @@ func (s ConfigSvc) SaveGlobalTranslationInstructions(value string) error {
 
 	cfg := a.settings()
 	value = strings.TrimSpace(value)
-	if cfg.Services.GlobalTranslationInstructions == value {
+	if cfg.Translation.Instructions == value {
 		return nil
 	}
-	cfg.Services.GlobalTranslationInstructions = value
+	cfg.Translation.Instructions = value
 	return a.saveSettings(cfg)
 }
 
@@ -65,21 +65,21 @@ func (s ConfigSvc) SaveService(name string, changes settings.ServiceChanges) (se
 		if strings.TrimSpace(changes.Credentials[keys.OpenAIKeyFor(name)]) == "" {
 			return settings.ServiceSaveResult{}, errors.New("请输入 API Key")
 		}
-		next.Services.OpenAICompatible = append(next.Services.OpenAICompatible, config.OpenAIOptions{ID: name})
+		next.Services = append(next.Services, config.NewOpenAICompatibleService(name))
 	} else if !next.Services.KnowsService(name) {
 		return settings.ServiceSaveResult{}, errors.New("服务不存在")
 	}
 
+	item := next.Services.Find(name)
 	if changes.Name != nil || changes.BaseURL != nil {
-		opts := next.Services.OpenAIOptionsFor(name)
-		if opts == nil {
+		if !next.Services.IsOpenAICompatible(name) {
 			return settings.ServiceSaveResult{}, errors.New("该服务不支持修改名称或 Base URL")
 		}
 		if changes.Name != nil {
-			opts.Name = *changes.Name
+			item.Name = *changes.Name
 		}
 		if changes.BaseURL != nil {
-			opts.BaseURL = *changes.BaseURL
+			item.BaseURL = *changes.BaseURL
 		}
 	}
 	if changes.Port != nil {
@@ -94,7 +94,7 @@ func (s ConfigSvc) SaveService(name string, changes settings.ServiceChanges) (se
 			}
 			port = parsed
 		}
-		next.Services.Magpie.Port = port
+		item.Port = port
 	}
 	if changes.Model != nil {
 		model := next.Services.Model(name)
@@ -107,25 +107,20 @@ func (s ConfigSvc) SaveService(name string, changes settings.ServiceChanges) (se
 		if !config.SupportsTranslationInstructions(name) {
 			return settings.ServiceSaveResult{}, errors.New("该服务不支持自定义翻译指令")
 		}
-		if next.Services.TranslationInstructions == nil {
-			next.Services.TranslationInstructions = make(map[string]string)
-		}
-		next.Services.TranslationInstructions[name] = *changes.TranslationInstructions
+		item.Instructions = *changes.TranslationInstructions
 	}
 	allowed := keys.ForServices(name)
 	for key := range changes.Credentials {
 		if !slices.Contains(allowed, key) {
 			return settings.ServiceSaveResult{}, errors.New("该服务不支持此凭证")
 		}
-		if changes.Credentials[key] == "" && slices.Contains(next.Services.Enabled, name) &&
+		if changes.Credentials[key] == "" && item.Enabled &&
 			!slices.Contains(translate.WithoutCredential(next, key), name) {
-			next.Services.Enabled = slices.DeleteFunc(next.Services.Enabled, func(enabled string) bool {
-				return enabled == name
-			})
+			item.Enabled = false
 		}
 	}
 
-	disabled := !slices.Equal(next.Services.Enabled, previous.Services.Enabled)
+	disabled := previous.Services.IsEnabled(name) && !next.Services.IsEnabled(name)
 	optionsChanged := changes.Create || changes.Name != nil || changes.BaseURL != nil || changes.Port != nil || changes.Model != nil || changes.TranslationInstructions != nil
 	if err := a.commitService(next, optionsChanged || disabled, changes.Credentials); err != nil {
 		return settings.ServiceSaveResult{}, err
@@ -145,20 +140,7 @@ func (s ConfigSvc) DeleteService(name string) error {
 		return errors.New("该服务不支持删除")
 	}
 	next.Services = next.Services.Clone()
-	if name != "openai" && next.Services.IsOpenAICompatible(name) {
-		next.Services.RemoveOpenAICompatible(name)
-	} else {
-		next.Services.Enabled = slices.DeleteFunc(next.Services.Enabled, func(id string) bool { return id == name })
-		delete(next.Services.TranslationInstructions, name)
-		switch name {
-		case "openai":
-			next.Services.OpenAI = config.OpenAIOptions{}
-		case "magpie":
-			next.Services.Magpie = config.MagpieOptions{}
-		case "siliconflow", "zhipu":
-			*next.Services.Model(name) = ""
-		}
-	}
+	next.Services.RemoveOrReset(name)
 	clearKeys := make(map[string]string, len(allowed))
 	for _, key := range allowed {
 		clearKeys[key] = ""
@@ -169,6 +151,10 @@ func (s ConfigSvc) DeleteService(name string) error {
 // The caller holds configWriteMu. Restore only completed keyring writes if a
 // later key or the settings file fails, so endpoints and credentials stay paired.
 func (a *application) commitService(next config.Settings, saveOptions bool, credentials map[string]string) error {
+	// Credential-only edits skip persistSettings and still need its read-only guard.
+	if a.cfgPath == "" {
+		return errSettingsReadOnly
+	}
 	names := slices.Sorted(maps.Keys(credentials))
 	var original keys.Snapshot
 	if len(names) != 0 {
@@ -218,8 +204,8 @@ func (a *application) writeCredentials(original keys.Snapshot, credentials map[s
 
 // translationCredentials keeps the saved options and credentials in step for
 // keyed requests. Keyless requests can use the in-memory config they already have.
-func (a *application) translationCredentials(ctx context.Context, services *config.ServiceSettings, retry string) (keys.Snapshot, error) {
-	if len(translationCredentialNames(*services, retry)) == 0 {
+func (a *application) translationCredentials(ctx context.Context, cfg *config.Settings, retry string) (keys.Snapshot, error) {
+	if len(translationCredentialNames(cfg.Services, retry)) == 0 {
 		return nil, ctx.Err()
 	}
 
@@ -228,8 +214,8 @@ func (a *application) translationCredentials(ctx context.Context, services *conf
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	*services = a.settings().Services
-	names := translationCredentialNames(*services, retry)
+	*cfg = a.settings()
+	names := translationCredentialNames(cfg.Services, retry)
 	if len(names) == 0 {
 		return nil, nil
 	}
@@ -240,7 +226,7 @@ func translationCredentialNames(services config.ServiceSettings, retry string) [
 	if retry != "" {
 		return keys.ForServices(retry)
 	}
-	return keys.ForServices(services.Enabled...)
+	return keys.ForServices(services.ActiveIDs()...)
 }
 
 // Credentials reports presence and enablement eligibility for one service,
@@ -283,7 +269,7 @@ func (s ConfigSvc) TestService(ctx context.Context, name string) string {
 	var credentials keys.Snapshot
 	if len(keys.ForServices(name)) != 0 {
 		var err error
-		credentials, err = a.translationCredentials(ctx, &cfg.Services, name)
+		credentials, err = a.translationCredentials(ctx, &cfg, name)
 		if err != nil {
 			return translate.UserMessage(err)
 		}

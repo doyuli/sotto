@@ -52,7 +52,7 @@ func TestMDictShowsLoadingUntilPreviewLoads(t *testing.T) {
 		t.Fatal("a short word retained the loading placeholder's height")
 	}
 	// A font-size change can leave the measured CSS height unchanged.
-	v.settings.BodyFontSize = 24
+	v.settings.Appearance.BodyFontSize = 24
 	tt.Frame()
 	if belowZoomed, ok := tt.Find("下一本词典"); !ok || belowZoomed.Y <= 52 {
 		t.Fatal("enlarging the text left the preview at its old height")
@@ -61,8 +61,8 @@ func TestMDictShowsLoadingUntilPreviewLoads(t *testing.T) {
 
 func TestMDictPreviewHeightHoldIsScopedToARefresh(t *testing.T) {
 	cfg := testBubbleConfig()
-	cfg.Services.Enabled = []string{"dictionary"}
-	cfg.Services.Order = cfg.Services.Enabled
+	cfg.Services = cfg.Services.WithEnabled("dictionary")
+	cfg.Services = cfg.Services.Reorder(cfg.Services.EnabledIDs()...)
 	height := 480
 	var run RunReq
 	v := newBubbleView(1, cfg, bubbleViewActions{
@@ -191,8 +191,8 @@ func TestMDictUsesBubbleScrollForLongEntriesAndLinks(t *testing.T) {
 func TestMDictFailedOpeningPageShowsCopyableDefinition(t *testing.T) {
 	// A native load failure used to uncover an empty page despite a local definition.
 	cfg := testBubbleConfig()
-	cfg.Services.Enabled = []string{"dictionary"}
-	cfg.Services.Order = cfg.Services.Enabled
+	cfg.Services = cfg.Services.WithEnabled("dictionary")
+	cfg.Services = cfg.Services.Reorder(cfg.Services.EnabledIDs()...)
 	v := newBubbleView(1, cfg, bubbleViewActions{})
 	v.setMDictVisible(true)
 	v.applyState(BubbleState{SessionID: "s", ReqID: "r", Text: "water", Settings: cfg}, false)
@@ -281,8 +281,8 @@ func TestMDictCardHeaderNavigatesWithoutCollapsing(t *testing.T) {
 func TestMDictCardsOpenVisibleOriginalAndCopySelectedBook(t *testing.T) {
 	// Only the expanded book opens, and a failed preview waits for an explicit retry.
 	cfg := testBubbleConfig()
-	cfg.Services.Enabled = []string{"dictionary"}
-	cfg.Services.Order = cfg.Services.Enabled
+	cfg.Services = cfg.Services.WithEnabled("dictionary")
+	cfg.Services = cfg.Services.Reorder(cfg.Services.EnabledIDs()...)
 	var opened []string
 	v := newBubbleView(1, cfg, bubbleViewActions{newMDictView: func(url string) (*mygo.WebView, error) {
 		opened = append(opened, url)
@@ -332,8 +332,8 @@ func TestMDictCardsOpenVisibleOriginalAndCopySelectedBook(t *testing.T) {
 func TestMDictHiddenResultWaitsForVisibleWindow(t *testing.T) {
 	// A pinned job may finish after its window has gone to another workspace.
 	cfg := testBubbleConfig()
-	cfg.Services.Enabled = []string{"dictionary"}
-	cfg.Services.Order = cfg.Services.Enabled
+	cfg.Services = cfg.Services.WithEnabled("dictionary")
+	cfg.Services = cfg.Services.Reorder(cfg.Services.EnabledIDs()...)
 	opens := 0
 	var height float64
 	firstResults := 0
@@ -378,7 +378,7 @@ func TestMDictHiddenResultWaitsForVisibleWindow(t *testing.T) {
 	if opens != 1 {
 		t.Fatal("restoring a collapsed card opened a WebView")
 	}
-	cfg.Services.Enabled = nil
+	cfg.Services = cfg.Services.WithEnabled()
 	v.ApplySettings(cfg)
 	v.applyResult(msg)
 	if opens != 1 {

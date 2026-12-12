@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,6 +21,27 @@ import (
 	"sotto/internal/ui/bubble"
 	"sotto/internal/ui/settings"
 )
+
+func TestMissingUserDirectoryLeavesWorkingDirectorySettingsAlone(t *testing.T) {
+	// Falling back to "." could migrate an unrelated file during startup.
+	t.Chdir(t.TempDir())
+	const legacy = `{"targetLanguage":"ja"}`
+	if err := os.WriteFile("settings.json", []byte(legacy), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, path, err := loadUserSettings("", os.ErrNotExist)
+	if !errors.Is(err, os.ErrNotExist) || path != "" || cfg.Translation.TargetLanguage != config.Default().Translation.TargetLanguage {
+		t.Fatalf("fallback: path=%q language=%q err=%v", path, cfg.Translation.TargetLanguage, err)
+	}
+	a := &application{cfgPath: path}
+	if err := a.persistSettings(cfg); err == nil {
+		t.Fatal("saved during read-only startup")
+	}
+	data, err := os.ReadFile("settings.json")
+	if err != nil || string(data) != legacy {
+		t.Fatalf("working directory settings changed: %s, %v", data, err)
+	}
+}
 
 func TestOpenAtLoginSurvivesQueuedSettingsSave(t *testing.T) {
 	// Saving an unrelated form snapshot used to undo a newer tray login choice.
@@ -52,8 +74,8 @@ func TestOpenAtLoginSurvivesQueuedSettingsSave(t *testing.T) {
 		t.Fatalf("tray save=%v, form save=%v", err, saveErr)
 	}
 	saved, err := config.Load(a.cfgPath)
-	if err != nil || !saved.OpenAtLogin || saved.Bubble.AutoHide || !a.settings().OpenAtLogin {
-		t.Fatalf("saved login=%v autoHide=%v active login=%v err=%v", saved.OpenAtLogin, saved.Bubble.AutoHide, a.settings().OpenAtLogin, err)
+	if err != nil || !saved.App.OpenAtLogin || saved.Translation.Bubble.AutoHide || !a.settings().App.OpenAtLogin {
+		t.Fatalf("saved login=%v autoHide=%v active login=%v err=%v", saved.App.OpenAtLogin, saved.Translation.Bubble.AutoHide, a.settings().App.OpenAtLogin, err)
 	}
 	// Reassert the native choice even when the saved preference already matches.
 	if err := a.commitOpenAtLogin(true, apply); err != nil || !slices.Equal(applied, []bool{true, true}) {
@@ -64,7 +86,7 @@ func TestOpenAtLoginSurvivesQueuedSettingsSave(t *testing.T) {
 func TestBodyFontShortcutsSurviveStaleSettingsSave(t *testing.T) {
 	// A busy settings writer must neither drop shortcut steps nor replay its old size.
 	cfg := config.Default()
-	cfg.BodyFontSize = config.MaxBodyFontSize
+	cfg.Appearance.BodyFontSize = config.MaxBodyFontSize
 	a := &application{cfg: cfg, cfgPath: filepath.Join(t.TempDir(), "settings.json"), bubbles: bubble.NewManager(nil, bubble.Actions{})}
 	// The settings window has never been opened. Shortcuts still share its
 	// writer, including its existing quit-and-flush behavior.
@@ -79,20 +101,20 @@ func TestBodyFontShortcutsSurviveStaleSettingsSave(t *testing.T) {
 		<-retry
 	}
 
-	cfg.ProtectClipboard = true
+	cfg.Selection.ProtectClipboard = true
 	if err := a.updateSettings(cfg); err != nil {
 		t.Fatal(err)
 	}
 	saved, err := config.Load(a.cfgPath)
-	if err != nil || !saved.ProtectClipboard || saved.BodyFontSize != config.MaxBodyFontSize-2 {
-		t.Fatalf("saved size = %d, clipboard protection = %t, err = %v", saved.BodyFontSize, saved.ProtectClipboard, err)
+	if err != nil || !saved.Selection.ProtectClipboard || saved.Appearance.BodyFontSize != config.MaxBodyFontSize-2 {
+		t.Fatalf("saved size = %d, clipboard protection = %t, err = %v", saved.Appearance.BodyFontSize, saved.Selection.ProtectClipboard, err)
 	}
 }
 
 func TestBodyFontShortcutCanIncreaseFromMinimum(t *testing.T) {
 	// A decrease at the minimum must leave the next increase effective and saveable.
 	cfg := config.Default()
-	cfg.BodyFontSize = config.MinBodyFontSize
+	cfg.Appearance.BodyFontSize = config.MinBodyFontSize
 	a := &application{cfg: cfg, cfgPath: filepath.Join(t.TempDir(), "settings.json"), bubbles: bubble.NewManager(nil, bubble.Actions{})}
 	a.adjustBodyFontSize(-1)
 	a.adjustBodyFontSize(-1)
@@ -102,8 +124,8 @@ func TestBodyFontShortcutCanIncreaseFromMinimum(t *testing.T) {
 		<-done
 	}
 	saved, err := config.Load(a.cfgPath)
-	if err != nil || saved.BodyFontSize != config.MinBodyFontSize+1 {
-		t.Fatalf("saved size after shrinking at minimum and increasing = %d, err = %v", saved.BodyFontSize, err)
+	if err != nil || saved.Appearance.BodyFontSize != config.MinBodyFontSize+1 {
+		t.Fatalf("saved size after shrinking at minimum and increasing = %d, err = %v", saved.Appearance.BodyFontSize, err)
 	}
 }
 
@@ -166,7 +188,7 @@ func (w *testSettingsWindow) Focus() {
 func TestPrepareTranslationRequestCleansAndValidatesSource(t *testing.T) {
 	// Cleanup can make the input empty or expand an identifier past the limit.
 	cfg := config.Default()
-	cfg.Identifier.StripMarkdown = true
+	cfg.Translation.Input.StripMarkdown = true
 	for _, tc := range []struct {
 		name, text, want string
 		wantErr          error
@@ -283,7 +305,7 @@ func TestTrayAutoDismissSuppression(t *testing.T) {
 		{"tray bounds unavailable", config.TrayActionHistory, 150 * time.Millisecond, mygo.Point{}, mygo.Rectangle{}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			a := &application{cfg: config.Settings{TrayClickAction: config.TrayActionHistory}}
+			a := &application{cfg: config.Settings{App: config.AppSettings{TrayClickAction: config.TrayActionHistory}}}
 			a.recordTrayAutoDismiss(config.TrayActionHistory, selection.PrimaryPress{At: dismissedAt, Point: tc.point})
 			now := dismissedAt.Add(tc.elapsed)
 			bounds := func() mygo.Rectangle { return tc.bounds }
@@ -296,7 +318,7 @@ func TestTrayAutoDismissSuppression(t *testing.T) {
 		})
 	}
 
-	a := &application{cfg: config.Settings{TrayClickAction: config.TrayActionHistory}}
+	a := &application{cfg: config.Settings{App: config.AppSettings{TrayClickAction: config.TrayActionHistory}}}
 	a.recordTrayAutoDismiss(config.TrayActionHistory, press)
 	a.popUpTrayMenu()
 	if a.consumeTrayAutoDismissAt(config.TrayActionHistory, dismissedAt, func() mygo.Rectangle { return trayBounds }) {
@@ -306,7 +328,7 @@ func TestTrayAutoDismissSuppression(t *testing.T) {
 
 func TestTrayMenuDoesNotReopenAfterNativeDismissal(t *testing.T) {
 	// The popup can close before the left-click callback arrives, even when opened by right-click.
-	a := &application{cfg: config.Settings{TrayClickAction: config.TrayActionMenu}}
+	a := &application{cfg: config.Settings{App: config.AppSettings{TrayClickAction: config.TrayActionMenu}}}
 	press := selection.PrimaryPress{At: time.Unix(0, 0), Point: mygo.Point{X: 1200, Y: 12}}
 	a.recordTrayAutoDismiss(config.TrayActionMenu, press)
 	bounds := func() mygo.Rectangle { return mygo.Rectangle{X: 1196, Y: 8, Width: 9, Height: 9} }

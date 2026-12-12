@@ -13,8 +13,8 @@ import (
 func TestDictionaryCardWaitsForLookupResult(t *testing.T) {
 	// A loading card could stay visible forever because skipped lookups emit no update.
 	cfg := testBubbleConfig()
-	cfg.Services.Enabled = []string{"google", "dictionary"}
-	cfg.Services.Order = cfg.Services.Enabled
+	cfg.Services = cfg.Services.WithEnabled("google", "dictionary")
+	cfg.Services = cfg.Services.Reorder(cfg.Services.EnabledIDs()...)
 	v := newBubbleView(1, cfg, bubbleViewActions{})
 	v.applyState(BubbleState{
 		ID: 1, ShowID: 1, Generation: 1, SessionID: "sess-1", ReqID: "req-1",
@@ -33,7 +33,7 @@ func TestDictionaryCardWaitsForLookupResult(t *testing.T) {
 		t.Fatal("translation service disappeared while loading")
 	}
 	v.submitComposer("zzznodictionaryentry")
-	v.applyMeta(RunMetaMsg{ReqID: v.reqID, Services: cfg.Services.Enabled})
+	v.applyMeta(RunMetaMsg{ReqID: v.reqID, Services: cfg.Services.EnabledIDs()})
 	v.applyResult(TranslationUpdateMsg{ReqID: v.reqID, Service: "google", Text: "未收录"})
 	assertDictionaryVisible(false, "an unanswered lookup alongside a completed translation")
 	if !tt.HasText("未收录") {
@@ -52,7 +52,7 @@ func TestDictionaryCardWaitsForLookupResult(t *testing.T) {
 func TestDictionaryOnlyLeavesResultsEmptyWhenSkipped(t *testing.T) {
 	// A skipped lookup used to show a dictionary card with a settings prompt.
 	cfg := config.Default()
-	cfg.Services.Enabled = []string{"dictionary"}
+	cfg.Services = cfg.Services.WithEnabled("dictionary")
 	for _, text := range []string{"古典", "This is a sentence.", "zzznodictionaryentry"} {
 		t.Run(text, func(t *testing.T) {
 			v := newBubbleView(1, cfg, bubbleViewActions{})
@@ -60,7 +60,7 @@ func TestDictionaryOnlyLeavesResultsEmptyWhenSkipped(t *testing.T) {
 				ID: 1, ShowID: 1, Generation: 1, SessionID: "sess-1", ReqID: "req-1",
 				Text: text, Trigger: "selection", Settings: cfg,
 			}, false)
-			v.applyMeta(RunMetaMsg{ReqID: "req-1", Services: cfg.Services.Enabled})
+			v.applyMeta(RunMetaMsg{ReqID: "req-1", Services: cfg.Services.EnabledIDs()})
 			var results []translate.Result
 			translate.Run(t.Context(), cfg, nil, nil, translate.Request{Text: text}, func(res translate.Result) {
 				results = append(results, res)
@@ -83,8 +83,8 @@ func TestDictionaryOnlyLeavesResultsEmptyWhenSkipped(t *testing.T) {
 func TestDictionaryDoesNotOverrideDetectedLanguage(t *testing.T) {
 	// English spelling matches used to survive non-English detection for online lookups.
 	cfg := testBubbleConfig()
-	cfg.Services.Enabled = []string{"google", "dictionary", "youdaoweb"}
-	cfg.Services.Order = cfg.Services.Enabled
+	cfg.Services = cfg.Services.WithEnabled("google", "dictionary", "youdaoweb")
+	cfg.Services = cfg.Services.Reorder(cfg.Services.EnabledIDs()...)
 	request := translate.Request{Text: "Gift", SourceLang: "auto", TargetLang: "zh-HANS"}
 	entry, err := (translate.Dictionary{}).Translate(t.Context(), request, nil, cfg)
 	if err != nil || entry.Dictionary == nil {
@@ -207,8 +207,8 @@ func TestDictionaryCardActions(t *testing.T) {
 func testDictionaryCardActions(t *testing.T, service string) {
 	t.Helper()
 	cfg := testBubbleConfig()
-	cfg.Services.Enabled = []string{service, "google"}
-	cfg.Services.Order = cfg.Services.Enabled
+	cfg.Services = cfg.Services.WithEnabled(service, "google")
+	cfg.Services = cfg.Services.Reorder(cfg.Services.EnabledIDs()...)
 	var spokenText, spokenLanguage string
 	v := newBubbleView(1, cfg, bubbleViewActions{
 		speakText: func(text, lang string, _ func(error)) func() {
@@ -255,8 +255,8 @@ func TestDictionaryAccentPlaybackAndCopy(t *testing.T) {
 	// Equal transcriptions can have separate recordings; copying must retain the
 	// text of both accents and examples without leaking their playback references.
 	cfg := testBubbleConfig()
-	cfg.Services.Enabled = []string{"youdaoweb"}
-	cfg.Services.Order = cfg.Services.Enabled
+	cfg.Services = cfg.Services.WithEnabled("youdaoweb")
+	cfg.Services = cfg.Services.Reorder(cfg.Services.EnabledIDs()...)
 	var played string
 	var stopped []string
 	v := newBubbleView(1, cfg, bubbleViewActions{playAudio: func(url string, _ func(error)) func() {

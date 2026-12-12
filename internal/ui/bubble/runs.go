@@ -21,7 +21,7 @@ func (b *bubble) replaceContent(cfg config.Settings, trigger, text, phase, messa
 	b.fullRevision, b.fullReqID = -1, ""
 	b.serviceRevisions = nil
 	b.trigger, b.text = trigger, text
-	b.sourceLang, b.targetLang = "auto", cfg.TargetLanguage
+	b.sourceLang, b.targetLang = "auto", cfg.Translation.TargetLanguage
 	b.phase, b.message = phase, message
 	b.serviceRequests = nil
 	b.cancelCapture = cancel

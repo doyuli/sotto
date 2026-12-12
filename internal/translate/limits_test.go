@@ -14,7 +14,7 @@ import (
 func TestOversizedInputNeverStartsTranslation(t *testing.T) {
 	// Per-chunk limits used to allow an arbitrarily large multi-service job.
 	cfg := config.Default()
-	cfg.Services.Enabled = []string{"one", "two"}
+	cfg.Services = config.ServiceSettings{{ID: "one", Enabled: true}, {ID: "two", Enabled: true}}
 	one, two := &recordingTranslator{name: "one"}, &recordingTranslator{name: "two"}
 	got := 0
 	RunWith(context.Background(), []Translator{one, two}, cfg, nil, Request{Text: strings.Repeat("字", MaxInputRunes+1)}, func(r Result) {
@@ -55,7 +55,7 @@ func TestCumulativeResultLimitCancelsAndKeepsSafeText(t *testing.T) {
 	// Each chunk can fit the provider limit while their combined output does not.
 	engine := &limitStream{}
 	cfg := config.Default()
-	cfg.Services.Enabled = []string{engine.Name()}
+	cfg.Services = config.ServiceSettings{{ID: engine.Name(), Enabled: true}}
 	var res Result
 	RunWith(context.Background(), []Translator{engine}, cfg, nil, Request{Text: strings.Repeat("x", maxChunkRunes*2+1)}, func(r Result) {
 		if len(r.Text) > maxResultBytes {

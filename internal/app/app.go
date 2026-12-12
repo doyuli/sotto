@@ -7,7 +7,6 @@ import (
 	"log"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -39,9 +38,8 @@ import (
 // the bubble windows and the settings window. Its mutex guards the
 // fields and is never held across a call that waits for the main thread.
 type application struct {
-	cfgPath          string
-	fallbackSettings bool // fixed at startup; the session cannot persist history preferences
-	configWriteMu    sync.Mutex
+	cfgPath       string // Empty when startup could not load the user settings.
+	configWriteMu sync.Mutex
 
 	mu              sync.Mutex
 	cfg             config.Settings
@@ -93,14 +91,23 @@ func (a *application) isQuitting() bool {
 	return a.quitting
 }
 
-// ready assembles the app once mygo is up: settings, bubbles, hotkeys
-// and the tray. It runs on the main thread.
+// Return a writable path only after loading the user's own settings succeeds.
+func loadUserSettings(dir string, pathErr error) (config.Settings, string, error) {
+	if pathErr != nil {
+		return config.Default(), "", fmt.Errorf("locate user settings: %w", pathErr)
+	}
+	path := filepath.Join(dir, "settings.json")
+	cfg, err := config.Load(path)
+	if err != nil {
+		return cfg, "", err
+	}
+	return cfg, path, nil
+}
+
+// ready assembles the app on the main thread once MyGo is up.
 func (a *application) ready() {
 	dir, pathErr := mygo.App.Path(mygo.PathUserData)
-	if pathErr != nil {
-		log.Printf("user data path: %v", pathErr)
-		dir = "."
-	} else {
+	if pathErr == nil {
 		library, err := mdict.OpenLibrary(filepath.Join(dir, "mdict-paths.json"))
 		if err == nil {
 			err = mygo.Protocol.Handle(mdict.Scheme, library)
@@ -115,22 +122,22 @@ func (a *application) ready() {
 			})
 		}
 	}
-	a.cfgPath = filepath.Join(dir, "settings.json")
-	cfg, err := config.Load(a.cfgPath)
+	cfg, path, err := loadUserSettings(dir, pathErr)
+	a.cfgPath = path
 	if err != nil {
 		log.Printf("settings: %v", err)
-		// Keep fallback settings writes away from the unread user-data file.
-		a.cfgPath = "settings.json"
+		a.notify("Sotto", usermessage.Format("无法加载设置", err))
 	}
-	a.fallbackSettings = pathErr != nil || err != nil
 	cfg.Hotkeys = canonicalHotkeys(cfg.Hotkeys)
 	a.cfg = cfg
-	mygo.Theme.SetSource(mygo.ThemeSource(cfg.Theme))
+	mygo.Theme.SetSource(mygo.ThemeSource(cfg.Appearance.Theme))
 	a.startHistory(cfg.History)
 
-	updater.SetAutomaticChecks(cfg.AutoUpdate)
-	if err := mygo.App.SetOpenAtLogin(cfg.OpenAtLogin); err != nil {
-		log.Printf("set open at login: %v", err)
+	updater.SetAutomaticChecks(cfg.App.AutoUpdate)
+	if a.cfgPath != "" {
+		if err := mygo.App.SetOpenAtLogin(cfg.App.OpenAtLogin); err != nil {
+			log.Printf("set open at login: %v", err)
+		}
 	}
 	// A tray app: the last window closing hides to the tray, it does not
 	// quit. Without a listener mygo quits; with one it keeps running.
@@ -166,8 +173,8 @@ func (a *application) ready() {
 	})
 	mygo.Screen.OnDisplaysChanged(a.bubbles.RefreshDisplays)
 	a.overlays.AdjustBodyFontSize = a.adjustBodyFontSize
-	a.overlays.SetBodyFontSize(cfg.BodyFontSize)
-	a.overlays.SetAutoHide(cfg.MinimalAutoHide)
+	a.overlays.SetBodyFontSize(cfg.Appearance.BodyFontSize)
+	a.overlays.SetAutoHide(cfg.Translation.Minimal.AutoHide)
 	mygo.Screen.OnDisplaysChanged(a.overlays.RefreshDisplays)
 	a.snip.IsQuitting = a.isQuitting
 	a.snip.Done = a.snipDone
@@ -203,15 +210,14 @@ func (a *application) updateSettings(s config.Settings) error {
 	defer a.configWriteMu.Unlock()
 
 	current := a.settings()
-	s.MinimalTranslation = current.MinimalTranslation
-	s.OpenAtLogin = current.OpenAtLogin
+	s.Translation.Mode = current.Translation.Mode
+	s.Translation.Instructions = current.Translation.Instructions
+	s.App.OpenAtLogin = current.App.OpenAtLogin
 	s.History = current.History
 	s.Hotkeys = current.Hotkeys
-	s.BodyFontSize = current.BodyFontSize
+	s.Appearance.BodyFontSize = current.Appearance.BodyFontSize
 	// The ordinary form owns the service list. Editors save their options separately.
-	current.Services.Enabled = s.Services.Enabled
-	current.Services.Order = s.Services.Order
-	s.Services = current.Services
+	s.Services = current.Services.ApplyLayout(s.Services)
 	return a.saveSettings(config.Normalize(s))
 }
 
@@ -225,15 +231,15 @@ func (a *application) updateMinimalTranslation(update func(bool) bool) (bool, er
 	defer a.configWriteMu.Unlock()
 
 	cfg := a.settings()
-	previous := cfg.MinimalTranslation
-	cfg.MinimalTranslation = update(previous)
-	if cfg.MinimalTranslation == previous {
+	previous := cfg.Translation.IsMinimal()
+	cfg.Translation.SetMinimal(update(previous))
+	if cfg.Translation.IsMinimal() == previous {
 		return previous, nil
 	}
 	if err := a.saveSettings(cfg); err != nil {
 		return previous, err
 	}
-	return cfg.MinimalTranslation, nil
+	return cfg.Translation.IsMinimal(), nil
 }
 
 // saveSettings commits settings while the caller holds configWriteMu.
@@ -245,7 +251,12 @@ func (a *application) saveSettings(s config.Settings) error {
 	return nil
 }
 
+var errSettingsReadOnly = usermessage.New("本次启动未能加载设置，请解决文件问题后重启 Sotto")
+
 func (a *application) persistSettings(s config.Settings) error {
+	if a.cfgPath == "" {
+		return errSettingsReadOnly
+	}
 	if err := config.Save(a.cfgPath, s); err != nil {
 		log.Printf("save settings: %v", err)
 		return fmt.Errorf("save settings: %w", err)
@@ -260,25 +271,25 @@ func (a *application) applySettings(s config.Settings) {
 	a.cfg = s
 	a.mu.Unlock()
 
-	if s.AutoUpdate != old.AutoUpdate {
-		updater.SetAutomaticChecks(s.AutoUpdate)
+	if s.App.AutoUpdate != old.App.AutoUpdate {
+		updater.SetAutomaticChecks(s.App.AutoUpdate)
 	}
-	if s.Theme != old.Theme && mygo.App.IsReady() {
-		mygo.Theme.SetSource(mygo.ThemeSource(s.Theme))
+	if s.Appearance.Theme != old.Appearance.Theme && mygo.App.IsReady() {
+		mygo.Theme.SetSource(mygo.ThemeSource(s.Appearance.Theme))
 	}
-	if s.Bubble.AutoHide != old.Bubble.AutoHide {
-		a.bubbles.SetAutoHide(s.Bubble.AutoHide)
+	if s.Translation.Bubble.AutoHide != old.Translation.Bubble.AutoHide {
+		a.bubbles.SetAutoHide(s.Translation.Bubble.AutoHide)
 	}
-	if s.MinimalAutoHide != old.MinimalAutoHide && mygo.App.IsReady() {
-		mygo.RunOnMain(func() { a.overlays.SetAutoHide(s.MinimalAutoHide) })
+	if s.Translation.Minimal.AutoHide != old.Translation.Minimal.AutoHide && mygo.App.IsReady() {
+		mygo.RunOnMain(func() { a.overlays.SetAutoHide(s.Translation.Minimal.AutoHide) })
 	}
-	if s.BodyFontSize != old.BodyFontSize && mygo.App.IsReady() {
-		mygo.RunOnMain(func() { a.overlays.SetBodyFontSize(s.BodyFontSize) })
+	if s.Appearance.BodyFontSize != old.Appearance.BodyFontSize && mygo.App.IsReady() {
+		mygo.RunOnMain(func() { a.overlays.SetBodyFontSize(s.Appearance.BodyFontSize) })
 	}
-	if s.MinimalTranslation != old.MinimalTranslation && mygo.App.IsReady() {
+	if s.Translation.IsMinimal() != old.Translation.IsMinimal() && mygo.App.IsReady() {
 		mygo.RunOnMain(a.refreshTrayMode)
 	}
-	if s.SelectionButton != old.SelectionButton && mygo.App.IsReady() {
+	if s.Selection.ShowButton != old.Selection.ShowButton && mygo.App.IsReady() {
 		mygo.RunOnMain(a.updateSelectionButton)
 	}
 	// Publish only after registration and persistence have succeeded.
@@ -328,7 +339,7 @@ func (a *application) startEntryWithSelection(action string, grab func(context.C
 	case "selection":
 		if grab == nil {
 			cfg := a.settings()
-			grab = selection.Prepare(cfg.Hotkeys.Selection, cfg.ProtectClipboard)
+			grab = selection.Prepare(cfg.Hotkeys.Selection, cfg.Selection.ProtectClipboard)
 		}
 		a.snip.Hide()
 		a.bubbles.HideTransient()
@@ -342,10 +353,10 @@ func (a *application) startEntryWithSelection(action string, grab func(context.C
 
 func (a *application) beginEntry(action string) *entryTask {
 	cfg := a.settings()
-	if cfg.MinimalAutoHide {
+	if cfg.Translation.Minimal.AutoHide {
 		a.stopMinimalJobs()
 	}
-	task := a.entry.begin(action != "panel" && action != bubble.TriggerOCRText && cfg.MinimalTranslation)
+	task := a.entry.begin(action != "panel" && action != bubble.TriggerOCRText && cfg.Translation.IsMinimal())
 	task.ocrText = action == bubble.TriggerOCRText
 	return task
 }
@@ -456,7 +467,7 @@ func selectionFeedback(err error, minimal bool) bubble.TaskStatus {
 }
 
 func (a *application) trayOptions() mygo.TrayOptions {
-	return platform.TrayOptions(a.settings().MinimalTranslation)
+	return platform.TrayOptions(a.settings().Translation.IsMinimal())
 }
 
 const trayMenuOnDemand = runtime.GOOS == "darwin" || runtime.GOOS == "windows"
@@ -484,7 +495,7 @@ func (a *application) onTrayClick() {
 	if a.isQuitting() {
 		return
 	}
-	switch a.settings().TrayClickAction {
+	switch a.settings().App.TrayClickAction {
 	case config.TrayActionOcr:
 		a.startEntry("ocr")
 	case config.TrayActionHistory:
@@ -510,7 +521,7 @@ func (a *application) onTrayClick() {
 const trayAutoDismissWindow = 800 * time.Millisecond
 
 func (a *application) recordTrayAutoDismiss(kind string, press selection.PrimaryPress) {
-	if press.At.IsZero() || a.settings().TrayClickAction != kind {
+	if press.At.IsZero() || a.settings().App.TrayClickAction != kind {
 		return
 	}
 	a.lastTrayDismiss = trayAutoDismiss{kind: kind, press: press}
@@ -607,7 +618,7 @@ func (a *application) trayTranslationItems() []*mygo.MenuItem {
 	a.mu.Lock()
 	panelKey, ocrKey, selectionKey := a.hotkeys["panel"], a.hotkeys["ocr"], a.hotkeys["selection"]
 	selectionConfigured := a.cfg.Hotkeys.Selection != ""
-	modeKey, minimal := a.hotkeys["minimalTranslation"], a.cfg.MinimalTranslation
+	modeKey, minimal := a.hotkeys["minimalTranslation"], a.cfg.Translation.IsMinimal()
 	historyKey := a.hotkeys["history"]
 	a.mu.Unlock()
 
@@ -647,8 +658,8 @@ func (a *application) commitOpenAtLogin(open bool, setLoginItem func(bool) error
 	defer a.configWriteMu.Unlock()
 
 	cfg := a.settings()
-	if cfg.OpenAtLogin != open {
-		cfg.OpenAtLogin = open
+	if cfg.App.OpenAtLogin != open {
+		cfg.App.OpenAtLogin = open
 		if err := a.saveSettings(cfg); err != nil {
 			return err
 		}
@@ -801,11 +812,11 @@ func (a *application) adjustBodyFontSize(step int) {
 func (a *application) setBodyFontSize(size int) error {
 	a.configWriteMu.Lock()
 	cfg := a.settings()
-	if cfg.BodyFontSize == size {
+	if cfg.Appearance.BodyFontSize == size {
 		a.configWriteMu.Unlock()
 		return nil
 	}
-	cfg.BodyFontSize = size
+	cfg.Appearance.BodyFontSize = size
 	err := a.saveSettings(cfg)
 	a.configWriteMu.Unlock()
 	if err != nil && mygo.App.IsReady() {
@@ -895,32 +906,28 @@ func (a *application) runTranslation(win *mygo.Window, req bubble.RunReq) {
 		}
 		return
 	}
-	record := a.beginHistory(req.Text, request, cfg.Services.Order)
-	credentials, err := a.translationCredentials(ctx, &cfg.Services, req.Service)
+	record := a.beginHistory(req.Text, request, cfg.Services.IDs())
+	credentials, err := a.translationCredentials(ctx, &cfg, req.Service)
 	if err != nil {
 		record.Done()
 		a.bubbles.FinishRun(win, req.ReqID)
 		return
 	}
-	services := cfg.Services.Enabled
-	if req.Service != "" {
-		cfg.Services.Enabled = nil
-		if slices.Contains(services, req.Service) {
-			cfg.Services.Enabled = []string{req.Service}
-		}
-	}
-	meta := bubble.RunMetaMsg{ReqID: req.ReqID, SourceLang: request.SourceLang, TargetLang: request.TargetLang, Services: services}
+	meta := bubble.RunMetaMsg{ReqID: req.ReqID, SourceLang: request.SourceLang, TargetLang: request.TargetLang, Services: cfg.Services.ActiveIDs()}
 	if !a.bubbles.PushMeta(win, meta, req.Service) {
 		record.Done()
 		a.bubbles.FinishRun(win, req.ReqID)
 		return
 	}
-	if req.Service != "" && !slices.Contains(services, req.Service) {
-		record.Done()
-		msg := bubble.TranslationUpdateMsg{ReqID: req.ReqID, Service: req.Service, Err: "该服务当前不可用，请检查设置"}
-		a.bubbles.PushResult(win, msg)
-		a.bubbles.FinishRun(win, req.ReqID)
-		return
+	if req.Service != "" {
+		if !cfg.Services.IsEnabled(req.Service) {
+			record.Done()
+			msg := bubble.TranslationUpdateMsg{ReqID: req.ReqID, Service: req.Service, Err: "该服务当前不可用，请检查设置"}
+			a.bubbles.PushResult(win, msg)
+			a.bubbles.FinishRun(win, req.ReqID)
+			return
+		}
+		cfg.Services = cfg.Services.WithEnabled(req.Service)
 	}
 	var writes sync.WaitGroup
 	defer record.Done()
@@ -957,7 +964,7 @@ func prepareTranslationRequest(text, source, target string, cfg config.Settings)
 	if err := translate.ValidateInput(text); err != nil {
 		return translate.Request{}, err
 	}
-	text = strings.TrimSpace(translate.PrepareSource(text, cfg.Identifier))
+	text = strings.TrimSpace(translate.PrepareSource(text, cfg.Translation.Input))
 	if text == "" {
 		return translate.Request{}, translate.ErrEmptySource
 	}
@@ -967,7 +974,7 @@ func prepareTranslationRequest(text, source, target string, cfg config.Settings)
 	script, dominant := langdetect.Detect(text)
 	// Identifiers translate better as words: getUserInfo goes to the
 	// services as "get User Info".
-	if cfg.Identifier.AutoSplit && script == "latin" && naming.DetectStyle(text) != naming.None {
+	if cfg.Translation.Input.SplitIdentifiers && script == "latin" && naming.DetectStyle(text) != naming.None {
 		text = strings.Join(naming.SplitWords(text), " ")
 		if err := translate.ValidateInput(text); err != nil {
 			return translate.Request{}, err
@@ -977,7 +984,7 @@ func prepareTranslationRequest(text, source, target string, cfg config.Settings)
 		source = "auto"
 	}
 	return translate.Request{
-		Text: text, SourceLang: source, TargetLang: resolveTarget(dominant, target, cfg.TargetLanguage),
+		Text: text, SourceLang: source, TargetLang: resolveTarget(dominant, target, cfg.Translation.TargetLanguage),
 	}, nil
 }
 

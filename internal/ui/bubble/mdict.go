@@ -122,7 +122,7 @@ func (v *bubbleView) selectMDict(id string) {
 }
 
 func (v *bubbleView) mdictZoom() float64 {
-	return float64(config.NormalizeBodyFontSize(v.settings.BodyFontSize)) / config.DefaultBodyFontSize
+	return float64(config.NormalizeBodyFontSize(v.settings.Appearance.BodyFontSize)) / config.DefaultBodyFontSize
 }
 
 func (v *bubbleView) renderMDict(c *ui.Context, p bubblePalette, hit *translate.MDictHit) {
@@ -142,7 +142,7 @@ func (v *bubbleView) renderMDict(c *ui.Context, p bubblePalette, hit *translate.
 			ui.Text(c, "此词条没有纯文本释义").FontSize(13).TextColor(p.muted)
 		} else {
 			ui.Text(c, hit.Definition).Selectable().
-				FontSize(float32(config.NormalizeBodyFontSize(v.settings.BodyFontSize))).
+				FontSize(float32(config.NormalizeBodyFontSize(v.settings.Appearance.BodyFontSize))).
 				LineHeight(design.BubbleResultLineHeight).TextColor(p.fg).SelectionColor(p.selection)
 		}
 		if v.mdict.failed {

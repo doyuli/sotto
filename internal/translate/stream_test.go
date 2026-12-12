@@ -41,8 +41,8 @@ func TestChatStreamArrivesBeforeCompletion(t *testing.T) {
 			}))
 			defer server.Close()
 			cfg := config.Default()
-			cfg.Services.Enabled = []string{name}
-			cfg.Services.OpenAI.BaseURL = server.URL
+			cfg.Services = cfg.Services.WithEnabled(name)
+			cfg.Services.Find("openai").BaseURL = server.URL
 			var translator Translator = OpenAI{Client: server.Client()}
 			if name == "index-translate" {
 				translator = IndexTranslate{Client: server.Client(), Endpoint: server.URL}
@@ -106,7 +106,7 @@ func TestChatStreamFailuresKeepPartialText(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, prefix+tc.tail) }))
 			defer server.Close()
 			cfg := config.Default()
-			cfg.Services.Enabled = []string{"index-translate"}
+			cfg.Services = cfg.Services.WithEnabled("index-translate")
 			var got []Result
 			RunWith(context.Background(), []Translator{IndexTranslate{Client: server.Client(), Endpoint: server.URL}}, cfg, nil, Request{Text: "hello", TargetLang: "en"}, func(res Result) { got = append(got, res) })
 			last := got[len(got)-1]
@@ -148,7 +148,7 @@ func TestChatStreamCancellation(t *testing.T) {
 	}))
 	defer server.Close()
 	cfg := config.Default()
-	cfg.Services.Enabled = []string{"index-translate"}
+	cfg.Services = cfg.Services.WithEnabled("index-translate")
 	var got []Result
 	RunWith(ctx, []Translator{IndexTranslate{Client: server.Client(), Endpoint: server.URL}}, cfg, nil, Request{Text: "hi", TargetLang: "en"}, func(res Result) { got = append(got, res); cancel() })
 	if len(got) != 1 || !got[0].Streaming {
@@ -187,7 +187,7 @@ func TestStreamingLongTextMergesProgressAndErrors(t *testing.T) {
 		s := &streamChunks{fail: fail}
 		var got []string
 		cfg := config.Default()
-		cfg.Services.Enabled = []string{s.Name()}
+		cfg.Services = config.ServiceSettings{{ID: s.Name(), Enabled: true}}
 		var res Result
 		RunWith(context.Background(), []Translator{s}, cfg, nil, Request{Text: strings.Repeat("字", maxChunkRunes+1)}, func(r Result) {
 			if r.Streaming {
@@ -218,7 +218,7 @@ func TestChatStreamAllowsLargeReasoningEnvelope(t *testing.T) {
 	}))
 	defer server.Close()
 	cfg := config.Default()
-	cfg.Services.OpenAI.BaseURL = server.URL
+	cfg.Services.Find("openai").BaseURL = server.URL
 	var progress []string
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -270,7 +270,7 @@ func TestChatJSONFallbackRemainsBounded(t *testing.T) {
 	}))
 	defer server.Close()
 	cfg := config.Default()
-	cfg.Services.OpenAI.BaseURL = server.URL
+	cfg.Services.Find("openai").BaseURL = server.URL
 	res, err := (OpenAI{Client: server.Client()}).Translate(context.Background(),
 		Request{Text: "hi", TargetLang: "zh-HANS"}, fakeKeys{keys.OpenAIKey: "test"}, cfg)
 	if res.Text != "" || err == nil || !strings.Contains(err.Error(), "响应过大") {

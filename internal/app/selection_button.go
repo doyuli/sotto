@@ -48,7 +48,7 @@ type selectionPointerInput struct {
 
 func (a *application) updateSelectionButton() {
 	b := &a.selectionButton
-	if !a.settings().SelectionButton {
+	if !a.settings().Selection.ShowButton {
 		b.shutdown()
 		return
 	}
@@ -204,8 +204,8 @@ func (a *application) handleSelectionPointer(watch *selectionButtonWatch, event 
 	ctx, cancel := context.WithDeadline(context.Background(), event.At.Add(selectionReadTimeout))
 	b.cancel = cancel
 	cfg := a.settings()
-	read, checkSource := selection.PreparePassive(cfg.ProtectClipboard)
-	if !cfg.MinimalTranslation {
+	read, checkSource := selection.PreparePassive(cfg.Selection.ProtectClipboard)
+	if !cfg.Translation.IsMinimal() {
 		ctx = selection.WithReplacement(ctx)
 	}
 	go func() {
@@ -297,7 +297,7 @@ func (a *application) showSelectionButton(point mygo.Point, pending *confirmedBu
 	if b.win == nil {
 		var w *mygo.Window
 		translate := func() {
-			if b.win == w && w.IsVisible() && b.pending != nil && a.settings().SelectionButton && !a.isQuitting() {
+			if b.win == w && w.IsVisible() && b.pending != nil && a.settings().Selection.ShowButton && !a.isQuitting() {
 				// Transfer ownership before the entry dismisses the button.
 				pending := b.pending
 				b.pending = nil

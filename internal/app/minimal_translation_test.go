@@ -110,7 +110,7 @@ func TestMinimalJobsOutliveTheirEntries(t *testing.T) {
 func TestMinimalJobsSurviveModeSwitch(t *testing.T) {
 	// Switching while acquiring input or streaming used to discard both translations.
 	cfg := config.Default()
-	cfg.MinimalTranslation = true
+	cfg.Translation.SetMinimal(true)
 	a := &application{cfg: cfg, cfgPath: filepath.Join(t.TempDir(), "settings.json"), bubbles: bubble.NewManager(nil, bubble.Actions{})}
 	streaming := a.entry.begin(true)
 	ctx, ok := a.beginMinimalJob(streaming)
@@ -134,7 +134,7 @@ func TestNewEntryDismissesAutoHidingMinimalResults(t *testing.T) {
 	for _, action := range []string{"panel", "selection", "ocr", "ocrText"} {
 		t.Run(action, func(t *testing.T) {
 			for _, autoHide := range []bool{true, false} {
-				a := &application{cfg: config.Settings{MinimalTranslation: true, MinimalAutoHide: autoHide}}
+				a := &application{cfg: config.Settings{Translation: config.TranslationSettings{Mode: config.ModeMinimal, Minimal: config.BubbleSettings{AutoHide: autoHide}}}}
 				task := a.beginEntry("selection")
 				ctx, ok := a.beginMinimalJob(task)
 				if !ok {
@@ -170,24 +170,24 @@ func TestStoppedMinimalJobsRejectLateResults(t *testing.T) {
 
 func TestMinimalTranslationOnlyReadsFirstEnabledProvider(t *testing.T) {
 	cfg := config.Default()
-	cfg.Services.Enabled = []string{"azure", "openai", "dictionary"}
-	cfg.Services.Order = []string{"dictionary", "google", "openai", "azure"}
+	cfg.Services = cfg.Services.WithEnabled("azure", "openai", "dictionary")
+	cfg.Services = cfg.Services.Reorder("dictionary", "google", "openai", "azure")
 	keyring := &minimalTestKeyring{serviceTestKeyring: serviceTestKeyring{
 		values: map[string]string{keys.OpenAIKey: "openai", keys.AzureKey: "azure", keys.AzureRegion: "region"},
 	}}
 	a := &application{cfg: cfg, keys: keyring}
 	got, err := a.prepareMinimalRequest(t.Context(), "测试文本")
-	if err != nil || !slices.Equal(got.settings.Services.Enabled, []string{"openai"}) ||
+	if err != nil || got.provider == nil || got.provider.Name() != "openai" ||
 		!slices.Equal(keyring.read, []string{keys.OpenAIKey}) || got.request.TargetLang != "en" {
-		t.Fatalf("enabled=%v target=%s credentials=%v err=%v", got.settings.Services.Enabled, got.request.TargetLang, keyring.read, err)
+		t.Fatalf("provider=%v target=%s credentials=%v err=%v", got.provider, got.request.TargetLang, keyring.read, err)
 	}
-	a.cfg.Services.Order = []string{"azure", "openai"}
-	a.cfg.TargetLanguage = "ja"
+	a.cfg.Services = a.cfg.Services.Reorder("azure", "openai")
+	a.cfg.Translation.TargetLanguage = "ja"
 	keyring.read = nil
 	got, err = a.prepareMinimalRequest(t.Context(), "测试文本")
-	if err != nil || !slices.Equal(got.settings.Services.Enabled, []string{"azure"}) ||
+	if err != nil || got.provider == nil || got.provider.Name() != "azure" ||
 		!slices.Equal(keyring.read, []string{keys.AzureKey, keys.AzureRegion}) || got.request.TargetLang != "ja" {
-		t.Fatalf("after settings change: enabled=%v target=%s credentials=%v err=%v", got.settings.Services.Enabled, got.request.TargetLang, keyring.read, err)
+		t.Fatalf("after settings change: provider=%v target=%s credentials=%v err=%v", got.provider, got.request.TargetLang, keyring.read, err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -201,10 +201,10 @@ func TestMinimalTranslationOnlyReadsFirstEnabledProvider(t *testing.T) {
 func TestMinimalTranslationUsesUpdatedEnabledServices(t *testing.T) {
 	// The input snapshot used to exclude a newly enabled service after a settings write.
 	original := config.Default()
-	original.Services.Enabled = []string{"openai", "google"}
-	original.Services.Order = []string{"openai", "google", "youdaoweb"}
+	original.Services = original.Services.WithEnabled("openai", "google")
+	original.Services = original.Services.Reorder("openai", "google", "youdaoweb")
 	current := original
-	current.Services.Enabled = []string{"youdaoweb"}
+	current.Services = current.Services.WithEnabled("youdaoweb")
 	a := &application{cfg: current, keys: &unusedKeyring{t: t}}
 
 	provider, _, err := a.pickMinimalProvider(t.Context(), &original)
@@ -226,9 +226,9 @@ func TestMinimalTranslationSkipsUnavailableMagpie(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	cfg := config.Default()
-	cfg.Services.Magpie.Port = server.Listener.Addr().(*net.TCPAddr).Port
-	cfg.Services.Enabled = []string{"openai", "magpie", "google"}
-	cfg.Services.Order = []string{"openai", "magpie", "azure", "google"}
+	cfg.Services.Find("magpie").Port = server.Listener.Addr().(*net.TCPAddr).Port
+	cfg.Services = cfg.Services.WithEnabled("openai", "magpie", "google")
+	cfg.Services = cfg.Services.Reorder("openai", "magpie", "azure", "google")
 	keyring := &minimalTestKeyring{serviceTestKeyring: serviceTestKeyring{
 		values: map[string]string{keys.AzureKey: "azure"},
 	}}
@@ -251,7 +251,7 @@ func TestMinimalTranslationSkipsUnavailableMagpie(t *testing.T) {
 	}
 	// Azure was enabled while discovery was in flight and was absent from the original candidates.
 	a.mu.Lock()
-	a.cfg.Services.Enabled = []string{"openai", "magpie", "azure"}
+	a.cfg.Services = a.cfg.Services.WithEnabled("openai", "magpie", "azure")
 	a.mu.Unlock()
 	a.configWriteMu.Unlock()
 	released.Do(func() { close(release) })
@@ -261,7 +261,7 @@ func TestMinimalTranslationSkipsUnavailableMagpie(t *testing.T) {
 	if !slices.Equal(keyring.read, []string{keys.OpenAIKey, keys.AzureKey, keys.AzureRegion}) {
 		t.Fatalf("unexpected credential reads during fallback: %v", keyring.read)
 	}
-	a.cfg.Services.Enabled = []string{"magpie"}
+	a.cfg.Services = a.cfg.Services.WithEnabled("magpie")
 	if _, err := a.prepareMinimalRequest(t.Context(), "Hello world"); !strings.Contains(translate.UserMessage(err), "未发现 Magpie") {
 		t.Fatalf("offline Magpie without a fallback: %v", err)
 	}
@@ -270,29 +270,29 @@ func TestMinimalTranslationSkipsUnavailableMagpie(t *testing.T) {
 func TestMinimalTranslationUsesYoudaoWebAsTranslator(t *testing.T) {
 	// Minimal results show translated text, while the full bubble displays dictionary entries.
 	cfg := config.Default()
-	cfg.Services.Enabled = []string{"dictionary", "youdaoweb"}
-	cfg.Services.Order = cfg.Services.Enabled
+	cfg.Services = cfg.Services.WithEnabled("dictionary", "youdaoweb")
+	cfg.Services = cfg.Services.Reorder("dictionary", "youdaoweb")
 	a := &application{cfg: cfg, keys: &unusedKeyring{t: t}}
 	minimal, err := a.prepareMinimalRequest(t.Context(), "classical")
 	if err != nil || !minimal.request.TranslationOnly || minimal.request.Text != "classical" ||
-		!slices.Equal(minimal.settings.Services.Enabled, []string{"youdaoweb"}) {
-		t.Fatalf("minimal request = %+v, services = %v, err = %v", minimal.request, minimal.settings.Services.Enabled, err)
+		minimal.provider == nil || minimal.provider.Name() != "youdaoweb" {
+		t.Fatalf("minimal request = %+v, provider = %v, err = %v", minimal.request, minimal.provider, err)
 	}
 }
 
 func TestMinimalTranslationSkipsMissingCredentialsButReportsReadFailures(t *testing.T) {
 	// A key removed outside Settings used to block its visible first service.
 	cfg := config.Default()
-	cfg.Services.Enabled = []string{"openai", "baidu", "google", "deepl"}
-	cfg.Services.Order = slices.Clone(cfg.Services.Enabled)
+	cfg.Services = cfg.Services.WithEnabled("openai", "baidu", "google", "deepl")
+	cfg.Services = cfg.Services.Reorder("openai", "baidu", "google", "deepl")
 	keyring := &minimalTestKeyring{serviceTestKeyring: serviceTestKeyring{
 		values: map[string]string{keys.BaiduAppID: "baidu"},
 	}}
 	a := &application{cfg: cfg, keys: keyring}
 	got, err := a.prepareMinimalRequest(t.Context(), "Test input")
-	if err != nil || !slices.Equal(got.settings.Services.Enabled, []string{"google"}) ||
+	if err != nil || got.provider == nil || got.provider.Name() != "google" ||
 		!slices.Equal(keyring.read, []string{keys.OpenAIKey, keys.BaiduAppID, keys.BaiduKey}) {
-		t.Fatalf("enabled=%v credentials=%v err=%v", got.settings.Services.Enabled, keyring.read, err)
+		t.Fatalf("provider=%v credentials=%v err=%v", got.provider, keyring.read, err)
 	}
 	keyring.failRead = keys.OpenAIKey
 	keyring.read = nil
@@ -305,8 +305,8 @@ func TestMinimalTranslationSkipsMissingCredentialsButReportsReadFailures(t *test
 func TestMinimalTranslationRejectsEmptyPreparedSourceBeforeReadingCredentials(t *testing.T) {
 	// Cleaning the source can reject a request before the keyring prompts the user.
 	cfg := config.Default()
-	cfg.Identifier.StripMarkdown = true
-	cfg.Services.Enabled = []string{"openai"}
+	cfg.Translation.Input.StripMarkdown = true
+	cfg.Services = cfg.Services.WithEnabled("openai")
 	a := &application{cfg: cfg, keys: &unusedKeyring{t: t}}
 	got := a.minimalTranslation(t.Context(), "---", nil)
 	if got.Err != translate.UserMessage(translate.ErrEmptySource) {
@@ -359,9 +359,9 @@ func TestMinimalTranslationUsesBubbleLanguageRules(t *testing.T) {
 			}))
 			defer server.Close()
 			cfg := config.Default()
-			cfg.TargetLanguage = tc.configured
-			cfg.Services.Enabled = []string{"openai"}
-			cfg.Services.OpenAI.BaseURL = server.URL
+			cfg.Translation.TargetLanguage = tc.configured
+			cfg.Services = cfg.Services.WithEnabled("openai")
+			cfg.Services.Find("openai").BaseURL = server.URL
 			a := &application{cfg: cfg, keys: &serviceTestKeyring{values: map[string]string{keys.OpenAIKey: "test"}}}
 			if got := a.minimalTranslation(t.Context(), tc.text, func(string) {}); got.Text != "translated" || got.Err != "" {
 				t.Fatalf("expected provider result, got %+v", got)
@@ -402,9 +402,9 @@ func TestMinimalTranslationPublishesTextBeforeFirstProviderFinishes(t *testing.T
 	defer server.Close()
 	defer finishResponse()
 	cfg := config.Default()
-	cfg.Services.Enabled = []string{"deepl", "openai", "dictionary"}
-	cfg.Services.Order = []string{"openai", "deepl"}
-	cfg.Services.OpenAI.BaseURL = server.URL
+	cfg.Services = cfg.Services.WithEnabled("deepl", "openai", "dictionary")
+	cfg.Services = cfg.Services.Reorder("openai", "deepl")
+	cfg.Services.Find("openai").BaseURL = server.URL
 	a := &application{cfg: cfg, keys: &serviceTestKeyring{values: map[string]string{keys.OpenAIKey: "test"}}}
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()

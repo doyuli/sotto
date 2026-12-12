@@ -129,7 +129,7 @@ func TestDeepLFailureKeepsProviderBodyOutOfResult(t *testing.T) {
 			fmt.Fprint(w, "<html>upstream request details</html>")
 		})
 		cfg := config.Default()
-		cfg.Services.Enabled = []string{"deepl"}
+		cfg.Services = cfg.Services.WithEnabled("deepl")
 		var result Result
 		RunWith(context.Background(), []Translator{deepl}, cfg, fakeKeys{keys.DeeplKey: "k"},
 			Request{Text: "hello", TargetLang: "zh-HANS"}, func(r Result) { result = r })

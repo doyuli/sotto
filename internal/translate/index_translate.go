@@ -37,7 +37,7 @@ func (t IndexTranslate) translate(ctx context.Context, req Request, _ KeyStore, 
 	if target == "" {
 		return Result{}, unsupported(service, req.TargetLang)
 	}
-	prompt := indexTranslationPrompt(req, target, cfg.Services.TranslationInstructionsFor(t.Name()))
+	prompt := indexTranslationPrompt(req, target, cfg.TranslationInstructionsFor(t.Name()))
 	payload := map[string]any{
 		"model":       indexModel,
 		"messages":    []map[string]string{{"role": "user", "content": prompt}},

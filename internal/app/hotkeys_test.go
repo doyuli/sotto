@@ -109,13 +109,13 @@ func TestClearHotkeyReleasesRegistrationAndSurvivesSettingsSave(t *testing.T) {
 	if item == nil || item.Label != "划词翻译（快捷键未绑定）" || item.Accelerator != "" {
 		t.Fatalf("tray selection item = %+v", item)
 	}
-	cfg.TargetLanguage = "ja"
+	cfg.Translation.TargetLanguage = "ja"
 	if err := a.updateSettings(cfg); err != nil {
 		t.Fatal(err)
 	}
 	saved, err := config.Load(a.cfgPath)
-	if err != nil || saved.Hotkeys.Selection != "" || saved.TargetLanguage != "ja" {
-		t.Fatalf("saved shortcut = %q, language = %q, error = %v", saved.Hotkeys.Selection, saved.TargetLanguage, err)
+	if err != nil || saved.Hotkeys.Selection != "" || saved.Translation.TargetLanguage != "ja" {
+		t.Fatalf("saved shortcut = %q, language = %q, error = %v", saved.Hotkeys.Selection, saved.Translation.TargetLanguage, err)
 	}
 	backend = testShortcutRegistry{held: map[string]bool{key: true}}
 	restarted := &application{
@@ -211,7 +211,7 @@ func TestMinimalTranslationToggleSurvivesQueuedSettingsSave(t *testing.T) {
 		hotkeys: map[string]string{"minimalTranslation": accel},
 	}
 	stale := cfg
-	stale.TargetLanguage = "ja"
+	stale.Translation.TargetLanguage = "ja"
 	// A stale form must not replace any independently registered accelerator.
 	stale.Hotkeys.Panel = "Ctrl+Shift+P"
 	if item := mygo.NewMenu(a.trayTranslationItems()).ItemByID("minimalTranslation"); item == nil || item.IsChecked() {
@@ -225,8 +225,8 @@ func TestMinimalTranslationToggleSurvivesQueuedSettingsSave(t *testing.T) {
 		t.Fatal(err)
 	}
 	saved, err := config.Load(a.cfgPath)
-	if err != nil || !saved.MinimalTranslation || saved.TargetLanguage != "ja" || saved.Hotkeys != cfg.Hotkeys || !a.settings().MinimalTranslation {
-		t.Fatalf("saved mode=%v language=%s err=%v", saved.MinimalTranslation, saved.TargetLanguage, err)
+	if err != nil || !saved.Translation.IsMinimal() || saved.Translation.TargetLanguage != "ja" || saved.Hotkeys != cfg.Hotkeys || !a.settings().Translation.IsMinimal() {
+		t.Fatalf("saved mode=%v language=%s err=%v", saved.Translation.IsMinimal(), saved.Translation.TargetLanguage, err)
 	}
 	item := mygo.NewMenu(a.trayTranslationItems()).ItemByID("minimalTranslation")
 	if item == nil || !item.IsChecked() || !bytes.Equal(a.trayOptions().Icon, resources.TrayOutline) {
@@ -266,11 +266,11 @@ func TestSettingsViewReceivesModeToggleBeforeWindowCreation(t *testing.T) {
 func TestMinimalTranslationToggleKeepsModeOnSaveFailure(t *testing.T) {
 	// A failed write must leave the active mode at its previous value.
 	cfg := config.Default()
-	cfg.MinimalTranslation = true
+	cfg.Translation.SetMinimal(true)
 	a := &application{cfg: cfg, cfgPath: filepath.Join(t.TempDir(), "missing", "settings.json")}
 	enabled, err := a.updateMinimalTranslation(func(current bool) bool { return !current })
-	if err == nil || !enabled || !a.settings().MinimalTranslation {
-		t.Fatalf("toggle enabled=%v err=%v, active mode=%v", enabled, err, a.settings().MinimalTranslation)
+	if err == nil || !enabled || !a.settings().Translation.IsMinimal() {
+		t.Fatalf("toggle enabled=%v err=%v, active mode=%v", enabled, err, a.settings().Translation.IsMinimal())
 	}
 }
 

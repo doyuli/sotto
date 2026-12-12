@@ -37,7 +37,7 @@ func TestZhipuRequest(t *testing.T) {
 	}))
 	defer server.Close()
 	cfg := config.Default()
-	cfg.Services.OpenAI = config.OpenAIOptions{BaseURL: "https://invalid.example", Model: "unrelated-model"}
+	cfg.Services.Find("openai").ServiceOptions = config.ServiceOptions{BaseURL: "https://invalid.example", Model: "unrelated-model"}
 	res, err := (Zhipu{Client: server.Client(), Endpoint: server.URL + "/api/paas/v4/chat/completions"}).Translate(context.Background(),
 		Request{Text: "Bonjour !", SourceLang: "fr", TargetLang: "zh-HANS"},
 		fakeKeys{keys.ZhipuKey: "zhipu-key", keys.OpenAIKey: "unrelated-key", keys.SiliconFlowKey: "silicon-key"}, cfg)

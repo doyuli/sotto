@@ -91,10 +91,8 @@ func defaultTranslators(library *mdict.Library) []Translator {
 
 func translatorsFor(services config.ServiceSettings, library *mdict.Library) []Translator {
 	all := defaultTranslators(library)
-	for _, item := range services.OpenAICompatible {
-		if item.ID != "" {
-			all = append(all, OpenAI{ID: item.ID})
-		}
+	for _, id := range services.OpenAICompatibleIDs() {
+		all = append(all, OpenAI{ID: id})
 	}
 	return all
 }
@@ -119,8 +117,8 @@ func Configured(cfg config.Settings, k KeyStore) []string {
 
 // EnabledProviders follows the configured card order, excluding the dictionary.
 func EnabledProviders(settings config.ServiceSettings) []Translator {
-	return slices.DeleteFunc(orderTranslators(translatorsFor(settings, nil), settings.Order), func(service Translator) bool {
-		return service.Name() == "dictionary" || !contains(settings.Enabled, service.Name())
+	return slices.DeleteFunc(enabledTranslators(translatorsFor(settings, nil), settings), func(service Translator) bool {
+		return service.Name() == "dictionary"
 	})
 }
 
@@ -153,10 +151,7 @@ func Test(ctx context.Context, name string, cfg config.Settings, k KeyStore) err
 func RunWith(ctx context.Context, all []Translator, cfg config.Settings, k KeyStore, req Request, emit func(Result)) {
 	parts, inputErr := prepareParts(req.Text)
 	var wg sync.WaitGroup
-	for _, t := range orderTranslators(all, cfg.Services.Order) {
-		if !contains(cfg.Services.Enabled, t.Name()) {
-			continue
-		}
+	for _, t := range enabledTranslators(all, cfg.Services) {
 		if inputErr != nil {
 			if ctx.Err() == nil {
 				emit(Result{Service: t.Name(), Err: UserMessage(inputErr)})
@@ -257,7 +252,7 @@ func translateParts(ctx context.Context, t Translator, req Request, k KeyStore, 
 		// Even a one-word chunk belongs to the full translation.
 		req.TranslationOnly = true
 		if magpie, ok := t.(Magpie); ok {
-			resolved, err := magpie.Connect(ctx, cfg.Services.Magpie)
+			resolved, err := magpie.Connect(ctx, cfg.Services.MagpieOptions())
 			if err != nil {
 				return Result{Service: t.Name()}, err
 			}
@@ -338,21 +333,18 @@ func translateParts(ctx context.Context, t Translator, req Request, k KeyStore, 
 	return result, nil
 }
 
-// orderTranslators puts the services in the card order, appending any the
-// order does not name.
-func orderTranslators(all []Translator, order []string) []Translator {
+// enabledTranslators matches configured entries to available implementations.
+func enabledTranslators(all []Translator, services config.ServiceSettings) []Translator {
 	out := make([]Translator, 0, len(all))
-	for _, name := range order {
-		for _, t := range all {
-			if t.Name() == name {
-				out = append(out, t)
+	for _, item := range services {
+		if !item.Enabled {
+			continue
+		}
+		for _, translator := range all {
+			if translator.Name() == item.ID {
+				out = append(out, translator)
 				break
 			}
-		}
-	}
-	for _, t := range all {
-		if !contains(order, t.Name()) {
-			out = append(out, t)
 		}
 	}
 	return out
@@ -389,15 +381,6 @@ func UserMessage(err error) string {
 	}
 }
 
-func contains(xs []string, x string) bool {
-	for _, v := range xs {
-		if v == x {
-			return true
-		}
-	}
-	return false
-}
-
 // unsupported reports a language the service cannot translate to.
 func unsupported(service, code string) error {
 	return fmt.Errorf("%s: 不支持的目标语言 %q", service, code)
@@ -415,8 +398,8 @@ func credentialError(k KeyStore, service string) error {
 // credential. It never reads unrelated entries from the system keyring.
 func WithoutCredential(cfg config.Settings, name string) []string {
 	var enabled []string
-	for _, t := range orderTranslators(translatorsFor(cfg.Services, nil), cfg.Services.Order) {
-		if contains(cfg.Services.Enabled, t.Name()) && t.Available(deletedCredential(name), cfg) {
+	for _, t := range enabledTranslators(translatorsFor(cfg.Services, nil), cfg.Services) {
+		if t.Available(deletedCredential(name), cfg) {
 			enabled = append(enabled, t.Name())
 		}
 	}

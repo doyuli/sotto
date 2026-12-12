@@ -11,7 +11,7 @@ import (
 func TestBubbleAutomaticTargetAcrossSubmissions(t *testing.T) {
 	// Resolved metadata used to turn the next automatic submission into a fixed target.
 	cfg := testBubbleConfig()
-	cfg.TargetLanguage = "auto"
+	cfg.Translation.TargetLanguage = "auto"
 	var req RunReq
 	var spokenLang string
 	v := newBubbleView(1, cfg, bubbleViewActions{
@@ -28,7 +28,7 @@ func TestBubbleAutomaticTargetAcrossSubmissions(t *testing.T) {
 	if req.TargetLang != "auto" || req.Text != "早安" {
 		t.Fatalf("first submission = %+v", req)
 	}
-	v.applyMeta(RunMetaMsg{ReqID: req.ReqID, TargetLang: "en", Services: cfg.Services.Enabled})
+	v.applyMeta(RunMetaMsg{ReqID: req.ReqID, TargetLang: "en", Services: cfg.Services.EnabledIDs()})
 	v.applyResult(TranslationUpdateMsg{ReqID: req.ReqID, Service: "google", Text: "Good morning", DetectedLang: "zh"})
 	v.applyResult(TranslationUpdateMsg{ReqID: req.ReqID, Service: "baidu", Err: "超时"})
 	tt.Frame()
@@ -38,7 +38,7 @@ func TestBubbleAutomaticTargetAcrossSubmissions(t *testing.T) {
 	if err := tt.Click("重试"); err != nil || req.Service != "baidu" || req.TargetLang != "en" {
 		t.Fatalf("card retry = %+v, err=%v", req, err)
 	}
-	v.applyMeta(RunMetaMsg{ReqID: req.ReqID, TargetLang: "en", Services: cfg.Services.Enabled})
+	v.applyMeta(RunMetaMsg{ReqID: req.ReqID, TargetLang: "en", Services: cfg.Services.EnabledIDs()})
 	if err := tt.Click("要翻译的原文"); err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func TestBubbleAutomaticTargetAcrossSubmissions(t *testing.T) {
 	if req.Text != "Good morning" || req.TargetLang != "auto" || req.Service != "" {
 		t.Fatalf("next full submission = %+v", req)
 	}
-	v.applyMeta(RunMetaMsg{ReqID: req.ReqID, TargetLang: "zh-HANS", Services: cfg.Services.Enabled})
+	v.applyMeta(RunMetaMsg{ReqID: req.ReqID, TargetLang: "zh-HANS", Services: cfg.Services.EnabledIDs()})
 	v.applyResult(TranslationUpdateMsg{ReqID: req.ReqID, Service: "google", Text: "早安", DetectedLang: "en"})
 	tt.Frame()
 	if err := tt.Click("交换语言"); err != nil || req.SourceLang != "zh-HANS" || req.TargetLang != "en" {
@@ -59,11 +59,11 @@ func TestBubbleAutomaticTargetAcrossSubmissions(t *testing.T) {
 func TestBubbleCanLockResolvedTarget(t *testing.T) {
 	// Selecting the displayed translation language must also leave automatic mode.
 	cfg := testBubbleConfig()
-	cfg.TargetLanguage = "auto"
+	cfg.Translation.TargetLanguage = "auto"
 	var runs []RunReq
 	v := newBubbleView(1, cfg, bubbleViewActions{run: func(r RunReq) { runs = append(runs, r) }})
 	v.applyState(BubbleState{SessionID: "lock", ReqID: "first", Trigger: "selection", Text: "早安", Settings: cfg}, false)
-	v.applyMeta(RunMetaMsg{ReqID: "first", TargetLang: "en", Services: cfg.Services.Enabled})
+	v.applyMeta(RunMetaMsg{ReqID: "first", TargetLang: "en", Services: cfg.Services.EnabledIDs()})
 	tt := ui.NewTester(v.render, 480, 700)
 	if err := tt.Click("目标语言"); err != nil {
 		t.Fatal(err)
@@ -209,7 +209,7 @@ func TestBubbleOpeningFitsStatusActions(t *testing.T) {
 	} {
 		t.Run(tc.action, func(t *testing.T) {
 			cfg := testBubbleConfig()
-			cfg.BodyFontSize = config.MaxBodyFontSize
+			cfg.Appearance.BodyFontSize = config.MaxBodyFontSize
 			clicks := 0
 			v := newBubbleView(1, cfg, bubbleViewActions{
 				close:    func(string, int64, int64) bool { clicks++; return true },

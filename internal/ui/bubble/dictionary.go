@@ -10,7 +10,7 @@ import (
 )
 
 func (v *bubbleView) renderDictionary(c *ui.Context, p bubblePalette, service string, entry *translate.DictionaryEntry, ready bool) {
-	scale := shared.BodyFontScale(v.settings.BodyFontSize)
+	scale := shared.BodyFontScale(v.settings.Appearance.BodyFontSize)
 	ui.Text(c, entry.Word).FontSize(16 * scale).Bold().TextColor(p.fg).Selectable().SelectionColor(p.selection)
 	ui.Row(c).Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
 		hasAudio := false

@@ -76,15 +76,15 @@ func TestConfiguredChatModels(t *testing.T) {
 				}))
 				defer server.Close()
 				cfg := config.Default()
-				cfg.Services.OpenAI.Model = "unrelated-openai-model"
-				cfg.Services.SiliconFlow.Model = "unrelated-siliconflow-model"
-				cfg.Services.Zhipu.Model = "unrelated-zhipu-model"
+				cfg.Services.Find("openai").Model = "unrelated-openai-model"
+				cfg.Services.Find("siliconflow").Model = "unrelated-siliconflow-model"
+				cfg.Services.Find("zhipu").Model = "unrelated-zhipu-model"
 				var translator Translator
 				if tc.service == "siliconflow" {
-					cfg.Services.SiliconFlow.Model = tc.model
+					cfg.Services.Find("siliconflow").Model = tc.model
 					translator = SiliconFlow{Client: server.Client(), Endpoint: server.URL}
 				} else {
-					cfg.Services.Zhipu.Model = tc.model
+					cfg.Services.Find("zhipu").Model = tc.model
 					translator = Zhipu{Client: server.Client(), Endpoint: server.URL}
 				}
 				creds := fakeKeys{keys.SiliconFlowKey: "silicon-key", keys.ZhipuKey: "zhipu-key"}

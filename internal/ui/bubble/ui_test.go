@@ -15,21 +15,21 @@ import (
 
 func testBubbleConfig() config.Settings {
 	cfg := config.Default()
-	cfg.Services.Enabled = []string{"google", "baidu"}
-	cfg.Services.Order = []string{"google", "baidu"}
-	cfg.CopyFormats = []string{"lowerCamel", "snake"}
+	cfg.Services = cfg.Services.WithEnabled("google", "baidu")
+	cfg.Services = cfg.Services.Reorder("google", "baidu")
+	cfg.Translation.CopyFormats = []string{"lowerCamel", "snake"}
 	return cfg
 }
 
 func TestBubbleBodyFontZoomScalesComposerTranslationAndDictionary(t *testing.T) {
 	// Zoom must reflow original text and every part of a dictionary result.
 	cfg := testBubbleConfig()
-	cfg.Services.Enabled = []string{"google", "dictionary"}
-	cfg.Services.Order = cfg.Services.Enabled
+	cfg.Services = cfg.Services.WithEnabled("google", "dictionary")
+	cfg.Services = cfg.Services.Reorder(cfg.Services.EnabledIDs()...)
 	var v *bubbleView
 	v = newBubbleView(1, cfg, bubbleViewActions{
 		adjustBodyFontSize: func(step int) {
-			cfg.BodyFontSize = config.NormalizeBodyFontSize(cfg.BodyFontSize + step)
+			cfg.Appearance.BodyFontSize = config.NormalizeBodyFontSize(cfg.Appearance.BodyFontSize + step)
 			v.ApplySettings(cfg)
 		},
 	})
@@ -38,7 +38,7 @@ func TestBubbleBodyFontZoomScalesComposerTranslationAndDictionary(t *testing.T) 
 		Text: "classical", Trigger: "input", TargetLang: "zh-HANS", Settings: cfg,
 	}
 	v.applyState(st, true)
-	v.applyMeta(RunMetaMsg{ReqID: "zoom", Services: cfg.Services.Enabled})
+	v.applyMeta(RunMetaMsg{ReqID: "zoom", Services: cfg.Services.EnabledIDs()})
 	v.applyResult(TranslationUpdateMsg{ReqID: "zoom", Service: "google", Text: "古典的"})
 	entry := translate.DictionaryEntry{
 		Word:           "classical",
@@ -59,16 +59,16 @@ func TestBubbleBodyFontZoomScalesComposerTranslationAndDictionary(t *testing.T) 
 		heights[label] = bounds.H
 	}
 	tt.Key(ui.Cmd, ui.KeyEqual)
-	if cfg.BodyFontSize != config.DefaultBodyFontSize+1 {
-		t.Fatalf("equals shortcut selected %d DIP", cfg.BodyFontSize)
+	if cfg.Appearance.BodyFontSize != config.DefaultBodyFontSize+1 {
+		t.Fatalf("equals shortcut selected %d DIP", cfg.Appearance.BodyFontSize)
 	}
 	for range 5 {
 		tt.Key(ui.Cmd|ui.Shift, ui.KeyEqual)
 	}
 	tt.CodeDown(ui.Cmd, ui.CodeNumpadAdd)
 	tt.CodeUp(ui.Cmd, ui.CodeNumpadAdd)
-	if cfg.BodyFontSize != 21 || !tt.Focused("要翻译的原文") || v.composerText != st.Text {
-		t.Fatalf("size=%d, original text=%q, focused=%t", cfg.BodyFontSize, v.composerText, tt.Focused("要翻译的原文"))
+	if cfg.Appearance.BodyFontSize != 21 || !tt.Focused("要翻译的原文") || v.composerText != st.Text {
+		t.Fatalf("size=%d, original text=%q, focused=%t", cfg.Appearance.BodyFontSize, v.composerText, tt.Focused("要翻译的原文"))
 	}
 	for _, label := range labels {
 		if bounds, ok := tt.Find(label); !ok || bounds.H <= heights[label] {
@@ -76,7 +76,7 @@ func TestBubbleBodyFontZoomScalesComposerTranslationAndDictionary(t *testing.T) 
 		}
 	}
 	v.applyState(st, false)
-	if v.settings.BodyFontSize != 21 {
+	if v.settings.Appearance.BodyFontSize != 21 {
 		t.Fatal("an older translation snapshot restored the previous font size")
 	}
 }
@@ -111,7 +111,7 @@ func TestBubbleComposerMatchesBodyFontSize(t *testing.T) {
 		return right - left + 1
 	}
 	for _, size := range []int{config.MinBodyFontSize, config.DefaultBodyFontSize, config.MaxBodyFontSize} {
-		cfg.BodyFontSize = size
+		cfg.Appearance.BodyFontSize = size
 		v.ApplySettings(cfg)
 		tt.Frame()
 		reference := ui.NewTester(func(c *ui.Context) {
@@ -250,7 +250,7 @@ func TestBubbleCopyAfterDisablingLastNamingFormat(t *testing.T) {
 	// Removing the last format from an open bubble must leave the translation copyable.
 	const result = "User name!"
 	cfg := testBubbleConfig()
-	cfg.CopyFormats = []string{"lowerCamel"}
+	cfg.Translation.CopyFormats = []string{"lowerCamel"}
 	v := newBubbleView(1, cfg, bubbleViewActions{})
 	v.applyState(BubbleState{ID: 1, Generation: 1, SessionID: "plain-copy", ShowID: 1,
 		ReqID: "req", Trigger: "selection", Text: "用户名", TargetLang: "en", Settings: cfg}, false)
@@ -260,7 +260,7 @@ func TestBubbleCopyAfterDisablingLastNamingFormat(t *testing.T) {
 	if !tt.HasText("aB") {
 		t.Fatal("missing enabled lowerCamel format")
 	}
-	cfg.CopyFormats = []string{}
+	cfg.Translation.CopyFormats = []string{}
 	v.ApplySettings(cfg)
 	tt.Frame()
 	if tt.HasText("aB") {
@@ -842,8 +842,8 @@ func TestBubbleViewResubmitKeepsHeightUntilRunFinishes(t *testing.T) {
 			if dictionaryOnly {
 				service = "dictionary"
 			}
-			cfg.Services.Enabled = []string{service}
-			cfg.Services.Order = cfg.Services.Enabled
+			cfg.Services = cfg.Services.WithEnabled(service)
+			cfg.Services = cfg.Services.Reorder(cfg.Services.EnabledIDs()...)
 			var runs []RunReq
 			var heights []int
 			height := 240
@@ -890,7 +890,7 @@ func TestBubbleViewResubmitKeepsHeightUntilRunFinishes(t *testing.T) {
 			}
 			current := runs[1].ReqID
 			v.finishRun(runs[0].ReqID)
-			v.applyMeta(RunMetaMsg{ReqID: current, Services: cfg.Services.Enabled})
+			v.applyMeta(RunMetaMsg{ReqID: current, Services: cfg.Services.EnabledIDs()})
 			settle()
 			if !tt.Focused("要翻译的原文") {
 				t.Fatal("refresh lost composer focus")
@@ -1307,5 +1307,28 @@ func TestBubbleViewLightDarkThemeFollow(t *testing.T) {
 	backLight := tt.Image().RGBAAt(2, 235)
 	if backLight.R != lightBubblePalette.panel.R || backLight.G != lightBubblePalette.panel.G || backLight.B != lightBubblePalette.panel.B {
 		t.Fatalf("reverted light panel pixel = %+v, want %+v", backLight, lightBubblePalette.panel)
+	}
+}
+
+func TestBubbleSkipsUnknownProvider(t *testing.T) {
+	// Unknown providers never publish a result and used to leave a loading card.
+	cfg := testBubbleConfig()
+	cfg.Services = cfg.Services.WithEnabled("google")
+	cfg.Services = append(cfg.Services, config.Service{ID: "retired", Provider: "retired", Enabled: true})
+	var run RunReq
+	v := newBubbleView(1, cfg, bubbleViewActions{run: func(req RunReq) { run = req }})
+	v.applyState(BubbleState{ID: 1, Generation: 1, SessionID: "mixed", ShowID: 1, Trigger: "input", Settings: cfg}, true)
+	tt := ui.NewTester(v.render, 480, 420)
+	tt.Type("hello")
+	tt.Key(0, ui.KeyEnter)
+	if run.ReqID == "" || v.cards["retired"] != nil {
+		t.Fatalf("unexpected pending cards: %v", v.showingServices())
+	}
+	v.applyMeta(RunMetaMsg{ReqID: run.ReqID, Services: cfg.Services.ActiveIDs()})
+	v.applyResult(TranslationUpdateMsg{ReqID: run.ReqID, Service: "google", Text: "你好"})
+	v.finishRun(run.ReqID)
+	tt.Frame()
+	if !tt.HasText("你好") || len(v.showingServices()) != 1 {
+		t.Fatalf("results include an unavailable provider: %v", tt.Texts())
 	}
 }

@@ -20,6 +20,15 @@ Repeat on Windows and macOS using the same settings and the [default idle deadli
 - Dismiss the unpinned translation bubble. Translate again before its deadline and verify that the bubble stays visible across the previous deadline. Dismiss it again, wait past the deadline, and verify that the next translation can create a new bubble.
 - Play an utterance longer than the speech idle interval. Let it finish, wait a little past the deadline, and play another. Check for uninterrupted playback and correct voice selection after restart.
 
+## Settings Backup and Restore
+
+On both platforms, use a disposable OS account with test credentials and a temporary history database.
+
+- Upgrade from v0.3.11 with recording off, unlimited retention, a cleared shortcut and a custom service. Restart twice and verify the preferences and service order survive in one `settings.json`.
+- Export a settings-only backup and a backup with credentials. Verify each save dialog adds the extension once. Try an incorrect password, then the original six-character password. Cancel at each confirmation and verify the settings and keys remain unchanged.
+- Restore a backup with a different OpenAI endpoint twice, keeping the local key. Restart and check that the local address remains. Repeat with credential replacement and verify the imported address and key are paired. Check that the recovery snapshot contains no credentials.
+- Restore with **保留本机快捷键** selected. Verify the original registrations still work. Restore a shorter history retention period and verify that declining deletion leaves history and settings intact.
+
 ## Translation History
 
 Run the SQLite acceptance cases and the native UI Tester on the host. The tests use temporary history databases and a fake clipboard.

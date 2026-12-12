@@ -41,11 +41,11 @@ func (s SiliconFlow) translate(ctx context.Context, req Request, k KeyStore, cfg
 	if target == "" {
 		return Result{}, unsupported(service, req.TargetLang)
 	}
-	model := strings.TrimSpace(cfg.Services.SiliconFlow.Model)
+	model := strings.TrimSpace(cfg.Services.ModelName(s.Name()))
 	if model == "" {
 		model = config.DefaultSiliconFlowModel
 	}
-	instructions := cfg.Services.TranslationInstructionsFor(s.Name())
+	instructions := cfg.TranslationInstructionsFor(s.Name())
 	var messages []map[string]string
 	if strings.TrimPrefix(model, "Pro/") == config.DefaultSiliconFlowModel {
 		messages = []map[string]string{{"role": "user", "content": hunyuanTranslationPrompt(req, target, instructions)}}

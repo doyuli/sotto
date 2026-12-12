@@ -2,6 +2,7 @@ package settings
 
 import (
 	"context"
+	"reflect"
 	"testing"
 	"time"
 
@@ -83,7 +84,7 @@ func TestHistoryWriteReadsBackConcurrentModeChange(t *testing.T) {
 			return nil
 		}, clearHistory)
 		<-started
-		saved.MinimalTranslation = true
+		saved.Translation.SetMinimal(true)
 		v.ApplyExternalSettings(saved)
 		close(release)
 		drainSettingsTasks(v)
@@ -91,7 +92,7 @@ func TestHistoryWriteReadsBackConcurrentModeChange(t *testing.T) {
 		got := v.settings
 		v.mu.Unlock()
 		v.Dispose()
-		if !got.MinimalTranslation || got.History != saved.History {
+		if !got.Translation.IsMinimal() || !reflect.DeepEqual(got.History, saved.History) {
 			t.Fatalf("clear=%v: stale settings: %+v", clearHistory, got)
 		}
 	}

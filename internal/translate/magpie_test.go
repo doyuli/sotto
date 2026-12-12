@@ -75,7 +75,7 @@ func TestMagpieDiscoversConfiguredPortAndStreams(t *testing.T) {
 	}
 
 	cfg := config.Default()
-	cfg.Services.Enabled = []string{"magpie"}
+	cfg.Services = cfg.Services.WithEnabled("magpie")
 	var final Result
 	parts := strings.Repeat("hello\n", maxChunkRunes/6+1)
 	Run(t.Context(), cfg, nil, nil, Request{Text: parts, TargetLang: "zh-HANS"}, func(result Result) {
@@ -89,7 +89,7 @@ func TestMagpieDiscoversConfiguredPortAndStreams(t *testing.T) {
 	if hello.Load() != 1 || catalogs.Load() != 1 || requests.Load() != 2 {
 		t.Fatalf("hello=%d catalogs=%d translations=%d", hello.Load(), catalogs.Load(), requests.Load())
 	}
-	cfg.Services.Magpie.Model = "other/chat"
+	cfg.Services.Find("magpie").Model = "other/chat"
 	if err := Test(t.Context(), "magpie", cfg, nil); err != nil {
 		t.Fatalf("connection test failed: %v", err)
 	}
@@ -104,7 +104,7 @@ func TestMagpieVerifiesGatewayBeforeSendingText(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	cfg := config.Default()
-	cfg.Services.Magpie.Port = server.Listener.Addr().(*net.TCPAddr).Port
+	cfg.Services.Find("magpie").Port = server.Listener.Addr().(*net.TCPAddr).Port
 	_, err := (Magpie{}).Stream(t.Context(), Request{Text: "hello", TargetLang: "zh-HANS"}, nil, cfg, nil)
 	if err == nil || called.Load() != 1 || !strings.Contains(UserMessage(err), "未发现 Magpie") {
 		t.Fatalf("discovery err=%v calls=%d", err, called.Load())
@@ -144,7 +144,7 @@ func TestMagpieDoesNotFollowRedirects(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	cfg := config.Default()
-	cfg.Services.Magpie.Port = server.Listener.Addr().(*net.TCPAddr).Port
+	cfg.Services.Find("magpie").Port = server.Listener.Addr().(*net.TCPAddr).Port
 	_, err := (Magpie{}).Stream(t.Context(), Request{Text: "hello", TargetLang: "zh-HANS"}, nil, cfg, nil)
 	if err == nil || redirected.Load() != 0 {
 		t.Fatalf("redirect err=%v redirected=%d", err, redirected.Load())

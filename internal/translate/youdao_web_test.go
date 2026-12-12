@@ -74,7 +74,7 @@ func TestYoudaoWebWordUsesDictionaryEndpoint(t *testing.T) {
 			defer srv.Close()
 			y := YoudaoWeb{client: srv.Client(), endpoint: srv.URL, homepage: srv.URL}
 			cfg := config.Default()
-			cfg.Services.Enabled = []string{"youdaoweb"}
+			cfg.Services = cfg.Services.WithEnabled("youdaoweb")
 			var results []Result
 			RunWith(t.Context(), []Translator{y}, cfg, nil, Request{
 				Text: "classical", SourceLang: "auto", TargetLang: "zh-HANS",
@@ -169,7 +169,7 @@ func testYoudaoWebTranslationSession(t *testing.T, req Request, payloads map[str
 	defer srv.Close()
 	y := YoudaoWeb{client: srv.Client(), endpoint: srv.URL, homepage: srv.URL}
 	cfg := config.Default()
-	cfg.Services.Enabled = []string{"youdaoweb"}
+	cfg.Services = cfg.Services.WithEnabled("youdaoweb")
 	all := []Translator{y}
 	for run := int32(1); run <= 2; run++ {
 		var got []Result

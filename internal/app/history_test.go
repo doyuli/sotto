@@ -49,8 +49,7 @@ func TestHistoryRecoveryUsesDatabaseDirectorySettings(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	a := &application{cfg: config.Default(), cfgPath: filepath.Join(t.TempDir(), "settings.json"),
-		fallbackSettings: true, history: history.New(history.Policy{}, time.Now)}
+	a := &application{cfg: config.Default(), history: history.New(history.Policy{}, time.Now)}
 	t.Cleanup(a.closeHistory)
 	disk := config.Default()
 	disk.History = config.HistorySettings{Enabled: false, RetentionDays: 0}
@@ -81,15 +80,12 @@ func TestHistoryRecoveryUsesDatabaseDirectorySettings(t *testing.T) {
 	if a.settings().History != disk.History || a.history.Begin(key, nil) != nil {
 		t.Fatal("retry did not honor the recording opt-out")
 	}
-	// Even a click queued before recovery cannot write to either settings file.
+	// A click queued before recovery must still leave the real settings alone.
 	if err := a.updateHistorySettings(config.Default().History, 0); err == nil || !strings.Contains(err.Error(), "重启") {
 		t.Fatalf("expected restart guidance, got %v", err)
 	}
 	if saved, err := config.Load(path); err != nil || saved.History != disk.History {
 		t.Fatalf("changed the real policy: %+v, %v", saved.History, err)
-	}
-	if _, err := os.Stat(a.cfgPath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("unexpected fallback settings file: %v", err)
 	}
 }
 
@@ -279,12 +275,12 @@ func TestHistoryShortcutDoesNotTakeExistingBindingAtStartup(t *testing.T) {
 }
 
 func TestHistoryProviderMenuFollowsEnabledServiceOrder(t *testing.T) {
-	cfg := config.ServiceSettings{
-		OpenAICompatible: []config.OpenAIOptions{{ID: "openai-relay"}},
-		Order:            []string{"deepl", "google", "removed-provider", "openai-relay", "dictionary", "openai"},
-		Enabled:          []string{"openai", "dictionary", "removed-provider", "google", "openai-relay"},
-	}
-	if got, want := enabledHistoryProviders(cfg), []string{"google", "openai-relay", "dictionary", "openai"}; !slices.Equal(got, want) {
+	cfg := config.Default().Services
+	cfg = append(cfg, config.NewOpenAICompatibleService("openai-relay"),
+		config.Service{ID: "removed-provider", Provider: "removed-provider"})
+	cfg = cfg.WithEnabled("openai", "dictionary", "removed-provider", "google", "openai-relay").
+		Reorder("deepl", "google", "removed-provider", "openai-relay", "dictionary", "openai")
+	if got, want := cfg.ActiveIDs(), []string{"google", "openai-relay", "dictionary", "openai"}; !slices.Equal(got, want) {
 		t.Fatalf("enabled history providers=%v, want %v", got, want)
 	}
 }
@@ -318,11 +314,11 @@ func TestHistoryRetranslatesOnlyChosenProvider(t *testing.T) {
 	}
 	defer store.Close()
 	cfg := config.Default()
-	cfg.Services.Enabled = []string{"dictionary"}
-	cfg.Services.OpenAI.BaseURL = server.URL
+	cfg.Services = cfg.Services.WithEnabled("dictionary")
+	cfg.Services.Find("openai").BaseURL = server.URL
 	a := &application{cfg: cfg, history: store, keys: &serviceTestKeyring{values: map[string]string{keys.OpenAIKey: "fixture"}}}
 	// Cyrillic script alone must not turn automatic detection into a Russian source on retry.
-	r := a.beginHistory("Привіт", translate.Request{Text: "Привіт", SourceLang: "auto", TargetLang: "ja"}, cfg.Services.Order)
+	r := a.beginHistory("Привіт", translate.Request{Text: "Привіт", SourceLang: "auto", TargetLang: "ja"}, cfg.Services.IDs())
 	if ok, err := store.Record(ctx, r, "deepl", "以前の訳", history.ResultTranslation); err != nil || !ok {
 		t.Fatalf("seed: %v, %v", ok, err)
 	}
@@ -338,7 +334,7 @@ func TestHistoryRetranslatesOnlyChosenProvider(t *testing.T) {
 	if _, err := a.retranslateHistory(ctx, entry, "openai"); err == nil || calls.Load() != 0 {
 		t.Fatalf("a disabled provider was dispatched: calls=%d, err=%v", calls.Load(), err)
 	}
-	cfg.Services.Enabled = []string{"openai", "dictionary"}
+	cfg.Services = cfg.Services.WithEnabled("openai", "dictionary")
 	a.cfg = cfg
 	if result, err := a.retranslateHistory(ctx, entry, "openai"); err != nil || result.Text != "" {
 		t.Fatalf("retranslation: %+v, %v", result, err)
@@ -346,7 +342,7 @@ func TestHistoryRetranslatesOnlyChosenProvider(t *testing.T) {
 	before, err := store.Results(ctx, entry.ID)
 	if err != nil || len(before) != 2 || before[0].Provider != "deepl" || before[1].Provider != "openai" ||
 		before[1].Type != history.ResultTranslation || before[1].Text != "こんにちは" ||
-		!slices.Equal(a.settings().Services.Enabled, cfg.Services.Enabled) {
+		!slices.Equal(a.settings().Services.EnabledIDs(), cfg.Services.EnabledIDs()) {
 		t.Fatalf("retranslation changed other results or defaults: %+v, %v", before, err)
 	}
 	offline.Store(true)
@@ -381,11 +377,8 @@ func TestHistoryCustomServiceRenameRetryAndDelete(t *testing.T) {
 	dir := t.TempDir()
 	ctx := t.Context()
 	cfg := config.Default()
-	cfg.Services.OpenAICompatible = []config.OpenAIOptions{
-		{ID: first, Name: "Relay", BaseURL: server.URL},
-		{ID: second, Name: "Relay", BaseURL: server.URL},
-	}
-	cfg.Services.Enabled = []string{first, second}
+	cfg.Services = append(cfg.Services, config.Service{ID: first, Provider: "openai-compatible", Name: "Relay", ServiceOptions: config.ServiceOptions{BaseURL: server.URL}}, config.Service{ID: second, Provider: "openai-compatible", Name: "Relay", ServiceOptions: config.ServiceOptions{BaseURL: server.URL}})
+	cfg.Services = cfg.Services.WithEnabled(first, second)
 	cfg = config.Normalize(cfg)
 	a := &application{cfg: cfg, cfgPath: filepath.Join(dir, "settings.json"), bubbles: bubble.NewManager(nil, bubble.Actions{}),
 		keys: &serviceTestKeyring{values: map[string]string{keys.OpenAIKeyFor(first): "alpha", keys.OpenAIKeyFor(second): "beta"}}}
@@ -399,7 +392,7 @@ func TestHistoryCustomServiceRenameRetryAndDelete(t *testing.T) {
 	}
 	a.history = openStore()
 	defer func() { _ = a.history.Close() }()
-	r := a.beginHistory("hello", translate.Request{SourceLang: "en", TargetLang: "ja"}, cfg.Services.Order)
+	r := a.beginHistory("hello", translate.Request{SourceLang: "en", TargetLang: "ja"}, cfg.Services.IDs())
 	a.recordTranslation(ctx, r, translate.Result{Service: first, Text: "old alpha"})
 	a.recordTranslation(ctx, r, translate.Result{Service: second, Text: "old beta"})
 	r.Done()
@@ -459,7 +452,7 @@ func TestHistoryMinimalRequestClearedWhileWaitingForCredentials(t *testing.T) {
 	keyring := &historyTestKeyring{started: make(chan struct{}), release: make(chan struct{}),
 		serviceTestKeyring: serviceTestKeyring{values: map[string]string{keys.OpenAIKey: "fixture"}}}
 	cfg := config.Default()
-	cfg.Services.Enabled = []string{"openai"}
+	cfg.Services = cfg.Services.WithEnabled("openai")
 	a := &application{cfg: cfg, history: store, keys: keyring}
 	done := make(chan minimalRequest, 1)
 	go func() {
@@ -511,7 +504,7 @@ func TestHistoryShortcutTogglesOpenAndDismiss(t *testing.T) {
 
 func TestHistoryPreparedDictionaryEligibility(t *testing.T) {
 	cfg := config.Default()
-	cfg.Identifier.StripMarkdown = true
+	cfg.Translation.Input.StripMarkdown = true
 	for _, tc := range []struct {
 		source, prepared string
 		eligible         bool
@@ -556,10 +549,10 @@ func TestHistoryDictionaryRetranslationRejectsNonWordEntry(t *testing.T) {
 	defer store.Close()
 
 	cfg := config.Default()
-	cfg.Services.Enabled = []string{"deepl", "dictionary"}
+	cfg.Services = cfg.Services.WithEnabled("deepl", "dictionary")
 	a := &application{cfg: cfg, history: store}
 
-	r := store.Begin(history.Key{Text: "hello world", SourceLang: "en", TargetLang: "zh-HANS"}, cfg.Services.Order)
+	r := store.Begin(history.Key{Text: "hello world", SourceLang: "en", TargetLang: "zh-HANS"}, cfg.Services.IDs())
 	if ok, err := store.Record(ctx, r, "deepl", "你好世界", history.ResultTranslation); err != nil || !ok {
 		t.Fatalf("seed: %v, %v", ok, err)
 	}

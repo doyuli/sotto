@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"log"
-	"slices"
 	"strings"
 	"time"
 
@@ -165,7 +164,7 @@ func (a *application) minimalTranslation(ctx context.Context, text string, progr
 	if err != nil {
 		return translate.Result{Err: translate.UserMessage(err)}
 	}
-	if len(prepared.settings.Services.Enabled) == 0 {
+	if prepared.provider == nil {
 		record.Done()
 		return translate.Result{Err: "请在设置中启用一个翻译服务"}
 	}
@@ -223,7 +222,7 @@ func (a *application) prepareMinimalRequest(ctx context.Context, text string) (_
 	request.TranslationOnly = true
 	// Snapshot recording before a keyring read can delay the dispatch past a
 	// clear or recording toggle. The direction belongs to this original input.
-	record := a.beginHistory(text, request, cfg.Services.Order)
+	record := a.beginHistory(text, request, cfg.Services.IDs())
 	defer func() {
 		if err != nil {
 			record.Done()
@@ -233,10 +232,6 @@ func (a *application) prepareMinimalRequest(ctx context.Context, text string) (_
 	if err != nil {
 		return minimalRequest{}, err
 	}
-	cfg.Services.Enabled = nil
-	if service != nil {
-		cfg.Services.Enabled = []string{service.Name()}
-	}
 	return minimalRequest{request: request, settings: cfg, credentials: credentials, provider: service, history: record}, nil
 }
 
@@ -244,7 +239,7 @@ func (a *application) pickMinimalProvider(ctx context.Context, cfg *config.Setti
 	tried := make(map[string]bool)
 	// Rebuild the remaining candidates after a settings write or a failed probe.
 	next := func() (translate.Translator, []string) {
-		cfg.Services = a.settings().Services
+		*cfg = a.settings()
 		for _, service := range translate.EnabledProviders(cfg.Services) {
 			if !tried[service.Name()] {
 				return service, keys.ForServices(service.Name())
@@ -274,7 +269,7 @@ func (a *application) pickMinimalProvider(ctx context.Context, cfg *config.Setti
 			}
 		}
 		if service == nil {
-			if slices.Contains(cfg.Services.Enabled, "magpie") {
+			if cfg.Services.IsEnabled("magpie") {
 				return nil, nil, discoveryErr
 			}
 			return nil, nil, nil
@@ -284,7 +279,7 @@ func (a *application) pickMinimalProvider(ctx context.Context, cfg *config.Setti
 			continue
 		}
 		if magpie, ok := service.(translate.Magpie); ok {
-			resolved, err := magpie.Connect(ctx, cfg.Services.Magpie)
+			resolved, err := magpie.Connect(ctx, cfg.Services.MagpieOptions())
 			if err != nil {
 				discoveryErr = err
 				continue

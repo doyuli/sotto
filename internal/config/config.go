@@ -4,13 +4,11 @@
 package config
 
 import (
-	"bytes"
 	"cmp"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -23,27 +21,106 @@ import (
 
 const openAICompatiblePrefix = "openai-"
 
-// ServiceSettings configures which translation services run, and the order
-// the bubble shows their cards in.
-type ServiceSettings struct {
-	Enabled                       []string          `json:"enabled"`
-	Order                         []string          `json:"order"`
-	OpenAI                        OpenAIOptions     `json:"openai"`
-	OpenAICompatible              []OpenAIOptions   `json:"openaiCompatible,omitempty"`
-	Magpie                        MagpieOptions     `json:"magpie"`
-	SiliconFlow                   ModelOptions      `json:"siliconflow"`
-	Zhipu                         ModelOptions      `json:"zhipu"`
-	TranslationInstructions       map[string]string `json:"translationInstructions,omitempty"`
-	GlobalTranslationInstructions string            `json:"globalTranslationInstructions,omitempty"`
+// ServiceSettings stores configured instances in card and translation order.
+type ServiceSettings []Service
+
+type Service struct {
+	ID             string `json:"id"`
+	Provider       string `json:"provider"`
+	Enabled        bool   `json:"enabled"`
+	Name           string `json:"name,omitempty"`
+	Instructions   string `json:"instructions,omitempty"`
+	ServiceOptions `json:"options,omitempty"`
 }
 
-// Clone isolates editable service options from settings already published to readers.
-func (s ServiceSettings) Clone() ServiceSettings {
-	s.Enabled = slices.Clone(s.Enabled)
-	s.Order = slices.Clone(s.Order)
-	s.OpenAICompatible = slices.Clone(s.OpenAICompatible)
-	s.TranslationInstructions = maps.Clone(s.TranslationInstructions)
-	return s
+type ServiceOptions struct {
+	BaseURL string `json:"baseURL,omitempty"`
+	Model   string `json:"model,omitempty"`
+	Port    int    `json:"port,omitzero"`
+}
+
+// MagpieOptions use zero for automatic port discovery and an empty model for
+// automatic selection when the gateway lists a single chat model.
+type MagpieOptions struct {
+	Port  int
+	Model string
+}
+
+// Clone isolates editable entries from previously published settings.
+func (s ServiceSettings) Clone() ServiceSettings { return slices.Clone(s) }
+
+func (s ServiceSettings) Find(id string) *Service {
+	for i := range s {
+		if s[i].ID == id {
+			return &s[i]
+		}
+	}
+	return nil
+}
+
+func (s ServiceSettings) IDs() []string {
+	ids := make([]string, 0, len(s))
+	for _, item := range s {
+		ids = append(ids, item.ID)
+	}
+	return ids
+}
+
+func (s ServiceSettings) EnabledIDs() []string {
+	ids := make([]string, 0, len(s))
+	for _, item := range s {
+		if item.Enabled {
+			ids = append(ids, item.ID)
+		}
+	}
+	return ids
+}
+
+// ActiveIDs excludes providers this build cannot run, even if the file enables them.
+func (s ServiceSettings) ActiveIDs() []string {
+	return slices.DeleteFunc(s.EnabledIDs(), func(id string) bool { return !s.KnowsService(id) })
+}
+
+func (s ServiceSettings) IsEnabled(id string) bool {
+	item := s.Find(id)
+	return item != nil && item.Enabled
+}
+
+// WithEnabled makes a request-specific snapshot using only the selected IDs.
+func (s ServiceSettings) WithEnabled(ids ...string) ServiceSettings {
+	next := s.Clone()
+	for i := range next {
+		next[i].Enabled = slices.Contains(ids, next[i].ID)
+	}
+	return next
+}
+
+// Reorder moves the supplied entries in order and appends the remaining entries.
+func (s ServiceSettings) Reorder(ids ...string) ServiceSettings {
+	out := make(ServiceSettings, 0, len(s))
+	for _, id := range ids {
+		if item := s.Find(id); item != nil && out.Find(id) == nil {
+			out = append(out, *item)
+		}
+	}
+	for _, item := range s {
+		if out.Find(item.ID) == nil {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// ApplyLayout uses the requested order and enablement for existing services.
+// The receiver owns service options and membership.
+func (s ServiceSettings) ApplyLayout(layout ServiceSettings) ServiceSettings {
+	out := s.Reorder(layout.IDs()...)
+	for i := range out {
+		if row := layout.Find(out[i].ID); row != nil {
+			out[i].Enabled = row.Enabled
+		}
+	}
+	return out
 }
 
 // IsOpenAICompatibleID reports whether service is the built-in OpenAI ID or a custom instance ID.
@@ -51,176 +128,85 @@ func IsOpenAICompatibleID(service string) bool {
 	return service == "openai" || (strings.HasPrefix(service, openAICompatiblePrefix) && len(service) > len(openAICompatiblePrefix))
 }
 
-// NewOpenAICompatibleID generates a unique service ID for a custom OpenAI-compatible provider.
-func NewOpenAICompatibleID() string {
-	return openAICompatiblePrefix + rand.Text()
+func NewOpenAICompatibleID() string { return openAICompatiblePrefix + rand.Text() }
+
+func (s ServiceSettings) IsOpenAICompatible(id string) bool {
+	return s.OpenAIOptionsFor(id) != nil
 }
 
-func (s ServiceSettings) openAICompatibleIndex(service string) int {
-	for i := range s.OpenAICompatible {
-		if s.OpenAICompatible[i].ID == service {
-			return i
-		}
-	}
-	return -1
-}
-
-// IsOpenAICompatible reports whether service is configured as OpenAI or a custom OpenAI-compatible entry.
-func (s ServiceSettings) IsOpenAICompatible(service string) bool {
-	return service == "openai" || s.openAICompatibleIndex(service) >= 0
-}
-
-// OpenAICompatibleIDs returns the configured custom OpenAI-compatible service IDs.
 func (s ServiceSettings) OpenAICompatibleIDs() []string {
-	if len(s.OpenAICompatible) == 0 {
-		return nil
-	}
-	ids := make([]string, len(s.OpenAICompatible))
-	for i, item := range s.OpenAICompatible {
-		ids[i] = item.ID
+	var ids []string
+	for _, item := range s {
+		if item.Provider == compatibleProvider && item.ID != "openai" {
+			ids = append(ids, item.ID)
+		}
 	}
 	return ids
 }
 
-// OpenAIOptionsFor returns the editable options for an existing provider.
-func (s *ServiceSettings) OpenAIOptionsFor(service string) *OpenAIOptions {
-	if service == "openai" {
-		return &s.OpenAI
-	}
-	if idx := s.openAICompatibleIndex(service); idx >= 0 {
-		return &s.OpenAICompatible[idx]
+func (s ServiceSettings) OpenAIOptionsFor(id string) *Service {
+	item := s.Find(id)
+	if item != nil && item.Provider == compatibleProvider {
+		return item
 	}
 	return nil
 }
 
-// OpenAIName returns the display name for an OpenAI-compatible service, or empty for other services.
-func (s ServiceSettings) OpenAIName(service string) string {
-	opts := s.OpenAIOptionsFor(service)
-	if opts == nil {
+func (s ServiceSettings) OpenAIName(id string) string {
+	item := s.OpenAIOptionsFor(id)
+	if item == nil {
 		return ""
 	}
-	if name := strings.TrimSpace(opts.Name); name != "" {
+	if name := strings.TrimSpace(item.Name); name != "" {
 		return name
 	}
-	if service == "openai" {
+	if id == "openai" {
 		return "OpenAI"
 	}
 	return "OpenAI 兼容"
 }
 
-// RemoveOpenAICompatible removes a custom OpenAI-compatible service and its ordering/instructions.
-func (s *ServiceSettings) RemoveOpenAICompatible(service string) {
-	idx := s.openAICompatibleIndex(service)
-	if idx < 0 {
-		return
-	}
-	s.OpenAICompatible = slices.Delete(s.OpenAICompatible, idx, idx+1)
-	s.Enabled = slices.DeleteFunc(s.Enabled, func(id string) bool { return id == service })
-	s.Order = slices.DeleteFunc(s.Order, func(id string) bool { return id == service })
-	delete(s.TranslationInstructions, service)
+func (s ServiceSettings) KnowsService(id string) bool {
+	return s.Find(id) != nil && (slices.Contains(builtinServiceOrder, id) || s.IsOpenAICompatible(id))
 }
 
-// KnowsService reports whether service is a built-in service or a configured OpenAI-compatible instance.
-func (s ServiceSettings) KnowsService(service string) bool {
-	return slices.Contains(builtinServiceOrder, service) || s.openAICompatibleIndex(service) >= 0
-}
-
-// Model returns the editable model, or nil for services with a fixed model.
-func (s *ServiceSettings) Model(service string) *string {
-	switch service {
-	case "openai":
-		return &s.OpenAI.Model
-	case "magpie":
-		return &s.Magpie.Model
-	case "siliconflow":
-		return &s.SiliconFlow.Model
-	case "zhipu":
-		return &s.Zhipu.Model
+func (s ServiceSettings) Model(id string) *string {
+	item := s.Find(id)
+	if item == nil {
+		return nil
 	}
-	if idx := s.openAICompatibleIndex(service); idx >= 0 {
-		return &s.OpenAICompatible[idx].Model
+	switch item.Provider {
+	case compatibleProvider, "magpie", "siliconflow", "zhipu":
+		return &item.Model
 	}
 	return nil
 }
 
-var servicesWithTranslationInstructions = []string{"openai", "magpie", "siliconflow", "zhipu", "index-translate"}
-
-// SupportsTranslationInstructions reports whether a service accepts custom instructions.
-func SupportsTranslationInstructions(service string) bool {
-	return IsOpenAICompatibleID(service) || slices.Contains(servicesWithTranslationInstructions, service)
+func (s ServiceSettings) MagpieOptions() MagpieOptions {
+	if item := s.Find("magpie"); item != nil {
+		return MagpieOptions{Port: item.Port, Model: item.Model}
+	}
+	return MagpieOptions{}
 }
 
-// TranslationInstructionsFor resolves a service override before the global preference.
-func (s ServiceSettings) TranslationInstructionsFor(service string) string {
-	if !SupportsTranslationInstructions(service) {
+func SupportsTranslationInstructions(id string) bool {
+	return IsOpenAICompatibleID(id) || id == "magpie" || id == "siliconflow" || id == "zhipu" || id == "index-translate"
+}
+
+func (s Settings) TranslationInstructionsFor(id string) string {
+	if !SupportsTranslationInstructions(id) {
 		return ""
 	}
-	if instructions := strings.TrimSpace(s.TranslationInstructions[service]); instructions != "" {
-		return instructions
+	if item := s.Services.Find(id); item != nil && strings.TrimSpace(item.Instructions) != "" {
+		return strings.TrimSpace(item.Instructions)
 	}
-	return strings.TrimSpace(s.GlobalTranslationInstructions)
-}
-
-func (s *ServiceSettings) normalizeTranslationInstructions() {
-	s.GlobalTranslationInstructions = strings.TrimSpace(s.GlobalTranslationInstructions)
-	var instructions map[string]string
-	candidates := append(slices.Clone(servicesWithTranslationInstructions), s.OpenAICompatibleIDs()...)
-	for _, service := range candidates {
-		value, exists := s.TranslationInstructions[service]
-		if service == "openai" && !exists {
-			value = s.OpenAI.LegacyTranslationInstructions
-		}
-		if value = strings.TrimSpace(value); value != "" {
-			if instructions == nil {
-				instructions = make(map[string]string)
-			}
-			instructions[service] = value
-		}
-	}
-	s.TranslationInstructions = instructions
-	s.OpenAI.LegacyTranslationInstructions = ""
+	return strings.TrimSpace(s.Translation.Instructions)
 }
 
 const (
 	DefaultSiliconFlowModel = "tencent/Hunyuan-MT-7B"
 	DefaultZhipuModel       = "glm-4.7-flash"
 )
-
-// ModelOptions configure a service whose API endpoint is fixed.
-// Credentials remain in the keyring.
-type ModelOptions struct {
-	Model string `json:"model"`
-}
-
-// OpenAIOptions configure an OpenAI-compatible service. Its API key is
-// stored in the keyring, not here.
-type OpenAIOptions struct {
-	ID      string `json:"id,omitempty"`
-	Name    string `json:"name,omitempty"`
-	BaseURL string `json:"baseURL"`
-	Model   string `json:"model"`
-	// Normalize moves the original OpenAI-only setting into the per-service map.
-	LegacyTranslationInstructions string `json:"translationInstructions,omitempty"`
-}
-
-// MagpieOptions use zero for automatic port discovery and an empty model for
-// automatic selection when the gateway lists a single chat model.
-type MagpieOptions struct {
-	Port  int    `json:"port,omitempty"`
-	Model string `json:"model,omitempty"`
-}
-
-// IdentifierSettings control how source text is prepared for translation.
-type IdentifierSettings struct {
-	// AutoSplit recognizes camelCase/snake_case/kebab-case input and
-	// splits it into words before translating.
-	AutoSplit bool `json:"autoSplit"`
-	// StripCodeComments removes delimiters while preserving the comment text.
-	// Keep the JSON key compatible with previously saved settings.
-	StripCodeComments bool `json:"stripCodeComments"`
-	FlattenNewlines   bool `json:"flattenNewlines"`
-	StripMarkdown     bool `json:"stripMarkdown"`
-}
 
 // HotkeySettings use platform modifier names in accelerator syntax. An empty
 // string represents an unbound action in memory.
@@ -270,61 +256,6 @@ func (h *HotkeySettings) Set(id, value string) bool {
 	return true
 }
 
-type hotkeySettingsJSON struct {
-	Panel              *string `json:"panel"`
-	Ocr                *string `json:"ocr"`
-	OcrText            *string `json:"ocrText"`
-	Selection          *string `json:"selection"`
-	MinimalTranslation *string `json:"minimalTranslation"`
-	History            *string `json:"history"`
-}
-
-func (h HotkeySettings) jsonValues() hotkeySettingsJSON {
-	encode := func(value string) *string {
-		if value == "" {
-			return nil
-		}
-		return &value
-	}
-	return hotkeySettingsJSON{
-		Panel:              encode(h.Panel),
-		Ocr:                encode(h.Ocr),
-		OcrText:            encode(h.OcrText),
-		Selection:          encode(h.Selection),
-		MinimalTranslation: encode(h.MinimalTranslation),
-		History:            encode(h.History),
-	}
-}
-
-func (h HotkeySettings) MarshalJSON() ([]byte, error) {
-	return json.Marshal(h.jsonValues())
-}
-
-func (h *HotkeySettings) UnmarshalJSON(data []byte) error {
-	// Missing keys and legacy empty strings use defaults. Only an explicit
-	// null clears a binding, so upgrades keep the previous behavior.
-	defaults := defaultHotkeys(runtime.GOOS)
-	stored := defaults.jsonValues()
-	if err := json.Unmarshal(data, &stored); err != nil {
-		return fmt.Errorf("decode hotkeys: %w", err)
-	}
-	decode := func(value *string, fallback string) string {
-		if value == nil {
-			return ""
-		}
-		return cmp.Or(*value, fallback)
-	}
-	*h = HotkeySettings{
-		Panel:              decode(stored.Panel, defaults.Panel),
-		Ocr:                decode(stored.Ocr, defaults.Ocr),
-		OcrText:            decode(stored.OcrText, defaults.OcrText),
-		Selection:          decode(stored.Selection, defaults.Selection),
-		MinimalTranslation: decode(stored.MinimalTranslation, defaults.MinimalTranslation),
-		History:            decode(stored.History, defaults.History),
-	}
-	return nil
-}
-
 // HistorySettings controls local recording and retention. Zero days is unlimited.
 type HistorySettings struct {
 	Enabled       bool `json:"enabled"`
@@ -363,24 +294,70 @@ var TrayClickActions = []string{
 	TrayActionSettings,
 }
 
-// Settings contains the app's persisted preferences.
+// Settings is the current settings document used by the app and backups.
 type Settings struct {
-	Services           ServiceSettings    `json:"services"`
-	TargetLanguage     string             `json:"targetLanguage"`
-	Identifier         IdentifierSettings `json:"identifier"`
-	CopyFormats        []string           `json:"copyFormats"`
-	Hotkeys            HotkeySettings     `json:"hotkeys"`
-	History            HistorySettings    `json:"history"`
-	Bubble             BubbleSettings     `json:"bubble"`
-	BodyFontSize       int                `json:"bodyFontSize"`
-	Theme              string             `json:"theme"`
-	TrayClickAction    string             `json:"trayClickAction"`
-	MinimalTranslation bool               `json:"minimalTranslation"`
-	SelectionButton    bool               `json:"selectionButton"`
-	ProtectClipboard   bool               `json:"protectClipboard"`
-	MinimalAutoHide    bool               `json:"minimalAutoHide"`
-	OpenAtLogin        bool               `json:"openAtLogin"`
-	AutoUpdate         bool               `json:"autoUpdate"`
+	SchemaVersion int                 `json:"schemaVersion"`
+	App           AppSettings         `json:"app"`
+	Appearance    AppearanceSettings  `json:"appearance"`
+	Selection     SelectionSettings   `json:"selection"`
+	Translation   TranslationSettings `json:"translation"`
+	Services      ServiceSettings     `json:"services"`
+	Hotkeys       HotkeySettings      `json:"hotkeys"`
+	History       HistorySettings     `json:"history"`
+}
+
+type AppSettings struct {
+	OpenAtLogin     bool   `json:"openAtLogin"`
+	AutoUpdate      bool   `json:"autoUpdate"`
+	TrayClickAction string `json:"trayClickAction"`
+}
+
+type AppearanceSettings struct {
+	Theme        string `json:"theme"`
+	BodyFontSize int    `json:"bodyFontSize"`
+}
+
+type SelectionSettings struct {
+	ShowButton       bool `json:"showButton"`
+	ProtectClipboard bool `json:"protectClipboard"`
+}
+
+type TranslationSettings struct {
+	TargetLanguage string         `json:"targetLanguage"`
+	Mode           string         `json:"mode"`
+	Instructions   string         `json:"instructions"`
+	Input          InputSettings  `json:"input"`
+	CopyFormats    []string       `json:"copyFormats"`
+	Bubble         BubbleSettings `json:"bubble"`
+	Minimal        BubbleSettings `json:"minimal"`
+}
+
+type InputSettings struct {
+	SplitIdentifiers    bool `json:"splitIdentifiers"`
+	StripCommentMarkers bool `json:"stripCommentMarkers"`
+	StripMarkdown       bool `json:"stripMarkdown"`
+	FlattenNewlines     bool `json:"flattenNewlines"`
+}
+
+const (
+	ModeBubble  = "bubble"
+	ModeMinimal = "minimal"
+)
+
+func (s TranslationSettings) IsMinimal() bool { return s.Mode == ModeMinimal }
+
+func (s *TranslationSettings) SetMinimal(enabled bool) {
+	s.Mode = ModeBubble
+	if enabled {
+		s.Mode = ModeMinimal
+	}
+}
+
+// Clone isolates editable slices from other snapshots.
+func (s Settings) Clone() Settings {
+	s.Services = s.Services.Clone()
+	s.Translation.CopyFormats = slices.Clone(s.Translation.CopyFormats)
+	return s
 }
 
 const (
@@ -398,25 +375,39 @@ func NormalizeBodyFontSize(size int) int {
 
 var builtinServiceOrder = []string{"index-translate", "google", "siliconflow", "zhipu", "baidu", "volcengine", "deepl", "openai", "tencent", "youdao", "youdaoweb", "azure", "dictionary", "magpie"}
 
+func defaultService(id string) Service {
+	item := Service{ID: id, Provider: id}
+	switch id {
+	case "openai":
+		item.Provider = compatibleProvider
+		item.BaseURL, item.Model = "https://api.openai.com/v1", "gpt-4o-mini"
+	case "siliconflow":
+		item.Model = DefaultSiliconFlowModel
+	case "zhipu":
+		item.Model = DefaultZhipuModel
+	}
+	return item
+}
+
 // Default returns the settings a fresh install starts with.
 func Default() Settings {
+	services := make(ServiceSettings, 0, len(builtinServiceOrder))
+	for _, id := range builtinServiceOrder {
+		item := defaultService(id)
+		item.Enabled = id == "index-translate" || id == "youdaoweb"
+		services = append(services, item)
+	}
 	return Settings{
-		Services: ServiceSettings{
-			Enabled:     []string{"index-translate", "youdaoweb"},
-			Order:       slices.Clone(builtinServiceOrder),
-			OpenAI:      OpenAIOptions{BaseURL: "https://api.openai.com/v1", Model: "gpt-4o-mini"},
-			SiliconFlow: ModelOptions{Model: DefaultSiliconFlowModel},
-			Zhipu:       ModelOptions{Model: DefaultZhipuModel},
+		SchemaVersion: schemaVersion,
+		App:           AppSettings{TrayClickAction: TrayActionPanel},
+		Appearance:    AppearanceSettings{Theme: ThemeSystem, BodyFontSize: DefaultBodyFontSize},
+		Translation: TranslationSettings{
+			TargetLanguage: "zh-HANS", Mode: ModeBubble, Input: InputSettings{SplitIdentifiers: true},
+			CopyFormats: slices.Clone(naming.Styles), Bubble: BubbleSettings{AutoHide: true},
 		},
-		TargetLanguage:  "zh-HANS",
-		Identifier:      IdentifierSettings{AutoSplit: true},
-		CopyFormats:     slices.Clone(naming.Styles),
-		Hotkeys:         defaultHotkeys(runtime.GOOS),
-		History:         HistorySettings{Enabled: true, RetentionDays: 30},
-		Bubble:          BubbleSettings{AutoHide: true},
-		BodyFontSize:    DefaultBodyFontSize,
-		Theme:           ThemeSystem,
-		TrayClickAction: TrayActionPanel,
+		Services: services,
+		Hotkeys:  defaultHotkeys(runtime.GOOS),
+		History:  HistorySettings{Enabled: true, RetentionDays: 30},
 	}
 }
 
@@ -432,16 +423,26 @@ func Load(path string) (Settings, error) {
 	if err != nil {
 		return s, err
 	}
-	if err := json.Unmarshal(data, &s); err != nil || bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+	loaded, version, err := decodeSettings(data)
+	// A recognized legacy document may contain values the migration cannot
+	// interpret. Keep the original in place so a later launch can retry.
+	if err != nil && (version == 1 || errors.Is(err, errSettingsVersion)) {
+		return s, err
+	}
+	if err != nil {
 		if err := writeSettingsFile(path+".bak", data); err != nil {
-			return Default(), fmt.Errorf("preserve damaged settings: %w", err)
+			return s, fmt.Errorf("preserve damaged settings: %w", err)
 		}
-		s = Default()
 		// An unreadable policy cannot authorize recording or pruning existing history.
 		s.History = HistorySettings{}
 		return s, Save(path, s)
 	}
-	return Normalize(s), nil
+	if version != schemaVersion {
+		if err := Save(path, loaded); err != nil {
+			return loaded, fmt.Errorf("migrate settings: %w", err)
+		}
+	}
+	return loaded, nil
 }
 
 // Save atomically writes s to path, through a temporary file.
@@ -480,74 +481,53 @@ func stageFile(dir, pattern string, data []byte) (string, error) {
 	return name, nil
 }
 
-// Normalize returns s with missing or invalid values replaced by defaults:
-// unknown copy formats dropped, duplicate service entries removed, every
-// enabled service given a position in the card order.
+// Normalize fills defaults and appends newly available built-in services.
 func Normalize(s Settings) Settings {
-	s.BodyFontSize = NormalizeBodyFontSize(s.BodyFontSize)
+	s.SchemaVersion = schemaVersion
+	s.Appearance.BodyFontSize = NormalizeBodyFontSize(s.Appearance.BodyFontSize)
 	switch s.History.RetentionDays {
 	case 0, 7, 14, 30:
 	default:
 		s.History.RetentionDays = 30
 	}
-	d := Default()
-	s.Services.OpenAI = normalizeOpenAIOptions(s.Services.OpenAI, d.Services.OpenAI)
-	s.Services.OpenAI.ID = ""
-	var customOpenAI []OpenAIOptions
-	seenCustom := make(map[string]bool, len(s.Services.OpenAICompatible))
-	for _, item := range s.Services.OpenAICompatible {
-		item.ID = strings.TrimSpace(item.ID)
-		if item.ID == "openai" || !IsOpenAICompatibleID(item.ID) || seenCustom[item.ID] {
-			continue
+	s.Services = s.Services.Clone()
+	for i := range s.Services {
+		item := &s.Services[i]
+		if item.Provider == compatibleProvider {
+			d := defaultService("openai")
+			item.Name = strings.TrimSpace(item.Name)
+			item.BaseURL = cmp.Or(strings.TrimSpace(item.BaseURL), d.BaseURL)
+			item.Model = cmp.Or(strings.TrimSpace(item.Model), d.Model)
+		} else if model := s.Services.Model(item.ID); model != nil {
+			*model = cmp.Or(strings.TrimSpace(*model), defaultService(item.ID).Model)
 		}
-		seenCustom[item.ID] = true
-		customOpenAI = append(customOpenAI, normalizeOpenAIOptions(item, d.Services.OpenAI))
+		if item.Provider == "magpie" && (item.Port < 0 || item.Port > 65535) {
+			item.Port = 0
+		}
+		item.Instructions = strings.TrimSpace(item.Instructions)
 	}
-	s.Services.OpenAICompatible = customOpenAI
-
-	staleCustom := func(name string) bool { return strings.HasPrefix(name, openAICompatiblePrefix) && !seenCustom[name] }
-	s.Services.Enabled = slices.DeleteFunc(dedupe(s.Services.Enabled), staleCustom)
-	s.Services.Order = slices.DeleteFunc(dedupe(s.Services.Order), staleCustom)
-	for _, name := range s.Services.Enabled {
-		if !slices.Contains(s.Services.Order, name) {
-			s.Services.Order = append(s.Services.Order, name)
+	for _, id := range builtinServiceOrder {
+		if s.Services.Find(id) == nil {
+			s.Services = append(s.Services, defaultService(id))
 		}
 	}
-	for _, name := range d.Services.Order {
-		if !slices.Contains(s.Services.Order, name) {
-			s.Services.Order = append(s.Services.Order, name)
-		}
+	t := &s.Translation
+	t.Instructions = strings.TrimSpace(t.Instructions)
+	if t.Mode != ModeMinimal {
+		t.Mode = ModeBubble
 	}
-	for _, item := range s.Services.OpenAICompatible {
-		if !slices.Contains(s.Services.Order, item.ID) {
-			s.Services.Order = append(s.Services.Order, item.ID)
-		}
+	if t.TargetLanguage != "auto" && !languages.Valid(t.TargetLanguage) {
+		t.TargetLanguage = "zh-HANS"
 	}
-	s.Services.normalizeTranslationInstructions()
-	s.Services.Magpie.Model = strings.TrimSpace(s.Services.Magpie.Model)
-	if s.Services.Magpie.Port < 0 || s.Services.Magpie.Port > 65535 {
-		s.Services.Magpie.Port = 0
+	if !slices.Contains(Themes, s.Appearance.Theme) {
+		s.Appearance.Theme = ThemeSystem
 	}
-	s.Services.SiliconFlow.Model = strings.TrimSpace(s.Services.SiliconFlow.Model)
-	if s.Services.SiliconFlow.Model == "" {
-		s.Services.SiliconFlow.Model = d.Services.SiliconFlow.Model
+	if !slices.Contains(TrayClickActions, s.App.TrayClickAction) {
+		s.App.TrayClickAction = TrayActionPanel
 	}
-	s.Services.Zhipu.Model = strings.TrimSpace(s.Services.Zhipu.Model)
-	if s.Services.Zhipu.Model == "" {
-		s.Services.Zhipu.Model = d.Services.Zhipu.Model
-	}
-	if s.TargetLanguage != "auto" && !languages.Valid(s.TargetLanguage) {
-		s.TargetLanguage = d.TargetLanguage
-	}
-	if !slices.Contains(Themes, s.Theme) {
-		s.Theme = d.Theme
-	}
-	if !slices.Contains(TrayClickActions, s.TrayClickAction) {
-		s.TrayClickAction = d.TrayClickAction
-	}
-	s.CopyFormats = validFormats(s.CopyFormats)
-	if s.CopyFormats == nil {
-		s.CopyFormats = d.CopyFormats
+	t.CopyFormats = validFormats(t.CopyFormats)
+	if t.CopyFormats == nil {
+		t.CopyFormats = slices.Clone(naming.Styles)
 	}
 	return s
 }
@@ -573,25 +553,40 @@ func validFormats(formats []string) []string {
 	return out
 }
 
-func normalizeOpenAIOptions(opts, defaults OpenAIOptions) OpenAIOptions {
-	opts.Name = strings.TrimSpace(opts.Name)
-	opts.BaseURL = strings.TrimSpace(opts.BaseURL)
-	if opts.BaseURL == "" {
-		opts.BaseURL = defaults.BaseURL
-	}
-	opts.Model = strings.TrimSpace(opts.Model)
-	if opts.Model == "" {
-		opts.Model = defaults.Model
-	}
-	return opts
+func NewOpenAICompatibleService(id string) Service {
+	return Service{ID: id, Provider: compatibleProvider}
 }
 
-func dedupe(xs []string) []string {
-	out := make([]string, 0, len(xs))
-	for _, x := range xs {
-		if !slices.Contains(out, x) {
-			out = append(out, x)
+// RemoveOrReset removes a custom endpoint or restores a built-in service.
+func (s *ServiceSettings) RemoveOrReset(id string) {
+	for i, item := range *s {
+		if item.ID != id {
+			continue
 		}
+		if id != "openai" && item.Provider == compatibleProvider {
+			*s = slices.Delete(*s, i, i+1)
+		} else {
+			(*s)[i] = defaultService(id)
+		}
+		return
 	}
-	return out
+}
+
+func (s ServiceSettings) InstructionsFor(id string) string {
+	if item := s.Find(id); item != nil {
+		return item.Instructions
+	}
+	return ""
+}
+
+func (s ServiceSettings) ModelName(id string) string {
+	if model := s.Model(id); model != nil {
+		return *model
+	}
+	return ""
+}
+
+func (s ServiceSettings) HasCustomOpenAIOptions() bool {
+	item := s.OpenAIOptionsFor("openai")
+	return item != nil && (item.Name != "" || item.ServiceOptions != defaultService("openai").ServiceOptions)
 }

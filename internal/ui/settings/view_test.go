@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"math"
 	"path/filepath"
 	"runtime"
@@ -37,9 +36,9 @@ func waitForCondition(t *testing.T, timeout time.Duration, cond func() bool, msg
 
 func testSettingsConfig() config.Settings {
 	cfg := config.Default()
-	cfg.TargetLanguage = "zh-HANS"
-	cfg.Services.Enabled = []string{"google", "openai"}
-	cfg.Services.Order = []string{"google", "openai", "deepl", "baidu", "index-translate"}
+	cfg.Translation.TargetLanguage = "zh-HANS"
+	cfg.Services = cfg.Services.WithEnabled("google", "openai")
+	cfg.Services = cfg.Services.Reorder("google", "openai", "deepl", "baidu", "index-translate")
 	return cfg
 }
 
@@ -56,7 +55,7 @@ func TestSettingsBodyFontSizeSlider(t *testing.T) {
 				close(started)
 				<-release
 			}
-			cfg.BodyFontSize = size
+			cfg.Appearance.BodyFontSize = size
 			return nil
 		},
 	})
@@ -102,8 +101,8 @@ func TestSettingsBodyFontSizeSlider(t *testing.T) {
 	if !draggedToMin {
 		t.Fatal("dragging the slider did not update the value before release")
 	}
-	if cfg.BodyFontSize != 13 || !tt.HasText("13 DIP") {
-		t.Fatalf("font size after interleaved edits = %d, texts = %v", cfg.BodyFontSize, tt.Texts())
+	if cfg.Appearance.BodyFontSize != 13 || !tt.HasText("13 DIP") {
+		t.Fatalf("font size after interleaved edits = %d, texts = %v", cfg.Appearance.BodyFontSize, tt.Texts())
 	}
 	if !slices.Equal(saved, []int{24, 13}) {
 		t.Fatalf("saved sizes = %v, want only the in-flight and final edits", saved)
@@ -172,7 +171,7 @@ func assertServiceColumnsStayInPlace(t *testing.T, tt *ui.Tester, before [2]floa
 func TestSettingsServicesStayInPlaceWhileCredentialsLoad(t *testing.T) {
 	// Inserting the credential-backed rows used to shift controls already visible during loading.
 	cfg := config.Default()
-	cfg.Services.Enabled = []string{"index-translate", "openai"}
+	cfg.Services = cfg.Services.WithEnabled("index-translate", "openai")
 	release := make(chan struct{})
 	finishRead := sync.OnceFunc(func() { close(release) })
 	v := NewView(TabGeneral, cfg, Actions{
@@ -204,7 +203,7 @@ func TestSettingsServicesStayInPlaceWhileCredentialsLoad(t *testing.T) {
 func TestSettingsWithoutConfirmedServicesShowsLoading(t *testing.T) {
 	// If all enabled services require credentials, the first frame has no service to select.
 	cfg := testSettingsConfig()
-	cfg.Services.Enabled = []string{"openai"}
+	cfg.Services = cfg.Services.WithEnabled("openai")
 	release := make(chan struct{})
 	finishRead := sync.OnceFunc(func() { close(release) })
 	v := NewView(TabServices, cfg, Actions{
@@ -261,10 +260,9 @@ func TestSettingsRemovedServiceDoesNotStaySelectedWhileCredentialsLoad(t *testin
 	// Keeping the selection during a read must not retain a removed custom service.
 	const service = "openai-custom"
 	updated := config.Default()
-	cfg := cloneSettings(updated)
-	cfg.Services.OpenAICompatible = []config.OpenAIOptions{{ID: service, Name: "自定义服务"}}
-	cfg.Services.Order = append(cfg.Services.Order, service)
-	cfg.Services.Enabled = append(cfg.Services.Enabled, service)
+	cfg := updated.Clone()
+	cfg.Services = append(cfg.Services, config.Service{ID: service, Provider: "openai-compatible", Name: "自定义服务"})
+	cfg.Services.Find(service).Enabled = true
 	release := make(chan struct{})
 	v := NewView(TabGeneral, cfg, Actions{
 		Credentials: func(name string) (CredentialStatus, error) {
@@ -356,8 +354,8 @@ func TestSettingsViewGeneralTab(t *testing.T) {
 		SaveSettings: func(s config.Settings) error {
 			mu.Lock()
 			defer mu.Unlock()
-			s.OpenAtLogin = current.OpenAtLogin
-			s.MinimalTranslation = current.MinimalTranslation
+			s.App.OpenAtLogin = current.App.OpenAtLogin
+			s.Translation.Mode = current.Translation.Mode
 			current = s
 			saved = append(saved, s)
 			return nil
@@ -365,14 +363,14 @@ func TestSettingsViewGeneralTab(t *testing.T) {
 		SaveOpenAtLogin: func(enabled bool) error {
 			mu.Lock()
 			defer mu.Unlock()
-			current.OpenAtLogin = enabled
+			current.App.OpenAtLogin = enabled
 			saved = append(saved, current)
 			return nil
 		},
 		SaveMinimalTranslation: func(enabled bool) error {
 			mu.Lock()
 			defer mu.Unlock()
-			current.MinimalTranslation = enabled
+			current.Translation.SetMinimal(enabled)
 			saved = append(saved, current)
 			return nil
 		},
@@ -407,9 +405,9 @@ func TestSettingsViewGeneralTab(t *testing.T) {
 	mu.Lock()
 	last := saved[len(saved)-1]
 	mu.Unlock()
-	if !last.OpenAtLogin || last.Bubble.AutoHide || !last.AutoUpdate || !last.MinimalTranslation {
+	if !last.App.OpenAtLogin || last.Translation.Bubble.AutoHide || !last.App.AutoUpdate || !last.Translation.IsMinimal() {
 		t.Fatalf("unexpected saved flags: OpenAtLogin=%v AutoHide=%v AutoUpdate=%v MinimalTranslation=%v",
-			last.OpenAtLogin, last.Bubble.AutoHide, last.AutoUpdate, last.MinimalTranslation)
+			last.App.OpenAtLogin, last.Translation.Bubble.AutoHide, last.App.AutoUpdate, last.Translation.IsMinimal())
 	}
 }
 
@@ -424,7 +422,7 @@ func TestSettingsGlobalTranslationInstructions(t *testing.T) {
 			if attempts == 1 {
 				return errors.New("disk full")
 			}
-			current.Services.GlobalTranslationInstructions = value
+			current.Translation.Instructions = value
 			return nil
 		},
 	})
@@ -447,21 +445,21 @@ func TestSettingsGlobalTranslationInstructions(t *testing.T) {
 	drainSettingsTasks(v)
 	tt.Frame()
 	if input, ok := tt.AccessByRole(ui.RoleTextField, field); !ok || input.Value != instructions ||
-		current.Services.GlobalTranslationInstructions != "" || attempts != 1 {
+		current.Translation.Instructions != "" || attempts != 1 {
 		t.Fatalf("the failed save affected the draft or persisted settings: %q", input.Value)
 	}
 	click(save)
 	drainSettingsTasks(v)
 	tt.Frame()
-	if attempts != 2 || current.Services.GlobalTranslationInstructions != instructions {
-		t.Fatalf("retry saved %q after %d attempts", current.Services.GlobalTranslationInstructions, attempts)
+	if attempts != 2 || current.Translation.Instructions != instructions {
+		t.Fatalf("retry saved %q after %d attempts", current.Translation.Instructions, attempts)
 	}
 	click(field)
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Key(0, ui.KeyBackspace)
 	click(save)
 	drainSettingsTasks(v)
-	if attempts != 3 || current.Services.GlobalTranslationInstructions != "" {
+	if attempts != 3 || current.Translation.Instructions != "" {
 		t.Fatal("clearing the global instruction did not save the blank value")
 	}
 }
@@ -498,10 +496,10 @@ func TestSettingsMinimalOverlayAutoHide(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if saved.MinimalAutoHide != enabled || saved.Bubble.AutoHide != cfg.Bubble.AutoHide ||
-			saved.MinimalTranslation != cfg.MinimalTranslation {
+		if saved.Translation.Minimal.AutoHide != enabled || saved.Translation.Bubble.AutoHide != cfg.Translation.Bubble.AutoHide ||
+			saved.Translation.IsMinimal() != cfg.Translation.IsMinimal() {
 			t.Fatalf("saved overlay auto-hide=%t, bubble auto-hide=%t, minimal mode=%t, want overlay auto-hide=%t only",
-				saved.MinimalAutoHide, saved.Bubble.AutoHide, saved.MinimalTranslation, enabled)
+				saved.Translation.Minimal.AutoHide, saved.Translation.Bubble.AutoHide, saved.Translation.IsMinimal(), enabled)
 		}
 	}
 }
@@ -509,7 +507,7 @@ func TestSettingsMinimalOverlayAutoHide(t *testing.T) {
 func TestSettingsOpenAtLoginReflectsSystemState(t *testing.T) {
 	// The saved preference may be on while the OS disables or rejects the login item.
 	current := testSettingsConfig()
-	current.OpenAtLogin = true
+	current.App.OpenAtLogin = true
 	var systemEnabled bool
 	var attempts []bool
 	reject := true
@@ -520,7 +518,7 @@ func TestSettingsOpenAtLoginReflectsSystemState(t *testing.T) {
 		ReadOpenAtLogin: func() bool { return systemEnabled },
 		SaveOpenAtLogin: func(enabled bool) error {
 			attempts = append(attempts, enabled)
-			current.OpenAtLogin = enabled
+			current.App.OpenAtLogin = enabled
 			if reject {
 				return errors.New("login item rejected")
 			}
@@ -545,7 +543,7 @@ func TestSettingsOpenAtLoginReflectsSystemState(t *testing.T) {
 	}
 	v.RefreshOpenAtLogin()
 	check(false)
-	if len(attempts) != 0 || !current.OpenAtLogin {
+	if len(attempts) != 0 || !current.App.OpenAtLogin {
 		t.Fatal("reading system status changed the saved preference or requested a system write")
 	}
 	settingsScrollClick(t, tt, "切换开机自启", 780, 600)
@@ -675,7 +673,7 @@ func TestSettingsViewServicesTab(t *testing.T) {
 	waitForCondition(t, time.Second, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
-		return len(current.Services.Order) >= 2 && current.Services.Order[0] == "openai"
+		return len(current.Services.IDs()) >= 2 && current.Services.IDs()[0] == "openai"
 	}, "expected OpenAI dragged to first position")
 
 	// Clicking DeepL selects it in the right pane and loads quota.
@@ -803,7 +801,7 @@ func TestSettingsConsolePageDoesNotBlockUIOrSettingsWrites(t *testing.T) {
 	settingsClick(t, tt, "关闭添加服务")
 	settingsClick(t, tt, "命名转换")
 	settingsClick(t, tt, "切换自动拆分标识符")
-	if settings := <-written; settings.Identifier.AutoSplit {
+	if settings := <-written; settings.Translation.Input.SplitIdentifiers {
 		t.Fatal("settings write did not apply")
 	}
 	unblock()
@@ -954,7 +952,7 @@ func TestSettingsViewHotkeysTab(t *testing.T) {
 
 func TestSettingsViewNamingTabAndThemeFollow(t *testing.T) {
 	current := testSettingsConfig()
-	current.CopyFormats = []string{"lowerCamel", "snake"}
+	current.Translation.CopyFormats = []string{"lowerCamel", "snake"}
 
 	v := NewView(TabNaming, current, Actions{
 		GetSettings: func() config.Settings { return current },
@@ -979,8 +977,8 @@ func TestSettingsViewNamingTabAndThemeFollow(t *testing.T) {
 	} {
 		settingsClick(t, tt, step.label)
 		waitSettingsIdle(t, v)
-		if !slices.Equal(current.CopyFormats, step.want) {
-			t.Fatalf("after %s: copy formats = %v, want %v", step.label, current.CopyFormats, step.want)
+		if !slices.Equal(current.Translation.CopyFormats, step.want) {
+			t.Fatalf("after %s: copy formats = %v, want %v", step.label, current.Translation.CopyFormats, step.want)
 		}
 	}
 
@@ -998,11 +996,11 @@ func TestSettingsViewNamingTabAndThemeFollow(t *testing.T) {
 
 	// External update reconciles when no write is pending.
 	ext := current
-	ext.Identifier.StripMarkdown = true
+	ext.Translation.Input.StripMarkdown = true
 	v.ApplyExternalSettings(ext)
 	tt.Frame()
 	v.mu.Lock()
-	gotStrip := v.settings.Identifier.StripMarkdown
+	gotStrip := v.settings.Translation.Input.StripMarkdown
 	v.mu.Unlock()
 	if !gotStrip {
 		t.Fatal("expected external settings update to reconcile")
@@ -1054,8 +1052,8 @@ func TestSettingsServiceDraftSavesOnlyOnExplicitAction(t *testing.T) {
 func TestSettingsServiceTranslationInstructions(t *testing.T) {
 	// The shared editor must load and save only the expanded service's instructions.
 	current := testSettingsConfig()
-	current.Services.Enabled = []string{"openai", "index-translate"}
-	current.Services.Order = []string{"openai", "index-translate"}
+	current.Services = current.Services.WithEnabled("openai", "index-translate")
+	current.Services = current.Services.Reorder("openai", "index-translate")
 	var writes int
 	v := NewView(TabServices, current, Actions{
 		GetSettings: func() config.Settings { return current },
@@ -1065,10 +1063,8 @@ func TestSettingsServiceTranslationInstructions(t *testing.T) {
 				t.Error("service save did not include the instruction edit")
 				return ServiceSaveResult{}, nil
 			}
-			instructions := make(map[string]string, len(current.Services.TranslationInstructions)+1)
-			maps.Copy(instructions, current.Services.TranslationInstructions)
-			instructions[name] = *changes.TranslationInstructions
-			current.Services.TranslationInstructions = instructions
+			current = current.Clone()
+			current.Services.Find(name).Instructions = *changes.TranslationInstructions
 			current = config.Normalize(current)
 			return ServiceSaveResult{}, nil
 		},
@@ -1101,8 +1097,8 @@ func TestSettingsServiceTranslationInstructions(t *testing.T) {
 	drainSettingsTasks(v)
 	tt.Frame()
 	const openAIInstructions = "将 workspace 译为工作区\n保留标识符"
-	if writes != 1 || current.Services.TranslationInstructions["openai"] != openAIInstructions {
-		t.Fatalf("saved instructions = %v after %d saves", current.Services.TranslationInstructions, writes)
+	if writes != 1 || current.Services.Find("openai").Instructions != openAIInstructions {
+		t.Fatalf("saved instructions = %v after %d saves", current.Services, writes)
 	}
 	indexName := shared.ServiceName("index-translate")
 	click(indexName)
@@ -1112,9 +1108,9 @@ func TestSettingsServiceTranslationInstructions(t *testing.T) {
 	click("保存配置")
 	drainSettingsTasks(v)
 	tt.Frame()
-	if writes != 2 || current.Services.TranslationInstructions["index-translate"] != indexInstructions ||
-		current.Services.TranslationInstructions["openai"] != openAIInstructions {
-		t.Fatalf("editing the second service changed another service's instructions: %v", current.Services.TranslationInstructions)
+	if writes != 2 || current.Services.Find("index-translate").Instructions != indexInstructions ||
+		current.Services.Find("openai").Instructions != openAIInstructions {
+		t.Fatalf("editing the second service changed another service's instructions: %v", current.Services)
 	}
 	click("OpenAI")
 	click(field)
@@ -1122,8 +1118,8 @@ func TestSettingsServiceTranslationInstructions(t *testing.T) {
 	tt.Key(0, ui.KeyBackspace)
 	click("保存配置")
 	drainSettingsTasks(v)
-	if writes != 3 || !maps.Equal(current.Services.TranslationInstructions, map[string]string{"index-translate": indexInstructions}) {
-		t.Fatalf("clearing OpenAI changed the wrong instructions: %v", current.Services.TranslationInstructions)
+	if writes != 3 || current.Services.InstructionsFor("index-translate") != indexInstructions || current.Services.InstructionsFor("openai") != "" {
+		t.Fatalf("clearing OpenAI changed the wrong instructions: %v", current.Services)
 	}
 }
 
@@ -1168,7 +1164,7 @@ func TestSettingsServiceDraftDiscardedOnLeave(t *testing.T) {
 			tt.Frame()
 			waitSettingsIdle(t, v)
 			endpoint, found := tt.AccessByRole(ui.RoleTextField, "编辑Base URL")
-			if !found || endpoint.Value != cfg.Services.OpenAI.BaseURL {
+			if !found || endpoint.Value != cfg.Services.Find("openai").BaseURL {
 				t.Fatalf("editor did not restore the saved endpoint: %+v", endpoint)
 			}
 			save, found := tt.AccessByRole(ui.RoleButton, "保存配置")
@@ -1184,7 +1180,7 @@ func TestSettingsServiceDraftDiscardedOnLeave(t *testing.T) {
 
 func applyServiceTestOptions(current *config.Settings, name string, changes ServiceChanges) {
 	if changes.BaseURL != nil {
-		current.Services.OpenAI.BaseURL = *changes.BaseURL
+		current.Services.Find("openai").BaseURL = *changes.BaseURL
 	}
 	if changes.Model != nil {
 		*current.Services.Model(name) = *changes.Model
@@ -1203,7 +1199,7 @@ func TestSettingsViewSaveFIFOAndDisposeDrain(t *testing.T) {
 					close(started)
 					<-release
 				}
-				saved = append(saved, s.Services.OpenAI.BaseURL)
+				saved = append(saved, s.Services.Find("openai").BaseURL)
 				return nil
 			},
 		})
@@ -1211,8 +1207,8 @@ func TestSettingsViewSaveFIFOAndDisposeDrain(t *testing.T) {
 		var want []string
 		for i := 0; i < 25; i++ {
 			next := testSettingsConfig()
-			next.Services.OpenAI.BaseURL = fmt.Sprintf("https://seq.example/%d", i)
-			want = append(want, next.Services.OpenAI.BaseURL)
+			next.Services.Find("openai").BaseURL = fmt.Sprintf("https://seq.example/%d", i)
+			want = append(want, next.Services.Find("openai").BaseURL)
 			v.mu.Lock()
 			v.enqueueSaveLocked(next)
 			v.mu.Unlock()
@@ -1294,7 +1290,7 @@ func TestSettingsViewModelsIndependentAndNormalized(t *testing.T) {
 			tt.Frame()
 			want := config.Default()
 			*want.Services.Model(svc) = "custom-model"
-			if current.Services.OpenAI != want.Services.OpenAI || current.Services.SiliconFlow != want.Services.SiliconFlow || current.Services.Zhipu != want.Services.Zhipu {
+			if current.Services.Find("openai").ServiceOptions != want.Services.Find("openai").ServiceOptions || current.Services.Find("siliconflow").ServiceOptions != want.Services.Find("siliconflow").ServiceOptions || current.Services.Find("zhipu").ServiceOptions != want.Services.Find("zhipu").ServiceOptions {
 				t.Fatalf("model edit leaked to other services: %+v", current.Services)
 			}
 			click("编辑模型")
@@ -1303,7 +1299,7 @@ func TestSettingsViewModelsIndependentAndNormalized(t *testing.T) {
 			click("保存配置")
 			waitSettingsIdle(t, v)
 			defaults := config.Default()
-			if current.Services.OpenAI != defaults.Services.OpenAI || current.Services.SiliconFlow != defaults.Services.SiliconFlow || current.Services.Zhipu != defaults.Services.Zhipu || writes != 2 {
+			if current.Services.Find("openai").ServiceOptions != defaults.Services.Find("openai").ServiceOptions || current.Services.Find("siliconflow").ServiceOptions != defaults.Services.Find("siliconflow").ServiceOptions || current.Services.Find("zhipu").ServiceOptions != defaults.Services.Find("zhipu").ServiceOptions || writes != 2 {
 				t.Fatalf("blank model did not restore defaults: %+v", current.Services)
 			}
 		})
@@ -1312,7 +1308,7 @@ func TestSettingsViewModelsIndependentAndNormalized(t *testing.T) {
 
 func TestSettingsViewCredentialClearAndReorderPreserveDraft(t *testing.T) {
 	current := testSettingsConfig()
-	current.Services.Order = []string{"google", "deepl", "openai", "baidu", "index-translate"}
+	current.Services = current.Services.Reorder("google", "deepl", "openai", "baidu", "index-translate")
 	stored := []string{keys.OpenAIKey}
 	var cleared string
 	v := NewView(TabServices, current, Actions{
@@ -1332,7 +1328,7 @@ func TestSettingsViewCredentialClearAndReorderPreserveDraft(t *testing.T) {
 			}
 			cleared = keys.OpenAIKey
 			stored = nil
-			current.Services.Enabled = []string{"google"}
+			current.Services = current.Services.WithEnabled("google")
 			return ServiceSaveResult{}, nil
 		},
 	})
@@ -1355,9 +1351,9 @@ func TestSettingsViewCredentialClearAndReorderPreserveDraft(t *testing.T) {
 	if !tt.Focused("编辑API Key") {
 		t.Fatal("reordering lost editor focus")
 	}
-	wantOrder := []string{"openai", "deepl", "google", "baidu", "index-translate"}
-	if !slices.Equal(current.Services.Order, wantOrder) || draft != "unfinished-secret" || selected != "openai" || tt.HasText("unfinished-secret") {
-		t.Fatalf("reorder: order=%v draft=%q selected=%q hasText=%v", current.Services.Order, draft, selected, tt.HasText("unfinished-secret"))
+	wantOrder := testSettingsConfig().Services.Reorder("openai", "deepl", "google", "baidu", "index-translate").IDs()
+	if !slices.Equal(current.Services.IDs(), wantOrder) || draft != "unfinished-secret" || selected != "openai" || tt.HasText("unfinished-secret") {
+		t.Fatalf("reorder: order=%v draft=%q selected=%q hasText=%v", current.Services.IDs(), draft, selected, tt.HasText("unfinished-secret"))
 	}
 	settingsClick(t, tt, "启用OpenAI")
 	waitSettingsIdle(t, v)
@@ -1387,7 +1383,7 @@ func TestSettingsViewCredentialClearAndReorderPreserveDraft(t *testing.T) {
 	draft = v.serviceDrafts["openai"].credentials[keys.OpenAIKey].value
 	configured := slices.Contains(v.credentials.Configured, "openai")
 	v.mu.Unlock()
-	if cleared != keys.OpenAIKey || configured || draft != "" || slices.Contains(current.Services.Enabled, "openai") {
+	if cleared != keys.OpenAIKey || configured || draft != "" || current.Services.IsEnabled("openai") {
 		t.Fatal("credential clear did not refresh presence, draft and enablement")
 	}
 }
@@ -1423,9 +1419,9 @@ func TestSettingsServiceReadbackPreservesNewerPublishedSettings(t *testing.T) {
 	// A service save could overwrite preferences published during its readback.
 	synctest.Test(t, func(t *testing.T) {
 		committed := testSettingsConfig()
-		committed.Services.OpenAI.Model = "custom-model"
+		committed.Services.Find("openai").Model = "custom-model"
 		newer := committed
-		newer.OpenAtLogin = !committed.OpenAtLogin
+		newer.App.OpenAtLogin = !committed.App.OpenAtLogin
 		read := make(chan struct{})
 		release := make(chan struct{})
 		v := NewView(TabServices, testSettingsConfig(), Actions{
@@ -1453,7 +1449,7 @@ func TestSettingsServiceReadbackPreservesNewerPublishedSettings(t *testing.T) {
 			v.ApplyExternalSettings(newer)
 		}
 		synctest.Wait()
-		if v.settings.OpenAtLogin != newer.OpenAtLogin || v.settings.Services.OpenAI.Model != "custom-model" {
+		if v.settings.App.OpenAtLogin != newer.App.OpenAtLogin || v.settings.Services.Find("openai").Model != "custom-model" {
 			t.Fatal("service save did not retain the newer settings")
 		}
 	})
@@ -1480,7 +1476,7 @@ func TestSettingsCredentialRemovalSurvivesReadbackFailure(t *testing.T) {
 			}
 		},
 		SaveService: func(string, ServiceChanges) (ServiceSaveResult, error) {
-			current.Services.Enabled = []string{"google"}
+			current.Services = current.Services.WithEnabled("google")
 			v.ApplyExternalSettings(current)
 			return ServiceSaveResult{Disabled: true}, nil
 		},
@@ -1492,7 +1488,7 @@ func TestSettingsCredentialRemovalSurvivesReadbackFailure(t *testing.T) {
 	waitSettingsIdle(t, v)
 	v.mu.Lock()
 	toast := v.pendingToast
-	enabled := slices.Contains(v.settings.Services.Enabled, "openai")
+	enabled := v.settings.Services.IsEnabled("openai")
 	v.mu.Unlock()
 	if toast != "OpenAI 已停用" || enabled {
 		t.Fatal("the status refresh hid the disablement acknowledgement")
@@ -1534,7 +1530,7 @@ func TestSettingsViewProbeWaitsForSavedModelAndIgnoresDisposedResult(t *testing.
 				return ServiceSaveResult{}, nil
 			},
 			TestService: func(_ context.Context, svc string) string {
-				tested = append(tested, current.Services.OpenAI.Model)
+				tested = append(tested, current.Services.Find("openai").Model)
 				<-probeRelease
 				return ""
 			},
@@ -1596,7 +1592,7 @@ func TestSettingsQueuedPreferencePreservesServiceSave(t *testing.T) {
 			SaveService: func(name string, changes ServiceChanges) (ServiceSaveResult, error) {
 				<-release
 				applyServiceTestOptions(&current, name, changes)
-				current.Services.Enabled = []string{"google"}
+				current.Services = current.Services.WithEnabled("google")
 				return ServiceSaveResult{}, nil
 			},
 			SaveSettings: func(next config.Settings) error { current = next; return nil },
@@ -1608,14 +1604,14 @@ func TestSettingsQueuedPreferencePreservesServiceSave(t *testing.T) {
 		synctest.Wait()
 
 		v.mu.Lock()
-		next := cloneSettings(v.settings)
-		next.TargetLanguage = "ja"
+		next := v.settings.Clone()
+		next.Translation.TargetLanguage = "ja"
 		v.enqueueSaveLocked(next)
 		v.mu.Unlock()
 		close(release)
 		synctest.Wait()
-		if current.TargetLanguage != "ja" || current.Services.OpenAI.BaseURL != "https://proxy.example/v1" ||
-			slices.Contains(current.Services.Enabled, "openai") {
+		if current.Translation.TargetLanguage != "ja" || current.Services.Find("openai").BaseURL != "https://proxy.example/v1" ||
+			current.Services.IsEnabled("openai") {
 			t.Fatal("the unrelated preference overwrote part of the service save")
 		}
 	})
@@ -1628,7 +1624,7 @@ func TestSettingsViewFailedSaveDoesNotDropNextSnapshot(t *testing.T) {
 		v := NewView(TabGeneral, current, Actions{
 			GetSettings: func() config.Settings { return current },
 			SaveSettings: func(s config.Settings) error {
-				attempts = append(attempts, s.TargetLanguage)
+				attempts = append(attempts, s.Translation.TargetLanguage)
 				if len(attempts) == 1 {
 					// A failed save used to include the underlying file path in the toast.
 					return &fs.PathError{Op: "write", Path: "/Users/private/settings.json", Err: syscall.ENOSPC}
@@ -1639,20 +1635,20 @@ func TestSettingsViewFailedSaveDoesNotDropNextSnapshot(t *testing.T) {
 		})
 		defer v.Dispose()
 		v.mu.Lock()
-		next := cloneSettings(v.settings)
-		next.TargetLanguage = "ja"
+		next := v.settings.Clone()
+		next.Translation.TargetLanguage = "ja"
 		v.enqueueSaveLocked(next)
-		next.TargetLanguage = "fr"
-		next.OpenAtLogin = true
+		next.Translation.TargetLanguage = "fr"
+		next.App.OpenAtLogin = true
 		v.enqueueSaveLocked(next)
 		v.mu.Unlock()
 		synctest.Wait()
-		if !slices.Equal(attempts, []string{"ja", "fr"}) || current.TargetLanguage != "fr" || !current.OpenAtLogin {
+		if !slices.Equal(attempts, []string{"ja", "fr"}) || current.Translation.TargetLanguage != "fr" || !current.App.OpenAtLogin {
 			t.Fatalf("queued save after failure was lost: attempts=%v settings=%+v", attempts, current)
 		}
 		v.mu.Lock()
 		defer v.mu.Unlock()
-		if v.pendingWrites != 0 || v.settings.TargetLanguage != "fr" || v.pendingToast != "保存失败：磁盘空间不足，请清理空间后重试" {
+		if v.pendingWrites != 0 || v.settings.Translation.TargetLanguage != "fr" || v.pendingToast != "保存失败：磁盘空间不足，请清理空间后重试" {
 			t.Fatal("save failure did not reconcile the final state and report the error")
 		}
 	})
@@ -1719,7 +1715,7 @@ func TestSettingsDropRejectsOrderAfterCredentialsAddEnabledService(t *testing.T)
 	// If credentials finish before a drop is handled, a preview can omit a newly enabled row.
 	synctest.Test(t, func(t *testing.T) {
 		cfg := testSettingsConfig()
-		cfg.Services.Enabled = []string{"google", "openai", "index-translate"}
+		cfg.Services = cfg.Services.WithEnabled("google", "openai", "index-translate")
 		release := make(chan struct{})
 		writes := 0
 		v := NewView(TabServices, cfg, Actions{
@@ -1737,7 +1733,7 @@ func TestSettingsDropRejectsOrderAfterCredentialsAddEnabledService(t *testing.T)
 		v.finishDragLocked()
 		v.mu.Unlock()
 		synctest.Wait()
-		if writes != 0 || !slices.Equal(v.settings.Services.Order, cfg.Services.Order) {
+		if writes != 0 || !slices.Equal(v.settings.Services.IDs(), cfg.Services.IDs()) {
 			t.Fatal("a drop with an outdated preview changed the service order")
 		}
 	})
@@ -1766,7 +1762,7 @@ func TestSettingsViewFailedModelSaveStopsProbeUntilNextSave(t *testing.T) {
 		v.testConnection("openai")
 		synctest.Wait()
 		status := v.testStatuses["openai"]
-		if probes != 0 || status.testing || !status.isError || current.Services.OpenAI.Model == "new-model" {
+		if probes != 0 || status.testing || !status.isError || current.Services.Find("openai").Model == "new-model" {
 			t.Fatalf("failed save changed settings or probed: calls=%d status=%+v", probes, status)
 		}
 		failed = false
@@ -1774,7 +1770,7 @@ func TestSettingsViewFailedModelSaveStopsProbeUntilNextSave(t *testing.T) {
 		synctest.Wait()
 		v.testConnection("openai")
 		synctest.Wait()
-		if probes != 1 || current.Services.OpenAI.Model != "new-model" {
+		if probes != 1 || current.Services.Find("openai").Model != "new-model" {
 			t.Fatal("retry lost the draft or did not unblock the probe")
 		}
 	})
@@ -1787,7 +1783,7 @@ func TestSettingsViewDragOnlySavesCompletedDrop(t *testing.T) {
 			var saved []config.Settings
 			v := NewView(TabServices, current, Actions{
 				GetSettings:  func() config.Settings { return current },
-				SaveSettings: func(s config.Settings) error { current = s; saved = append(saved, cloneSettings(s)); return nil },
+				SaveSettings: func(s config.Settings) error { current = s; saved = append(saved, s.Clone()); return nil },
 				Credentials:  func(string) (CredentialStatus, error) { return CredentialStatus{Configured: []string{"openai"}}, nil },
 			})
 			defer v.Dispose()
@@ -1825,14 +1821,14 @@ func TestSettingsViewDragOnlySavesCompletedDrop(t *testing.T) {
 			if cancel && len(saved) != 0 {
 				t.Fatal("cancelled drag was saved")
 			}
-			if !cancel && (len(saved) != 1 || current.Services.Order[0] != "openai") {
-				t.Fatalf("drop did not reorder: saved=%d order=%v", len(saved), current.Services.Order)
+			if !cancel && (len(saved) != 1 || current.Services.IDs()[0] != "openai") {
+				t.Fatalf("drop did not reorder: saved=%d order=%v", len(saved), current.Services.IDs())
 			}
 			v.mu.Lock()
 			draft := v.serviceDrafts["openai"].credentials[keys.OpenAIKey].value
 			selected := v.selectedService
 			v.mu.Unlock()
-			if draft != "draft-secret" || selected != "openai" || !slices.Contains(current.Services.Enabled, "openai") {
+			if draft != "draft-secret" || selected != "openai" || !current.Services.IsEnabled("openai") {
 				t.Fatal("drag lost the selection, draft or enablement")
 			}
 		})
@@ -1899,7 +1895,7 @@ func TestSettingsViewDragBackToOriginalPosition(t *testing.T) {
 				tt.Release(x, y)
 				waitSettingsIdle(t, v)
 				tt.Frame()
-				if saves != 0 || !slices.Equal(current.Services.Order, testSettingsConfig().Services.Order) {
+				if saves != 0 || !slices.Equal(current.Services.IDs(), testSettingsConfig().Services.IDs()) {
 					t.Fatal("returning to the original position saved a different order")
 				}
 			})
@@ -1914,21 +1910,21 @@ func TestSettingsControllerSurvivesWindowReopen(t *testing.T) {
 		v := NewView(TabGeneral, current, Actions{GetSettings: func() config.Settings { return current }, SaveSettings: func(s config.Settings) error { <-release; current = s; return nil }})
 		defer v.Dispose()
 		v.mu.Lock()
-		next := cloneSettings(v.settings)
-		next.OpenAtLogin = true
+		next := v.settings.Clone()
+		next.App.OpenAtLogin = true
 		v.enqueueSaveLocked(next)
 		v.mu.Unlock()
 		synctest.Wait()
 		v.DetachWindow()
 		v.SetActiveTab(TabGeneral)
 		v.mu.Lock()
-		next = cloneSettings(v.settings)
-		next.AutoUpdate = true
+		next = v.settings.Clone()
+		next.App.AutoUpdate = true
 		v.enqueueSaveLocked(next)
 		v.mu.Unlock()
 		close(release)
 		synctest.Wait()
-		if !current.OpenAtLogin || !current.AutoUpdate {
+		if !current.App.OpenAtLogin || !current.App.AutoUpdate {
 			t.Fatal("reopening lost an old or new edit")
 		}
 	})
@@ -1998,7 +1994,7 @@ func TestSettingsKeylessServiceSwitchSavesEnablement(t *testing.T) {
 func testSettingsKeylessServiceSwitch(t *testing.T, service string) {
 	t.Helper()
 	defaults := config.Default()
-	initiallyEnabled := slices.Contains(defaults.Services.Enabled, service)
+	initiallyEnabled := defaults.Services.IsEnabled(service)
 	saved := make(chan config.Settings, 2)
 	v := NewView(TabServices, defaults, Actions{
 		SaveSettings: func(next config.Settings) error {
@@ -2014,8 +2010,8 @@ func testSettingsKeylessServiceSwitch(t *testing.T, service string) {
 		settingsClick(t, tt, "启用"+shared.ServiceName(service))
 		select {
 		case cfg := <-saved:
-			if slices.Contains(cfg.Services.Enabled, service) != wantEnabled {
-				t.Fatalf("saved services = %v, want %s enabled = %t", cfg.Services.Enabled, service, wantEnabled)
+			if cfg.Services.IsEnabled(service) != wantEnabled {
+				t.Fatalf("saved services = %v, want %s enabled = %t", cfg.Services.EnabledIDs(), service, wantEnabled)
 			}
 		case <-time.After(time.Second):
 			t.Fatalf("no settings saved for %s enabled = %t", service, wantEnabled)
@@ -2026,7 +2022,7 @@ func testSettingsKeylessServiceSwitch(t *testing.T, service string) {
 func TestSettingsConfiguredServiceMovesAheadOfKeylessAfterSave(t *testing.T) {
 	// Saved services used to be buried among unused providers in catalogue order.
 	cfg := config.Default()
-	original := cloneSettings(cfg)
+	original := cfg.Clone()
 	status := CredentialStatus{
 		Stored:     []string{keys.BaiduAppID, keys.DeeplKey},
 		Configured: []string{"deepl", "google", "dictionary", "index-translate", "youdaoweb"},
@@ -2081,7 +2077,7 @@ func TestSettingsConfiguredServiceMovesAheadOfKeylessAfterSave(t *testing.T) {
 	waitSettingsIdle(t, v)
 	tt.Frame()
 	assertAbove("启用百度翻译", "启用DeepL")
-	if !slices.Equal(cfg.Services.Enabled, original.Services.Enabled) || !slices.Equal(cfg.Services.Order, original.Services.Order) {
+	if !slices.Equal(cfg.Services.EnabledIDs(), original.Services.EnabledIDs()) || !slices.Equal(cfg.Services.IDs(), original.Services.IDs()) {
 		t.Fatal("promoting the configured service changed translation settings")
 	}
 	if !tt.Focused("启用百度翻译") {
@@ -2089,7 +2085,7 @@ func TestSettingsConfiguredServiceMovesAheadOfKeylessAfterSave(t *testing.T) {
 	}
 	tt.Key(0, ui.KeySpace)
 	waitSettingsIdle(t, v)
-	if !slices.Contains(cfg.Services.Enabled, "baidu") || !slices.Equal(cfg.Services.Order, original.Services.Order) {
+	if !cfg.Services.IsEnabled("baidu") || !slices.Equal(cfg.Services.IDs(), original.Services.IDs()) {
 		t.Fatal("enabling the promoted service did not preserve translation order")
 	}
 }
@@ -2164,7 +2160,7 @@ func TestSettingsServiceSwitchKeepsFocusAcrossGroups(t *testing.T) {
 	tt.Key(0, ui.KeySpace)
 	tt.Frame()
 	v.mu.Lock()
-	enabled := slices.Contains(v.settings.Services.Enabled, "openai")
+	enabled := v.settings.Services.IsEnabled("openai")
 	v.mu.Unlock()
 	if !enabled || !tt.Focused("启用OpenAI") {
 		t.Fatal("focused switch could not move back to enabled group")
@@ -2283,8 +2279,8 @@ func TestSettingsQuitWaitsForQueuedWrites(t *testing.T) {
 		retries := 0
 		v := NewView(TabServices, current, Actions{SaveSettings: func(s config.Settings) error { <-release; current = s; return nil }})
 		v.mu.Lock()
-		next := cloneSettings(v.settings)
-		next.TargetLanguage = "ja"
+		next := v.settings.Clone()
+		next.Translation.TargetLanguage = "ja"
 		v.enqueueSaveLocked(next)
 		v.mu.Unlock()
 		v.editServiceBaseURL("openai", "https://unsaved.example/v1")
@@ -2301,7 +2297,7 @@ func TestSettingsQuitWaitsForQueuedWrites(t *testing.T) {
 		}
 		close(release)
 		synctest.Wait()
-		if retries != 1 || current.TargetLanguage != "ja" || current.Services.OpenAI.BaseURL != config.Default().Services.OpenAI.BaseURL || !v.PrepareQuit(retry) {
+		if retries != 1 || current.Translation.TargetLanguage != "ja" || current.Services.Find("openai").BaseURL != config.Default().Services.Find("openai").BaseURL || !v.PrepareQuit(retry) {
 			t.Fatal("quit did not drain writes and retry exactly once")
 		}
 	})
@@ -2331,7 +2327,7 @@ func TestSettingsTargetLanguageSelectAlignmentAndToggle(t *testing.T) {
 			settingsClick(t, tt, "自动（中文↔英文）")
 			waitSettingsIdle(t, v)
 			v.mu.Lock()
-			selected := v.settings.TargetLanguage
+			selected := v.settings.Translation.TargetLanguage
 			v.mu.Unlock()
 			if selected != "auto" {
 				t.Fatalf("selected language=%q", selected)
@@ -2366,8 +2362,8 @@ func TestSettingsThemeSwitch(t *testing.T) {
 		t.Helper()
 		drainSettingsTasks(v)
 		got, err := config.Load(path)
-		if err != nil || got.Theme != want {
-			t.Fatalf("saved theme = %q, err = %v, want %q", got.Theme, err, want)
+		if err != nil || got.Appearance.Theme != want {
+			t.Fatalf("saved theme = %q, err = %v, want %q", got.Appearance.Theme, err, want)
 		}
 	}
 	settingsScrollClick(t, tt, "深色", width, height)
@@ -2393,7 +2389,7 @@ func TestSettingsTrayClickActionSelect(t *testing.T) {
 			mu.Lock()
 			defer mu.Unlock()
 			current = s
-			saved = append(saved, s.TrayClickAction)
+			saved = append(saved, s.App.TrayClickAction)
 			return nil
 		},
 	})
@@ -2420,7 +2416,7 @@ func TestSettingsTrayClickActionSelect(t *testing.T) {
 
 	mu.Lock()
 	gotSaved := slices.Clone(saved)
-	gotAction := current.TrayClickAction
+	gotAction := current.App.TrayClickAction
 	mu.Unlock()
 	if !slices.Equal(gotSaved, []string{config.TrayActionOcr, config.TrayActionMenu}) || gotAction != config.TrayActionMenu {
 		t.Fatalf("saved tray click actions = %v (current=%q), want [ocr menu]", gotSaved, gotAction)
@@ -2437,7 +2433,7 @@ func TestSettingsServicesRepeatAddEditReorderAndDeleteOpenAICompatible(t *testin
 		GetSettings: func() config.Settings {
 			mu.Lock()
 			defer mu.Unlock()
-			return cloneSettings(current)
+			return current.Clone()
 		},
 		SaveSettings: func(s config.Settings) error {
 			mu.Lock()
@@ -2468,7 +2464,7 @@ func TestSettingsServicesRepeatAddEditReorderAndDeleteOpenAICompatible(t *testin
 			mu.Lock()
 			defer mu.Unlock()
 			if changes.Create {
-				current.Services.OpenAICompatible = append(current.Services.OpenAICompatible, config.OpenAIOptions{ID: name})
+				current.Services = append(current.Services, config.Service{ID: name, Provider: "openai-compatible"})
 			}
 			opts := current.Services.OpenAIOptionsFor(name)
 			if changes.Name != nil {
@@ -2494,7 +2490,7 @@ func TestSettingsServicesRepeatAddEditReorderAndDeleteOpenAICompatible(t *testin
 			mu.Lock()
 			defer mu.Unlock()
 			delete(storedKeys, keys.OpenAIKeyFor(name))
-			current.Services.RemoveOpenAICompatible(name)
+			current.Services.RemoveOrReset(name)
 			current = config.Normalize(current)
 			return nil
 		},
@@ -2551,7 +2547,7 @@ func TestSettingsServicesRepeatAddEditReorderAndDeleteOpenAICompatible(t *testin
 	tt.Frame()
 
 	mu.Lock()
-	customCount := len(current.Services.OpenAICompatible)
+	customCount := len(current.Services.OpenAICompatibleIDs())
 	mu.Unlock()
 	if customCount != 2 {
 		t.Fatalf("expected 2 custom OpenAI services, got %d", customCount)
@@ -2583,9 +2579,13 @@ func TestSettingsServicesRepeatAddEditReorderAndDeleteOpenAICompatible(t *testin
 	tt.Frame()
 
 	mu.Lock()
-	remaining := slices.Clone(current.Services.OpenAICompatible)
+	remaining := current.Services.OpenAICompatibleIDs()
+	remainingName := ""
+	if len(remaining) == 1 {
+		remainingName = current.Services.OpenAIName(remaining[0])
+	}
 	mu.Unlock()
-	if len(remaining) != 1 || remaining[0].Name != "DeepSeek" {
+	if len(remaining) != 1 || remainingName != "DeepSeek" {
 		t.Fatalf("unexpected remaining custom services: %+v", remaining)
 	}
 	if _, ok := tt.Find("启用Local Relay"); ok {
@@ -2598,13 +2598,11 @@ func TestSettingsRecoversOpenAIServiceWithMissingKey(t *testing.T) {
 	for _, id := range []string{"openai", "openai-relay"} {
 		t.Run(id, func(t *testing.T) {
 			cfg := config.Default()
-			opts := config.OpenAIOptions{Name: "Relay", BaseURL: "https://relay.example/v1", Model: "my-model"}
-			if id == "openai" {
-				cfg.Services.OpenAI = opts
-			} else {
-				opts.ID = id
-				cfg.Services.OpenAICompatible = []config.OpenAIOptions{opts}
+			if id != "openai" {
+				cfg.Services = append(cfg.Services, config.NewOpenAICompatibleService(id))
 			}
+			opts := cfg.Services.Find(id)
+			opts.Name, opts.BaseURL, opts.Model = "Relay", "https://relay.example/v1", "my-model"
 			cfg = config.Normalize(cfg)
 			var key string
 			v := NewView(TabServices, cfg, Actions{
@@ -2656,7 +2654,7 @@ func TestSettingsAddedServiceSurvivesUnrelatedCredentialReadFailure(t *testing.T
 			if !changes.Create || changes.Name == nil || changes.Credentials[keys.OpenAIKeyFor(id)] != "sample" {
 				return ServiceSaveResult{}, errors.New("missing service fields")
 			}
-			cfg.Services.OpenAICompatible = append(cfg.Services.OpenAICompatible, config.OpenAIOptions{ID: id, Name: *changes.Name})
+			cfg.Services = append(cfg.Services, config.Service{ID: id, Provider: "openai-compatible", Name: *changes.Name})
 			cfg = config.Normalize(cfg)
 			return ServiceSaveResult{}, nil
 		},
@@ -2698,7 +2696,7 @@ func TestSettingsCreatedServiceRemainsSelectedDuringQueuedPreference(t *testing.
 		SaveService: func(name string, changes ServiceChanges) (ServiceSaveResult, error) {
 			close(created)
 			<-releaseCreate
-			cfg.Services.OpenAICompatible = append(cfg.Services.OpenAICompatible, config.OpenAIOptions{ID: name, Name: *changes.Name})
+			cfg.Services = append(cfg.Services, config.Service{ID: name, Provider: "openai-compatible", Name: *changes.Name})
 			cfg = config.Normalize(cfg)
 			return ServiceSaveResult{}, nil
 		},
@@ -2717,8 +2715,8 @@ func TestSettingsCreatedServiceRemainsSelectedDuringQueuedPreference(t *testing.
 	v.saveService(id)
 	<-created
 	v.mu.Lock()
-	next := cloneSettings(v.settings)
-	next.TargetLanguage = "ja"
+	next := v.settings.Clone()
+	next.Translation.TargetLanguage = "ja"
 	v.enqueueSaveLocked(next)
 	v.mu.Unlock()
 	close(releaseCreate)
@@ -2729,8 +2727,8 @@ func TestSettingsCreatedServiceRemainsSelectedDuringQueuedPreference(t *testing.
 	selected := v.selectedService
 	close(releaseWrite)
 	waitSettingsIdle(t, v)
-	if !visible || selected != id || v.settings.TargetLanguage != "ja" {
-		t.Fatalf("created service visible=%t, selected=%q, target=%q", visible, selected, v.settings.TargetLanguage)
+	if !visible || selected != id || v.settings.Translation.TargetLanguage != "ja" {
+		t.Fatalf("created service visible=%t, selected=%q, target=%q", visible, selected, v.settings.Translation.TargetLanguage)
 	}
 }
 

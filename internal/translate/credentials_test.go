@@ -18,7 +18,7 @@ func (unavailableKeys) Err(...string) error { return keys.ErrUnavailable }
 func TestKeyringFailureDoesNotBlockKeylessTranslation(t *testing.T) {
 	// Failed credential reads must settle the affected card without suppressing keyless work.
 	cfg := config.Default()
-	cfg.Services.Enabled = []string{"openai", "google"}
+	cfg.Services = cfg.Services.WithEnabled("openai", "google")
 	all := []Translator{fakeTranslator{name: "openai", res: Result{Service: "openai", Text: "should not run"}}, fakeTranslator{name: "google", res: Result{Service: "google", Text: "translated"}}}
 	var mu sync.Mutex
 	got := map[string]Result{}
@@ -33,7 +33,7 @@ func TestKeyringFailureDoesNotBlockKeylessTranslation(t *testing.T) {
 
 func TestDeletingOptionalCredentialKeepsService(t *testing.T) {
 	cfg := config.Default()
-	cfg.Services.Enabled = []string{"azure", "openai"}
+	cfg.Services = cfg.Services.WithEnabled("azure", "openai")
 	if got := WithoutCredential(cfg, keys.AzureRegion); len(got) != 2 {
 		t.Fatal(got)
 	}

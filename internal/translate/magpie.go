@@ -204,13 +204,13 @@ func (m Magpie) translate(ctx context.Context, req Request, cfg config.Settings,
 	if target == "" {
 		return Result{}, unsupported("Magpie", req.TargetLang)
 	}
-	m, err := m.Connect(ctx, cfg.Services.Magpie)
+	m, err := m.Connect(ctx, cfg.Services.MagpieOptions())
 	if err != nil {
 		return Result{}, err
 	}
 	payload := map[string]any{
 		"model":    m.model,
-		"messages": translationMessages(req, target, cfg.Services.TranslationInstructionsFor(m.Name())),
+		"messages": translationMessages(req, target, cfg.TranslationInstructionsFor(m.Name())),
 	}
 	if m.disableReasoning {
 		payload["reasoning_effort"] = "none"

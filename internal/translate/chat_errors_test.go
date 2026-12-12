@@ -20,7 +20,7 @@ func TestOpenAIInvalidBaseURLDoesNotSendARequest(t *testing.T) {
 	for _, baseURL := range []string{"/", "https://[", "example.invalid/v1", "https://:443/v1", "ftp://example.invalid/v1"} {
 		t.Run(baseURL, func(t *testing.T) {
 			cfg := config.Default()
-			cfg.Services.OpenAI.BaseURL = baseURL
+			cfg.Services.Find("openai").BaseURL = baseURL
 			client := &http.Client{Transport: chatRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 				t.Fatalf("sent a request with an invalid Base URL: %v", r.URL)
 				return nil, nil
@@ -45,7 +45,7 @@ func TestOpenAIAddsCompletionsToURLPath(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := config.Default()
-			cfg.Services.OpenAI.BaseURL = tc.baseURL
+			cfg.Services.Find("openai").BaseURL = tc.baseURL
 			client := &http.Client{Transport: chatRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 				if r.URL.Host != tc.host || r.URL.RequestURI() != tc.requestURI {
 					t.Errorf("destination = %s%s, want %s%s", r.URL.Host, r.URL.RequestURI(), tc.host, tc.requestURI)

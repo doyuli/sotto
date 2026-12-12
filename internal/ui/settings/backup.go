@@ -32,7 +32,7 @@ func (v *View) renderBackupSettings(c *ui.Context, p settingsPalette) {
 		return
 	}
 	renderSettingsSection(c, p, "设置备份", "", func() {
-		v.renderSettingRow(c, p, "备份与恢复", "可备份偏好、服务配置和快捷键，翻译历史和本地词典需另行管理", false, func() {
+		v.renderSettingRow(c, p, "备份与恢复", "备份偏好、服务配置和快捷键，不含翻译历史和本地词典", false, func() {
 			ui.Row(c).Gap(8).Children(func() {
 				v.renderSecondaryButton(c.Key("export"), p, "备份设置", func() {
 					v.mu.Lock()
@@ -77,7 +77,7 @@ func (v *View) renderBackupForm(c *ui.Context, p settingsPalette) {
 				}
 				if form.file == nil && form.includeKeys {
 					ui.TextInput(c.Key("repeat"), &form.repeat).Label("确认密码").Placeholder("确认密码").Password().FillWidth()
-					ui.Text(c, fmt.Sprintf("备份密码至少 %d 个字符，恢复时需输入此密码", config.BackupPasswordMin)).FillWidth().FontSize(12).TextColor(p.muted)
+					ui.Text(c, fmt.Sprintf("密码至少 %d 个字符，恢复时需输入此密码", config.BackupPasswordMin)).FillWidth().FontSize(12).TextColor(p.muted)
 				}
 			})
 		},
@@ -109,10 +109,10 @@ func (v *View) renderBackupForm(c *ui.Context, p settingsPalette) {
 			v.runBackupLocked(func(ctx context.Context) (*backupForm, string, error) {
 				saved, err := v.actions.ExportBackup(ctx, password)
 				if saved {
-					return nil, "已保存设置备份", err
+					return nil, "备份已保存", err
 				}
 				return nil, "", err
-			}, "无法保存设置备份", false)
+			}, "无法保存备份", false)
 		},
 	})
 }

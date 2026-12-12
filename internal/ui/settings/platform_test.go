@@ -117,10 +117,8 @@ func TestSettingsPlatformServicesPreview(t *testing.T) {
 			width, height := size[0], size[1]
 			t.Run(fmt.Sprintf("dark=%t/width=%d", dark, width), func(t *testing.T) {
 				cfg := config.Default()
-				cfg.Services.OpenAICompatible = []config.OpenAIOptions{
-					{ID: "openai-deepseek", Name: "DeepSeek", BaseURL: "https://api.deepseek.com/v1", Model: "deepseek-chat"},
-				}
-				cfg.Services.Enabled = []string{"index-translate", "dictionary", "youdaoweb", "openai-deepseek"}
+				cfg.Services = append(cfg.Services, config.Service{ID: "openai-deepseek", Provider: "openai-compatible", Name: "DeepSeek", ServiceOptions: config.ServiceOptions{BaseURL: "https://api.deepseek.com/v1", Model: "deepseek-chat"}})
+				cfg.Services = cfg.Services.WithEnabled("index-translate", "dictionary", "youdaoweb", "openai-deepseek")
 				cfg = config.Normalize(cfg)
 				v := NewView(TabServices, cfg, Actions{
 					Credentials: func(string) (CredentialStatus, error) {

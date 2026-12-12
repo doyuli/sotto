@@ -15,12 +15,12 @@ var lineBreaks = regexp.MustCompile(`[ \t]*(?:\n[ \t]*)+`)
 
 // PrepareSource strips opt-in formatting before language detection. Keep
 // line breaks until last because both markup and comments can be line-based.
-func PrepareSource(text string, options config.IdentifierSettings) string {
-	if !options.StripMarkdown && !options.StripCodeComments && !options.FlattenNewlines {
+func PrepareSource(text string, options config.InputSettings) string {
+	if !options.StripMarkdown && !options.StripCommentMarkers && !options.FlattenNewlines {
 		return text
 	}
 	text = sourceNewlines.Replace(text)
-	if options.StripMarkdown || options.StripCodeComments {
+	if options.StripMarkdown || options.StripCommentMarkers {
 		text = cleanSourceBlocks(text, options)
 	}
 	if options.FlattenNewlines {
@@ -89,7 +89,7 @@ var (
 	markdownStrike   = regexp.MustCompile(`~~([^~\n]+)~~`)
 )
 
-func cleanSourceBlock(text string, style commentStyle, fenced bool, options config.IdentifierSettings) string {
+func cleanSourceBlock(text string, style commentStyle, fenced bool, options config.InputSettings) string {
 	codeContext := fenced || codeAssignment.MatchString(text)
 	if style == mixedComments {
 		match := pythonSource.FindStringIndex(text)
@@ -97,7 +97,7 @@ func cleanSourceBlock(text string, style commentStyle, fenced bool, options conf
 			style, codeContext = pythonComments, true
 		}
 	}
-	if fenced && !options.StripCodeComments {
+	if fenced && !options.StripCommentMarkers {
 		return text
 	}
 
@@ -153,7 +153,7 @@ func cleanSourceBlock(text string, style commentStyle, fenced bool, options conf
 			out.WriteString(token)
 			continue
 		}
-		if !options.StripCodeComments {
+		if !options.StripCommentMarkers {
 			out.WriteString(token)
 			continue
 		}
@@ -192,7 +192,7 @@ func cleanSourceBlock(text string, style commentStyle, fenced bool, options conf
 
 // Scan literals and fences together, so a fence written inside a string
 // cannot split that string and expose its contents to comment cleanup.
-func cleanSourceBlocks(text string, options config.IdentifierSettings) string {
+func cleanSourceBlocks(text string, options config.InputSettings) string {
 	var out []string
 	var fence string
 	style := mixedComments

@@ -139,7 +139,7 @@ func TestConnectionProbeDoesNotRequireStreaming(t *testing.T) {
 	}))
 	defer server.Close()
 	cfg := config.Default()
-	cfg.Services.OpenAI.BaseURL = server.URL
+	cfg.Services.Find("openai").BaseURL = server.URL
 	if err := Test(context.Background(), "openai", cfg, fakeKeys{keys.OpenAIKey: "test"}); err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func TestChatEmptyResponsesAreReadable(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, body) }))
 			defer server.Close()
 			cfg := config.Default()
-			cfg.Services.OpenAI.BaseURL = server.URL
+			cfg.Services.Find("openai").BaseURL = server.URL
 			for _, stream := range []bool{false, true} {
 				_, err := (OpenAI{Client: server.Client()}).translate(context.Background(), Request{Text: "hi", TargetLang: "en"}, fakeKeys{keys.OpenAIKey: "test"}, cfg, stream, nil)
 				if UserMessage(err) != "OpenAI：未返回译文" {

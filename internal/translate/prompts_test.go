@@ -75,42 +75,43 @@ func TestChatTranslationPromptRequests(t *testing.T) {
 					defer server.Close()
 					cfg := config.Default()
 					const unrelated = "Unrelated service preference"
-					cfg.Services.TranslationInstructions = map[string]string{"openai": unrelated, "zhipu": unrelated}
+					cfg.Services.Find("openai").Instructions = unrelated
+					cfg.Services.Find("zhipu").Instructions = unrelated
 					endpoint := server.URL + "/v1/chat/completions"
 					var translator Translator
 					switch provider.name {
 					case "openai":
-						cfg.Services.OpenAI.BaseURL = server.URL + "/v1"
-						cfg.Services.OpenAI.Model = provider.model
+						cfg.Services.Find("openai").BaseURL = server.URL + "/v1"
+						cfg.Services.Find("openai").Model = provider.model
 						translator = OpenAI{Client: server.Client()}
 					case "zhipu":
-						cfg.Services.Zhipu.Model = provider.model
+						cfg.Services.Find("zhipu").Model = provider.model
 						translator = Zhipu{Client: server.Client(), Endpoint: endpoint}
 					case "magpie":
 						translator = Magpie{endpoint: endpoint, model: provider.model}
 					case "index-translate":
 						translator = IndexTranslate{Client: server.Client(), Endpoint: endpoint}
 					default:
-						cfg.Services.SiliconFlow.Model = provider.model
+						cfg.Services.Find("siliconflow").Model = provider.model
 						if provider.name == "siliconflow-default" {
-							cfg.Services.SiliconFlow.Model = "" // Exercise the default-model fallback.
+							cfg.Services.Find("siliconflow").Model = "" // Exercise the default-model fallback.
 						}
 						translator = SiliconFlow{Client: server.Client(), Endpoint: endpoint}
 					}
 					name := translator.Name()
-					delete(cfg.Services.TranslationInstructions, name)
+					cfg.Services.Find(name).Instructions = ""
 					var wantPreferences string
 					switch input.name {
 					case "instruction", "chinese-source":
-						cfg.Services.GlobalTranslationInstructions = globalInstructions
-						cfg.Services.TranslationInstructions[name] = " \n" + customInstructions + "\t "
+						cfg.Translation.Instructions = globalInstructions
+						cfg.Services.Find(name).Instructions = " \n" + customInstructions + "\t "
 						wantPreferences = customInstructions
 					case "question":
-						cfg.Services.GlobalTranslationInstructions = " \n" + globalInstructions + " \t"
+						cfg.Translation.Instructions = " \n" + globalInstructions + " \t"
 						wantPreferences = globalInstructions
 					case "formatting":
-						cfg.Services.GlobalTranslationInstructions = globalInstructions
-						cfg.Services.TranslationInstructions[name] = " \n\t "
+						cfg.Translation.Instructions = globalInstructions
+						cfg.Services.Find(name).Instructions = " \n\t "
 						wantPreferences = globalInstructions
 					}
 					ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

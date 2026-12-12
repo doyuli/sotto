@@ -318,7 +318,7 @@ func (m *Manager) changePin(cfg config.Settings, win *mygo.Window, id int64, ses
 			displaced.dismiss()
 		}
 	}
-	m.setBlurLocked(b, cfg.Bubble.AutoHide && !pinned)
+	m.setBlurLocked(b, cfg.Translation.Bubble.AutoHide && !pinned)
 	return b, displaced
 }
 
@@ -523,7 +523,7 @@ func (b *bubble) stopWindowLeave() {
 // dictionary view is created when its expanded result enters the viewport.
 func (m *Manager) createTransient(cfg config.Settings) *bubble {
 	if m.actions.Settings != nil {
-		cfg.BodyFontSize = m.actions.Settings().BodyFontSize
+		cfg.Appearance.BodyFontSize = m.actions.Settings().Appearance.BodyFontSize
 	}
 	id := m.nextID
 	m.nextID++
@@ -679,7 +679,7 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 		}
 	})
 	m.mu.Lock()
-	m.setBlurLocked(b, cfg.Bubble.AutoHide)
+	m.setBlurLocked(b, cfg.Translation.Bubble.AutoHide)
 	m.byID[id] = b
 	m.transient = b
 	m.mu.Unlock()

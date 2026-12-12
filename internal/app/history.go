@@ -35,7 +35,7 @@ func historyPolicy(cfg config.HistorySettings) history.Policy {
 
 func (a *application) startHistory(cfg config.HistorySettings) {
 	policy := historyPolicy(cfg)
-	if a.fallbackSettings {
+	if a.cfgPath == "" {
 		// A request begun before we know the user's recording preference must stay unrecorded.
 		policy = history.Policy{}
 	}
@@ -74,7 +74,7 @@ func (a *application) initializeHistory(ctx context.Context) error {
 	if a.history.Initialized() {
 		return nil
 	}
-	if !a.fallbackSettings {
+	if a.cfgPath != "" {
 		return a.history.Initialize(ctx, filepath.Dir(a.cfgPath), historyPolicy(a.settings().History))
 	}
 	// Recover the database under its own retention and recording policy, never the fallback defaults.
@@ -111,7 +111,7 @@ func (a *application) closeHistory() {
 }
 
 func (a *application) updateHistorySettings(settings config.HistorySettings, approved int64) error {
-	if a.fallbackSettings {
+	if a.cfgPath == "" {
 		return usermessage.New("本次启动未能读取用户设置，请重启后再修改历史设置")
 	}
 	a.configWriteMu.Lock()
@@ -120,8 +120,8 @@ func (a *application) updateHistorySettings(settings config.HistorySettings, app
 	cfg.History = settings
 	saved := false
 	err := a.history.UpdatePolicy(context.Background(), historyPolicy(settings), approved, func() error {
-		if err := config.Save(a.cfgPath, cfg); err != nil {
-			return fmt.Errorf("save translation history settings: %w", err)
+		if err := a.persistSettings(cfg); err != nil {
+			return err
 		}
 		saved = true
 		return nil
@@ -236,7 +236,7 @@ func (a *application) showHistory() {
 		ServiceName:  func(id string) string { return shared.ServiceDisplayName(a.settings().Services, id) },
 		Options: func() ([]string, []string) {
 			cfg := a.settings()
-			return enabledHistoryProviders(cfg.Services), cfg.CopyFormats
+			return cfg.Services.ActiveIDs(), cfg.Translation.CopyFormats
 		},
 		DictionaryEligible: func(entry history.Entry) bool {
 			_, err := prepareHistoryRequest(entry, "dictionary", a.settings(), a.mdict)
@@ -317,12 +317,6 @@ func (a *application) showHistory() {
 	a.focusHistory(work)
 }
 
-func enabledHistoryProviders(services config.ServiceSettings) []string {
-	return slices.DeleteFunc(slices.Clone(services.Order), func(id string) bool {
-		return !slices.Contains(services.Enabled, id) || !services.KnowsService(id)
-	})
-}
-
 func prepareHistoryRequest(entry history.Entry, provider string, cfg config.Settings, library *mdict.Library) (translate.Request, error) {
 	request, err := prepareTranslationRequest(entry.Text, entry.SourceLang, entry.TargetLang, cfg)
 	if err != nil {
@@ -339,10 +333,10 @@ func prepareHistoryRequest(entry history.Entry, provider string, cfg config.Sett
 
 func (a *application) retranslateHistory(ctx context.Context, selected history.Entry, provider string) (historyview.RetryResult, error) {
 	cfg := a.settings()
-	if !slices.Contains(enabledHistoryProviders(cfg.Services), provider) {
+	if !slices.Contains(cfg.Services.ActiveIDs(), provider) {
 		return historyview.RetryResult{}, errors.New("请在设置里启用此翻译源后重试")
 	}
-	entry, record, err := a.history.BeginForEntry(ctx, selected.ID, cfg.Services.Order)
+	entry, record, err := a.history.BeginForEntry(ctx, selected.ID, cfg.Services.IDs())
 	if err != nil {
 		return historyview.RetryResult{}, err
 	}
@@ -351,15 +345,15 @@ func (a *application) retranslateHistory(ctx context.Context, selected history.E
 	if err != nil {
 		return historyview.RetryResult{}, err
 	}
-	credentials, err := a.translationCredentials(ctx, &cfg.Services, provider)
+	credentials, err := a.translationCredentials(ctx, &cfg, provider)
 	if err != nil {
 		return historyview.RetryResult{}, errors.New(translate.UserMessage(err))
 	}
 	// Settings may have changed while the worker was waiting for credentials.
-	if !slices.Contains(a.settings().Services.Enabled, provider) || !slices.Contains(cfg.Services.Enabled, provider) {
+	if !a.settings().Services.IsEnabled(provider) || !cfg.Services.IsEnabled(provider) {
 		return historyview.RetryResult{}, errors.New("请在设置里启用此翻译源后重试")
 	}
-	cfg.Services.Enabled = []string{provider}
+	cfg.Services = cfg.Services.WithEnabled(provider)
 	var final translate.Result
 	translate.Run(ctx, cfg, credentials, a.mdict, request, func(result translate.Result) {
 		if !result.Streaming {

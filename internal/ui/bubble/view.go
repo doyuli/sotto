@@ -241,7 +241,7 @@ func newBubbleView(id int64, cfg config.Settings, actions bubbleViewActions) *bu
 		maxHeight:     bubbleMaxHeight,
 		settings:      cfg,
 		sourceLang:    "auto",
-		targetLang:    cfg.TargetLanguage,
+		targetLang:    cfg.Translation.TargetLanguage,
 		serviceReqIDs: make(map[string]string),
 		cards:         make(map[string]*bubbleCard),
 		collapsed:     make(map[string]bool),
@@ -273,7 +273,7 @@ func (v *bubbleView) applyState(st BubbleState, focus bool) {
 	v.message = st.Message
 	v.pinned = st.Pinned
 	// Translation work may finish with a settings snapshot from before a zoom.
-	st.Settings.BodyFontSize = v.settings.BodyFontSize
+	st.Settings.Appearance.BodyFontSize = v.settings.Appearance.BodyFontSize
 	v.settings = st.Settings
 
 	v.reqID = st.ReqID
@@ -300,8 +300,8 @@ func (v *bubbleView) applyState(st BubbleState, focus bool) {
 	}
 	if st.TargetLang != "" {
 		v.targetLang = st.TargetLang
-	} else if st.Settings.TargetLanguage != "" {
-		v.targetLang = st.Settings.TargetLanguage
+	} else if st.Settings.Translation.TargetLanguage != "" {
+		v.targetLang = st.Settings.Translation.TargetLanguage
 	} else {
 		v.targetLang = "zh-HANS"
 	}
@@ -465,12 +465,12 @@ func (v *bubbleView) applyResult(msg TranslationUpdateMsg) {
 }
 
 func (v *bubbleView) ApplySettings(s config.Settings) {
-	fontChanged := v.settings.BodyFontSize != s.BodyFontSize
+	fontChanged := v.settings.Appearance.BodyFontSize != s.Appearance.BodyFontSize
 	if fontChanged {
 		v.readingScroll.Capture(&v.scroll)
 	}
 	v.settings = s
-	if !slices.Contains(s.Services.Enabled, "dictionary") {
+	if !s.Services.IsEnabled("dictionary") {
 		v.selectMDict("")
 	} else if fontChanged && v.mdict.view != nil {
 		v.mdict.view.Page().SetZoomFactor(v.mdictZoom())
@@ -532,17 +532,7 @@ func (v *bubbleView) detectedDisplay() string {
 }
 
 func (v *bubbleView) activeConfiguredServices() []string {
-	enabled := make(map[string]bool, len(v.settings.Services.Enabled))
-	for _, s := range v.settings.Services.Enabled {
-		enabled[s] = true
-	}
-	out := make([]string, 0, len(v.settings.Services.Order))
-	for _, name := range v.settings.Services.Order {
-		if enabled[name] {
-			out = append(out, name)
-		}
-	}
-	return out
+	return v.settings.Services.ActiveIDs()
 }
 
 func (v *bubbleView) enabledServices() []string {
@@ -1154,7 +1144,7 @@ func (v *bubbleView) renderComposer(c *ui.Context, p bubblePalette) {
 				CaretColor(p.accent).
 				SelectionColor(p.selection).
 				ReadOnly(v.isRecognizing()).
-				FontSize(float32(config.NormalizeBodyFontSize(v.settings.BodyFontSize))).
+				FontSize(float32(config.NormalizeBodyFontSize(v.settings.Appearance.BodyFontSize))).
 				LineHeight(design.BubbleComposerLineHeight).
 				OnTextKey(func(k ui.TextKey) bool {
 					if k.Key == ui.KeyEscape && k.Mods == 0 {
@@ -1459,7 +1449,7 @@ func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card
 			case card.Text != "":
 				ui.Text(c, card.Text).
 					Selectable().
-					FontSize(float32(config.NormalizeBodyFontSize(v.settings.BodyFontSize))).
+					FontSize(float32(config.NormalizeBodyFontSize(v.settings.Appearance.BodyFontSize))).
 					LineHeight(design.BubbleResultLineHeight).
 					TextColor(p.fg).
 					SelectionColor(p.selection)
@@ -1507,12 +1497,12 @@ func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card
 						}
 					})
 
-					if ready && v.resultTargetLang() == "en" && len(v.settings.CopyFormats) > 0 {
+					if ready && v.resultTargetLang() == "en" && len(v.settings.Translation.CopyFormats) > 0 {
 						words := naming.SplitWords(card.Text)
 						if len(words) > 0 {
 							ui.Box(c.Key("formats-sep")).Size(1, 12).Margin(0, 2).Background(p.pill)
 							ui.Row(c).AlignItems(ui.Center).Wrap().Gap(2).Shrink(1).Children(func() {
-								for _, style := range v.settings.CopyFormats {
+								for _, style := range v.settings.Translation.CopyFormats {
 									val := naming.Format(words, style)
 									if val == "" {
 										continue

@@ -406,14 +406,14 @@ func TestHotkeySaveAndFollowingSettingsEditPreserveBothChanges(t *testing.T) {
 	<-started
 	v.mu.Lock()
 	next := v.settings
-	next.TargetLanguage = "en"
+	next.Translation.TargetLanguage = "en"
 	v.enqueueSaveLocked(next)
 	v.mu.Unlock()
 	close(release)
 	drainSettingsTasks(v)
 	mu.Lock()
 	defer mu.Unlock()
-	if current.Hotkeys.Panel != "Ctrl+Shift+K" || current.TargetLanguage != "en" {
+	if current.Hotkeys.Panel != "Ctrl+Shift+K" || current.Translation.TargetLanguage != "en" {
 		t.Fatalf("lost queued changes: %+v", current)
 	}
 }
@@ -444,7 +444,7 @@ func TestHotkeySavePreservesConcurrentMinimalTranslationUpdate(t *testing.T) {
 	<-readStarted
 
 	afterToggle := beforeToggle
-	afterToggle.MinimalTranslation = true
+	afterToggle.Translation.SetMinimal(true)
 	// Publish during readback if possible. If readback already holds the lock,
 	// let it complete so the external update can acquire the lock.
 	if v.mu.TryLock() {
@@ -456,8 +456,8 @@ func TestHotkeySavePreservesConcurrentMinimalTranslationUpdate(t *testing.T) {
 		v.ApplyExternalSettings(afterToggle)
 	}
 	drainSettingsTasks(v)
-	if !v.settings.MinimalTranslation || v.settings.Hotkeys.Panel != beforeToggle.Hotkeys.Panel {
-		t.Fatalf("view lost a saved change: mode=%v panel=%s", v.settings.MinimalTranslation, v.settings.Hotkeys.Panel)
+	if !v.settings.Translation.IsMinimal() || v.settings.Hotkeys.Panel != beforeToggle.Hotkeys.Panel {
+		t.Fatalf("view lost a saved change: mode=%v panel=%s", v.settings.Translation.IsMinimal(), v.settings.Hotkeys.Panel)
 	}
 }
 
@@ -578,7 +578,7 @@ func TestHotkeySaveReconcilesEarlierFailedSettingsWrite(t *testing.T) {
 	defer v.Dispose()
 	v.mu.Lock()
 	next := v.settings
-	next.TargetLanguage = "en"
+	next.Translation.TargetLanguage = "en"
 	v.enqueueSaveLocked(next)
 	v.mu.Unlock()
 	<-started
@@ -589,7 +589,7 @@ func TestHotkeySaveReconcilesEarlierFailedSettingsWrite(t *testing.T) {
 	tt.Key(ui.Ctrl|ui.Shift, ui.KeyK)
 	close(release)
 	drainSettingsTasks(v)
-	if v.settings.TargetLanguage != "zh-HANS" || v.settings.Hotkeys.Panel != "Ctrl+Shift+K" {
+	if v.settings.Translation.TargetLanguage != "zh-HANS" || v.settings.Hotkeys.Panel != "Ctrl+Shift+K" {
 		t.Fatalf("stale optimistic settings: %+v", v.settings)
 	}
 }

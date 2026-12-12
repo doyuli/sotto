@@ -7,16 +7,16 @@ import (
 )
 
 func TestPrepareSource(t *testing.T) {
-	comments := config.IdentifierSettings{StripCodeComments: true}
-	markdown := config.IdentifierSettings{StripMarkdown: true}
-	newlines := config.IdentifierSettings{FlattenNewlines: true}
-	formatAndComments := config.IdentifierSettings{StripCodeComments: true, StripMarkdown: true}
-	all := config.IdentifierSettings{StripCodeComments: true, StripMarkdown: true, FlattenNewlines: true}
+	comments := config.InputSettings{StripCommentMarkers: true}
+	markdown := config.InputSettings{StripMarkdown: true}
+	newlines := config.InputSettings{FlattenNewlines: true}
+	formatAndComments := config.InputSettings{StripCommentMarkers: true, StripMarkdown: true}
+	all := config.InputSettings{StripCommentMarkers: true, StripMarkdown: true, FlattenNewlines: true}
 	tests := []struct {
 		name, input, want string
-		options           config.IdentifierSettings
+		options           config.InputSettings
 	}{
-		{"defaults preserve input", " # hi\r\n`code`  ", " # hi\r\n`code`  ", config.Default().Identifier},
+		{"defaults preserve input", " # hi\r\n`code`  ", " # hi\r\n`code`  ", config.Default().Translation.Input},
 		{"line and block comments", "a/* comment */b\n// comment\nc # comment\n# another comment", "a comment b\ncomment\nc comment\nanother comment", comments},
 		{"multiline block comment", "a/* first\nsecond */b", "a first\nsecond b", comments},
 		{"keep code directives", "#include <stdio.h>\n# another comment\nint main() {}", "#include <stdio.h>\nanother comment\nint main() {}", comments},

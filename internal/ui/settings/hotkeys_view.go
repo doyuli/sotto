@@ -13,7 +13,7 @@ import (
 func (v *View) renderHotkeys(c *ui.Context, p settingsPalette) {
 	v.mu.Lock()
 	cfg := v.settings.Hotkeys
-	selectionButton := v.settings.SelectionButton
+	selectionButton := v.settings.Selection.ShowButton
 	listening, pending, editor := v.hotkeyListening, v.hotkeyPending, v.hotkeyEditor
 	conflicts := maps.Clone(v.hotkeyConflicts)
 	draft := v.hotkeyDraft

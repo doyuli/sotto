@@ -42,7 +42,7 @@ func TestSiliconFlowRequest(t *testing.T) {
 			}))
 			defer server.Close()
 			cfg := config.Default()
-			cfg.Services.OpenAI = config.OpenAIOptions{BaseURL: "https://invalid.example", Model: "unrelated-model"}
+			cfg.Services.Find("openai").ServiceOptions = config.ServiceOptions{BaseURL: "https://invalid.example", Model: "unrelated-model"}
 			res, err := (SiliconFlow{Client: server.Client(), Endpoint: server.URL + "/v1/chat/completions"}).Translate(context.Background(),
 				Request{Text: "The file is ready.", SourceLang: tc.source, TargetLang: tc.target},
 				fakeKeys{keys.SiliconFlowKey: "silicon-key", keys.OpenAIKey: "unrelated-key", keys.ZhipuKey: "zhipu-key"}, cfg)

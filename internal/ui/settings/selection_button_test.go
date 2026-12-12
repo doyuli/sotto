@@ -13,7 +13,7 @@ import (
 func TestSelectionButtonSettingSavesBothValues(t *testing.T) {
 	saved := make(chan bool, 2)
 	v := NewView(TabGeneral, config.Default(), Actions{SaveSettings: func(next config.Settings) error {
-		saved <- next.SelectionButton
+		saved <- next.Selection.ShowButton
 		return nil
 	}})
 	defer v.Dispose()
@@ -59,8 +59,8 @@ func TestClipboardProtectionSettingPersists(t *testing.T) {
 			t.Fatal("clipboard preference was not saved")
 		}
 		got, err := config.Load(path)
-		if err != nil || got.ProtectClipboard != want || got.SelectionButton {
-			t.Fatalf("saved protection=%t button=%t, err=%v", got.ProtectClipboard, got.SelectionButton, err)
+		if err != nil || got.Selection.ProtectClipboard != want || got.Selection.ShowButton {
+			t.Fatalf("saved protection=%t button=%t, err=%v", got.Selection.ProtectClipboard, got.Selection.ShowButton, err)
 		}
 	}
 }

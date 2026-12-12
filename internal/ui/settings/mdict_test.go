@@ -15,7 +15,7 @@ import (
 func TestMDictSettingsScrollsToLastBook(t *testing.T) {
 	// A compact detail card still needs to scroll when the list exceeds the window.
 	cfg := config.Default()
-	cfg.Services.Enabled = []string{"dictionary"}
+	cfg.Services = cfg.Services.WithEnabled("dictionary")
 	var books []mdict.Book
 	for i := range 16 {
 		title := fmt.Sprintf("第 %d 本英汉双解词典 · 补充例句与习语扩展版", i+1)
@@ -48,8 +48,8 @@ func TestMDictSettingsImportsAndRemovesABook(t *testing.T) {
 	// The existing dictionary drawer owns import status and updates its list
 	// after the background action settles.
 	cfg := config.Default()
-	cfg.Services.Order = []string{"dictionary"}
-	cfg.Services.Enabled = []string{"dictionary"}
+	cfg.Services = cfg.Services.Reorder("dictionary")
+	cfg.Services = cfg.Services.WithEnabled("dictionary")
 	started, release := make(chan struct{}), make(chan struct{})
 	removed := make(chan string, 1)
 	const source = "/tmp/原始词典.mdx"
@@ -110,8 +110,8 @@ func TestMDictSettingsImportsAndRemovesABook(t *testing.T) {
 func TestMDictSettingsRelocatesUnavailableBook(t *testing.T) {
 	// Losing a file outside Sotto used to leave a healthy-looking settings row.
 	cfg := config.Default()
-	cfg.Services.Order = []string{"dictionary"}
-	cfg.Services.Enabled = cfg.Services.Order
+	cfg.Services = cfg.Services.Reorder("dictionary")
+	cfg.Services = cfg.Services.WithEnabled(cfg.Services.IDs()...)
 	book := mdict.Book{ID: "book", Title: "英汉词典", Path: "/original/book.mdx"}
 	var selected []string
 	v := NewView(TabServices, cfg, Actions{

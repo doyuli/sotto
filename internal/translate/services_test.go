@@ -51,8 +51,8 @@ func TestOpenAITranslate(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	cfg := config.Default()
-	cfg.Services.OpenAI.BaseURL = srv.URL + "/v1"
-	cfg.Services.OpenAI.Model = "m"
+	cfg.Services.Find("openai").BaseURL = srv.URL + "/v1"
+	cfg.Services.Find("openai").Model = "m"
 	o := OpenAI{Client: srv.Client()}
 	res, err := o.Translate(context.Background(), Request{Text: "hello", TargetLang: "zh-HANS"}, fakeKeys{keys.OpenAIKey: "k"}, cfg)
 	if err != nil {
@@ -69,7 +69,7 @@ func TestOpenAIQuotesStripped(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	cfg := config.Default()
-	cfg.Services.OpenAI.BaseURL = srv.URL
+	cfg.Services.Find("openai").BaseURL = srv.URL
 	o := OpenAI{Client: srv.Client()}
 	res, err := o.Translate(context.Background(), Request{Text: "你好", TargetLang: "en"}, fakeKeys{keys.OpenAIKey: "k"}, cfg)
 	if err != nil {
@@ -86,7 +86,7 @@ func TestOpenAIAuthError(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	cfg := config.Default()
-	cfg.Services.OpenAI.BaseURL = srv.URL
+	cfg.Services.Find("openai").BaseURL = srv.URL
 	o := OpenAI{Client: srv.Client()}
 	_, err := o.Translate(context.Background(), Request{Text: "x", TargetLang: "en"}, fakeKeys{keys.OpenAIKey: "k"}, cfg)
 	if !errors.Is(err, ErrAuth) {
@@ -200,7 +200,7 @@ func TestGoogleAvailableWithoutKey(t *testing.T) {
 // may only be enabled by its own key.
 func TestSiliconFlowZhipuCredentials(t *testing.T) {
 	cfg := config.Default()
-	cfg.Services.Enabled = []string{"siliconflow", "zhipu"}
+	cfg.Services = cfg.Services.WithEnabled("siliconflow", "zhipu")
 	creds := fakeKeys{keys.OpenAIKey: "unrelated-openai-key"}
 	if (SiliconFlow{}).Available(creds, cfg) || (Zhipu{}).Available(creds, cfg) {
 		t.Fatal("OpenAI credentials enabled other services")
@@ -279,12 +279,9 @@ func TestMultipleOpenAICompatibleServicesRunIndependently(t *testing.T) {
 	defer srv2.Close()
 
 	cfg := config.Default()
-	cfg.Services.OpenAICompatible = []config.OpenAIOptions{
-		{ID: "openai-one", Name: "服务一", BaseURL: srv1.URL, Model: "m1"},
-		{ID: "openai-two", Name: "服务二", BaseURL: srv2.URL, Model: "m2"},
-	}
-	cfg.Services.Enabled = []string{"openai-one", "openai-two"}
-	cfg.Services.Order = []string{"openai-one", "openai-two"}
+	cfg.Services = append(cfg.Services, config.Service{ID: "openai-one", Provider: "openai-compatible", Name: "服务一", ServiceOptions: config.ServiceOptions{BaseURL: srv1.URL, Model: "m1"}}, config.Service{ID: "openai-two", Provider: "openai-compatible", Name: "服务二", ServiceOptions: config.ServiceOptions{BaseURL: srv2.URL, Model: "m2"}})
+	cfg.Services = cfg.Services.WithEnabled("openai-one", "openai-two")
+	cfg.Services = cfg.Services.Reorder("openai-one", "openai-two")
 	cfg = config.Normalize(cfg)
 
 	creds := fakeKeys{

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -37,7 +38,7 @@ func TestRestoreBackupRequiresCredentialConfirmation(t *testing.T) {
 			// A credential added after the initial restore preview must still require confirmation.
 			current := config.Default()
 			next := config.Default()
-			next.TargetLanguage = "ja"
+			next.Translation.TargetLanguage = "ja"
 			incoming := map[string]string{keys.OpenAIKey: "backup-openai", keys.DeeplKey: "backup-deepl"}
 			keyring := &serviceTestKeyring{values: map[string]string{keys.OpenAIKey: "local-openai"}}
 			dir := t.TempDir()
@@ -48,7 +49,7 @@ func TestRestoreBackupRequiresCredentialConfirmation(t *testing.T) {
 			if !errors.As(err, &conflict) || !slices.Equal(conflict, []string{"openai"}) {
 				t.Fatalf("expected an OpenAI conflict, got %v", err)
 			}
-			if len(keyring.writes) != 0 || a.settings().TargetLanguage != current.TargetLanguage {
+			if len(keyring.writes) != 0 || a.settings().Translation.TargetLanguage != current.Translation.TargetLanguage {
 				t.Fatal("restore mutated live settings or keys before confirmation")
 			}
 			if _, err := os.Stat(a.cfgPath); !errors.Is(err, os.ErrNotExist) {
@@ -66,7 +67,7 @@ func TestRestoreBackupRequiresCredentialConfirmation(t *testing.T) {
 				t.Fatal("restore ignored the decision or failed to fill an absent credential")
 			}
 			saved, err := config.Load(a.cfgPath)
-			if err != nil || saved.TargetLanguage != "ja" || a.settings().TargetLanguage != "ja" {
+			if err != nil || saved.Translation.TargetLanguage != "ja" || a.settings().Translation.TargetLanguage != "ja" {
 				t.Fatalf("restore did not publish the committed settings: %v", err)
 			}
 			backup, err := config.OpenBackup(filepath.Join(dir, previousSettingsBackup))
@@ -74,7 +75,7 @@ func TestRestoreBackupRequiresCredentialConfirmation(t *testing.T) {
 				t.Fatal(err)
 			}
 			original, credentials, err := backup.Decode("")
-			if err != nil || original.TargetLanguage != current.TargetLanguage || len(credentials) != 0 {
+			if err != nil || original.Translation.TargetLanguage != current.Translation.TargetLanguage || len(credentials) != 0 {
 				t.Fatalf("incorrect settings snapshot before restoring: %v", err)
 			}
 		})
@@ -88,7 +89,7 @@ func TestRestoreBackupRollsBackCredentialsAndHotkeys(t *testing.T) {
 	backend := testShortcutRegistry{held: make(map[string]bool)}
 	dir := t.TempDir()
 	last := current
-	last.TargetLanguage = "fr"
+	last.Translation.TargetLanguage = "fr"
 	recoveryPath := filepath.Join(dir, previousSettingsBackup)
 	if err := config.SaveBackup(recoveryPath, last, nil, ""); err != nil {
 		t.Fatal(err)
@@ -114,7 +115,7 @@ func TestRestoreBackupRollsBackCredentialsAndHotkeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings, _, err := recovery.Decode("")
-	if err != nil || settings.TargetLanguage != "fr" {
+	if err != nil || settings.Translation.TargetLanguage != "fr" {
 		t.Fatalf("failed restore replaced previous recovery point: %v", err)
 	}
 	if a.settings().Hotkeys != current.Hotkeys || !backend.held[current.Hotkeys.Panel] || backend.held[next.Hotkeys.OcrText] {
@@ -126,20 +127,20 @@ func TestRestoreBackupRollsBackCredentialsAndHotkeys(t *testing.T) {
 }
 
 func TestRestoreBackupWithoutCredentialsDisablesChangedEndpoint(t *testing.T) {
-	// A portable backup must not send a retained local key to a newly imported endpoint.
+	// A new endpoint without a key stays disabled until it can be configured.
 	current := config.Default()
 	a := &application{
 		cfg: current, cfgPath: filepath.Join(t.TempDir(), "settings.json"),
-		keys: &unusedKeyring{t}, bubbles: bubble.NewManager(nil, bubble.Actions{}),
+		keys: &serviceTestKeyring{}, bubbles: bubble.NewManager(nil, bubble.Actions{}),
 	}
 	next := config.Default()
-	next.Services.OpenAI.BaseURL = "https://new.example/v1"
-	next.Services.Enabled = append(next.Services.Enabled, "openai")
+	next.Services.Find("openai").BaseURL = "https://new.example/v1"
+	next.Services.Find("openai").Enabled = true
 	if _, err := a.commitSettingsBackup(t.Context(), next, nil, backupChoices{}); err != nil {
 		t.Fatal(err)
 	}
 	got := a.settings()
-	if got.Services.OpenAI.BaseURL != next.Services.OpenAI.BaseURL || slices.Contains(got.Services.Enabled, "openai") {
+	if got.Services.Find("openai").BaseURL != next.Services.Find("openai").BaseURL || got.Services.IsEnabled("openai") {
 		t.Fatal("restored endpoint must wait for the user to check credentials")
 	}
 }
@@ -212,5 +213,85 @@ func TestBackupHotkeyConflictWithInactiveBinding(t *testing.T) {
 	next.Hotkeys.OcrText = cfg.Hotkeys.Panel
 	if err := a.commitBackupHotkeys(&next, cfg.Hotkeys, func() error { t.Fatal("saved conflicting shortcut"); return nil }); err == nil {
 		t.Fatal("accepted duplicate binding")
+	}
+}
+
+func TestRestoreKeepLocalHotkeys(t *testing.T) {
+	local, imported := config.Default(), config.Default()
+	local.Hotkeys.Panel = ""
+	imported.Translation.TargetLanguage = "ja"
+	a := &application{cfg: local, cfgPath: filepath.Join(t.TempDir(), "settings.json"), bubbles: bubble.NewManager(nil, bubble.Actions{})}
+	if _, err := a.commitSettingsBackup(t.Context(), imported, nil, backupChoices{keepHotkeys: true}); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := config.Load(a.cfgPath)
+	if err != nil || saved.Translation.TargetLanguage != "ja" || saved.Hotkeys != local.Hotkeys {
+		t.Fatalf("restore changed local bindings: %+v (%v)", saved.Hotkeys, err)
+	}
+}
+
+func TestRestoreKeepsEndpointWithLocalKey(t *testing.T) {
+	// Restoring twice used to enable the new URL with the retained local key.
+	for _, tc := range []struct {
+		name     string
+		incoming map[string]string
+		replace  bool
+	}{
+		{"settings only", nil, false},
+		{"keep local", map[string]string{keys.OpenAIKey: "imported"}, false},
+		{"replace", map[string]string{keys.OpenAIKey: "imported"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			local, imported := config.Default(), config.Default()
+			local.Services.Find("openai").Name = "local service"
+			imported.Services.Find("openai").BaseURL = "https://relay.example/v1"
+			imported.Translation.TargetLanguage = "ja"
+			store := &serviceTestKeyring{values: map[string]string{keys.OpenAIKey: "local"}}
+			a := &application{cfg: local, cfgPath: filepath.Join(t.TempDir(), "settings.json"), keys: store, bubbles: bubble.NewManager(nil, bubble.Actions{})}
+			choices := backupChoices{replace: map[string]bool{"openai": tc.replace}}
+			for _, enabled := range []bool{false, true, true} {
+				imported.Services.Find("openai").Enabled = enabled
+				msg, err := a.commitSettingsBackup(t.Context(), imported, tc.incoming, choices)
+				if err != nil {
+					t.Fatal(err)
+				}
+				saved, err := config.Load(a.cfgPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want, key := local, "local"
+				if tc.replace {
+					want, key = imported, "imported"
+				} else if !strings.Contains(msg, "跳过") {
+					t.Fatalf("missing endpoint notice: %s", msg)
+				}
+				if saved.Translation.TargetLanguage != "ja" || *saved.Services.Find("openai") != *want.Services.Find("openai") || store.values[keys.OpenAIKey] != key {
+					t.Fatalf("wrong service or credentials after restore: %+v", saved.Services.Find("openai"))
+				}
+				a.cfg = saved
+			}
+		})
+	}
+}
+
+func TestRestoreSkipsUnpairedCustomKey(t *testing.T) {
+	// Removing an instance from settings can leave its key in the system store.
+	const id = "openai-work"
+	key := keys.OpenAIKeyFor(id)
+	store := &serviceTestKeyring{values: map[string]string{key: "local"}}
+	a := &application{cfg: config.Default(), cfgPath: filepath.Join(t.TempDir(), "settings.json"), keys: store, bubbles: bubble.NewManager(nil, bubble.Actions{})}
+	imported := config.Default()
+	imported.Services = append(imported.Services, config.NewOpenAICompatibleService(id))
+	imported.Services.Find(id).BaseURL = "https://relay.example/v1"
+	store.failRead = key
+	if _, err := a.commitSettingsBackup(t.Context(), imported, nil, backupChoices{}); err == nil {
+		t.Fatal("restored without verifying the existing key")
+	}
+	store.failRead = ""
+	if _, err := a.commitSettingsBackup(t.Context(), imported, nil, backupChoices{}); err != nil {
+		t.Fatal(err)
+	}
+	if a.settings().Services.Find(id) != nil || len(store.writes) > 0 {
+		t.Fatal("an orphaned key was paired with an imported URL")
 	}
 }

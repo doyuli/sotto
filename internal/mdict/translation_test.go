@@ -26,7 +26,7 @@ func TestMDictBubbleAndHistoryLookup(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := config.Default()
-	cfg.Services.Enabled = []string{"dictionary"}
+	cfg.Services = cfg.Services.WithEnabled("dictionary")
 	lookup := func(word string, preview bool) translate.Result {
 		var result translate.Result
 		translate.Run(t.Context(), cfg, nil, lib, translate.Request{Text: word, PreviewMDict: preview}, func(r translate.Result) {

@@ -382,7 +382,7 @@ func trayClickActionLabel(action string) string {
 func (v *View) renderGeneral(c *ui.Context, p settingsPalette) {
 	v.mu.Lock()
 	cfg := v.settings
-	openAtLogin, savingOpenAtLogin := cfg.OpenAtLogin, v.savingOpenAtLogin
+	openAtLogin, savingOpenAtLogin := cfg.App.OpenAtLogin, v.savingOpenAtLogin
 	globalInstructions, savingGlobalInstructions := v.globalInstructionsDraft, v.savingGlobalInstructions
 	loginStateKnown := v.actions.ReadOpenAtLogin == nil || v.openAtLogin != nil
 	if v.openAtLogin != nil && !savingOpenAtLogin {
@@ -394,17 +394,17 @@ func (v *View) renderGeneral(c *ui.Context, p settingsPalette) {
 
 	renderSettingsSection(c, p, "翻译行为", "", func() {
 		v.renderSettingRow(c, p, "默认翻译到", "未指定目标时气泡首选的翻译语言", true, func() {
-			renderGeneralSelect(c.Key("target-language"), p, cfg.TargetLanguage, targetLanguageOptions, targetLanguageLabel, "选择默认翻译语言", "默认翻译语言选项", false, func(code string) {
+			renderGeneralSelect(c.Key("target-language"), p, cfg.Translation.TargetLanguage, targetLanguageOptions, targetLanguageLabel, "选择默认翻译语言", "默认翻译语言选项", false, func(code string) {
 				v.mu.Lock()
-				next := cloneSettings(v.settings)
-				next.TargetLanguage = code
+				next := v.settings.Clone()
+				next.Translation.TargetLanguage = code
 				v.enqueueSaveLocked(next)
 				v.mu.Unlock()
 			})
 		})
 
 		v.renderSettingRow(c, p, "正文字号", "应用于气泡、词典和简约浮层", true, func() {
-			currentSize := config.NormalizeBodyFontSize(cfg.BodyFontSize)
+			currentSize := config.NormalizeBodyFontSize(cfg.Appearance.BodyFontSize)
 			size := float64(currentSize)
 			ui.Column(c).Width(176).Shrink(0).Children(func() {
 				ui.Row(c).FillWidth().Height(32).AlignItems(ui.Center).Gap(8).Children(func() {
@@ -417,63 +417,63 @@ func (v *View) renderGeneral(c *ui.Context, p settingsPalette) {
 			})
 		})
 
-		minimalTranslation := cfg.MinimalTranslation
+		minimalTranslation := cfg.Translation.IsMinimal()
 		v.renderSettingRow(c, p, "简约翻译模式", "划词和截图时仅显示译文，使用排在首位的已启用服务", true, func() {
 			ui.Switch(c, &minimalTranslation).Label("切换简约翻译模式").OnClick(func() {
 				v.mu.Lock()
 				defer v.mu.Unlock()
 				next := v.settings
-				next.MinimalTranslation = minimalTranslation
+				next.Translation.SetMinimal(minimalTranslation)
 				v.enqueueToggleLocked(next, minimalTranslation, v.actions.SaveMinimalTranslation)
 			})
 		})
 
-		minimalAutoHide := cfg.MinimalAutoHide
+		minimalAutoHide := cfg.Translation.Minimal.AutoHide
 		v.renderSettingRow(c, p, "简约浮层自动隐藏", "浮层失去焦点时隐藏", true, func() {
 			ui.Switch(c, &minimalAutoHide).Label("切换简约浮层自动隐藏").OnClick(func() {
 				v.mu.Lock()
 				defer v.mu.Unlock()
 				next := v.settings
-				next.MinimalAutoHide = minimalAutoHide
+				next.Translation.Minimal.AutoHide = minimalAutoHide
 				v.enqueueSaveLocked(next)
 			})
 		})
 
-		autoHide := cfg.Bubble.AutoHide
+		autoHide := cfg.Translation.Bubble.AutoHide
 		v.renderSettingRow(c, p, "气泡失焦自动隐藏", "未钉住的气泡失去焦点即隐藏", true, func() {
 			sw := ui.Switch(c, &autoHide).Label("切换气泡失焦自动隐藏")
 			if sw.Changed() {
 				v.mu.Lock()
-				next := cloneSettings(v.settings)
-				next.Bubble.AutoHide = autoHide
+				next := v.settings.Clone()
+				next.Translation.Bubble.AutoHide = autoHide
 				v.enqueueSaveLocked(next)
 				v.mu.Unlock()
 			}
 		})
 
-		selectionButton := cfg.SelectionButton
+		selectionButton := cfg.Selection.ShowButton
 		v.renderSettingRow(c, p, "划词后显示翻译按钮", "用鼠标选中文字后，点击选区旁的按钮翻译", true, func() {
 			ui.Switch(c.Key("selection-button"), &selectionButton).Label("切换划词翻译按钮").OnClick(func() {
 				v.mu.Lock()
 				defer v.mu.Unlock()
 				next := v.settings
-				next.SelectionButton = selectionButton
+				next.Selection.ShowButton = selectionButton
 				v.enqueueSaveLocked(next)
 			})
 		})
 
-		protectClipboard := cfg.ProtectClipboard
+		protectClipboard := cfg.Selection.ProtectClipboard
 		v.renderSettingRow(c, p, "划词时保护剪贴板", "需要模拟复制时，若无法备份剪贴板，将跳过本次取词", true, func() {
 			ui.Switch(c.Key("protect-clipboard"), &protectClipboard).Label("切换划词剪贴板保护").OnClick(func() {
 				v.mu.Lock()
 				defer v.mu.Unlock()
 				next := v.settings
-				next.ProtectClipboard = protectClipboard
+				next.Selection.ProtectClipboard = protectClipboard
 				v.enqueueSaveLocked(next)
 			})
 		})
 
-		value := cfg.Services.GlobalTranslationInstructions
+		value := cfg.Translation.Instructions
 		if globalInstructions != nil {
 			value = *globalInstructions
 		}
@@ -500,7 +500,7 @@ func (v *View) renderGeneral(c *ui.Context, p settingsPalette) {
 				{config.ThemeLight, "浅色"},
 				{config.ThemeDark, "深色"},
 			}
-			selected := slices.IndexFunc(options, func(option themeOption) bool { return option.value == cfg.Theme })
+			selected := slices.IndexFunc(options, func(option themeOption) bool { return option.value == cfg.Appearance.Theme })
 			segments := ui.SegmentedBase(c.Key("theme"), &selected, len(options))
 			track := segments.Track.Label("主题").AlignItems(ui.Stretch).
 				Padding(2).Gap(2).Radius(6).Background(p.field).Border(1, p.inputBorder)
@@ -526,7 +526,7 @@ func (v *View) renderGeneral(c *ui.Context, p settingsPalette) {
 			if track.Changed() {
 				v.mu.Lock()
 				next := v.settings
-				next.Theme = options[selected].value
+				next.Appearance.Theme = options[selected].value
 				v.enqueueSaveLocked(next)
 				v.mu.Unlock()
 			}
@@ -541,22 +541,22 @@ func (v *View) renderGeneral(c *ui.Context, p settingsPalette) {
 		})
 
 		v.renderSettingRow(c, p, "点击托盘图标", "左键点击托盘图标时执行，右键打开菜单", true, func() {
-			renderGeneralSelect(c.Key("tray-click-action"), p, cfg.TrayClickAction, config.TrayClickActions, trayClickActionLabel, "选择点击托盘图标动作", "点击托盘图标选项", false, func(action string) {
+			renderGeneralSelect(c.Key("tray-click-action"), p, cfg.App.TrayClickAction, config.TrayClickActions, trayClickActionLabel, "选择点击托盘图标动作", "点击托盘图标选项", false, func(action string) {
 				v.mu.Lock()
-				next := cloneSettings(v.settings)
-				next.TrayClickAction = action
+				next := v.settings.Clone()
+				next.App.TrayClickAction = action
 				v.enqueueSaveLocked(next)
 				v.mu.Unlock()
 			})
 		})
 
-		autoUpdate := cfg.AutoUpdate
+		autoUpdate := cfg.App.AutoUpdate
 		v.renderSettingRow(c, p, "自动检查更新", "", false, func() {
 			ui.Switch(c.Key("auto-update"), &autoUpdate).Label("切换自动检查更新").OnClick(func() {
 				v.mu.Lock()
 				defer v.mu.Unlock()
 				next := v.settings
-				next.AutoUpdate = autoUpdate
+				next.App.AutoUpdate = autoUpdate
 				v.enqueueSaveLocked(next)
 			})
 		})
@@ -702,7 +702,7 @@ func (v *View) renderServices(c *ui.Context, p settingsPalette) {
 	cfg := v.settings
 
 	var enabledNames, configuredDisabled, keylessDisabled []string
-	for _, svc := range cfg.Services.Order {
+	for _, svc := range cfg.Services.IDs() {
 		if !cfg.Services.KnowsService(svc) {
 			continue
 		}
@@ -879,7 +879,7 @@ func (v *View) renderLeftEnabledGroup(c *ui.Context, p settingsPalette, cfg conf
 		title = "已确认启用"
 	}
 	hint := "拖动排序"
-	if cfg.MinimalTranslation {
+	if cfg.Translation.IsMinimal() {
 		hint = "简约用首位"
 	}
 	v.renderLeftGroupHeader(c, p, title, len(displayEnabled), hint)
@@ -1069,12 +1069,9 @@ func (v *View) renderLeftServiceRow(c *ui.Context, p settingsPalette, cfg config
 				return
 			}
 			v.focusService = svc
-			next := cloneSettings(v.settings)
-			next.Services.Enabled = slices.DeleteFunc(next.Services.Enabled, func(s string) bool {
-				return s == svc
-			})
-			if on {
-				next.Services.Enabled = append(next.Services.Enabled, svc)
+			next := v.settings.Clone()
+			if item := next.Services.Find(svc); item != nil {
+				item.Enabled = on
 			}
 			v.enqueueSaveLocked(next)
 			v.mu.Unlock()
@@ -1278,7 +1275,7 @@ func (v *View) renderAddServiceDialog(c *ui.Context, p settingsPalette) {
 	stored := v.credentials.Stored
 	var unconfigured []string
 	if addingService == "" {
-		for _, svc := range cfg.Services.Order {
+		for _, svc := range cfg.Services.IDs() {
 			if len(credentialFieldsFor(svc)) != 0 && (!loaded || credErr != "") {
 				continue
 			}
@@ -1605,7 +1602,7 @@ func hasServiceConsole(services config.ServiceSettings, svc string, draft servic
 	if draft.baseURL != nil {
 		base = strings.TrimSpace(*draft.baseURL)
 	}
-	return base == "" || strings.TrimRight(base, "/") == defaultServiceSettings.OpenAI.BaseURL
+	return base == "" || strings.TrimRight(base, "/") == defaultServiceSettings.Find("openai").BaseURL
 }
 
 func (v *View) renderServiceOptions(c *ui.Context, p settingsPalette, svc string, saved config.ServiceSettings, draft serviceDraft, stored []string, magpie magpieStatus, locked bool) {
@@ -1631,12 +1628,12 @@ func (v *View) renderServiceOptions(c *ui.Context, p settingsPalette, svc string
 		}
 		v.renderServiceField(c.Key("baseURL"), p, svc, serviceEditorField{
 			label: "Base URL", help: "OpenAI 兼容接口地址，如 https://api.openai.com/v1",
-			placeholder: defaultServiceSettings.OpenAI.BaseURL, value: baseValue,
+			placeholder: defaultServiceSettings.Find("openai").BaseURL, value: baseValue,
 		}, locked, func(value string) { v.editServiceBaseURL(svc, value) })
 	}
 
 	if svc == "magpie" {
-		v.renderMagpieOptions(c.Key("magpie"), p, saved.Magpie, draft, magpie, locked)
+		v.renderMagpieOptions(c.Key("magpie"), p, saved.MagpieOptions(), draft, magpie, locked)
 	} else if model := saved.Model(svc); config.IsOpenAICompatibleID(svc) || model != nil {
 		value := ""
 		if model != nil {
@@ -1645,7 +1642,7 @@ func (v *View) renderServiceOptions(c *ui.Context, p settingsPalette, svc string
 		if draft.model != nil {
 			value = *draft.model
 		}
-		placeholder := defaultServiceSettings.OpenAI.Model
+		placeholder := defaultServiceSettings.Find("openai").Model
 		if def := defaultServiceSettings.Model(svc); def != nil {
 			placeholder = *def
 		}
@@ -1680,7 +1677,7 @@ func (v *View) renderServiceOptions(c *ui.Context, p settingsPalette, svc string
 	}
 
 	if config.SupportsTranslationInstructions(svc) {
-		value := saved.TranslationInstructions[svc]
+		value := saved.InstructionsFor(svc)
 		if draft.translationInstructions != nil {
 			value = *draft.translationInstructions
 		}
@@ -1861,55 +1858,55 @@ func (v *View) renderPrimaryButtonDisabled(c *ui.Context, p settingsPalette, tex
 
 func (v *View) renderNaming(c *ui.Context, p settingsPalette) {
 	v.mu.Lock()
-	cfg := cloneSettings(v.settings)
+	cfg := v.settings.Clone()
 	v.mu.Unlock()
 
 	renderSettingsHeading(c, p, "命名转换", "", settingsPageTitleSize)
 
 	renderSettingsSection(c, p, "文本处理", "", func() {
-		autoSplit := cfg.Identifier.AutoSplit
+		autoSplit := cfg.Translation.Input.SplitIdentifiers
 		v.renderSettingRow(c, p, "自动拆分标识符", "英文输入自动识别 camelCase / snake_case / kebab-case 并拆词后翻译", true, func() {
 			sw := ui.Switch(c, &autoSplit).Label("切换自动拆分标识符")
 			if sw.Changed() {
 				v.mu.Lock()
-				next := cloneSettings(v.settings)
-				next.Identifier.AutoSplit = autoSplit
+				next := v.settings.Clone()
+				next.Translation.Input.SplitIdentifiers = autoSplit
 				v.enqueueSaveLocked(next)
 				v.mu.Unlock()
 			}
 		})
 
-		stripComments := cfg.Identifier.StripCodeComments
+		stripComments := cfg.Translation.Input.StripCommentMarkers
 		v.renderSettingRow(c, p, "自动去除代码注释符号", "去掉 //、/* … */ 和 # 等注释符号，保留注释正文", true, func() {
 			sw := ui.Switch(c, &stripComments).Label("切换自动去除代码注释符号")
 			if sw.Changed() {
 				v.mu.Lock()
-				next := cloneSettings(v.settings)
-				next.Identifier.StripCodeComments = stripComments
+				next := v.settings.Clone()
+				next.Translation.Input.StripCommentMarkers = stripComments
 				v.enqueueSaveLocked(next)
 				v.mu.Unlock()
 			}
 		})
 
-		flattenNewlines := cfg.Identifier.FlattenNewlines
+		flattenNewlines := cfg.Translation.Input.FlattenNewlines
 		v.renderSettingRow(c, p, "自动将换行符替换为空格", "将换行处合并为一个空格", true, func() {
 			sw := ui.Switch(c, &flattenNewlines).Label("切换自动将换行符替换为空格")
 			if sw.Changed() {
 				v.mu.Lock()
-				next := cloneSettings(v.settings)
-				next.Identifier.FlattenNewlines = flattenNewlines
+				next := v.settings.Clone()
+				next.Translation.Input.FlattenNewlines = flattenNewlines
 				v.enqueueSaveLocked(next)
 				v.mu.Unlock()
 			}
 		})
 
-		stripMD := cfg.Identifier.StripMarkdown
+		stripMD := cfg.Translation.Input.StripMarkdown
 		v.renderSettingRow(c, p, "自动去除 Markdown 格式", "去掉常见的标题、列表、链接和强调标记，保留文字", false, func() {
 			sw := ui.Switch(c, &stripMD).Label("切换自动去除 Markdown 格式")
 			if sw.Changed() {
 				v.mu.Lock()
-				next := cloneSettings(v.settings)
-				next.Identifier.StripMarkdown = stripMD
+				next := v.settings.Clone()
+				next.Translation.Input.StripMarkdown = stripMD
 				v.enqueueSaveLocked(next)
 				v.mu.Unlock()
 			}
@@ -1927,16 +1924,16 @@ func (v *View) renderNaming(c *ui.Context, p settingsPalette) {
 						ui.Text(c, opt.example).Font("monospace").FontSize(11).TextColor(p.muted).SingleLine()
 					})
 					ui.Spacer(c)
-					on := slices.Contains(cfg.CopyFormats, opt.style)
+					on := slices.Contains(cfg.Translation.CopyFormats, opt.style)
 					sw := ui.Switch(c, &on).Label("切换" + opt.label)
 					if sw.Changed() {
 						v.mu.Lock()
-						next := cloneSettings(v.settings)
-						next.CopyFormats = slices.DeleteFunc(slices.Clone(next.CopyFormats), func(s string) bool {
+						next := v.settings.Clone()
+						next.Translation.CopyFormats = slices.DeleteFunc(slices.Clone(next.Translation.CopyFormats), func(s string) bool {
 							return s == opt.style
 						})
 						if on {
-							next.CopyFormats = append(next.CopyFormats, opt.style)
+							next.Translation.CopyFormats = append(next.Translation.CopyFormats, opt.style)
 						}
 						v.enqueueSaveLocked(next)
 						v.mu.Unlock()

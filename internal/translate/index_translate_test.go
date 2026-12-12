@@ -49,7 +49,7 @@ func TestIndexTranslate(t *testing.T) {
 	defer server.Close()
 
 	cfg := config.Default()
-	cfg.Services.OpenAI = config.OpenAIOptions{BaseURL: "https://invalid.example/v1", Model: "other-model"}
+	cfg.Services.Find("openai").ServiceOptions = config.ServiceOptions{BaseURL: "https://invalid.example/v1", Model: "other-model"}
 	creds := fakeKeys{keys.OpenAIKey: "unrelated-key"}
 	translator := IndexTranslate{Endpoint: server.URL + "/v1/chat/completions", Client: server.Client()}
 	res, err := translator.Translate(context.Background(), Request{

@@ -233,7 +233,8 @@ func TestHistoryCustomProviderLabelAndCopyAfterRemoval(t *testing.T) {
 	// Labels follow configuration changes while copy and retry stay keyed by provider ID.
 	const id = "openai-relay"
 	h := newHarness(t)
-	services := config.ServiceSettings{OpenAICompatible: []config.OpenAIOptions{{ID: id, Name: "First name"}}}
+	services := config.ServiceSettings{config.NewOpenAICompatibleService(id)}
+	services[0].Name = "First name"
 	h.view.actions.ServiceName = func(id string) string { return shared.ServiceDisplayName(services, id) }
 	h.providers = []string{id}
 	r := h.store.Begin(history.Key{Text: "hello", SourceLang: "en", TargetLang: "ja"}, h.providers)
@@ -246,10 +247,10 @@ func TestHistoryCustomProviderLabelAndCopyAfterRemoval(t *testing.T) {
 	if !h.ui.HasText("First name") {
 		t.Fatal("saved result did not use its custom display name")
 	}
-	services.OpenAICompatible[0].Name = "New name"
+	services[0].Name = "New name"
 	h.ui.Frame()
 	h.click("复制 New name 译文")
-	services.RemoveOpenAICompatible(id)
+	services.RemoveOrReset(id)
 	h.providers = nil
 	h.ui.Frame()
 	if _, ok := h.ui.Find("重译 OpenAI 兼容 译文"); ok {

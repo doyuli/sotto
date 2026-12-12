@@ -19,8 +19,8 @@ import (
 func TestSettingsMagpieSelectsAndEnablesModel(t *testing.T) {
 	// A locked keyring must not hide a keyless service. Several models still require a choice.
 	cfg := config.Default()
-	cfg.Services.Order = []string{"openai", "magpie"}
-	cfg.Services.Enabled = []string{"openai"}
+	cfg.Services = cfg.Services.Reorder("openai", "magpie")
+	cfg.Services = cfg.Services.WithEnabled("openai")
 	invalidated := make(chan struct{}, 1)
 	saved := make(chan config.Settings, 1)
 	v := NewView(TabServices, cfg, Actions{
@@ -42,10 +42,10 @@ func TestSettingsMagpieSelectsAndEnablesModel(t *testing.T) {
 				t.Errorf("saving unexpected service: %q", name)
 			}
 			if changes.Port != nil {
-				cfg.Services.Magpie.Port, _ = strconv.Atoi(*changes.Port)
+				cfg.Services.Find("magpie").Port, _ = strconv.Atoi(*changes.Port)
 			}
 			if changes.Model != nil {
-				cfg.Services.Magpie.Model = *changes.Model
+				cfg.Services.Find("magpie").Model = *changes.Model
 			}
 			return ServiceSaveResult{}, nil
 		},
@@ -94,14 +94,14 @@ func TestSettingsMagpieSelectsAndEnablesModel(t *testing.T) {
 	settingsClick(t, tt, "选择 Magpie 模型")
 	settingsClick(t, tt, "group/translation")
 	settingsClick(t, tt, "保存配置")
-	await(func() bool { return v.settings.Services.Magpie.Model == "group/translation" })
+	await(func() bool { return v.settings.Services.Find("magpie").Model == "group/translation" })
 	tt.Frame()
 	settingsClick(t, tt, "启用Magpie")
 	select {
 	case got := <-saved:
-		if got.Services.Magpie != (config.MagpieOptions{Port: 4425, Model: "group/translation"}) ||
-			!slices.Contains(got.Services.Enabled, "magpie") {
-			t.Fatalf("saved Magpie options: %+v; enabled: %v", got.Services.Magpie, got.Services.Enabled)
+		if got.Services.MagpieOptions() != (config.MagpieOptions{Port: 4425, Model: "group/translation"}) ||
+			!got.Services.IsEnabled("magpie") {
+			t.Fatalf("saved Magpie options: %+v; enabled: %v", got.Services.MagpieOptions(), got.Services.EnabledIDs())
 		}
 	case <-deadline.Done():
 		t.Fatal("Magpie enablement was not saved")
@@ -119,7 +119,7 @@ func TestSettingsMagpieRefreshesPortAfterQueuedWrite(t *testing.T) {
 			SaveService: func(_ string, changes ServiceChanges) (ServiceSaveResult, error) {
 				close(saving)
 				<-release
-				cfg.Services.Magpie.Port, _ = strconv.Atoi(*changes.Port)
+				cfg.Services.Find("magpie").Port, _ = strconv.Atoi(*changes.Port)
 				return ServiceSaveResult{}, nil
 			},
 			SaveSettings: func(next config.Settings) error {
@@ -140,8 +140,8 @@ func TestSettingsMagpieRefreshesPortAfterQueuedWrite(t *testing.T) {
 		v.saveService("magpie")
 		<-saving
 		v.mu.Lock()
-		next := cloneSettings(v.settings)
-		next.TargetLanguage = "ja"
+		next := v.settings.Clone()
+		next.Translation.TargetLanguage = "ja"
 		v.enqueueSaveLocked(next)
 		v.mu.Unlock()
 		close(release)
@@ -152,8 +152,8 @@ func TestSettingsMagpieRefreshesPortAfterQueuedWrite(t *testing.T) {
 		}
 		v.mu.Lock()
 		defer v.mu.Unlock()
-		if !v.magpieReadyLocked() || v.settings.TargetLanguage != "ja" {
-			t.Fatalf("queued saves were not applied: port=%d, target=%s", v.magpie.gateway.Port, v.settings.TargetLanguage)
+		if !v.magpieReadyLocked() || v.settings.Translation.TargetLanguage != "ja" {
+			t.Fatalf("queued saves were not applied: port=%d, target=%s", v.magpie.gateway.Port, v.settings.Translation.TargetLanguage)
 		}
 	})
 }
@@ -164,7 +164,7 @@ func TestSettingsCanConfigureMagpieWithLockedKeyring(t *testing.T) {
 	v := NewView(TabServices, cfg, Actions{
 		GetSettings: func() config.Settings { return cfg },
 		SaveService: func(_ string, changes ServiceChanges) (ServiceSaveResult, error) {
-			cfg.Services.TranslationInstructions = map[string]string{"magpie": *changes.TranslationInstructions}
+			cfg.Services.Find("magpie").Instructions = *changes.TranslationInstructions
 			return ServiceSaveResult{}, nil
 		},
 		Credentials: func(string) (CredentialStatus, error) { return CredentialStatus{}, errors.New("locked") },
@@ -179,7 +179,7 @@ func TestSettingsCanConfigureMagpieWithLockedKeyring(t *testing.T) {
 	settingsClick(t, tt, "保存配置")
 	waitSettingsIdle(t, v)
 	tt.Frame()
-	if cfg.Services.TranslationInstructions["magpie"] != "brief" {
+	if cfg.Services.Find("magpie").Instructions != "brief" {
 		t.Fatal("unavailable keyring prevented saving local settings")
 	}
 	settingsClick(t, tt, "删除Magpie")
