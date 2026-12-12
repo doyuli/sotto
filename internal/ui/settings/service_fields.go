@@ -119,7 +119,7 @@ func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc stri
 		}, locked, func(value string) { v.editServiceModel(svc, value) })
 	}
 
-	for _, field := range credentialFieldsFor(svc) {
+	for i, field := range credentialFieldsFor(svc) {
 		isStored := slices.Contains(stored, field.name)
 		edit := draft.credentials[field.name]
 		value := edit.value
@@ -139,7 +139,7 @@ func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc stri
 		}
 		v.renderServiceField(c.Key(field.name), p, svc, serviceEditorField{
 			credential: field.name, label: field.label, help: help, placeholder: placeholder, value: value,
-			stored: isStored, remove: edit.remove,
+			stored: isStored, remove: edit.remove, console: i == 0 && hasServiceConsole(saved, svc, draft),
 		}, locked, func(value string) { v.editServiceCredential(svc, field.name, value) })
 	}
 
@@ -150,12 +150,30 @@ func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc stri
 
 type serviceEditorField struct {
 	credential, label, help, placeholder, value string
-	stored, remove                              bool
+	stored, remove, console                     bool
 }
 
 func (v *View) renderServiceField(c *ui.Context, p settingsPalette, svc string, field serviceEditorField, locked bool, onChange func(string)) {
 	ui.Column(c).FillWidth().Gap(4).Children(func() {
-		ui.Text(c, field.label).FontSize(13).FontWeight(500).TextColor(p.fg)
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Children(func() {
+			ui.Text(c, field.label).FontSize(13).FontWeight(500).TextColor(p.fg)
+			if field.console {
+				ui.Spacer(c)
+				target := svc
+				if config.IsOpenAICompatibleID(svc) {
+					target = "openai"
+				}
+				const caption = "前往控制台获取凭证"
+				link := ui.ButtonBase(c.Key("console")).Label(caption).Cursor(ui.CursorPointer).
+					OnClick(func() { v.openKeyPageAsync(target) })
+				link.Children(func() {
+					text := ui.Text(c, caption).FontSize(12).FontWeight(500).TextColor(p.accentText).SingleLine()
+					if link.Hovered() {
+						text.Underline()
+					}
+				})
+			}
+		})
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 			input := settingsTextInput(c.Key("input"), &field.value).
 				Label("编辑" + field.label).

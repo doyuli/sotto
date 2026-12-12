@@ -352,7 +352,7 @@ func (a *application) retranslateHistory(ctx context.Context, selected history.E
 		return historyview.RetryResult{}, errors.New("请在设置里启用此翻译源后重试")
 	}
 	// Resolve the saved task against the latest credential-paired options.
-	cfg.Services = cfg.Services.WithEnabled(provider)
+	cfg.Services = cfg.Services.Clone()
 	cfg.Services.Find(provider).Prompt.Mode = task.Mode
 	request, err := prepareHistoryRequest(entry, provider, cfg, a.mdict)
 	if err != nil {
@@ -373,9 +373,6 @@ func (a *application) retranslateHistory(ctx context.Context, selected history.E
 	}
 	text, resultType := completedHistoryResult(final)
 	if text == "" {
-		if provider == "dictionary" {
-			return historyview.RetryResult{}, errors.New("词典没有找到词条，请选择其他翻译源")
-		}
 		return historyview.RetryResult{}, errors.New("该服务未返回完整结果")
 	}
 	if saved, err := a.history.Record(ctx, record, task, text, resultType); saved && err == nil {

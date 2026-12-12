@@ -15,7 +15,7 @@ import (
 	"sotto/internal/ui/shared"
 )
 
-func (v *View) renderServicesDetailColumn(c *ui.Context, p settingsPalette, cfg config.Settings, enabledNames []string, selected string, loading bool) {
+func (v *View) renderServicesDetailColumn(c *ui.Context, p settingsPalette, cfg config.Settings, selected string, loading bool) {
 	detailKey := "empty"
 	if selected != "" {
 		detailKey = "svc:" + selected
@@ -34,11 +34,11 @@ func (v *View) renderServicesDetailColumn(c *ui.Context, p settingsPalette, cfg 
 			return
 		}
 
-		v.renderDetailBoxAndActions(c, p, cfg, enabledNames, selected)
+		v.renderDetailBoxAndActions(c, p, cfg, selected)
 	})
 }
 
-func (v *View) renderDetailBoxAndActions(c *ui.Context, p settingsPalette, cfg config.Settings, enabledNames []string, svc string) {
+func (v *View) renderDetailBoxAndActions(c *ui.Context, p settingsPalette, cfg config.Settings, svc string) {
 	title := shared.ServiceDisplayName(cfg.Services, svc)
 	v.mu.Lock()
 	fields := credentialFieldsFor(svc)
@@ -61,18 +61,8 @@ func (v *View) renderDetailBoxAndActions(c *ui.Context, p settingsPalette, cfg c
 	magpie := v.magpie
 	v.mu.Unlock()
 
-	pos := slices.Index(enabledNames, svc)
-	enabled := pos >= 0
-	badgeText := "未启用"
-	badgeBg, badgeFg := p.control, p.muted
-	if enabled {
-		badgeText = fmt.Sprintf("已启用 · 第 %d 位", pos+1)
-		badgeBg, badgeFg = p.accentSoft, p.accentText
-	}
-
-	hasFormActions := svc != "google" && svc != "youdaoweb" && svc != "dictionary"
-	willDisable := enabled && slices.ContainsFunc(fields, func(field serviceCredentialField) bool {
-		return draft.credentials[field.name].remove && !slices.Contains(translate.WithoutCredential(cfg, field.name), svc)
+	willDisable := cfg.Services.IsEnabled(svc) && isConfigured && slices.ContainsFunc(fields, func(field serviceCredentialField) bool {
+		return draft.credentials[field.name].remove && translate.RequiresCredential(cfg, svc, field.name)
 	})
 
 	detail := ui.Scroll(c.Key("detail-scroll:"+svc)).FillWidth().
@@ -93,25 +83,11 @@ func (v *View) renderDetailBoxAndActions(c *ui.Context, p settingsPalette, cfg c
 	detail.Children(func() {
 		ui.Column(c).FillWidth().Padding(16, 18).Gap(12).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-				ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
-					settingsTitle(c, p, title, settingsSectionTitleSize).SingleLine().Ellipsis("…")
-					ui.Box(c).Shrink(0).Padding(2, 7).Radius(6).Background(badgeBg).Children(func() {
-						ui.Text(c, badgeText).FontSize(11).FontWeight(500).TextColor(badgeFg).SingleLine()
-					})
-				})
-				if showFields && len(fields) != 0 && hasServiceConsole(cfg.Services, svc, draft) {
-					link := ui.ButtonBase(c.Key("console")).Shrink(0).Label("前往控制台获取凭证").Cursor(ui.CursorPointer).Padding(4, 8).Radius(6)
-					if link.Hovered() {
-						link.Background(p.accentSoft)
-					}
-					link.OnClick(func() { v.openKeyPageAsync(svc) })
-					link.Children(func() {
-						txt := ui.Text(c, "前往控制台获取凭证").FontSize(12).FontWeight(500).TextColor(p.accentText).SingleLine()
-						if link.Hovered() {
-							txt.Underline()
-						}
-					})
+				name := settingsTitle(c, p, title, settingsSectionTitleSize).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+				if name.Truncated() {
+					name.Tooltip(title)
 				}
+				v.renderExecutionSwitch(c.Key("execution"), p, svc, cfg.Services, draft, locked)
 			})
 
 			ui.Box(c).FillWidth().Height(1).Background(p.divider)
@@ -183,7 +159,7 @@ func (v *View) renderDetailBoxAndActions(c *ui.Context, p settingsPalette, cfg c
 		})
 	})
 
-	if !hasFormActions {
+	if svc == "google" || svc == "youdaoweb" || svc == "dictionary" {
 		ui.Box(c).FillWidth().Height(28)
 		return
 	}
@@ -224,6 +200,23 @@ func (v *View) renderDetailBoxAndActions(c *ui.Context, p settingsPalette, cfg c
 
 		p.saveButton(c.Key("save"), "保存配置", busy, !dirty || locked || !promptValid, func() { v.saveService(svc) })
 	})
+}
+
+// Keep the per-service policy next to the name, independent of the
+// connection fields, dictionary list and prompt modes available below.
+func (v *View) renderExecutionSwitch(c *ui.Context, p settingsPalette, svc string, saved config.ServiceSettings, draft serviceDraft, locked bool) {
+	manual := draft.manualExecution(saved, svc)
+	auto := !manual
+	toggle := func() { v.editServiceExecution(svc, !manual) }
+	const tip = "关闭后，在翻译气泡中点击「执行」才会运行此服务"
+	row := ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(8).Tooltip(tip)
+	row.Children(func() {
+		ui.Text(c, "自动执行").Grow(1).FontSize(13).TextColor(p.fg).SingleLine()
+		ui.Switch(c, &auto).Label("切换自动执行").Tooltip(tip).Disabled(locked).OnClick(toggle)
+	})
+	if !locked {
+		row.Cursor(ui.CursorPointer).OnClick(toggle)
+	}
 }
 
 // Keep URL credentials, paths and query parameters out of the summary.

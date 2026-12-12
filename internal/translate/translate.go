@@ -18,8 +18,9 @@ import (
 	"sotto/internal/usermessage"
 )
 
-// Request is one translation to fan out to every enabled service.
+// Request carries the source and language pair for a translation run.
 type Request struct {
+	OnlyService     string // empty for automatic dispatch
 	Original        string // original input for whole-document tasks
 	TranslationErr  error  // cleanup failure isolated from whole-document tasks
 	Text            string
@@ -101,7 +102,7 @@ func translatorsFor(services config.ServiceSettings, library *mdict.Library) []T
 	return all
 }
 
-// Run translates req with every enabled and available service, calling
+// Run translates req with the explicitly selected service or all automatic services, calling
 // emit for each result as it arrives. It blocks until all have reported,
 // so callers run it on a goroutine of its own.
 func Run(ctx context.Context, cfg config.Settings, k KeyStore, library *mdict.Library, req Request, emit func(Result)) {
@@ -121,7 +122,7 @@ func Configured(cfg config.Settings, k KeyStore) []string {
 
 // EnabledProviders lists translation candidates for the minimal overlay in card order.
 func EnabledProviders(settings config.ServiceSettings) []Translator {
-	return slices.DeleteFunc(enabledTranslators(translatorsFor(settings, nil), settings), func(service Translator) bool {
+	return slices.DeleteFunc(runTranslators(translatorsFor(settings, nil), settings, ""), func(service Translator) bool {
 		return service.Name() == "dictionary" || settings.PromptFor(service.Name()).Mode != config.Translate
 	})
 }
@@ -158,7 +159,7 @@ func RunWith(ctx context.Context, all []Translator, cfg config.Settings, k KeySt
 	translationErr := req.TranslationErr
 	var documentErr error
 	var wg sync.WaitGroup
-	for _, t := range enabledTranslators(all, cfg.Services) {
+	for _, t := range runTranslators(all, cfg.Services, req.OnlyService) {
 		id := t.Name()
 		mode := cfg.Services.PromptFor(id).Mode
 		var parts []string
@@ -198,6 +199,10 @@ func RunWith(ctx context.Context, all []Translator, cfg config.Settings, k KeySt
 			// Stop scheduled partials before the terminal result can enable actions.
 			stopProgress()
 			if errors.Is(err, ErrSkip) {
+				// Automatic dictionary misses are silent. An explicit lookup needs an answer.
+				if req.OnlyService == "dictionary" {
+					publish(Result{Err: "词典没有找到词条"})
+				}
 				return
 			}
 			if err != nil {
@@ -350,11 +355,11 @@ func translateParts(ctx context.Context, t Translator, req Request, k KeyStore, 
 	return result, nil
 }
 
-// enabledTranslators matches configured entries to available implementations.
-func enabledTranslators(all []Translator, services config.ServiceSettings) []Translator {
+// runTranslators matches configured entries to available implementations.
+func runTranslators(all []Translator, services config.ServiceSettings, only string) []Translator {
 	out := make([]Translator, 0, len(all))
 	for _, item := range services {
-		if !item.Enabled {
+		if !item.RunsFor(only) {
 			continue
 		}
 		for _, translator := range all {
@@ -411,16 +416,15 @@ func credentialError(k KeyStore, service string) error {
 	return nil
 }
 
-// WithoutCredential only disables services requiring this explicitly deleted
-// credential. It never reads unrelated entries from the system keyring.
-func WithoutCredential(cfg config.Settings, name string) []string {
-	var enabled []string
-	for _, t := range enabledTranslators(translatorsFor(cfg.Services, nil), cfg.Services) {
-		if t.Available(deletedCredential(name), cfg) {
-			enabled = append(enabled, t.Name())
+// RequiresCredential checks one service independently of how it is invoked.
+// Simulate the deletion without reading any other credentials.
+func RequiresCredential(cfg config.Settings, service, key string) bool {
+	for _, t := range translatorsFor(cfg.Services, nil) {
+		if t.Name() == service {
+			return !t.Available(deletedCredential(key), cfg)
 		}
 	}
-	return enabled
+	return false
 }
 
 type deletedCredential string

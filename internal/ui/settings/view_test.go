@@ -232,7 +232,12 @@ func TestSettingsDisablingServiceWhileCredentialsLoadKeepsEditor(t *testing.T) {
 	// Disabling a service moves it into the group that waits for credentials.
 	release := make(chan struct{})
 	finishRead := sync.OnceFunc(func() { close(release) })
+	var saved config.Settings
 	v := NewView(TabServices, config.Default(), Actions{
+		SaveSettings: func(next config.Settings) error {
+			saved = next
+			return nil
+		},
 		Credentials: func(string) (CredentialStatus, error) {
 			<-release
 			return CredentialStatus{}, nil
@@ -246,14 +251,19 @@ func TestSettingsDisablingServiceWhileCredentialsLoadKeepsEditor(t *testing.T) {
 	settingsClick(t, tt, editor)
 	tt.Type("保留缩写")
 	settingsClick(t, tt, "启用Bilibili")
-	if _, ok := tt.Find(editor); !ok || !tt.HasText("未启用") {
-		t.Fatal("disabling Bilibili while loading replaced its editor")
+	checkDraft := func() {
+		t.Helper()
+		if input, ok := tt.AccessByRole(ui.RoleTextField, editor); !ok || input.Value != "保留缩写" {
+			t.Fatal("disabling Bilibili during credential loading lost its draft")
+		}
 	}
+	checkDraft()
 	finishRead()
 	drainSettingsTasks(v)
 	tt.Frame()
-	if _, ok := tt.Find(editor); !ok || !tt.HasText("有未保存的更改") {
-		t.Fatal("loading did not preserve the disabled service selection and draft")
+	checkDraft()
+	if !saved.Services.KnowsService("index-translate") || saved.Services.IsEnabled("index-translate") {
+		t.Fatal("Bilibili did not stay disabled after credential loading")
 	}
 }
 
@@ -1199,6 +1209,12 @@ func applyServiceTestOptions(current *config.Settings, name string, changes Serv
 	if changes.Model != nil {
 		*current.Services.Model(name) = *changes.Model
 	}
+	if changes.Manual != nil {
+		current.Services.Find(name).Manual = *changes.Manual
+	}
+	if changes.Prompt != nil {
+		current.Services.Find(name).Prompt = *changes.Prompt
+	}
 	*current = config.Normalize(*current)
 }
 
@@ -1604,12 +1620,17 @@ func TestSettingsQueuedPreferencePreservesServiceSave(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		current := testSettingsConfig()
 		release := make(chan struct{})
+		releaseSwitch := make(chan struct{})
 		v := NewView(TabServices, current, Actions{
 			GetSettings: func() config.Settings { return current },
 			SaveService: func(name string, changes ServiceChanges) (ServiceSaveResult, error) {
-				<-release
+				if name == "google" {
+					<-releaseSwitch
+				} else {
+					<-release
+					current.Services = current.Services.WithEnabled("google")
+				}
 				applyServiceTestOptions(&current, name, changes)
-				current.Services = current.Services.WithEnabled("google")
 				return ServiceSaveResult{}, nil
 			},
 			SaveSettings: func(next config.Settings) error { current = next; return nil },
@@ -1620,6 +1641,7 @@ func TestSettingsQueuedPreferencePreservesServiceSave(t *testing.T) {
 		v.saveService("openai")
 		synctest.Wait()
 
+		v.editServiceExecution("google", true)
 		v.mu.Lock()
 		next := v.settings.Clone()
 		next.Translation.TargetLanguage = "ja"
@@ -1627,7 +1649,13 @@ func TestSettingsQueuedPreferencePreservesServiceSave(t *testing.T) {
 		v.mu.Unlock()
 		close(release)
 		synctest.Wait()
-		if current.Translation.TargetLanguage != "ja" || current.Services.Find("openai").BaseURL != "https://proxy.example/v1" ||
+		// The earlier save's readback must not flip the pending switch back on.
+		if !v.settings.Services.IsManual("google") {
+			t.Error("service readback lost the queued execution choice")
+		}
+		close(releaseSwitch)
+		synctest.Wait()
+		if !current.Services.IsManual("google") || current.Translation.TargetLanguage != "ja" || current.Services.Find("openai").BaseURL != "https://proxy.example/v1" ||
 			current.Services.IsEnabled("openai") {
 			t.Fatal("the unrelated preference overwrote part of the service save")
 		}
@@ -2910,6 +2938,9 @@ func TestServiceSaveRequiresValidPrompt(t *testing.T) {
 				}
 			}
 			settingsClick(t, tt, "自定义模式")
+			if sw, ok := tt.AccessByRole(ui.RoleSwitch, "切换自动执行"); !ok || sw.Checked {
+				t.Fatal("custom mode did not switch the visible form to manual execution")
+			}
 			checkSave(false)
 			settingsClick(t, tt, "编辑自定义提示词")
 			tt.Type("   ")
@@ -3052,5 +3083,204 @@ func TestPromptModeRechecksDraftModel(t *testing.T) {
 	settingsClick(t, tt, "翻译模式")
 	if save, ok := tt.AccessByRole(ui.RoleButton, "保存配置"); !ok || save.Disabled {
 		t.Fatal("switching back to translation did not restore saving")
+	}
+}
+
+func TestServiceExecutionChoice(t *testing.T) {
+	// The execution switch used to require Save and could be reverted with the form.
+	cfg := testSettingsConfig()
+	v := NewView(TabServices, cfg, Actions{
+		GetSettings: func() config.Settings { return cfg },
+		Credentials: func(string) (CredentialStatus, error) {
+			return CredentialStatus{Configured: []string{"openai"}, Stored: []string{keys.OpenAIKey}}, nil
+		},
+		SaveService: func(name string, changes ServiceChanges) (ServiceSaveResult, error) {
+			cfg = cfg.Clone()
+			applyServiceTestOptions(&cfg, name, changes)
+			return ServiceSaveResult{}, nil
+		},
+	})
+	defer v.Dispose()
+	drainSettingsTasks(v)
+	tt := ui.NewTester(v.Render, 820, 600)
+	click := func(label string) { t.Helper(); settingsClick(t, tt, label) }
+	save := func() { t.Helper(); click("保存配置"); drainSettingsTasks(v); tt.Frame() }
+	checkAuto := func(want bool) {
+		t.Helper()
+		if sw, ok := tt.AccessByRole(ui.RoleSwitch, "切换自动执行"); !ok || sw.Checked != want {
+			t.Fatalf("automatic execution found=%v checked=%v, want %v", ok, sw.Checked, want)
+		}
+	}
+	flush := func() { drainSettingsTasks(v); tt.Frame() }
+	click("切换自动执行")
+	flush()
+	checkAuto(false)
+	if !cfg.Services.IsManual("google") || !cfg.Services.IsEnabled("google") {
+		t.Fatal("keyless service did not switch independently of enablement")
+	}
+	tt.Key(0, ui.KeySpace)
+	flush()
+	checkAuto(true)
+	if cfg.Services.IsManual("google") {
+		t.Fatal("keyboard toggle did not persist")
+	}
+	click("自动执行")
+	flush()
+	checkAuto(false)
+	click("OpenAI")
+	click("编辑自定义翻译指令")
+	tt.Type("术语")
+	click("切换自动执行")
+	flush()
+	if !cfg.Services.IsManual("openai") || cfg.Services.PromptFor("openai").Translate != "" {
+		t.Fatal("toggling execution must save only the switch")
+	}
+	if field, ok := tt.AccessByRole(ui.RoleTextField, "编辑自定义翻译指令"); !ok || field.Value != "术语" {
+		t.Fatal("toggling execution lost the prompt draft")
+	}
+	click("放弃更改")
+	checkAuto(false)
+	click("自动执行")
+	flush()
+	checkAuto(true)
+	if btn, ok := tt.AccessByRole(ui.RoleButton, "保存配置"); !ok || !btn.Disabled || cfg.Services.IsManual("openai") {
+		t.Fatal("switch remained pending after restoring automatic execution")
+	}
+	click("总结模式")
+	checkAuto(false)
+	save()
+	if !cfg.Services.IsManual("openai") || cfg.Services.PromptFor("openai").Mode != config.Summarize {
+		t.Fatal("summary did not default to manual")
+	}
+	click("自动执行")
+	flush()
+	click("编辑总结补充指令")
+	tt.Type("一句话")
+	save()
+	if cfg.Services.IsManual("openai") || !cfg.Services.IsManual("google") {
+		t.Fatal("editing instructions reset an explicit execution preference")
+	}
+}
+
+func TestNewServiceExecutionWaitsForCreation(t *testing.T) {
+	// Writing the switch before the instance exists would leave a partial service on cancel.
+	var writes []ServiceChanges
+	v := NewView(TabServices, testSettingsConfig(), Actions{
+		Credentials: func(string) (CredentialStatus, error) { return CredentialStatus{}, nil },
+		SaveService: func(name string, changes ServiceChanges) (ServiceSaveResult, error) {
+			writes = append(writes, changes)
+			return ServiceSaveResult{}, nil
+		},
+	})
+	defer v.Dispose()
+	drainSettingsTasks(v)
+	tt := ui.NewTester(v.Render, 980, 900)
+	settingsClick(t, tt, "添加服务")
+	settingsClick(t, tt, "添加OpenAI 兼容服务")
+	settingsClick(t, tt, "切换自动执行")
+	drainSettingsTasks(v)
+	if len(writes) != 0 {
+		t.Fatal("switch wrote a service before creation")
+	}
+	settingsClick(t, tt, "编辑API Key")
+	tt.Type("test-key")
+	settingsClick(t, tt, "保存配置")
+	drainSettingsTasks(v)
+	if len(writes) != 1 || !writes[0].Create || writes[0].Manual == nil || !*writes[0].Manual {
+		t.Fatal("new service was not created with the selected execution policy")
+	}
+}
+
+func TestServiceExecutionWriteFailure(t *testing.T) {
+	// Failed immediate writes must restore the switch without clearing unrelated edits.
+	cfg := testSettingsConfig()
+	cfg.Services = cfg.Services.Reorder("openai")
+	v := NewView(TabServices, cfg, Actions{
+		GetSettings: func() config.Settings { return cfg },
+		Credentials: func(string) (CredentialStatus, error) {
+			return CredentialStatus{Configured: []string{"openai"}, Stored: []string{keys.OpenAIKey}}, nil
+		},
+		SaveService: func(string, ServiceChanges) (ServiceSaveResult, error) {
+			return ServiceSaveResult{}, errors.New("read only")
+		},
+	})
+	defer v.Dispose()
+	drainSettingsTasks(v)
+	tt := ui.NewTester(v.Render, 820, 600)
+	settingsClick(t, tt, "编辑连接")
+	settingsClick(t, tt, "编辑模型")
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("draft-model")
+	settingsClick(t, tt, "切换自动执行")
+	drainSettingsTasks(v)
+	tt.Frame()
+	if sw, ok := tt.AccessByRole(ui.RoleSwitch, "切换自动执行"); !ok || !sw.Checked {
+		t.Fatal("failed write left the switch in manual mode")
+	}
+	if field, ok := tt.AccessByRole(ui.RoleTextField, "编辑模型"); !ok || field.Value != "draft-model" {
+		t.Fatal("failed execution write discarded the model draft")
+	}
+}
+
+func TestLongServiceNameKeepsExecutionSwitchInPlace(t *testing.T) {
+	// Wrapping the status badge moved the execution switch when changing services.
+	cfg := testSettingsConfig()
+	const title = "DeepSeek · 学术翻译与科研文献精读专用服务 · Research Assistant"
+	cfg.Services.Find("openai").Name = title
+	v := NewView(TabServices, cfg, Actions{Credentials: func(string) (CredentialStatus, error) {
+		return CredentialStatus{Configured: []string{"openai"}, Stored: []string{keys.OpenAIKey}}, nil
+	}})
+	defer v.Dispose()
+	drainSettingsTasks(v)
+	tt := ui.NewTester(v.Render, 820, 560)
+	const toggle = "切换自动执行"
+	for _, width := range []int{820, 600} {
+		tt.SetSize(width, 560)
+		tt.Frame()
+		settingsClick(t, tt, "Google")
+		short, ok := tt.Find(toggle)
+		if !ok {
+			t.Fatal("missing execution switch")
+		}
+		settingsClick(t, tt, title)
+		if long, ok := tt.Find(toggle); !ok || long != short {
+			t.Fatalf("switch moved at width %d: %+v -> %+v", width, short, long)
+		}
+		tt.ClickAt(short.X+short.W/2, short.Y+short.H/2)
+		if sw, ok := tt.AccessByRole(ui.RoleSwitch, toggle); !ok || sw.Checked {
+			t.Fatal("long name prevented switching to manual execution")
+		}
+		settingsClick(t, tt, toggle)
+	}
+}
+
+func TestCompactServiceModePreservesDraft(t *testing.T) {
+	// All modes must stay usable with a pending draft on a small display.
+	cfg := testSettingsConfig()
+	cfg.Services = cfg.Services.Reorder("openai")
+	v := NewView(TabServices, cfg, Actions{Credentials: func(string) (CredentialStatus, error) {
+		return CredentialStatus{Configured: []string{"openai"}, Stored: []string{keys.OpenAIKey}}, nil
+	}})
+	defer v.Dispose()
+	drainSettingsTasks(v)
+	tt := ui.NewTester(v.Render, 600, 800)
+	settingsClick(t, tt, "润色模式")
+	if sw, ok := tt.AccessByRole(ui.RoleSwitch, "切换自动执行"); !ok || sw.Checked {
+		t.Fatal("polish mode did not suggest manual execution")
+	}
+	settingsClick(t, tt, "切换自动执行")
+	settingsClick(t, tt, "编辑润色补充指令")
+	tt.Type("简洁")
+	tt.SetSize(820, 800)
+	tt.Frame()
+	settingsClick(t, tt, "总结模式")
+	tt.SetSize(600, 800)
+	tt.Frame()
+	settingsClick(t, tt, "润色模式")
+	if input, ok := tt.AccessByRole(ui.RoleTextField, "编辑润色补充指令"); !ok || input.Value != "简洁" {
+		t.Fatal("switching modes after resize lost the draft")
+	}
+	if sw, ok := tt.AccessByRole(ui.RoleSwitch, "切换自动执行"); !ok || !sw.Checked {
+		t.Fatal("changing modes lost explicit automatic execution")
 	}
 }

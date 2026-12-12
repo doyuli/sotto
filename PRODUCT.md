@@ -36,7 +36,7 @@ Chinese-first Windows and macOS users who translate while working in another app
 
 ## Product Purpose
 
-Sotto puts an always-available translation bubble beside the current task. A hotkey reads the selection or screenshot, the bubble fans the text out to every enabled translation service, and results stream in side by side. Success is a translation the user can read and copy without leaving the app they were in.
+Sotto puts an always-available translation bubble beside the current task. A hotkey reads the selection or screenshot, the bubble sends the text to automatic services, and results stream in side by side. Manual services stay in the same order as compact cards until the user runs them. Success is a translation the user can read and copy without leaving the app they were in.
 
 ## Positioning
 

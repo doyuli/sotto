@@ -90,7 +90,7 @@ func (v *View) renderServices(c *ui.Context, p settingsPalette) {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(settingsHeadingGap).Children(func() {
 				settingsTitle(c, p, "翻译服务", settingsPageTitleSize)
-				message, color := "开关和排序立即生效，修改右侧配置后请点击「保存配置」", p.muted
+				message, color := "启用、排序和自动执行立即生效，其他修改请点击「保存配置」", p.muted
 				if credErr != "" {
 					message, color = credErr, p.error
 				}
@@ -105,7 +105,7 @@ func (v *View) renderServices(c *ui.Context, p settingsPalette) {
 		})
 		ui.Row(c.Key("service-columns")).Grow(1).FillWidth().Gap(14).Children(func() {
 			v.renderServicesMasterColumn(c, p, cfg, displayEnabled, disabledNames, loaded, selected, canDelete)
-			v.renderServicesDetailColumn(c, p, cfg, enabledNames, selected, loading)
+			v.renderServicesDetailColumn(c, p, cfg, selected, loading)
 		})
 	})
 }
@@ -120,7 +120,11 @@ func (v *View) renderServicesMasterColumn(c *ui.Context, p settingsPalette, cfg 
 		removeLabel = "删除" + selectedTitle
 	}
 
-	ui.Column(c).Width(224).Shrink(0).FillHeight().Gap(10).Children(func() {
+	// On work areas narrower than the normal minimum, reserve room for
+	// both the service name and the execution switch in the detail header.
+	width, _ := c.Size()
+	listWidth := min(224, max(172, width-448))
+	ui.Column(c).Width(listWidth).Shrink(0).FillHeight().Gap(10).Children(func() {
 		ui.Column(c).Grow(1).FillWidth().Radius(design.CardRadius).Background(p.card).Border(1, p.border).Shadow(0, 1, 3, 0, p.cardShadow).Clip().Children(func() {
 			ui.Scroll(c.Key("service-list-scroll")).Grow(1).FillWidth().Children(func() {
 				ui.Column(c).FillWidth().Padding(8).Gap(settingsSectionGap).Children(func() {

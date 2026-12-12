@@ -55,7 +55,7 @@ func (v *View) renderBehavior(c *ui.Context, p settingsPalette) {
 			v.changeSetting(func(next *config.Settings) { next.Translation.Bubble.AutoHide = on })
 		})
 		minimal := cfg.Translation.IsMinimal()
-		renderSwitchRow(c, p, "简约翻译模式", "划词和截图时只用首个可用的翻译服务，跳过离线词典和其他模式", "切换简约翻译模式", minimal, true, false, func(on bool) {
+		renderSwitchRow(c, p, "简约翻译模式", "划词和截图时只用首个可用的自动翻译服务，跳过手动服务、离线词典和其他模式", "切换简约翻译模式", minimal, true, false, func(on bool) {
 			v.mu.Lock()
 			defer v.mu.Unlock()
 			next := v.settings

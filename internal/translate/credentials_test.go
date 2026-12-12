@@ -34,7 +34,8 @@ func TestKeyringFailureDoesNotBlockKeylessTranslation(t *testing.T) {
 func TestDeletingOptionalCredentialKeepsService(t *testing.T) {
 	cfg := config.Default()
 	cfg.Services = cfg.Services.WithEnabled("azure", "openai")
-	if got := WithoutCredential(cfg, keys.AzureRegion); len(got) != 2 {
-		t.Fatal(got)
+	cfg.Services.Find("azure").Manual = true
+	if RequiresCredential(cfg, "azure", keys.AzureRegion) || !RequiresCredential(cfg, "azure", keys.AzureKey) {
+		t.Fatal("only the key is required for manual Azure translation")
 	}
 }

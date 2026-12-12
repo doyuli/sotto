@@ -60,14 +60,11 @@ Toggle engines, drag to reorder cards, or configure custom LLM endpoints right i
 
 ### AI modes
 
-In **Settings → Translation Services**, choose **Translate** (default), **Polish**, **Summarize**, or **Custom** for each supported AI service. Set one to translate and another to summarize the same selection. Minimal mode uses the first available translation service.
+In **Settings → Translation Services**, choose **Translate** (default), **Polish**, **Summarize**, or **Custom** for each supported AI service.
 
-Set global translation instructions in **Settings → Translation Behavior**. In Translate mode, supported services use these instructions unless you enter a per-service override. Adjust cleanup rules and copy formats in **Text Processing**.
+To run a service on demand, turn off **Automatic execution** and click **Run** on its bubble card. Minimal mode uses the first available translation service set to run automatically.
 
-**Custom** replaces the built-in prompt. Try `Explain this code in {{target}}. {{text}}`. Prompts support `{{source}}` (source language or `auto`), `{{target}}` (target language), and `{{text}}` (input, appended if omitted).
-
-> [!NOTE]
-> Offline dictionaries and screen OCR run locally. Only translation cleans and splits text. Other modes send the full input, including comments, to the services you enable. Backups include prompts, so keep secrets out of them.
+> Polish, Summarize, and Custom send the full input to the service. Backups include prompts, so keep secrets out of them.
 
 ## Shortcuts & Usage
 

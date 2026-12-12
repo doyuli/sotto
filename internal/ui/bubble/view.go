@@ -166,6 +166,7 @@ type bubbleCard struct {
 	Mode       config.PromptMode
 	Dictionary *translate.DictionaryEntry
 	MDict      []translate.MDictHit
+	Waiting    bool // manual service without a request
 	Loading    bool
 	Streaming  bool
 	Text       string
@@ -311,9 +312,7 @@ func (v *bubbleView) applyState(st BubbleState, focus bool) {
 	v.cards = make(map[string]*bubbleCard)
 	v.serviceReqIDs = make(map[string]string)
 	if st.ReqID != "" && v.submittedText != "" {
-		for _, svc := range v.activeConfiguredServices() {
-			v.setPendingCard(svc)
-		}
+		v.prepareCards(st.ReqID)
 	}
 
 	// A fast recognition can complete before the first frame focuses the editor.
@@ -413,10 +412,17 @@ func (v *bubbleView) applyMeta(meta RunMetaMsg) {
 		v.phase, v.message = "error", meta.InputError
 	}
 	if v.retryService == "" {
-		v.runServices = make(map[string]bool, len(meta.Services))
+		v.runServices = make(map[string]bool, len(meta.Services)+len(meta.Manual))
 		for _, svc := range meta.Services {
 			v.runServices[svc] = true
 			v.serviceReqIDs[svc] = meta.ReqID
+			if card := v.cards[svc]; card != nil && card.Waiting {
+				v.setPendingCard(svc)
+			}
+		}
+		for _, svc := range meta.Manual {
+			v.runServices[svc] = true
+			v.setManualCard(svc)
 		}
 		for svc := range v.cards {
 			if !v.runServices[svc] {
@@ -535,12 +541,8 @@ func (v *bubbleView) detectedDisplay() string {
 	return ""
 }
 
-func (v *bubbleView) activeConfiguredServices() []string {
-	return v.settings.Services.ActiveIDs()
-}
-
 func (v *bubbleView) enabledServices() []string {
-	all := v.activeConfiguredServices()
+	all := v.settings.Services.ActiveIDs()
 	if v.runServices == nil {
 		return all
 	}
@@ -559,7 +561,7 @@ func (v *bubbleView) showingServices() []string {
 	nonEnglishSource := v.sourceLang == "auto" && v.detected != "" && v.detected != "en"
 	for _, name := range enabled {
 		card := v.cards[name]
-		if card == nil || (card.Dictionary != nil && nonEnglishSource) {
+		if card == nil || (card.Dictionary != nil && nonEnglishSource && !v.settings.Services.IsManual(name)) {
 			continue
 		}
 		out = append(out, name)
@@ -578,12 +580,30 @@ func (v *bubbleView) canSwapLanguages() bool {
 	return v.resultTargetLang() != "auto" && (v.sourceLang != "auto" || v.detected != "")
 }
 
+func (v *bubbleView) prepareCards(reqID string) {
+	running, waiting := v.settings.Services.RunIDs("")
+	for _, svc := range running {
+		v.setPendingCard(svc)
+		v.serviceReqIDs[svc] = reqID
+	}
+	for _, svc := range waiting {
+		v.setManualCard(svc)
+	}
+}
+
+func (v *bubbleView) setManualCard(service string) {
+	delete(v.serviceReqIDs, service)
+	v.cards[service] = &bubbleCard{Waiting: true}
+}
+
 func (v *bubbleView) setPendingCard(service string) {
 	if service == "dictionary" {
 		v.selectMDict("")
-		// Skipped lookups publish no update, so a loading card would stay visible.
-		delete(v.cards, service)
-		return
+		// Keep automatic lookups hidden until they yield an entry.
+		if v.retryService != service || !v.settings.Services.IsManual(service) {
+			delete(v.cards, service)
+			return
+		}
 	}
 	v.cards[service] = &bubbleCard{Loading: true, Mode: v.settings.Services.PromptFor(service).Mode}
 }
@@ -638,10 +658,7 @@ func (v *bubbleView) StartRun(text string, service string) {
 		v.detected = ""
 		v.cards = make(map[string]*bubbleCard)
 		v.serviceReqIDs = make(map[string]string)
-		for _, svc := range v.activeConfiguredServices() {
-			v.setPendingCard(svc)
-			v.serviceReqIDs[svc] = nextReqID
-		}
+		v.prepareCards(nextReqID)
 	} else {
 		target = v.resultTargetLang()
 		v.retryService = service
@@ -1334,6 +1351,10 @@ func (v *bubbleView) renderResults(c *ui.Context, p bubblePalette) bool {
 		for _, svc := range showing {
 			card := v.cards[svc]
 			if card == nil {
+				continue
+			}
+			if card.Waiting {
+				v.renderManualCard(c.Key("manual:"+svc), p, svc, v.settings.Services.PromptFor(svc).Mode)
 				continue
 			}
 			if len(card.MDict) > 0 {

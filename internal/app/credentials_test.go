@@ -11,6 +11,7 @@ import (
 
 	"sotto/internal/config"
 	"sotto/internal/keys"
+	"sotto/internal/translate"
 	"sotto/internal/ui/bubble"
 	"sotto/internal/ui/settings"
 )
@@ -151,6 +152,16 @@ func (k *serviceTestKeyring) Set(name, value string) error {
 		k.values[name] = value
 	}
 	return nil
+}
+
+func TestConnectionProbeReadsDisabledServiceCredentials(t *testing.T) {
+	// Connection tests are available before enabling an automatic or manual service.
+	cfg := config.Default()
+	cfg.Services.Find("openai").Manual = true
+	a := &application{cfg: cfg, keys: &serviceTestKeyring{failRead: keys.OpenAIKey}}
+	if got := (ConfigSvc{a}).TestService(t.Context(), "openai"); got != translate.UserMessage(keys.ErrUnavailable) {
+		t.Fatalf("disabled service probe skipped its credential check: %q", got)
+	}
 }
 
 func TestServiceCredentialsIgnoreUnrelatedKeyringFailure(t *testing.T) {
@@ -324,6 +335,9 @@ func TestSaveServiceRemovingCredentialUpdatesEnablement(t *testing.T) {
 	// Only removing a required credential disables a service.
 	cfg := config.Default()
 	cfg.Services = cfg.Services.WithEnabled("openai", "deepl", "azure")
+	// Manual services still depend on required keys, but Azure's region is optional.
+	cfg.Services.Find("azure").Manual = true
+	cfg.Services.Find("openai").Manual = true
 	keyring := &serviceTestKeyring{values: map[string]string{
 		keys.AzureKey: "azure-key", keys.AzureRegion: "region", keys.OpenAIKey: "openai-key",
 	}}
@@ -518,5 +532,63 @@ func TestSavePromptAndModelTogether(t *testing.T) {
 	saved, err := config.Load(a.cfgPath)
 	if err != nil || saved.Services.ModelName("siliconflow") != model || saved.Services.PromptFor("siliconflow") != prompt {
 		t.Fatalf("lost previous service: %v %v", saved.Services, err)
+	}
+}
+
+func TestServiceExecutionIgnoresInvalidSavedPrompt(t *testing.T) {
+	// A locally edited prompt must not block disabling automatic requests.
+	cfg := config.Default()
+	cfg.Services.Find("openai").Prompt = config.PromptSettings{Mode: config.Custom}
+	a := &application{cfg: cfg, cfgPath: filepath.Join(t.TempDir(), "settings.json"), keys: &unusedKeyring{t: t}, bubbles: bubble.NewManager(nil, bubble.Actions{})}
+	manual := true
+	if _, err := (ConfigSvc{a}).SaveService("openai", settings.ServiceChanges{Manual: &manual}); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := config.Load(a.cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !saved.Services.IsManual("openai") || saved.Services.PromptFor("openai") != cfg.Services.PromptFor("openai") {
+		t.Fatal("changing execution must preserve the saved prompt")
+	}
+}
+
+func TestManualServiceSettingsAndCredentials(t *testing.T) {
+	// Saving a layout from an older snapshot must not make a paid service automatic again.
+	cfg := config.Default()
+	cfg.Services = cfg.Services.WithEnabled("openai", "google").Reorder("openai", "google")
+	a := &application{cfg: cfg, cfgPath: filepath.Join(t.TempDir(), "settings.json"), keys: &unusedKeyring{t: t}, bubbles: bubble.NewManager(nil, bubble.Actions{})}
+	svc := ConfigSvc{a}
+	manual := true
+	if _, err := svc.SaveService("openai", settings.ServiceChanges{Manual: &manual}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Set(cfg); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := config.Load(a.cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auto, waiting := saved.Services.RunIDs("")
+	if !slices.Equal(auto, []string{"google"}) || !slices.Equal(waiting, []string{"openai"}) || cfg.Services.IsManual("openai") {
+		t.Fatalf("automatic=%v manual=%v", auto, waiting)
+	}
+	if _, err := a.translationCredentials(t.Context(), &saved, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := translationCredentialNames(saved.Services, "openai"); !slices.Equal(got, []string{keys.OpenAIKey}) {
+		t.Fatalf("explicit credentials=%v", got)
+	}
+	minimal, err := a.prepareMinimalRequest(t.Context(), "Example")
+	if err != nil || minimal.provider == nil || minimal.provider.Name() != "google" {
+		t.Fatalf("minimal translation: %v, %v", minimal.provider, err)
+	}
+	manual = false
+	if _, err := svc.SaveService("openai", settings.ServiceChanges{Manual: &manual}); err != nil {
+		t.Fatal(err)
+	}
+	if got := translationCredentialNames(a.settings().Services, ""); !slices.Equal(got, []string{keys.OpenAIKey}) {
+		t.Fatalf("automatic credentials=%v", got)
 	}
 }

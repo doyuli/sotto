@@ -109,8 +109,9 @@ Key invariants:
 - Shared Chat requests first use provider business codes to distinguish model, balance, quota, permission, and input-length errors, then fall back to HTTP status. Read at most 16 KiB from failed HTTP responses; do not display the raw body. JSON and SSE errors share parsing, and streaming failures preserve existing text.
 - All incremental and terminal updates still pass through the existing `serviceRequests` / `serviceReqIDs` filters. Old streams cannot reclaim cards after retries, full-text replacement, or cancellation.
 
-## Per-service AI tasks
+## Service execution and AI tasks
 
+- A full run registers workers only for automatic services. `RunMetaMsg.Manual` lists the remaining enabled cards in the bubble. They stay idle until the user clicks **执行** on a submitted, unchanged source. Each click uses the single-card retry path with a new request identity. A new full run resets manual cards to idle. Card and history requests select one enabled service with `Request.OnlyService` without changing any saved flags.
 - The default task is translation. Each general chat service stores separate translation, polish, summary and custom text in its prompt settings. Only translation inherits global translation preferences. Minimal mode filters candidates before credential reads and gateway discovery.
 - Each request uses the mode from its service snapshot for progress, completion and history. The display mode (`translation.displayMode`) is independent of the service prompt. A mode change affects the next run. Saved history rows retry their recorded task with the current instructions for that mode.
 - Templates expand `{{source}}`, `{{target}}` and `{{text}}` once. An explicit text slot puts the expansion in the user message. Without a slot, the source remains a separate user message on general chat models. Custom mode omits all built-in and global instructions. Index and Hunyuan-MT retain their single-message translation formats.
@@ -119,6 +120,7 @@ Key invariants:
 
 ## Service Configuration
 
+- Changing **自动执行** on an existing service takes effect immediately and leaves unsaved form edits intact. The add dialog saves this choice when creating the service. Settings and backups store `manual` alongside `enabled` for every service. Restore rejects a missing execution preference. Switching from translation to a document task suggests manual execution when saving that task, unless the user explicitly overrides the suggestion.
 - OpenAI, SiliconFlow, and Zhipu save model settings independently; leaving a model blank restores its default. Credentials remain in the system keyring.
 - All three share model-draft logic. Settings synchronization preserves unsubmitted input. Changing a model clears the old test result; model fields and the OpenAI address are locked during testing.
 - Connection tests start after preceding settings tasks in the queue finish. If the latest save failed, abort the test; retry is allowed after a later successful save. Show save errors and read back from the backend after the queue drains. A failure does not stop the save queue. See [settings window closure](resource-lifecycle.md#windows-and-translation-tasks) for the lifetime of drafts and submitted writes.

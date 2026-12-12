@@ -239,7 +239,7 @@ func decodeBackupSettings(data []byte) (Settings, error) {
 	for _, value := range services {
 		service, _ := value.(map[string]any)
 		id, _ := service["id"].(string)
-		if service["enabled"] == nil {
+		if !has(service, "enabled", "manual") {
 			return Settings{}, usermessage.New("服务配置不完整")
 		}
 		// Normalization would otherwise pair an imported key with the default URL.

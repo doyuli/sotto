@@ -186,7 +186,7 @@ func (m *Manager) FinishRun(win *mygo.Window, reqID string) {
 		}
 	}
 	m.mu.Unlock()
-	// Completion also covers dictionary misses, which publish no result.
+	// Completion also covers automatic dictionary misses, which publish no result.
 	if view != nil {
 		win.Update(func() { view.finishRun(reqID) })
 	}

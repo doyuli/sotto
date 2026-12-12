@@ -51,6 +51,7 @@ type RunMetaMsg struct {
 	SourceLang string   `json:"sourceLang"`
 	TargetLang string   `json:"targetLang"`
 	Services   []string `json:"services"`
+	Manual     []string `json:"manual,omitempty"` // visible cards without a worker
 	InputError string   `json:"inputError,omitempty"`
 }
 

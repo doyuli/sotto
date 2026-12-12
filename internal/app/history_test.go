@@ -632,6 +632,8 @@ func TestHistoryCustomRetryPreservesOriginal(t *testing.T) {
 	if err != nil || len(entries) != 2 || entries[1].Text != original {
 		t.Fatalf("distinct inputs: %+v, %v", entries, err)
 	}
+	// Explicit history retries must still run after changing to manual execution.
+	service.Manual = true
 	service.Prompt = config.PromptSettings{Mode: config.Summarize, Custom: "review:\n{{text}}"}
 	if result, err := a.retranslateHistory(ctx, entries[1], task); err != nil || result.Text != "" {
 		t.Fatalf("retry: %+v, %v", result, err)

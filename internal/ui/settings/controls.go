@@ -103,7 +103,11 @@ func renderSegments(c *ui.Context, p settingsPalette, label string, current int,
 				access = opt.label
 			}
 			segment := parts.Segment(i).Label(access).Disabled(opt.disabled).MinHeight(24).Radius(5).Cursor(ui.CursorPointer).Center()
-			if !fill {
+			if fill {
+				// Let longer labels borrow space from shorter ones on narrow displays.
+				width, _ := c.MeasureText(0, ui.Span{Text: opt.label, Size: 13, Weight: 500})
+				segment.MinWidth(width + 6)
+			} else {
 				segment.MinWidth(50).Padding(0, 8)
 			}
 			ink := p.fg

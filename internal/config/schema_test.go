@@ -222,3 +222,29 @@ func TestSaveInvalidServicePreservesSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestServiceExecutionRoundTrip(t *testing.T) {
+	// Enabling and reordering services must preserve their independent execution choices.
+	cfg := Default()
+	cfg.Services = append(cfg.Services, NewOpenAICompatibleService("openai-alt"))
+	cfg.Services.Find("openai").Prompt.Mode = Summarize
+	cfg.Services.Find("openai-alt").Manual = true
+	cfg.Services.Find("google").Manual = true
+	cfg.Services = cfg.Services.WithEnabled("openai", "openai-alt").Reorder("openai-alt")
+	cfg = Normalize(cfg)
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := Save(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := Load(path)
+	if err != nil || !slices.Equal(saved.Services, cfg.Services) {
+		t.Fatalf("execution preferences lost on reload: %v, %v", saved.Services, err)
+	}
+	auto, manual := saved.Services.RunIDs("")
+	if !slices.Equal(auto, []string{"openai"}) || !slices.Equal(manual, []string{"openai-alt"}) {
+		t.Fatalf("automatic=%v manual=%v", auto, manual)
+	}
+	if running, waiting := saved.Services.RunIDs("google"); len(running)+len(waiting) != 0 {
+		t.Fatal("disabled service was available for an explicit request")
+	}
+}

@@ -1,0 +1,147 @@
+package bubble
+
+import (
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"sotto/internal/config"
+	"sotto/internal/translate"
+)
+
+func TestManualCardRunsInPlace(t *testing.T) {
+	// Manual tasks must never take over the request of a still-streaming peer.
+	cfg := testBubbleConfig()
+	cfg.Services = cfg.Services.WithEnabled("google", "openai", "zhipu").Reorder("openai", "google", "zhipu")
+	cfg.Services.Find("openai").Manual = true
+	cfg.Services.Find("openai").Prompt.Mode = config.Summarize
+	cfg.Services.Find("zhipu").Manual = true
+	cfg.Services.Find("zhipu").Prompt.Mode = config.Polish
+	var runs []RunReq
+	v := newBubbleView(1, cfg, bubbleViewActions{run: func(req RunReq) { runs = append(runs, req) }})
+	v.applyState(BubbleState{SessionID: "session", ReqID: "full", Trigger: "selection", Text: "  Example", Settings: cfg}, false)
+	meta := RunMetaMsg{ReqID: "full", Services: []string{"google"}, Manual: []string{"openai", "zhipu"}, TargetLang: "zh-HANS"}
+	v.applyMeta(meta)
+	v.applyResult(TranslationUpdateMsg{ReqID: "full", Service: "google", Streaming: true, Text: "示"})
+	tt := ui.NewTester(v.render, 480, 700)
+	tt.Frame()
+	const execute = "执行 OpenAI · 总结"
+	before, ok := tt.Find(execute)
+	google, _ := tt.Find("折叠 Google")
+	if !ok || before.Y >= google.Y || len(runs) != 0 {
+		t.Fatalf("unexpected initial cards %v, runs %v", tt.Texts(), runs)
+	}
+	click := func(name string) {
+		t.Helper()
+		if err := tt.Click(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	click(execute)
+	if _, ok := tt.Find(execute); ok {
+		t.Fatal("execution still offered during loading")
+	}
+	click("执行 智谱 · 润色")
+	if len(runs) != 2 || runs[0].Service != "openai" || runs[1].Service != "zhipu" || runs[0].Text != "  Example" || runs[0].Source != "selection" {
+		t.Fatalf("requests: %+v", runs)
+	}
+	v.applyMeta(RunMetaMsg{ReqID: runs[1].ReqID, Services: []string{"zhipu"}})
+	v.applyMeta(RunMetaMsg{ReqID: runs[0].ReqID, Services: []string{"openai"}})
+	v.applyResult(TranslationUpdateMsg{ReqID: runs[1].ReqID, Service: "zhipu", Text: "Polished", Mode: config.Polish})
+	v.applyResult(TranslationUpdateMsg{ReqID: "full", Service: "google", Text: "示例"})
+	v.applyResult(TranslationUpdateMsg{ReqID: runs[0].ReqID, Service: "openai", Text: "Summary", Mode: config.Summarize})
+	tt.Frame()
+	if !tt.HasText("示例") || !tt.HasText("Polished") || !tt.HasText("Summary") {
+		t.Fatalf("lost independent results: %v", tt.Texts())
+	}
+	click("折叠 OpenAI · 总结")
+	click("要翻译的原文")
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("Next")
+	tt.Key(0, ui.KeyEnter)
+	if len(runs) != 3 || runs[2].Service != "" || runs[2].Text != "Next" {
+		t.Fatalf("resubmit: %+v", runs)
+	}
+	meta.ReqID = runs[2].ReqID
+	v.applyMeta(meta)
+	v.applyResult(TranslationUpdateMsg{ReqID: runs[1].ReqID, Service: "zhipu", Text: "stale"})
+	tt.Frame()
+	if tt.HasText("stale") || tt.HasText("Polished") {
+		t.Fatal("new input retained the previous manual result")
+	}
+	click(execute)
+	if len(runs) != 4 || runs[3].Text != "Next" {
+		t.Fatalf("second execution: %+v", runs)
+	}
+	v.applyResult(TranslationUpdateMsg{ReqID: runs[3].ReqID, Service: "openai", Mode: config.Summarize, Text: "Fresh"})
+	tt.Frame()
+	if !tt.HasText("Fresh") {
+		t.Fatal("previous collapse hid the newly requested result")
+	}
+}
+
+func TestManualOnlyBubble(t *testing.T) {
+	// With no automatic workers, manual rows must still be actionable after OCR.
+	cfg := testBubbleConfig()
+	cfg.Services = cfg.Services.WithEnabled("dictionary", "google")
+	for _, id := range cfg.Services.EnabledIDs() {
+		cfg.Services.Find(id).Manual = true
+	}
+	var runs []RunReq
+	v := newBubbleView(1, cfg, bubbleViewActions{run: func(req RunReq) { runs = append(runs, req) }})
+	v.applyState(BubbleState{SessionID: "ocr", ReqID: "full", Trigger: "ocr", Text: "hello there", Settings: cfg}, false)
+	v.applyMeta(RunMetaMsg{ReqID: "full", Manual: cfg.Services.ActiveIDs()})
+	v.finishRun("full")
+	tt := ui.NewTester(v.render, 480, 500)
+	if err := tt.Click("执行 词典"); err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 1 || runs[0].Service != "dictionary" {
+		t.Fatalf("requests: %+v", runs)
+	}
+	req := runs[0]
+	var result translate.Result
+	translate.Run(t.Context(), cfg, nil, nil, translate.Request{Text: req.Text, OnlyService: req.Service}, func(res translate.Result) {
+		result = res
+	})
+	v.applyResult(TranslationUpdateMsg{ReqID: req.ReqID, Service: result.Service, Err: result.Err})
+	v.finishRun(req.ReqID)
+	tt.Frame()
+	if !tt.HasText("词典没有找到词条") {
+		t.Fatalf("silent dictionary miss: %v", tt.Texts())
+	}
+	if err := tt.Click("要翻译的原文"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("!")
+	if btn, ok := tt.AccessByRole(ui.RoleButton, "执行 Google"); !ok || !btn.Disabled {
+		t.Fatal("edited source still allows dispatch of the old text")
+	}
+	if err := tt.Click("清空"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := tt.Find("执行 Google"); ok {
+		t.Fatal("empty source still offers manual actions")
+	}
+}
+
+func TestManualDictionarySurvivesLanguageDetection(t *testing.T) {
+	// Automatic detection used to hide even a dictionary entry explicitly requested by the user.
+	cfg := testBubbleConfig()
+	cfg.Services = cfg.Services.WithEnabled("google", "dictionary")
+	cfg.Services.Find("dictionary").Manual = true
+	var run RunReq
+	v := newBubbleView(1, cfg, bubbleViewActions{run: func(req RunReq) { run = req }})
+	v.applyState(BubbleState{SessionID: "session", ReqID: "full", Trigger: "selection", Text: "Gift", Settings: cfg}, false)
+	v.applyMeta(RunMetaMsg{ReqID: "full", Services: []string{"google"}, Manual: []string{"dictionary"}})
+	tt := ui.NewTester(v.render, 480, 560)
+	if err := tt.Click("执行 词典"); err != nil {
+		t.Fatal(err)
+	}
+	v.applyResult(TranslationUpdateMsg{ReqID: run.ReqID, Service: "dictionary", Dictionary: &translate.DictionaryEntry{Word: "gift", Definitions: []translate.Definition{{Text: "礼物"}}}})
+	v.applyResult(TranslationUpdateMsg{ReqID: "full", Service: "google", Text: "毒药", DetectedLang: "de"})
+	tt.Frame()
+	if _, found := tt.Find("折叠 词典"); !found {
+		t.Fatal("language detection hid the requested dictionary entry")
+	}
+}

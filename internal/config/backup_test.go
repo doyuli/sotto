@@ -21,6 +21,7 @@ func TestBackupRoundTrip(t *testing.T) {
 	cfg.Hotkeys.OcrText = "Ctrl+Shift+K"
 	cfg.Services = append(cfg.Services, Service{ID: "openai-relay", Provider: "openai-compatible", Name: "Relay", ServiceOptions: ServiceOptions{Model: "custom"}})
 	cfg.Services = cfg.Services.WithEnabled("openai-relay")
+	cfg.Services.Find("openai-relay").Manual = true
 	cfg.Services.Find("openai-relay").Prompt = PromptSettings{Mode: Custom, Translate: "Keep code unchanged", Polish: "Formal", Summarize: "Brief", Custom: "Explain {{text}} in {{target}}"}
 	cfg = Normalize(cfg)
 	const password = "备份密码六位"
@@ -253,6 +254,9 @@ func TestBackupRejectsPartialSettings(t *testing.T) {
 		"selection":       func(doc map[string]any) { doc["selection"] = map[string]any{} },
 		"input":           func(doc map[string]any) { delete(doc["translation"].(map[string]any), "input") },
 		"services":        func(doc map[string]any) { doc["services"] = []any{} },
+		"execution": func(doc map[string]any) {
+			delete(doc["services"].([]any)[0].(map[string]any), "manual")
+		},
 		"endpoint": func(doc map[string]any) {
 			for _, raw := range doc["services"].([]any) {
 				service := raw.(map[string]any)

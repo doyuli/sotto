@@ -916,32 +916,21 @@ func (a *application) runTranslation(win *mygo.Window, req bubble.RunReq) {
 		return
 	}
 	record := a.beginHistory(request, cfg.Services)
-	credentials, err := a.translationCredentials(ctx, &cfg, req.Service)
-	if err != nil {
-		record.Done()
-		a.bubbles.FinishRun(win, req.ReqID)
-		return
-	}
-	meta := bubble.RunMetaMsg{ReqID: req.ReqID, SourceLang: request.SourceLang, TargetLang: request.TargetLang, Services: cfg.Services.ActiveIDs()}
-	if !a.bubbles.PushMeta(win, meta, req.Service) {
-		record.Done()
-		a.bubbles.FinishRun(win, req.ReqID)
-		return
-	}
-	if req.Service != "" {
-		if !cfg.Services.IsEnabled(req.Service) {
-			record.Done()
-			msg := bubble.TranslationUpdateMsg{ReqID: req.ReqID, Service: req.Service, Err: "该服务当前不可用，请检查设置"}
-			a.bubbles.PushResult(win, msg)
-			a.bubbles.FinishRun(win, req.ReqID)
-			return
-		}
-		cfg.Services = cfg.Services.WithEnabled(req.Service)
-	}
 	var writes sync.WaitGroup
 	defer record.Done()
 	defer writes.Wait() // release the request only after its accepted writes finish
 	defer a.bubbles.FinishRun(win, req.ReqID)
+
+	credentials, err := a.translationCredentials(ctx, &cfg, req.Service)
+	if err != nil {
+		return
+	}
+	meta := bubble.RunMetaMsg{ReqID: req.ReqID, SourceLang: request.SourceLang, TargetLang: request.TargetLang}
+	meta.Services, meta.Manual = cfg.Services.RunIDs(req.Service)
+	// Publish idle cards and unavailable retries even when there is no work to start.
+	if !a.bubbles.PushMeta(win, meta, req.Service) || len(meta.Services) == 0 {
+		return
+	}
 	emit := a.bubbleResultHandler(ctx, record, &writes, req.ReqID, func(msg bubble.TranslationUpdateMsg) bool {
 		return a.bubbles.PushResult(win, msg)
 	})
@@ -984,6 +973,7 @@ func usesOriginalText(services config.ServiceSettings, only string) bool {
 // Cleanup errors belong to translation cards. Other tasks can still use the original.
 func prepareServiceRequest(text, source, target string, cfg config.Settings, only string) (translate.Request, error) {
 	request, err := prepareTranslationRequest(text, source, target, cfg)
+	request.OnlyService = only
 	if err == nil || request.Original == "" || !usesOriginalText(cfg.Services, only) {
 		return request, err
 	}

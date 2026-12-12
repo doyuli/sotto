@@ -71,6 +71,7 @@ func (s ConfigSvc) SaveService(name string, changes settings.ServiceChanges) (se
 	}
 
 	item := next.Services.Find(name)
+	before := *item
 	if changes.Name != nil || changes.BaseURL != nil {
 		if !next.Services.IsOpenAICompatible(name) {
 			return settings.ServiceSaveResult{}, errors.New("该服务不支持修改名称或 Base URL")
@@ -103,14 +104,20 @@ func (s ConfigSvc) SaveService(name string, changes settings.ServiceChanges) (se
 		}
 		*model = strings.TrimSpace(*changes.Model)
 	}
+	if changes.Manual != nil {
+		item.Manual = *changes.Manual
+	}
 	if changes.Prompt != nil {
 		if !config.SupportsTranslationInstructions(name) {
 			return settings.ServiceSaveResult{}, errors.New("该服务不支持自定义翻译指令")
 		}
 		item.Prompt = *changes.Prompt
 	}
-	if err := item.ValidatePrompt(); err != nil {
-		return settings.ServiceSaveResult{}, err
+	// A broken local prompt must not prevent turning off automatic execution.
+	if changes.Create || changes.Model != nil || changes.Prompt != nil {
+		if err := item.ValidatePrompt(); err != nil {
+			return settings.ServiceSaveResult{}, err
+		}
 	}
 	allowed := keys.ForServices(name)
 	for key := range changes.Credentials {
@@ -118,14 +125,13 @@ func (s ConfigSvc) SaveService(name string, changes settings.ServiceChanges) (se
 			return settings.ServiceSaveResult{}, errors.New("该服务不支持此凭证")
 		}
 		if changes.Credentials[key] == "" && item.Enabled &&
-			!slices.Contains(translate.WithoutCredential(next, key), name) {
+			translate.RequiresCredential(next, name, key) {
 			item.Enabled = false
 		}
 	}
 
-	disabled := previous.Services.IsEnabled(name) && !next.Services.IsEnabled(name)
-	optionsChanged := changes.Create || changes.Name != nil || changes.BaseURL != nil || changes.Port != nil || changes.Model != nil || changes.Prompt != nil
-	if err := a.commitService(next, optionsChanged || disabled, changes.Credentials); err != nil {
+	disabled := before.Enabled && !item.Enabled
+	if err := a.commitService(next, changes.Create || before != *item, changes.Credentials); err != nil {
 		return settings.ServiceSaveResult{}, err
 	}
 	return settings.ServiceSaveResult{Disabled: disabled}, nil
@@ -225,11 +231,13 @@ func (a *application) translationCredentials(ctx context.Context, cfg *config.Se
 	return a.keys.Snapshot(names), nil
 }
 
-func translationCredentialNames(services config.ServiceSettings, retry string) []string {
-	if retry != "" {
-		return keys.ForServices(retry)
+func translationCredentialNames(services config.ServiceSettings, only string) []string {
+	// A connection probe can explicitly target a disabled service.
+	if only != "" {
+		return keys.ForServices(only)
 	}
-	return keys.ForServices(services.ActiveIDs()...)
+	running, _ := services.RunIDs("")
+	return keys.ForServices(running...)
 }
 
 // Credentials reports presence and enablement eligibility for one service,
@@ -269,13 +277,9 @@ func (s ConfigSvc) TestService(ctx context.Context, name string) string {
 	defer cancel()
 	a := s.app
 	cfg := a.settings()
-	var credentials keys.Snapshot
-	if len(keys.ForServices(name)) != 0 {
-		var err error
-		credentials, err = a.translationCredentials(ctx, &cfg, name)
-		if err != nil {
-			return translate.UserMessage(err)
-		}
+	credentials, err := a.translationCredentials(ctx, &cfg, name)
+	if err != nil {
+		return translate.UserMessage(err)
 	}
 	if err := ctx.Err(); err != nil {
 		return translate.UserMessage(err)

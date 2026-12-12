@@ -28,6 +28,7 @@ type Service struct {
 	ID             string         `json:"id"`
 	Provider       string         `json:"provider"`
 	Enabled        bool           `json:"enabled"`
+	Manual         bool           `json:"manual"`
 	Name           string         `json:"name,omitempty"`
 	Prompt         PromptSettings `json:"prompt,omitzero"`
 	ServiceOptions `json:"options,omitempty"`
@@ -78,7 +79,36 @@ func (s ServiceSettings) EnabledIDs() []string {
 
 // ActiveIDs excludes providers this build cannot run, even if the file enables them.
 func (s ServiceSettings) ActiveIDs() []string {
-	return slices.DeleteFunc(s.EnabledIDs(), func(id string) bool { return !s.KnowsService(id) })
+	var ids []string
+	for _, item := range s {
+		if item.Enabled && item.known() {
+			ids = append(ids, item.ID)
+		}
+	}
+	return ids
+}
+
+// RunsFor keeps explicit card and history requests independent of the saved policy.
+func (s Service) RunsFor(only string) bool {
+	if only != "" {
+		return s.Enabled && s.ID == only
+	}
+	return s.Enabled && !s.Manual
+}
+
+// RunIDs separates workers from idle cards in display order.
+func (s ServiceSettings) RunIDs(only string) (running, waiting []string) {
+	for _, item := range s {
+		if !item.Enabled || !item.known() {
+			continue
+		}
+		if item.RunsFor(only) {
+			running = append(running, item.ID)
+		} else if only == "" {
+			waiting = append(waiting, item.ID)
+		}
+	}
+	return running, waiting
 }
 
 func (s ServiceSettings) IsEnabled(id string) bool {
@@ -86,7 +116,11 @@ func (s ServiceSettings) IsEnabled(id string) bool {
 	return item != nil && item.Enabled
 }
 
-// WithEnabled makes a request-specific snapshot using only the selected IDs.
+func (s ServiceSettings) IsManual(id string) bool {
+	item := s.Find(id)
+	return item != nil && item.Manual
+}
+
 func (s ServiceSettings) WithEnabled(ids ...string) ServiceSettings {
 	next := s.Clone()
 	for i := range next {
@@ -166,8 +200,13 @@ func (s ServiceSettings) OpenAIName(id string) string {
 	return "OpenAI 兼容"
 }
 
+func (s Service) known() bool {
+	return s.Provider == compatibleProvider || slices.Contains(builtinServiceOrder, s.ID)
+}
+
 func (s ServiceSettings) KnowsService(id string) bool {
-	return s.Find(id) != nil && (slices.Contains(builtinServiceOrder, id) || s.IsOpenAICompatible(id))
+	item := s.Find(id)
+	return item != nil && item.known()
 }
 
 func (s ServiceSettings) Model(id string) *string {

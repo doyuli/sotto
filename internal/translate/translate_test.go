@@ -53,7 +53,7 @@ func TestRunFanOut(t *testing.T) {
 		t.Fatalf("results = %v, want 3", got)
 	}
 	// Results arrive in completion order, so only the set is fixed here;
-	// the card order itself is TestEnabledTranslatorsFollowSettingsOrder's.
+	// the card order itself is TestRunTranslatorsFollowSettingsOrder's.
 	var names []string
 	for _, r := range got {
 		names = append(names, r.Service)
@@ -81,13 +81,13 @@ func TestRunAllEnabled(t *testing.T) {
 	}
 }
 
-func TestEnabledTranslatorsFollowSettingsOrder(t *testing.T) {
+func TestRunTranslatorsFollowSettingsOrder(t *testing.T) {
 	all := []Translator{
 		fakeTranslator{name: "a"},
 		fakeTranslator{name: "b"},
 		fakeTranslator{name: "c"},
 	}
-	got := enabledTranslators(all, config.ServiceSettings{{ID: "c", Enabled: true}, {ID: "a", Enabled: true}, {ID: "b"}})
+	got := runTranslators(all, config.ServiceSettings{{ID: "c", Enabled: true}, {ID: "a", Enabled: true}, {ID: "b"}}, "")
 	var names []string
 	for _, t := range got {
 		names = append(names, t.Name())
@@ -272,5 +272,26 @@ func TestFanOutIsolatesInputErrors(t *testing.T) {
 	RunWith(t.Context(), []Translator{summary}, cfg, nil, req, func(r Result) { result = r })
 	if len(summary.texts) != 0 || result.Mode != config.Summarize || result.Err != UserMessage(ErrInputLimit) {
 		t.Fatalf("summary: %v, requests: %d", result.Err, len(summary.texts))
+	}
+}
+
+func TestManualServiceDispatch(t *testing.T) {
+	// A configured task must not receive text until its own card is invoked.
+	cfg := config.Default()
+	cfg.Services = cfg.Services.WithEnabled("openai", "google")
+	cfg.Services.Find("openai").Prompt.Mode = config.Summarize
+	cfg.Services.Find("openai").Manual = true
+	summary, google := &recordingTranslator{name: "openai"}, &recordingTranslator{name: "google"}
+	run := func(only string) {
+		RunWith(t.Context(), []Translator{summary, google}, cfg, nil, Request{OnlyService: only, Text: "clean", Original: "  original"}, func(Result) {})
+	}
+	run("")
+	if len(summary.texts) != 0 || !reflect.DeepEqual(google.texts, []string{"clean"}) {
+		t.Fatalf("automatic dispatch: %v, %v", summary.texts, google.texts)
+	}
+	run("openai")
+	run("")
+	if !reflect.DeepEqual(summary.texts, []string{"  original"}) || len(google.texts) != 2 {
+		t.Fatalf("manual dispatch leaked across requests: %v, %v", summary.texts, google.texts)
 	}
 }
