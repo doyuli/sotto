@@ -222,7 +222,7 @@ func (a *application) prepareMinimalRequest(ctx context.Context, text string) (_
 	request.TranslationOnly = true
 	// Snapshot recording before a keyring read can delay the dispatch past a
 	// clear or recording toggle. The direction belongs to this original input.
-	record := a.beginHistory(text, request, cfg.Services.IDs())
+	record := a.beginHistory(request, cfg.Services)
 	defer func() {
 		if err != nil {
 			record.Done()

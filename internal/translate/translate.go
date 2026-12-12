@@ -3,6 +3,7 @@
 package translate
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -152,49 +153,46 @@ func Test(ctx context.Context, name string, cfg config.Settings, k KeyStore) err
 
 // RunWith runs the configured members of the supplied service list.
 func RunWith(ctx context.Context, all []Translator, cfg config.Settings, k KeyStore, req Request, emit func(Result)) {
-	chunks, translationErr := prepareParts(req.Text)
-	if req.TranslationErr != nil {
-		translationErr = req.TranslationErr
-	}
-	original := req.Original
-	if original == "" {
-		original = req.Text
-	}
-	rawErr := ValidateInput(original)
+	// Prepare each input only if a service needs it, sharing the split across translators.
+	var chunks, document []string
+	translationErr := req.TranslationErr
+	var documentErr error
 	var wg sync.WaitGroup
 	for _, t := range enabledTranslators(all, cfg.Services) {
-		mode := cfg.Services.PromptFor(t.Name()).Mode
+		id := t.Name()
+		mode := cfg.Services.PromptFor(id).Mode
+		var parts []string
+		var err error
+		if mode == config.Translate {
+			if chunks == nil && translationErr == nil {
+				chunks, translationErr = prepareParts(req.Text)
+			}
+			parts, err = chunks, translationErr
+		} else {
+			if document == nil {
+				document = []string{cmp.Or(req.Original, req.Text)}
+				documentErr = ValidateInput(document[0])
+			}
+			parts, err = document, documentErr
+		}
+		if err == nil {
+			err = credentialError(k, id)
+		}
+		if err == nil && !t.Available(k, cfg) {
+			err = ErrNotConfigured
+		}
 		// Keep streamed snapshots, failures and terminal results tied to the same task.
 		publish := func(result Result) {
-			result.Mode = mode
-			emit(result)
-		}
-		parts, inputErr := chunks, translationErr
-		if mode != config.Translate {
-			parts, inputErr = []string{original}, rawErr
-		}
-		if inputErr != nil {
 			if ctx.Err() == nil {
-				publish(Result{Service: t.Name(), Err: UserMessage(inputErr)})
+				result.Service, result.Mode = id, mode
+				emit(result)
 			}
+		}
+		if err != nil {
+			publish(Result{Err: UserMessage(err)})
 			continue
 		}
-		if err := credentialError(k, t.Name()); err != nil {
-			if ctx.Err() == nil {
-				publish(Result{Service: t.Name(), Err: UserMessage(err)})
-			}
-			continue
-		}
-		if !t.Available(k, cfg) {
-			if ctx.Err() == nil {
-				publish(Result{Service: t.Name(), Err: UserMessage(ErrNotConfigured)})
-			}
-			continue
-		}
-		t := t
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			progress, stopProgress := streamProgressWithPrefix(ctx, publish)
 			res, err := translateParts(ctx, t, req, k, cfg, parts, progress)
 			// Stop scheduled partials before the terminal result can enable actions.
@@ -203,12 +201,10 @@ func RunWith(ctx context.Context, all []Translator, cfg config.Settings, k KeySt
 				return
 			}
 			if err != nil {
-				res.Service, res.Err, res.Streaming = t.Name(), UserMessage(err), false
+				res.Err, res.Streaming = UserMessage(err), false
 			}
-			if ctx.Err() == nil {
-				publish(res)
-			}
-		}()
+			publish(res)
+		})
 	}
 	wg.Wait()
 }
@@ -377,9 +373,9 @@ func UserMessage(err error) string {
 	case errors.Is(err, ErrEmptySource):
 		return "清理后的原文为空，请修改原文或调整命名转换设置"
 	case errors.Is(err, ErrInputLimit):
-		return "原文过长，单次最多翻译 18000 个字符，请分次提交"
+		return "原文过长，单次最多处理 18000 个字符，请分次提交"
 	case errors.Is(err, ErrResultLimit):
-		return "译文过长，已停止生成；请缩短原文后重试"
+		return "结果过长，已停止生成，请缩短原文后重试"
 	case errors.Is(err, keys.ErrUnavailable):
 		return "系统凭据暂时无法读取，请解锁钥匙串或检查系统凭据后重试"
 	case errors.Is(err, ErrQuota):
@@ -391,7 +387,7 @@ func UserMessage(err error) string {
 	case errors.Is(err, ErrNotConfigured):
 		return "未配置"
 	case errors.Is(err, ErrGenerationTimeout):
-		return "生成超时，译文未完成，请重试"
+		return "生成超时，请重试"
 	case err == nil:
 		return ""
 	default:

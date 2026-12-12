@@ -263,7 +263,8 @@ func TestPromptVariablesAndRoles(t *testing.T) {
 		{config.PromptSettings{Mode: config.Custom, Custom: "{{text}} / {{text}}"}, "", req.Text + " / " + req.Text},
 	} {
 		cfg.Services.Find("openai").Prompt = tc.prompt
-		messages, err := promptMessages(req, "Simplified Chinese", "openai", cfg)
+		chat, err := prepareChat(req, cfg, "openai", "OpenAI")
+		messages := chat.messages
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -298,7 +299,7 @@ func TestPromptExpansionLimit(t *testing.T) {
 	req := Request{Text: strings.Repeat("x", MaxInputRunes), TargetLang: "zh-HANS"}
 	for _, template := range []string{strings.Repeat("{{text}}", 100), strings.Repeat("{{target}}", 60000)} {
 		cfg.Services.Find("openai").Prompt = config.PromptSettings{Mode: config.Custom, Custom: template}
-		if _, err := promptMessages(req, englishName(req.TargetLang), "openai", cfg); err == nil {
+		if _, err := prepareChat(req, cfg, "openai", "OpenAI"); err == nil {
 			t.Fatal("accepted oversized prompt")
 		}
 	}
@@ -312,7 +313,8 @@ func TestLegacyPromptExpansion(t *testing.T) {
 	}
 	req := Request{Text: "where {{target}}", SourceLang: "fr", TargetLang: "en"}
 	for _, id := range []string{"openai", "siliconflow", "index-translate", "magpie", "zhipu"} {
-		messages, err := promptMessages(req, "English", id, cfg)
+		chat, err := prepareChat(req, cfg, id, id)
+		messages := chat.messages
 		if err != nil {
 			t.Fatal(err)
 		}

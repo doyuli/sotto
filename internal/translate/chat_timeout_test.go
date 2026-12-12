@@ -87,7 +87,7 @@ func TestChatTimeoutPhasesAndCancellation(t *testing.T) {
 						t.Fatalf("elapsed=%v err=%v", time.Since(start), err)
 					}
 				case "idle after text":
-					if time.Since(start) != chatIdleTimeout || choice.Message.Content != "已有译文" || UserMessage(err) != "生成超时，译文未完成，请重试" {
+					if time.Since(start) != chatIdleTimeout || choice.Message.Content != "已有译文" || UserMessage(err) != "生成超时，请重试" {
 						t.Fatalf("elapsed=%v choice=%+v err=%v", time.Since(start), choice, err)
 					}
 				case "parent deadline":

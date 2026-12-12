@@ -220,8 +220,7 @@ func (s *Store) changed() {
 }
 
 func (s *Store) Begin(key Key, order []string) *Request {
-	key.Text = strings.TrimSpace(key.Text)
-	if key.Text == "" || key.SourceLang == "" || key.TargetLang == "" {
+	if strings.TrimSpace(key.Text) == "" || key.SourceLang == "" || key.TargetLang == "" {
 		return nil
 	}
 	s.stateMu.Lock()

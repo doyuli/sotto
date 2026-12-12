@@ -35,41 +35,52 @@ func BuiltinTemplate(mode config.PromptMode) string {
 	}
 }
 
-func promptMessages(req Request, target, id string, cfg config.Settings) ([]chatMessage, error) {
+// Keep the task that built the messages paired with its streamed and final output.
+type chatPrompt struct {
+	id, label string
+	mode      config.PromptMode
+	messages  []chatMessage
+}
+
+func prepareChat(req Request, cfg config.Settings, id, label string) (chatPrompt, error) {
+	target := englishName(req.TargetLang)
+	if target == "" {
+		return chatPrompt{}, unsupported(label, req.TargetLang)
+	}
 	service := cfg.Services.Find(id)
 	if service == nil {
 		service = &config.Service{ID: id}
 	}
 	if err := service.ValidatePrompt(); err != nil {
-		return nil, err
+		return chatPrompt{}, err
 	}
 
 	prompt := service.Prompt
-	var template string
+	chat := chatPrompt{id: id, label: label, mode: prompt.Mode}
+	template := strings.TrimSpace(*prompt.ActiveText())
 	if prompt.Mode == config.Translate {
 		// Only translation inherits global instructions.
 		template = cfg.TranslationInstructionsFor(id)
-	} else {
-		template = strings.TrimSpace(*prompt.ActiveText())
 	}
 	instructions, input, err := expandPrompt(template, req, target)
 	if err != nil {
-		return nil, err
+		return chatPrompt{}, err
 	}
 
 	switch prompt.Mode {
 	case config.Custom:
-		return chatMessages(instructions, input), nil
+		chat.messages = chatMessages(instructions, input)
 	case config.Polish, config.Summarize:
 		system := BuiltinTemplate(prompt.Mode)
 		if instructions != "" {
 			system += "\n\nPreferences:\n" + instructions
 		}
-		return chatMessages(system, input), nil
+		chat.messages = chatMessages(system, input)
 	default:
 		req.Text = input
-		return translationMessages(service, req, target, instructions), nil
+		chat.messages = translationMessages(service, req, target, instructions)
 	}
+	return chat, nil
 }
 
 // A template containing {{text}} becomes the entire user message. Otherwise

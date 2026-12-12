@@ -65,7 +65,7 @@ func TestHistorySchemaAndSearch(t *testing.T) {
 	record(t, s, r, "deepl", " 第一条完整译文\n ", true)
 	record(t, s, r, "deepl", "duplicate", false)
 	entries := page(t, s, " 中文片段 ", Cursor{}, 10)
-	if len(entries) != 1 || entries[0].Snippet != "另一个中文片段" || entries[0].Text != "Example\n100%" {
+	if len(entries) != 1 || entries[0].Snippet != "另一个中文片段" || entries[0].Text != key.Text {
 		t.Fatalf("matches: %+v", entries)
 	}
 	id := entries[0].ID

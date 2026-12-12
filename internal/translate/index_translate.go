@@ -32,17 +32,12 @@ func (t IndexTranslate) Stream(ctx context.Context, req Request, k KeyStore, cfg
 
 func (t IndexTranslate) translate(ctx context.Context, req Request, _ KeyStore, cfg config.Settings, stream bool, emit func(Result)) (Result, error) {
 	const service = "B站翻译"
-	target := englishName(req.TargetLang)
-	if target == "" {
-		return Result{}, unsupported(service, req.TargetLang)
-	}
-	messages, err := promptMessages(req, target, t.Name(), cfg)
+	chat, err := prepareChat(req, cfg, t.Name(), service)
 	if err != nil {
 		return Result{}, err
 	}
 	payload := map[string]any{
 		"model":       indexModel,
-		"messages":    messages,
 		"temperature": 0,
 		// The public API's reasoning output can otherwise replace the translation.
 		"chat_template_kwargs": map[string]bool{"enable_thinking": false},
@@ -51,10 +46,5 @@ func (t IndexTranslate) translate(ctx context.Context, req Request, _ KeyStore, 
 	if endpoint == "" {
 		endpoint = indexEndpoint
 	}
-	choice, err := requestChatCompletion(ctx, t.Client, endpoint, "", payload, service, stream, func(text string) {
-		if emit != nil {
-			emit(chatResult(t.Name(), config.Translate, text, true))
-		}
-	})
-	return chatResult(t.Name(), config.Translate, choice.Message.Content, false), err
+	return chat.complete(ctx, t.Client, endpoint, "", payload, stream, emit)
 }

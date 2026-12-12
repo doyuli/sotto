@@ -115,7 +115,7 @@ Key invariants:
 - Each request uses the mode from its service snapshot for progress, completion and history. The display mode (`translation.displayMode`) is independent of the service prompt. A mode change affects the next run. Saved history rows retry their recorded task with the current instructions for that mode.
 - Templates expand `{{source}}`, `{{target}}` and `{{text}}` once. An explicit text slot puts the expansion in the user message. Without a slot, the source remains a separate user message on general chat models. Custom mode omits all built-in and global instructions. Index and Hunyuan-MT retain their single-message translation formats.
 - History schema 2 stores one result per entry, service instance and task. Legacy translation and dictionary rows share the default task. The migration preserves entry identities and timestamps. Prompt text and credentials are excluded from history.
-- Polishing, summarization and custom processing send the original input once, including markup and identifier casing. Translation cleanup failures apply only to the translation cards when another active task can use the original input.
+- Polishing, summarization and custom processing send the original input once, including surrounding whitespace, markup and identifier casing. Mixed runs keep this text as the history key so retries preserve indentation. Translation-only runs still trim surrounding whitespace when grouping entries. Translation cleanup failures apply only to the translation cards when another active task can use the original input.
 
 ## Service Configuration
 

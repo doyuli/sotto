@@ -161,10 +161,10 @@ func TestRecordOnlyCopyableFinalTranslations(t *testing.T) {
 	}
 	defer store.Close()
 	a := &application{history: store}
-	order := []string{"deepl", "youdaoweb", "google", "dictionary"}
-	req := a.beginHistory("  user_name\n", translate.Request{
+	services := config.Default().Services.Reorder("deepl", "youdaoweb", "google", "dictionary")
+	req := a.beginHistory(translate.Request{Original: "  user_name\n",
 		Text: "user name", SourceLang: "auto", TargetLang: "zh-HANS",
-	}, order)
+	}, services)
 	defer req.Done()
 	a.recordTranslation(ctx, req, translate.Result{Service: "deepl", Text: "part", Streaming: true})
 	a.recordTranslation(ctx, req, translate.Result{Service: "google", Text: "partial", Err: "offline"})
@@ -318,7 +318,7 @@ func TestHistoryRetranslatesOnlyChosenProvider(t *testing.T) {
 	cfg.Services.Find("openai").BaseURL = server.URL
 	a := &application{cfg: cfg, history: store, keys: &serviceTestKeyring{values: map[string]string{keys.OpenAIKey: "fixture"}}}
 	// Cyrillic script alone must not turn automatic detection into a Russian source on retry.
-	r := a.beginHistory("Привіт", translate.Request{Text: "Привіт", SourceLang: "auto", TargetLang: "ja"}, cfg.Services.IDs())
+	r := a.beginHistory(translate.Request{Original: "Привіт", SourceLang: "auto", TargetLang: "ja"}, cfg.Services)
 	if ok, err := store.Record(ctx, r, history.Task{Provider: "deepl"}, "以前の訳", history.ResultText); err != nil || !ok {
 		t.Fatalf("seed: %v, %v", ok, err)
 	}
@@ -394,7 +394,7 @@ func TestHistoryCustomServiceRenameRetryAndDelete(t *testing.T) {
 	}
 	a.history = openStore()
 	defer func() { _ = a.history.Close() }()
-	r := a.beginHistory("hello", translate.Request{SourceLang: "en", TargetLang: "ja"}, cfg.Services.IDs())
+	r := a.beginHistory(translate.Request{Original: "hello", SourceLang: "en", TargetLang: "ja"}, cfg.Services)
 	a.recordTranslation(ctx, r, translate.Result{Service: first, Text: "old alpha"})
 	a.recordTranslation(ctx, r, translate.Result{Service: second, Text: "old beta"})
 	r.Done()
@@ -592,5 +592,51 @@ func TestHistoryMDictSummary(t *testing.T) {
 				t.Fatalf("history result = (%q, %d), want text %q", text, kind, tc.want)
 			}
 		})
+	}
+}
+
+func TestHistoryCustomRetryPreservesOriginal(t *testing.T) {
+	// Trimming the history key lost the first line's indentation and merged distinct inputs.
+	ctx := t.Context()
+	store, err := history.Open(ctx, t.TempDir(), history.Policy{Enabled: true}, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	const original = "    getUserInfo\n"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct{ Messages []struct{ Content string } }
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || len(payload.Messages) != 1 || payload.Messages[0].Content != "review:\n"+original {
+			t.Errorf("retry lost formatting or used the wrong instructions: %#v, %v", payload, err)
+		}
+		_, _ = io.WriteString(w, `{"choices":[{"finish_reason":"stop","message":{"content":"reviewed"}}]}`)
+	}))
+	defer server.Close()
+	cfg := config.Default()
+	cfg.Services = cfg.Services.WithEnabled("google", "openai")
+	service := cfg.Services.Find("openai")
+	service.BaseURL = server.URL
+	service.Prompt = config.PromptSettings{Mode: config.Custom, Custom: "old: {{text}}"}
+	a := &application{cfg: cfg, history: store, keys: &serviceTestKeyring{values: map[string]string{keys.OpenAIKey: "fixture"}}}
+	task := history.Task{Provider: "openai", Mode: config.Custom}
+	for _, text := range []string{original, strings.TrimSpace(original)} {
+		request, err := prepareServiceRequest(text, "", "", cfg, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := a.beginHistory(request, cfg.Services)
+		a.recordTranslation(ctx, r, translate.Result{Service: task.Provider, Mode: task.Mode, Text: "old"})
+		r.Done()
+	}
+	entries, err := store.List(ctx, "", history.Cursor{}, 10)
+	if err != nil || len(entries) != 2 || entries[1].Text != original {
+		t.Fatalf("distinct inputs: %+v, %v", entries, err)
+	}
+	service.Prompt = config.PromptSettings{Mode: config.Summarize, Custom: "review:\n{{text}}"}
+	if result, err := a.retranslateHistory(ctx, entries[1], task); err != nil || result.Text != "" {
+		t.Fatalf("retry: %+v, %v", result, err)
+	}
+	if got, err := store.CopyText(ctx, entries[1].ID, task); err != nil || got != "reviewed" {
+		t.Fatalf("retry did not update the original row: %q, %v", got, err)
 	}
 }

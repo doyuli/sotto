@@ -135,11 +135,17 @@ func (a *application) clearHistory() error {
 	return a.history.Clear(context.Background())
 }
 
-func (a *application) beginHistory(original string, request translate.Request, order []string) *history.Request {
+func (a *application) beginHistory(request translate.Request, services config.ServiceSettings) *history.Request {
 	if a.history == nil {
 		return nil
 	}
-	return a.history.Begin(history.Key{Text: original, SourceLang: request.SourceLang, TargetLang: request.TargetLang}, order)
+	// Preserve the exact source for whole-document retries. Translation-only
+	// runs keep grouping selections that differ only in surrounding whitespace.
+	original := request.Original
+	if request.TranslationOnly || !usesOriginalText(services, "") {
+		original = strings.TrimSpace(original)
+	}
+	return a.history.Begin(history.Key{Text: original, SourceLang: request.SourceLang, TargetLang: request.TargetLang}, services.IDs())
 }
 
 func (a *application) recordTranslation(ctx context.Context, request *history.Request, result translate.Result) {

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -365,7 +366,11 @@ const selectionReadTimeout = 5 * time.Second
 
 func selectionText(text string) string {
 	// Selection text is not OCR: preserve tabs, paragraph spacing and joiners.
-	return strings.TrimSpace(strings.ReplaceAll(strings.TrimPrefix(text, "\ufeff"), "\r\n", "\n"))
+	text = strings.TrimPrefix(text, "\ufeff")
+	if strings.TrimSpace(text) == "" {
+		return ""
+	}
+	return strings.ReplaceAll(text, "\r\n", "\n")
 }
 
 func (a *application) grabSelection(task *entryTask, grab func(context.Context) (selection.Selection, error)) {
@@ -388,7 +393,8 @@ func (a *application) grabSelection(task *entryTask, grab func(context.Context) 
 	} else {
 		log.Printf("selection: entry=%d via=%s replacement=%t elapsed=%s", task.ID(), sel.Via, sel.Replacement != nil, elapsed)
 	}
-	text, status := selectionContent(sel, err, task.minimal)
+	cfg := a.settings()
+	text, status := selectionContent(sel, err, task.minimal, cfg.Services)
 	source := task.selectionSource(sel)
 	if task.minimal {
 		if text == "" {
@@ -409,15 +415,18 @@ func (a *application) grabSelection(task *entryTask, grab func(context.Context) 
 		}
 	}
 	anchor := &bubble.Anchor{X: source.X + source.Width, Y: source.Y + source.Height}
-	shown := a.bubbles.ShowTask(a.settings(), "selection", text, anchor, status, task.Valid, nil)
+	shown := a.bubbles.ShowTask(cfg, "selection", text, anchor, status, task.Valid, nil)
 	if shown.Win != nil && text != "" && task.Valid() {
 		a.runTranslation(shown.Win, bubble.RunReq{ReqID: shown.ReqID, SessionID: shown.ReqID, Revision: 0, Source: "selection", Text: text})
 	}
 }
 
 // A restore warning can accompany usable text in the full bubble.
-func selectionContent(sel selection.Selection, err error, minimal bool) (text string, status bubble.TaskStatus) {
+func selectionContent(sel selection.Selection, err error, minimal bool, services config.ServiceSettings) (text string, status bubble.TaskStatus) {
 	text = selectionText(sel.Text)
+	if minimal || !usesOriginalText(services, "") {
+		text = strings.TrimSpace(text)
+	}
 	if err == nil && text == "" {
 		err = selection.ErrNoSelection
 	}
@@ -906,7 +915,7 @@ func (a *application) runTranslation(win *mygo.Window, req bubble.RunReq) {
 		}
 		return
 	}
-	record := a.beginHistory(req.Text, request, cfg.Services.IDs())
+	record := a.beginHistory(request, cfg.Services)
 	credentials, err := a.translationCredentials(ctx, &cfg, req.Service)
 	if err != nil {
 		record.Done()
@@ -960,53 +969,54 @@ func (a *application) bubbleResultHandler(ctx context.Context, record *history.R
 	}
 }
 
+func usesOriginalText(services config.ServiceSettings, only string) bool {
+	for _, service := range services {
+		if !service.Enabled || (only != "" && only != service.ID) {
+			continue
+		}
+		if service.Prompt.Mode != config.Translate && config.SupportsTranslationInstructions(service.ID) {
+			return true
+		}
+	}
+	return false
+}
+
 // Cleanup errors belong to translation cards. Other tasks can still use the original.
 func prepareServiceRequest(text, source, target string, cfg config.Settings, only string) (translate.Request, error) {
 	request, err := prepareTranslationRequest(text, source, target, cfg)
-	if err == nil {
-		request.Original = text
-		return request, nil
+	if err == nil || request.Original == "" || !usesOriginalText(cfg.Services, only) {
+		return request, err
 	}
-	if translate.ValidateInput(text) == nil && strings.TrimSpace(text) != "" {
-		for _, service := range cfg.Services {
-			if service.Enabled && (only == "" || only == service.ID) && service.Prompt.Mode != config.Translate {
-				_, dominant := langdetect.Detect(text)
-				if source == "" {
-					source = "auto"
-				}
-				return translate.Request{Original: text, SourceLang: source, TargetLang: resolveTarget(dominant, target, cfg.Translation.TargetLanguage), TranslationErr: err}, nil
-			}
-		}
-	}
-	return request, err
+	request.TranslationErr = err
+	return request, nil
 }
 
-func prepareTranslationRequest(text, source, target string, cfg config.Settings) (translate.Request, error) {
-	if err := translate.ValidateInput(text); err != nil {
+func prepareTranslationRequest(original, source, target string, cfg config.Settings) (translate.Request, error) {
+	if err := translate.ValidateInput(original); err != nil {
 		return translate.Request{}, err
 	}
-	text = strings.TrimSpace(translate.PrepareSource(text, cfg.Translation.Input))
-	if text == "" {
+	if strings.TrimSpace(original) == "" {
 		return translate.Request{}, translate.ErrEmptySource
 	}
-	if err := translate.ValidateInput(text); err != nil {
-		return translate.Request{}, err
+	text := strings.TrimSpace(translate.PrepareSource(original, cfg.Translation.Input))
+	script, dominant := langdetect.Detect(cmp.Or(text, original))
+	request := translate.Request{
+		Original: original, SourceLang: cmp.Or(source, "auto"),
+		TargetLang: resolveTarget(dominant, target, cfg.Translation.TargetLanguage),
 	}
-	script, dominant := langdetect.Detect(text)
+	if text == "" {
+		return request, translate.ErrEmptySource
+	}
 	// Identifiers translate better as words: getUserInfo goes to the
 	// services as "get User Info".
 	if cfg.Translation.Input.SplitIdentifiers && script == "latin" && naming.DetectStyle(text) != naming.None {
 		text = strings.Join(naming.SplitWords(text), " ")
-		if err := translate.ValidateInput(text); err != nil {
-			return translate.Request{}, err
-		}
 	}
-	if source == "" {
-		source = "auto"
+	if err := translate.ValidateInput(text); err != nil {
+		return request, err
 	}
-	return translate.Request{
-		Text: text, SourceLang: source, TargetLang: resolveTarget(dominant, target, cfg.Translation.TargetLanguage),
-	}, nil
+	request.Text = text
+	return request, nil
 }
 
 func resolveTarget(dominant, requested, configured string) string {

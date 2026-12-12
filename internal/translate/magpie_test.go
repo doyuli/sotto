@@ -150,3 +150,18 @@ func TestMagpieDoesNotFollowRedirects(t *testing.T) {
 		t.Fatalf("redirect err=%v redirected=%d", err, redirected.Load())
 	}
 }
+
+func TestMagpieInvalidPromptSkipsDiscovery(t *testing.T) {
+	// An unavailable gateway used to mask a local prompt error.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected gateway discovery: %s", r.URL.Path)
+	}))
+	defer server.Close()
+	cfg := config.Default()
+	service := cfg.Services.Find("magpie")
+	service.Port = server.Listener.Addr().(*net.TCPAddr).Port
+	service.Prompt.Mode = config.Custom
+	if err := Test(t.Context(), "magpie", cfg, nil); err == nil || UserMessage(err) != UserMessage(service.ValidatePrompt()) {
+		t.Fatalf("probe error = %v", err)
+	}
+}
