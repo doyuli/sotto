@@ -109,6 +109,14 @@ Key invariants:
 - Shared Chat requests first use provider business codes to distinguish model, balance, quota, permission, and input-length errors, then fall back to HTTP status. Read at most 16 KiB from failed HTTP responses; do not display the raw body. JSON and SSE errors share parsing, and streaming failures preserve existing text.
 - All incremental and terminal updates still pass through the existing `serviceRequests` / `serviceReqIDs` filters. Old streams cannot reclaim cards after retries, full-text replacement, or cancellation.
 
+## Per-service AI tasks
+
+- The default task is translation. Each general chat service stores separate translation, polish, summary and custom text in its prompt settings. Only translation inherits global translation preferences. Minimal mode filters candidates before credential reads and gateway discovery.
+- Each request uses the mode from its service snapshot for progress, completion and history. The display mode (`translation.displayMode`) is independent of the service prompt. A mode change affects the next run. Saved history rows retry their recorded task with the current instructions for that mode.
+- Templates expand `{{source}}`, `{{target}}` and `{{text}}` once. An explicit text slot puts the expansion in the user message. Without a slot, the source remains a separate user message on general chat models. Custom mode omits all built-in and global instructions. Index and Hunyuan-MT retain their single-message translation formats.
+- History schema 2 stores one result per entry, service instance and task. Legacy translation and dictionary rows share the default task. The migration preserves entry identities and timestamps. Prompt text and credentials are excluded from history.
+- Polishing, summarization and custom processing send the original input once, including markup and identifier casing. Translation cleanup failures apply only to the translation cards when another active task can use the original input.
+
 ## Service Configuration
 
 - OpenAI, SiliconFlow, and Zhipu save model settings independently; leaving a model blank restores its default. Credentials remain in the system keyring.
@@ -166,5 +174,5 @@ with at most 256 KiB of cumulative translated UTF-8 text per service. The existi
 is rejected explicitly; oversized generated output cancels that service's request
 and keeps its last accepted partial text. Source selections are checked before
 creating a result view, and input-panel submissions preserve the draft on rejection.
-All services share a single split of the source. Streaming updates retain a prefix
+Translation services share a single split of the cleaned source. Other AI tasks use one request within the same input and output budgets. Streaming updates retain a prefix
 and current chunk separately, concatenating only when the 25 Hz publisher emits.

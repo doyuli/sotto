@@ -25,11 +25,11 @@ const openAICompatiblePrefix = "openai-"
 type ServiceSettings []Service
 
 type Service struct {
-	ID             string `json:"id"`
-	Provider       string `json:"provider"`
-	Enabled        bool   `json:"enabled"`
-	Name           string `json:"name,omitempty"`
-	Instructions   string `json:"instructions,omitempty"`
+	ID             string         `json:"id"`
+	Provider       string         `json:"provider"`
+	Enabled        bool           `json:"enabled"`
+	Name           string         `json:"name,omitempty"`
+	Prompt         PromptSettings `json:"prompt,omitzero"`
 	ServiceOptions `json:"options,omitempty"`
 }
 
@@ -194,11 +194,12 @@ func SupportsTranslationInstructions(id string) bool {
 }
 
 func (s Settings) TranslationInstructionsFor(id string) string {
-	if !SupportsTranslationInstructions(id) {
+	prompt := s.Services.PromptFor(id)
+	if !SupportsTranslationInstructions(id) || prompt.Mode != Translate {
 		return ""
 	}
-	if item := s.Services.Find(id); item != nil && strings.TrimSpace(item.Instructions) != "" {
-		return strings.TrimSpace(item.Instructions)
+	if instructions := strings.TrimSpace(prompt.Translate); instructions != "" {
+		return instructions
 	}
 	return strings.TrimSpace(s.Translation.Instructions)
 }
@@ -324,7 +325,7 @@ type SelectionSettings struct {
 
 type TranslationSettings struct {
 	TargetLanguage string         `json:"targetLanguage"`
-	Mode           string         `json:"mode"`
+	DisplayMode    string         `json:"displayMode"`
 	Instructions   string         `json:"instructions"`
 	Input          InputSettings  `json:"input"`
 	CopyFormats    []string       `json:"copyFormats"`
@@ -344,12 +345,12 @@ const (
 	ModeMinimal = "minimal"
 )
 
-func (s TranslationSettings) IsMinimal() bool { return s.Mode == ModeMinimal }
+func (s TranslationSettings) IsMinimal() bool { return s.DisplayMode == ModeMinimal }
 
 func (s *TranslationSettings) SetMinimal(enabled bool) {
-	s.Mode = ModeBubble
+	s.DisplayMode = ModeBubble
 	if enabled {
-		s.Mode = ModeMinimal
+		s.DisplayMode = ModeMinimal
 	}
 }
 
@@ -402,7 +403,7 @@ func Default() Settings {
 		App:           AppSettings{TrayClickAction: TrayActionPanel},
 		Appearance:    AppearanceSettings{Theme: ThemeSystem, BodyFontSize: DefaultBodyFontSize},
 		Translation: TranslationSettings{
-			TargetLanguage: "zh-HANS", Mode: ModeBubble, Input: InputSettings{SplitIdentifiers: true},
+			TargetLanguage: "zh-HANS", DisplayMode: ModeBubble, Input: InputSettings{SplitIdentifiers: true},
 			CopyFormats: slices.Clone(naming.Styles), Bubble: BubbleSettings{AutoHide: true},
 		},
 		Services: services,
@@ -504,7 +505,7 @@ func Normalize(s Settings) Settings {
 		if item.Provider == "magpie" && (item.Port < 0 || item.Port > 65535) {
 			item.Port = 0
 		}
-		item.Instructions = strings.TrimSpace(item.Instructions)
+		item.Prompt.normalize()
 	}
 	for _, id := range builtinServiceOrder {
 		if s.Services.Find(id) == nil {
@@ -513,8 +514,8 @@ func Normalize(s Settings) Settings {
 	}
 	t := &s.Translation
 	t.Instructions = strings.TrimSpace(t.Instructions)
-	if t.Mode != ModeMinimal {
-		t.Mode = ModeBubble
+	if t.DisplayMode != ModeMinimal {
+		t.DisplayMode = ModeBubble
 	}
 	if t.TargetLanguage != "auto" && !languages.Valid(t.TargetLanguage) {
 		t.TargetLanguage = "zh-HANS"
@@ -570,13 +571,6 @@ func (s *ServiceSettings) RemoveOrReset(id string) {
 		}
 		return
 	}
-}
-
-func (s ServiceSettings) InstructionsFor(id string) string {
-	if item := s.Find(id); item != nil {
-		return item.Instructions
-	}
-	return ""
 }
 
 func (s ServiceSettings) ModelName(id string) string {

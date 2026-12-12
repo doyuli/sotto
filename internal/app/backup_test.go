@@ -174,7 +174,7 @@ func TestRestoreBackupRequiresHistoryDeletionApproval(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	record := store.Begin(history.Key{Text: "old", SourceLang: "en", TargetLang: "ja"}, nil)
-	if ok, err := store.Record(ctx, record, "google", "古い", history.ResultTranslation); err != nil || !ok {
+	if ok, err := store.Record(ctx, record, history.Task{Provider: "google"}, "古い", history.ResultText); err != nil || !ok {
 		t.Fatalf("seed translation: %t, %v", ok, err)
 	}
 	record.Done()

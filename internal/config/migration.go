@@ -137,7 +137,7 @@ func migrateV1ToV2(data []byte) (Settings, error) {
 				if id == "openai" && !exists {
 					value = old.Services.OpenAI.Instructions
 				}
-				item.Instructions = value
+				item.Prompt.Translate = value
 			}
 			cfg.Services = append(cfg.Services, item)
 		}

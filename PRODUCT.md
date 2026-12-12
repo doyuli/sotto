@@ -58,7 +58,7 @@ A local Windows and macOS utility that combines selection capture, OCR, and mult
 - Offline OCR uses local PP-OCR with WinRT fallback on Windows and Apple Vision on macOS. See the [runtime resource lifecycle](docs/resource-lifecycle.md) for engine retention and release.
 - Screen snip: Sotto takes display snapshots before opening native selection overlays. OCR uses the selected pixels from the same snapshot shown in the preview. Interaction and visual tokens follow `DESIGN.md`.
 - Window presentation: The translation bubble is frameless, fixed-width, skips the taskbar, and sizes dynamically to content within display bounds. Full lifecycle and state contracts follow `docs/translation-state.md`.
-- Long text is chunked and merged; streamed per-service results arrive progressively.
+- General chat services can translate, polish, summarize, or run a custom prompt per service instance. Long translations are chunked and merged. Other modes use the full original input. Results stream into individual cards.
 - English results expose the five naming styles as copy actions.
 - Hard technical constraints: Windows and macOS, pure Go, `CGO_ENABLED=0`, pinned MyGo desktop/UI APIs and a project-owned purego macOS bridge, whitelisted dependencies.
 

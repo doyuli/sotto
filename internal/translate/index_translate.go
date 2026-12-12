@@ -3,7 +3,6 @@ package translate
 import (
 	"context"
 	"net/http"
-	"strings"
 
 	"sotto/internal/config"
 )
@@ -37,10 +36,13 @@ func (t IndexTranslate) translate(ctx context.Context, req Request, _ KeyStore, 
 	if target == "" {
 		return Result{}, unsupported(service, req.TargetLang)
 	}
-	prompt := indexTranslationPrompt(req, target, cfg.TranslationInstructionsFor(t.Name()))
+	messages, err := promptMessages(req, target, t.Name(), cfg)
+	if err != nil {
+		return Result{}, err
+	}
 	payload := map[string]any{
 		"model":       indexModel,
-		"messages":    []map[string]string{{"role": "user", "content": prompt}},
+		"messages":    messages,
 		"temperature": 0,
 		// The public API's reasoning output can otherwise replace the translation.
 		"chat_template_kwargs": map[string]bool{"enable_thinking": false},
@@ -51,8 +53,8 @@ func (t IndexTranslate) translate(ctx context.Context, req Request, _ KeyStore, 
 	}
 	choice, err := requestChatCompletion(ctx, t.Client, endpoint, "", payload, service, stream, func(text string) {
 		if emit != nil {
-			emit(Result{Service: t.Name(), Text: strings.TrimSpace(text), Streaming: true})
+			emit(chatResult(t.Name(), config.Translate, text, true))
 		}
 	})
-	return Result{Service: t.Name(), Text: strings.TrimSpace(choice.Message.Content)}, err
+	return chatResult(t.Name(), config.Translate, choice.Message.Content, false), err
 }

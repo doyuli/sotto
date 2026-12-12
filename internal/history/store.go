@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/sqlite"
+
+	"sotto/internal/config"
 )
 
 const Filename = "sotto.db"
@@ -34,8 +36,9 @@ type Cursor struct {
 
 type Entry struct {
 	Key
-	ID, TranslatedMS         int64
-	Snippet, SnippetProvider string
+	ID, TranslatedMS int64
+	Snippet          string
+	SnippetTask      Task
 }
 
 func (e Entry) Cursor() Cursor { return Cursor{e.TranslatedMS, e.ID} }
@@ -43,15 +46,22 @@ func (e Entry) Cursor() Cursor { return Cursor{e.TranslatedMS, e.ID} }
 type ResultType uint8
 
 const (
-	ResultTranslation ResultType = 1
-	ResultDictionary  ResultType = 2
+	ResultText       ResultType = 1
+	ResultDictionary ResultType = 2
 )
 
 // LocalDictionaryLabel starts the second line of an imported dictionary summary.
 const LocalDictionaryLabel = "本地词典"
 
+// Task identifies one independently replaceable answer for a history entry.
+type Task struct {
+	Provider string
+	Mode     config.PromptMode
+}
+
 type Result struct {
-	Provider, Text     string
+	Task
+	Text               string
 	TranslatedMS, Rank int64
 	Type               ResultType
 }
@@ -89,7 +99,7 @@ type Store struct {
 type inflight struct {
 	refs           int
 	deletedThrough uint64
-	latest         map[string]success
+	latest         map[Task]success
 }
 
 type success struct {
@@ -106,8 +116,8 @@ type Request struct {
 	seq     uint64
 	epoch   uint64
 	order   []string
-	seen    map[string]bool // guarded by store.writes
-	ended   bool            // guarded by store.stateMu
+	seen    map[Task]bool // guarded by store.writes
+	ended   bool          // guarded by store.stateMu
 }
 
 func New(policy Policy, now func() time.Time) *Store {
@@ -222,12 +232,12 @@ func (s *Store) Begin(key Key, order []string) *Request {
 	s.sequence++
 	g := s.active[key]
 	if g == nil {
-		g = &inflight{latest: make(map[string]success)}
+		g = &inflight{latest: make(map[Task]success)}
 		s.active[key] = g
 	}
 	g.refs++
 	return &Request{store: s, group: g, key: key, at: s.now().UnixMilli(),
-		seq: s.sequence, epoch: s.epoch, order: slices.Clone(order), seen: make(map[string]bool)}
+		seq: s.sequence, epoch: s.epoch, order: slices.Clone(order), seen: make(map[Task]bool)}
 }
 
 // BeginForEntry binds a retranslation to the selected row even if its key is later reused.
@@ -263,8 +273,8 @@ func (r *Request) Done() {
 	}
 }
 
-func (s *Store) Record(ctx context.Context, r *Request, provider, text string, resultType ResultType) (bool, error) {
-	if r == nil || r.store != s || provider == "" || strings.TrimSpace(text) == "" {
+func (s *Store) Record(ctx context.Context, r *Request, task Task, text string, resultType ResultType) (bool, error) {
+	if r == nil || r.store != s || task.Provider == "" || strings.TrimSpace(text) == "" {
 		return false, nil
 	}
 	s.writes.Lock()
@@ -272,13 +282,13 @@ func (s *Store) Record(ctx context.Context, r *Request, provider, text string, r
 	s.stateMu.Lock()
 	valid := !r.ended && s.enabled && r.epoch == s.epoch && r.seq > r.group.deletedThrough
 	s.stateMu.Unlock()
-	if !valid || ctx.Err() != nil || r.seen[provider] {
+	if !valid || ctx.Err() != nil || r.seen[task] {
 		return false, nil
 	}
 	if s.policy.Days != 0 && r.at < cutoff(s.policy.Days, s.now()) {
 		return false, nil
 	}
-	previous := r.group.latest[provider]
+	previous := r.group.latest[task]
 	if previous.ms == r.at && previous.sequence > r.seq {
 		return false, nil
 	}
@@ -286,7 +296,7 @@ func (s *Store) Record(ctx context.Context, r *Request, provider, text string, r
 	if err != nil {
 		return false, err
 	}
-	rank := slices.Index(r.order, provider)
+	rank := slices.Index(r.order, task.Provider)
 	if rank < 0 {
 		rank = len(r.order)
 	}
@@ -294,17 +304,17 @@ func (s *Store) Record(ctx context.Context, r *Request, provider, text string, r
 	entryArgs := []any{key.Text, key.SourceLang, key.TargetLang, r.at, s.Revision() + 1}
 	res, err := db.Transaction(ctx, []sqlite.Statement{
 		{SQL: insertEntry, Args: append(entryArgs, r.entryID)},
-		{SQL: upsertResult, Args: []any{key.Text, key.SourceLang, key.TargetLang, provider, int64(resultType), text, r.at, rank, r.entryID}},
+		{SQL: upsertResult, Args: []any{key.Text, key.SourceLang, key.TargetLang, task.Provider, int64(resultType), text, r.at, rank, r.entryID, string(task.Mode)}},
 		{SQL: touchEntry, Args: entryArgs},
 	})
 	if err != nil {
 		return false, fmt.Errorf("write translation history: %w", err)
 	}
-	r.seen[provider] = true
+	r.seen[task] = true
 	if res[1].Changes == 0 {
 		return false, nil
 	}
-	r.group.latest[provider] = success{r.at, r.seq}
+	r.group.latest[task] = success{r.at, r.seq}
 	s.changed()
 	return true, nil
 }

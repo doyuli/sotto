@@ -23,7 +23,6 @@ import (
 	"sotto/internal/selection"
 	"sotto/internal/translate"
 	"sotto/internal/ui/history"
-	"sotto/internal/ui/shared"
 	"sotto/internal/usermessage"
 )
 
@@ -148,11 +147,11 @@ func (a *application) recordTranslation(ctx context.Context, request *history.Re
 		return
 	}
 	text, resultType := completedHistoryResult(result)
-	a.writeHistoryResult(ctx, request, result.Service, text, resultType)
+	a.writeHistoryResult(ctx, request, history.Task{Provider: result.Service, Mode: result.Mode}, text, resultType)
 }
 
-func (a *application) writeHistoryResult(ctx context.Context, request *history.Request, service, text string, resultType history.ResultType) {
-	if _, err := a.history.Record(ctx, request, service, text, resultType); err != nil &&
+func (a *application) writeHistoryResult(ctx context.Context, request *history.Request, task history.Task, text string, resultType history.ResultType) {
+	if _, err := a.history.Record(ctx, request, task, text, resultType); err != nil &&
 		!errors.Is(err, history.ErrUnavailable) && ctx.Err() == nil {
 		log.Print("translation history: could not save completed translation")
 	}
@@ -171,7 +170,7 @@ func completedHistoryResult(result translate.Result) (string, history.ResultType
 	if result.Dictionary != nil {
 		return result.Text, history.ResultDictionary
 	}
-	return result.Text, history.ResultTranslation
+	return result.Text, history.ResultText
 }
 
 // Imported entries keep their full definitions in the bubble. History only needs
@@ -233,18 +232,14 @@ func (a *application) showHistory() {
 		Speak:        a.speaker.Speak,
 		Close:        func() { w.Close() },
 		OpenServices: func() { a.showServiceSettings(w) },
-		ServiceName:  func(id string) string { return shared.ServiceDisplayName(a.settings().Services, id) },
-		Options: func() ([]string, []string) {
-			cfg := a.settings()
-			return cfg.Services.ActiveIDs(), cfg.Translation.CopyFormats
-		},
+		GetSettings:  a.settings,
 		DictionaryEligible: func(entry history.Entry) bool {
 			_, err := prepareHistoryRequest(entry, "dictionary", a.settings(), a.mdict)
 			return err == nil
 		},
-		Retry: func(entry history.Entry, provider string) (historyview.RetryResult, error) {
+		Retry: func(entry history.Entry, task history.Task) (historyview.RetryResult, error) {
 			// Translation can finish recording after the transient window closes.
-			return a.retranslateHistory(a.historyCtx, entry, provider)
+			return a.retranslateHistory(a.historyCtx, entry, task)
 		},
 	}
 	view := historyview.New(a.history, actions, time.Now)
@@ -318,7 +313,7 @@ func (a *application) showHistory() {
 }
 
 func prepareHistoryRequest(entry history.Entry, provider string, cfg config.Settings, library *mdict.Library) (translate.Request, error) {
-	request, err := prepareTranslationRequest(entry.Text, entry.SourceLang, entry.TargetLang, cfg)
+	request, err := prepareServiceRequest(entry.Text, entry.SourceLang, entry.TargetLang, cfg, provider)
 	if err != nil {
 		return translate.Request{}, errors.New(translate.UserMessage(err))
 	}
@@ -331,7 +326,8 @@ func prepareHistoryRequest(entry history.Entry, provider string, cfg config.Sett
 	return request, nil
 }
 
-func (a *application) retranslateHistory(ctx context.Context, selected history.Entry, provider string) (historyview.RetryResult, error) {
+func (a *application) retranslateHistory(ctx context.Context, selected history.Entry, task history.Task) (historyview.RetryResult, error) {
+	provider := task.Provider
 	cfg := a.settings()
 	if !slices.Contains(cfg.Services.ActiveIDs(), provider) {
 		return historyview.RetryResult{}, errors.New("请在设置里启用此翻译源后重试")
@@ -341,10 +337,6 @@ func (a *application) retranslateHistory(ctx context.Context, selected history.E
 		return historyview.RetryResult{}, err
 	}
 	defer record.Done()
-	request, err := prepareHistoryRequest(entry, provider, cfg, a.mdict)
-	if err != nil {
-		return historyview.RetryResult{}, err
-	}
 	credentials, err := a.translationCredentials(ctx, &cfg, provider)
 	if err != nil {
 		return historyview.RetryResult{}, errors.New(translate.UserMessage(err))
@@ -353,7 +345,14 @@ func (a *application) retranslateHistory(ctx context.Context, selected history.E
 	if !a.settings().Services.IsEnabled(provider) || !cfg.Services.IsEnabled(provider) {
 		return historyview.RetryResult{}, errors.New("请在设置里启用此翻译源后重试")
 	}
+	// Resolve the saved task against the latest credential-paired options.
 	cfg.Services = cfg.Services.WithEnabled(provider)
+	cfg.Services.Find(provider).Prompt.Mode = task.Mode
+	request, err := prepareHistoryRequest(entry, provider, cfg, a.mdict)
+	if err != nil {
+		return historyview.RetryResult{}, err
+	}
+
 	var final translate.Result
 	translate.Run(ctx, cfg, credentials, a.mdict, request, func(result translate.Result) {
 		if !result.Streaming {
@@ -371,9 +370,9 @@ func (a *application) retranslateHistory(ctx context.Context, selected history.E
 		if provider == "dictionary" {
 			return historyview.RetryResult{}, errors.New("词典没有找到词条，请选择其他翻译源")
 		}
-		return historyview.RetryResult{}, errors.New("该翻译源未返回完整译文")
+		return historyview.RetryResult{}, errors.New("该服务未返回完整结果")
 	}
-	if saved, err := a.history.Record(ctx, record, provider, text, resultType); saved && err == nil {
+	if saved, err := a.history.Record(ctx, record, task, text, resultType); saved && err == nil {
 		return historyview.RetryResult{}, nil
 	}
 	if _, err := a.history.Entry(ctx, entry.ID); errors.Is(err, history.ErrMissing) {
@@ -382,5 +381,5 @@ func (a *application) retranslateHistory(ctx context.Context, selected history.E
 	if ctx.Err() != nil {
 		return historyview.RetryResult{}, ctx.Err()
 	}
-	return historyview.RetryResult{Text: text, Type: resultType, Notice: "本次译文未写入翻译历史"}, nil
+	return historyview.RetryResult{Text: text, Type: resultType, Notice: "本次结果未写入翻译历史"}, nil
 }

@@ -266,6 +266,7 @@ var settingsCopyFormats = []copyFormatOption{
 }
 
 const (
+	settingsFieldHeight      = 30
 	settingsContentPadding   = 24
 	settingsPageGap          = 16
 	settingsSectionGap       = 8
@@ -418,7 +419,7 @@ func (v *View) renderGeneral(c *ui.Context, p settingsPalette) {
 		})
 
 		minimalTranslation := cfg.Translation.IsMinimal()
-		v.renderSettingRow(c, p, "简约翻译模式", "划词和截图时仅显示译文，使用排在首位的已启用服务", true, func() {
+		v.renderSettingRow(c, p, "简约翻译模式", "划词和截图时仅显示首个可用译文，跳过其他处理模式", true, func() {
 			ui.Switch(c, &minimalTranslation).Label("切换简约翻译模式").OnClick(func() {
 				v.mu.Lock()
 				defer v.mu.Unlock()
@@ -478,7 +479,7 @@ func (v *View) renderGeneral(c *ui.Context, p settingsPalette) {
 			value = *globalInstructions
 		}
 		ui.Box(c.Key("global-translation-instructions")).FillWidth().Padding(13, 16).Children(func() {
-			renderTranslationInstructions(c.Key("editor"), p, 156, 16, "全局自定义翻译指令", "对 AI 翻译生效，可单独覆盖",
+			renderTranslationInstructions(c.Key("editor"), p, 156, 16, "全局自定义翻译指令", "仅限翻译，可按服务覆盖",
 				value, savingGlobalInstructions, v.editGlobalTranslationInstructions, func() {
 					ui.Row(c.Key("actions")).FillWidth().Justify(ui.End).Children(func() {
 						v.renderSecondaryButtonDisabled(c, p, "保存指令", "保存全局翻译指令",
@@ -574,43 +575,14 @@ func renderTranslationInstructions(c *ui.Context, p settingsPalette, labelWidth,
 			ui.Text(c, title).FontSize(13).FontWeight(500).TextColor(p.fg)
 			ui.Text(c, help).FontSize(12).LineHeight(1.5).TextColor(p.muted)
 		})
-		renderTranslationInstructionsInput(c, p, title, value, 4, true, disabled, onChange, footer)
-	})
-}
-
-func renderStackedTranslationInstructions(c *ui.Context, p settingsPalette, title, help, value string, minLines int, disabled bool, onChange func(string), footer func()) {
-	ui.Column(c).FillWidth().Gap(4).Children(func() {
-		ui.Text(c, title).FontSize(13).FontWeight(500).TextColor(p.fg)
-		renderTranslationInstructionsInput(c, p, title, value, minLines, false, disabled, onChange, footer)
-		if help != "" {
-			ui.Text(c, help).FontSize(11.5).TextColor(p.muted).SingleLine().Ellipsis("…")
-		}
-	})
-}
-
-func renderTranslationInstructionsInput(c *ui.Context, p settingsPalette, title, value string, minLines int, growWidth, disabled bool, onChange func(string), footer func()) {
-	col := ui.Column(c).FillWidth().Gap(8)
-	if growWidth {
-		col.Grow(1).MinWidth(0)
-	}
-	col.Children(func() {
-		input := ui.TextArea(c.Key("input"), &value).
-			Label("编辑"+title).
-			Placeholder("例如：\n保留专业术语与代码标识符原文\n将 workspace 统一译为「工作区」").
-			PlaceholderColor(p.placeholder).
-			Disabled(disabled).
-			FillWidth().
-			MinHeight(0).
-			Lines(minLines, 6).
-			Padding(7, 10).
-			Radius(6).
-			FontSize(13)
-		if input.Changed() && !disabled {
-			onChange(value)
-		}
-		if footer != nil {
+		ui.Column(c).Grow(1).MinWidth(0).FillWidth().Gap(8).Children(func() {
+			input := promptTextArea(c, p, title, &value, config.Translate, disabled).Lines(4, 6)
+			renderPromptVariables(c, p, input, disabled)
+			if input.Changed() && !disabled {
+				onChange(value)
+			}
 			footer()
-		}
+		})
 	})
 }
 
@@ -640,22 +612,30 @@ func renderSettingsSection(c *ui.Context, p settingsPalette, title, description 
 	})
 }
 
-func renderGeneralSelect(c *ui.Context, p settingsPalette, current string, options []string, labelOf func(string) string, triggerLabel, popupLabel string, disabled bool, onChange func(string)) {
-	selected := current
-	parts := ui.SelectBase(c, &selected)
-	trigger := parts.Trigger.Label(triggerLabel).Disabled(disabled).
-		Cursor(ui.CursorPointer).MinWidth(176).
-		Padding(5, 9).Radius(6).Background(p.inputBg).Border(1, p.inputBorder)
-	trigger.OnChange(func() { onChange(selected) })
+func settingsTextInput(c *ui.Context, value *string) ui.Element {
+	return ui.TextInput(c, value).Height(settingsFieldHeight).Padding(6, 9).Radius(6).FontSize(13)
+}
+
+func renderSelectTrigger(c *ui.Context, p settingsPalette, trigger ui.Element, label string, color ui.Color) {
+	trigger.Cursor(ui.CursorPointer).Height(settingsFieldHeight).Padding(0, 9).Justify(ui.Center).
+		Radius(6).Background(p.inputBg).Border(1, p.inputBorder)
 	if trigger.Hovered() {
 		trigger.Background(p.btnHover)
 	}
 	trigger.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-			ui.Text(c, labelOf(selected)).Grow(1).FontSize(12).TextColor(p.fg).SingleLine()
+			ui.Text(c, label).Grow(1).MinWidth(0).Ellipsis("…").FontSize(13).TextColor(color).SingleLine()
 			ui.Icon(c, shared.ChevronDown).Size(12, 12).TextColor(p.muted)
 		})
 	})
+}
+
+func renderGeneralSelect(c *ui.Context, p settingsPalette, current string, options []string, labelOf func(string) string, triggerLabel, popupLabel string, disabled bool, onChange func(string)) {
+	selected := current
+	parts := ui.SelectBase(c, &selected)
+	trigger := parts.Trigger.Label(triggerLabel).Disabled(disabled).MinWidth(176)
+	trigger.OnChange(func() { onChange(selected) })
+	renderSelectTrigger(c, p, trigger, labelOf(selected), p.fg)
 	parts.Popup(func(panel ui.Element) {
 		// Match the popup width to the committed trigger width.
 		bounds := trigger.Bounds()
@@ -670,7 +650,7 @@ func renderGeneralSelect(c *ui.Context, p settingsPalette, current string, optio
 				} else if opt == selected {
 					item.Background(p.control)
 				}
-				item.Children(func() { ui.Text(c, labelOf(opt)).FontSize(12).TextColor(p.fg).SingleLine() })
+				item.Children(func() { ui.Text(c, labelOf(opt)).FontSize(13).TextColor(p.fg).SingleLine() })
 			}
 		})
 	})
@@ -1677,16 +1657,7 @@ func (v *View) renderServiceOptions(c *ui.Context, p settingsPalette, svc string
 	}
 
 	if config.SupportsTranslationInstructions(svc) {
-		value := saved.InstructionsFor(svc)
-		if draft.translationInstructions != nil {
-			value = *draft.translationInstructions
-		}
-		minLines := 4
-		if svc == "index-translate" {
-			minLines = 5
-		}
-		renderStackedTranslationInstructions(c.Key("translation-instructions"), p, "自定义翻译指令", "可覆盖全局自定义翻译指令，留空则沿用",
-			value, minLines, locked, func(value string) { v.editServiceTranslationInstructions(svc, value) }, nil)
+		v.renderPrompt(c.Key("prompt:"+svc), p, svc, saved, draft, locked)
 	}
 
 	if note, ok := serviceNotes[svc]; ok {
@@ -1774,16 +1745,13 @@ func (v *View) renderServiceField(c *ui.Context, p settingsPalette, svc string, 
 	ui.Column(c).FillWidth().Gap(4).Children(func() {
 		ui.Text(c, field.label).FontSize(13).FontWeight(500).TextColor(p.fg)
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			input := ui.TextInput(c.Key("input"), &field.value).
-				Label("编辑"+field.label).
+			input := settingsTextInput(c.Key("input"), &field.value).
+				Label("编辑" + field.label).
 				Placeholder(field.placeholder).
 				PlaceholderColor(p.placeholder).
 				Disabled(locked).
 				Grow(1).
-				MinWidth(0).
-				Padding(6, 9).
-				Radius(6).
-				FontSize(13)
+				MinWidth(0)
 			if field.credential != "" {
 				input.Password()
 			}

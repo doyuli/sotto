@@ -166,7 +166,7 @@ func (a *application) minimalTranslation(ctx context.Context, text string, progr
 	}
 	if prepared.provider == nil {
 		record.Done()
-		return translate.Result{Err: "请在设置中启用一个翻译服务"}
+		return translate.Result{Err: "请在设置中启用至少一个处于翻译模式的服务"}
 	}
 	var final translate.Result
 	var partial string

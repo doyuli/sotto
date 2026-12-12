@@ -36,7 +36,7 @@
 ### 2. Crafted for Code & Daily Reading
 - Identifier Naming Styles: Copy English translations with one click into `camelCase`, `PascalCase`, `snake_case`, `CONSTANT_CASE`, or `kebab-case`.
 - Smart Text Preprocessing: Optionally auto-split `camelCase`/`snake_case` identifiers, strip code comments and Markdown syntax, or flatten line breaks from PDFs and docs before translating.
-- Searchable Local History: Search saved originals and translations instantly, navigate with keyboard shortcuts to copy on `Enter`, play TTS, or re-translate with other engines.
+- Search local history by original text or translation. Use the arrow keys to select an entry and press `Enter` to copy the first translation. You can also listen to it or translate the original with another service.
 
 ### 3. Native, Lightweight & Private by Default
 - Pure-Go Native UI: Built with `CGO_ENABLED=0` with no bundled browser runtime—the system WebView (WebView2 on Windows) is loaded only on demand when viewing an imported MDict entry. Runs as a menu-bar accessory with no Dock icon on macOS; non-activating result overlays stay out of your focus and dismiss automatically on blur.
@@ -58,8 +58,14 @@ Toggle engines, drag to reorder cards, or configure custom LLM endpoints right i
 | AI LLMs | OpenAI-Compatible, SiliconFlow, Zhipu AI | Streaming responses with custom Base URLs, models (DeepSeek, Qwen, GLM, etc.), and global or per-service translation instructions |
 | Machine Translation APIs | DeepL (Free / Pro), Volcengine (ByteDance), Baidu Translate, Tencent Cloud (TMT), Youdao, Microsoft Azure | Bring your own API keys for fast, reliable side-by-side comparison |
 
+### AI modes
+
+In **Settings → Translation Services**, choose **Translate** (default), **Polish**, **Summarize**, or **Custom** for each supported AI service. Set one to translate and another to summarize the same selection. Minimal mode uses the first available translation service.
+
+**Custom** replaces the built-in prompt. Try `Explain this code in {{target}}. {{text}}`. Prompts support `{{source}}` (source language or `auto`), `{{target}}` (target language), and `{{text}}` (input, appended if omitted).
+
 > [!NOTE]
-> Dictionary lookups and screen OCR run entirely locally. Online translation text is sent only to the providers you explicitly enable.
+> Offline dictionaries and screen OCR run locally. Only translation cleans and splits text. Other modes send the full input, including comments, to the services you enable. Backups include prompts, so keep secrets out of them.
 
 ## Shortcuts & Usage
 
@@ -71,7 +77,7 @@ You can change or clear each global shortcut in Settings → Shortcuts.
 | Screen Snip Translation | `Ctrl + Alt + S` | `⌥ Option + S` | Capture any screen region for local OCR and instant translation |
 | Selection Translation | `Ctrl + Alt + D` | `⌥ Option + D` | Read highlighted text in the active app and pop up results beside it |
 | Toggle Minimal Mode | `Ctrl + Alt + F` | `⌥ Option + F` | Switch future selection/snip results between full Bubble and text-only Overlay |
-| Open Translation History | `Ctrl + Alt + H` | `⌥ Option + H` | Toggle Translation History to search, copy, or re-translate past entries |
+| Open Translation History | `Ctrl + Alt + H` | `⌥ Option + H` | Toggle Translation History to search, copy, or retranslate with another service |
 
 - Selection Button: Optionally show a floating translation button beside highlighted text in Settings to translate with a click.
 - Bubble Window: Automatically hides on blur, or click the pin icon to keep it visible; press `Esc` to close.

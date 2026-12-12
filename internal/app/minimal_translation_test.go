@@ -134,7 +134,7 @@ func TestNewEntryDismissesAutoHidingMinimalResults(t *testing.T) {
 	for _, action := range []string{"panel", "selection", "ocr", "ocrText"} {
 		t.Run(action, func(t *testing.T) {
 			for _, autoHide := range []bool{true, false} {
-				a := &application{cfg: config.Settings{Translation: config.TranslationSettings{Mode: config.ModeMinimal, Minimal: config.BubbleSettings{AutoHide: autoHide}}}}
+				a := &application{cfg: config.Settings{Translation: config.TranslationSettings{DisplayMode: config.ModeMinimal, Minimal: config.BubbleSettings{AutoHide: autoHide}}}}
 				task := a.beginEntry("selection")
 				ctx, ok := a.beginMinimalJob(task)
 				if !ok {
@@ -428,5 +428,22 @@ func TestMinimalTranslationPublishesTextBeforeFirstProviderFinishes(t *testing.T
 		}
 	case <-ctx.Done():
 		t.Fatal("no final translation")
+	}
+}
+
+func TestMinimalSkipsNonTranslationTasks(t *testing.T) {
+	// The first configured AI task may be a summary and must not trigger a key read.
+	cfg := config.Default()
+	cfg.Services = cfg.Services.WithEnabled("openai", "google").Reorder("openai", "google")
+	cfg.Services.Find("openai").Prompt.Mode = config.Summarize
+	keyring := &minimalTestKeyring{}
+	a := &application{cfg: cfg, keys: keyring}
+	req, err := a.prepareMinimalRequest(t.Context(), "Hello")
+	if err != nil || req.provider == nil || req.provider.Name() != "google" || len(keyring.read) != 0 {
+		t.Fatalf("provider=%v reads=%v err=%v", req.provider, keyring.read, err)
+	}
+	a.cfg.Services = a.cfg.Services.WithEnabled("openai")
+	if res := a.minimalTranslation(t.Context(), "Hello", func(string) {}); res.Err == "" || len(keyring.read) != 0 {
+		t.Fatalf("no translation: %+v %v", res, keyring.read)
 	}
 }

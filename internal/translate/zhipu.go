@@ -45,9 +45,14 @@ func (z Zhipu) translate(ctx context.Context, req Request, k KeyStore, cfg confi
 	if model == "" {
 		model = config.DefaultZhipuModel
 	}
+	mode := cfg.Services.PromptFor(z.Name()).Mode
+	messages, err := promptMessages(req, target, z.Name(), cfg)
+	if err != nil {
+		return Result{}, err
+	}
 	payload := map[string]any{
 		"model":       model,
-		"messages":    translationMessages(req, target, cfg.TranslationInstructionsFor(z.Name())),
+		"messages":    messages,
 		"temperature": 0.1,
 	}
 	// Disable reasoning only for known hybrid text models. Other models keep
@@ -64,8 +69,8 @@ func (z Zhipu) translate(ctx context.Context, req Request, k KeyStore, cfg confi
 	}
 	choice, err := requestChatCompletion(ctx, z.Client, endpoint, key, payload, service, stream, func(text string) {
 		if emit != nil {
-			emit(Result{Service: z.Name(), Text: strings.TrimSpace(text), Streaming: true})
+			emit(chatResult(z.Name(), mode, text, true))
 		}
 	})
-	return Result{Service: z.Name(), Text: strings.TrimSpace(choice.Message.Content)}, err
+	return chatResult(z.Name(), mode, choice.Message.Content, false), err
 }

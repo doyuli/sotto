@@ -319,7 +319,7 @@ func TestMinimalTranslationRoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 		var stored struct {
-			Translation struct{ Mode string }
+			Translation struct{ DisplayMode string }
 		}
 		if err := json.Unmarshal(data, &stored); err != nil {
 			t.Fatal(err)
@@ -328,8 +328,8 @@ func TestMinimalTranslationRoundTrip(t *testing.T) {
 		if on {
 			want = "minimal"
 		}
-		if stored.Translation.Mode != want {
-			t.Fatalf("saved translation mode = %q, want %q", stored.Translation.Mode, want)
+		if stored.Translation.DisplayMode != want {
+			t.Fatalf("saved translation mode = %q, want %q", stored.Translation.DisplayMode, want)
 		}
 	}
 }
@@ -387,7 +387,7 @@ func TestLegacyOpenAITranslationInstructions(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg, err := Load(path)
-	if err != nil || cfg.Services.InstructionsFor("openai") != "Use the project glossary" {
+	if err != nil || cfg.Services.PromptFor("openai").Translate != "Use the project glossary" {
 		t.Fatalf("legacy instructions were not migrated to OpenAI: %+v, err: %v", cfg.Services, err)
 	}
 	// A cleared override must inherit the global setting even if the old field is present.
@@ -399,7 +399,7 @@ func TestLegacyOpenAITranslationInstructions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Services.InstructionsFor("openai") != "" || cfg.Services.InstructionsFor("google") != "" || cfg.TranslationInstructionsFor("openai") != "Use a formal tone" {
+	if cfg.Services.PromptFor("openai").Translate != "" || cfg.Services.PromptFor("google").Translate != "" || cfg.TranslationInstructionsFor("openai") != "Use a formal tone" {
 		t.Fatalf("normalization restored a cleared or unsupported override: %+v", cfg.Services)
 	}
 }
@@ -537,13 +537,13 @@ func TestOpenAICompatibleServicesNormalizeAndRemove(t *testing.T) {
 	if !slices.Contains(got.Services.IDs(), "openai-2222") {
 		t.Fatalf("custom ID missing from order: %v", got.Services.IDs())
 	}
-	if got.TranslationInstructionsFor("openai-1111") != "保留代码术语" || got.Services.InstructionsFor("openai-stale") != "" {
+	if got.TranslationInstructionsFor("openai-1111") != "保留代码术语" || got.Services.PromptFor("openai-stale").Translate != "" {
 		t.Fatalf("unexpected instructions: %+v", got.Services)
 	}
 
 	got.Services.RemoveOrReset("openai-1111")
 	if got.Services.IsOpenAICompatible("openai-1111") || got.Services.IsEnabled("openai-1111") ||
-		slices.Contains(got.Services.IDs(), "openai-1111") || got.Services.InstructionsFor("openai-1111") != "" {
+		slices.Contains(got.Services.IDs(), "openai-1111") || got.Services.PromptFor("openai-1111").Translate != "" {
 		t.Fatalf("RemoveOpenAICompatible left state behind: %+v", got.Services)
 	}
 }

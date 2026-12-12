@@ -45,19 +45,13 @@ func (v *View) renderHistorySettings(c *ui.Context, p settingsPalette, cfg confi
 		v.renderSettingRow(c, p, "保留期限", "从每条原文最近一次翻译起算，过期记录自动删除", true, func() {
 			selected := cfg.RetentionDays
 			parts := ui.SelectBase(c, &selected)
-			trigger := parts.Trigger.Label("选择历史保留期限").Disabled(busy).MinWidth(100).
-				Cursor(ui.CursorPointer).Padding(6, 10).Radius(8).Background(p.field).Border(1, p.border)
+			trigger := parts.Trigger.Label("选择历史保留期限").Disabled(busy).MinWidth(100)
 			trigger.OnChange(func() {
 				next := cfg
 				next.RetentionDays = selected
 				v.saveHistory(next, 0)
 			})
-			trigger.Children(func() {
-				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, retentionLabel(selected)).Grow(1).FontSize(12).TextColor(p.fg)
-					ui.Icon(c, shared.ChevronDown).Size(12, 12).TextColor(p.muted)
-				})
-			})
+			renderSelectTrigger(c, p, trigger, retentionLabel(selected), p.fg)
 			parts.Popup(func(panel ui.Element) {
 				shared.StylePopup(panel.Width(110), p.panel, p.border)
 				for _, days := range []int{7, 14, 30, 0} {

@@ -8,20 +8,20 @@ import (
 )
 
 func (v *View) copySelected() {
-	v.copy(v.navigationID(), "", true)
+	v.copy(v.navigationID(), history.Task{}, true)
 }
 
 func (v *View) copySource() {
 	if v.detailUsable() && v.entry.ID != 0 {
-		v.copyCustom(v.entry.ID, "", v.entry.Text, "已复制原文", "source", false)
+		v.copyCustom(v.entry.ID, history.Task{}, v.entry.Text, "已复制原文", "source", false)
 	}
 }
 
-func (v *View) copy(id int64, provider string, closeAfter bool) {
-	v.copyCustom(id, provider, "", "已复制译文", "provider:"+provider, closeAfter)
+func (v *View) copy(id int64, task history.Task, closeAfter bool) {
+	v.copyCustom(id, task, "", "已复制"+resultNoun(task), "provider:"+taskKey(task), closeAfter)
 }
 
-func (v *View) copyCustom(id int64, provider, overrideText, toastMsg, feedbackKey string, closeAfter bool) {
+func (v *View) copyCustom(id int64, task history.Task, overrideText, toastMsg, feedbackKey string, closeAfter bool) {
 	if !v.pageUsable() || id == 0 {
 		return
 	}
@@ -57,7 +57,7 @@ func (v *View) copyCustom(id int64, provider, overrideText, toastMsg, feedbackKe
 		return
 	}
 	v.actions.Run(func() {
-		text, err := v.store.CopyText(ctx, id, provider)
+		text, err := v.store.CopyText(ctx, id, task)
 		v.actions.Post(func() { finish(text, err) })
 	})
 }

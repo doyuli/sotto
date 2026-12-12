@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/sqlite"
+
+	"sotto/internal/config"
 )
 
 var schemaV1 = []sqlite.Statement{
@@ -35,15 +37,35 @@ var schemaV1 = []sqlite.Statement{
 	{SQL: "PRAGMA user_version = 1"},
 }
 
+// Rebuild the child table atomically. Legacy dictionary and translation rows
+// both use the default task, preserving dictionary-to-translation updates.
+var schemaV2 = []sqlite.Statement{
+	{SQL: `CREATE TABLE history_result_v2 (
+		entry_id INTEGER NOT NULL REFERENCES history_entry(id) ON DELETE CASCADE,
+		provider_id TEXT NOT NULL CHECK (provider_id <> ''),
+		task_mode TEXT NOT NULL CHECK (task_mode IN ('', 'polish', 'summarize', 'custom')),
+		result_type INTEGER NOT NULL CHECK (result_type IN (1, 2)),
+		translated_text TEXT NOT NULL CHECK (translated_text <> ''),
+		translated_ms INTEGER NOT NULL,
+		display_rank INTEGER NOT NULL CHECK (display_rank >= 0),
+		PRIMARY KEY (entry_id, provider_id, task_mode)
+	) WITHOUT ROWID`},
+	{SQL: `INSERT INTO history_result_v2 SELECT entry_id, provider_id, '', result_type,
+	translated_text, translated_ms, display_rank FROM history_result`},
+	{SQL: "DROP TABLE history_result"},
+	{SQL: "ALTER TABLE history_result_v2 RENAME TO history_result"},
+	{SQL: "PRAGMA user_version = 2"},
+}
+
 const insertEntry = `INSERT INTO history_entry (source_text, source_lang, target_lang, last_translated_ms, changed_revision)
 SELECT ?1, ?2, ?3, ?4, ?5 WHERE ?6 = 0
 ON CONFLICT (source_text, source_lang, target_lang) DO NOTHING`
 
-const upsertResult = `INSERT INTO history_result (entry_id, provider_id, result_type, translated_text, translated_ms, display_rank)
-SELECT id, ?4, ?5, ?6, ?7, ?8 FROM history_entry
+const upsertResult = `INSERT INTO history_result (entry_id, provider_id, result_type, translated_text, translated_ms, display_rank, task_mode)
+SELECT id, ?4, ?5, ?6, ?7, ?8, ?10 FROM history_entry
 WHERE source_text = ?1 AND source_lang = ?2 AND target_lang = ?3
 AND (?9 = 0 OR id = ?9)
-ON CONFLICT (entry_id, provider_id) DO UPDATE SET
+ON CONFLICT (entry_id, provider_id, task_mode) DO UPDATE SET
 result_type = excluded.result_type, translated_text = excluded.translated_text, translated_ms = excluded.translated_ms
 WHERE excluded.translated_ms >= history_result.translated_ms`
 
@@ -71,7 +93,12 @@ func migrate(ctx context.Context, db *sqlite.DB) error {
 		if _, err := db.Transaction(ctx, schemaV1); err != nil {
 			return fmt.Errorf("migrate history schema to v1: %w", err)
 		}
+		fallthrough
 	case 1:
+		if _, err := db.Transaction(ctx, schemaV2); err != nil {
+			return fmt.Errorf("migrate history schema to v2: %w", err)
+		}
+	case 2:
 	default:
 		return fmt.Errorf("history schema version %d: %w", version, ErrNewerSchema)
 	}
@@ -256,23 +283,26 @@ func (s *Store) snippets(ctx context.Context, entries []Entry, word string) erro
 	for _, entry := range entries {
 		args = append(args, entry.ID)
 	}
-	rows, err := s.query(ctx, `SELECT e.id, r.provider_id, r.translated_text, instr(lower(r.translated_text), lower(?1))
+	rows, err := s.query(ctx, `SELECT e.id, r.provider_id, r.translated_text, instr(lower(r.translated_text), lower(?1)), r.task_mode
 		FROM history_entry AS e JOIN history_result AS r ON r.entry_id = e.id
 		WHERE e.id IN (`+strings.TrimSuffix(strings.Repeat("?,", len(entries)), ",")+`)
 		AND instr(lower(e.source_text), lower(?1)) = 0 AND instr(lower(r.translated_text), lower(?1)) > 0
-		AND r.provider_id = (SELECT p.provider_id FROM history_result AS p WHERE p.entry_id = e.id
-			AND instr(lower(p.translated_text), lower(?1)) > 0 ORDER BY p.display_rank, p.provider_id LIMIT 1)`, args...)
+		AND (r.provider_id,r.task_mode) = (SELECT p.provider_id,p.task_mode FROM history_result AS p WHERE p.entry_id = e.id
+			AND instr(lower(p.translated_text), lower(?1)) > 0 ORDER BY p.display_rank, p.provider_id, p.task_mode LIMIT 1)`, args...)
 	if err != nil {
 		return err
 	}
-	type match struct{ provider, text string }
+	type match struct {
+		task Task
+		text string
+	}
 	byID := make(map[int64]match, len(rows))
 	for _, row := range rows {
-		byID[row[0].(int64)] = match{row[1].(string), snippet(row[2].(string), int(row[3].(int64))-1, len([]rune(word)))}
+		byID[row[0].(int64)] = match{Task{row[1].(string), config.PromptMode(row[4].(string))}, snippet(row[2].(string), int(row[3].(int64))-1, len([]rune(word)))}
 	}
 	for i := range entries {
 		match := byID[entries[i].ID]
-		entries[i].Snippet, entries[i].SnippetProvider = match.text, match.provider
+		entries[i].Snippet, entries[i].SnippetTask = match.text, match.task
 	}
 	return nil
 }
@@ -291,8 +321,8 @@ func snippet(text string, start, length int) string {
 }
 
 func (s *Store) Results(ctx context.Context, id int64) ([]Result, error) {
-	rows, err := s.query(ctx, `SELECT provider_id, result_type, translated_text, translated_ms, display_rank
-		FROM history_result WHERE entry_id = ?1 ORDER BY display_rank, provider_id`, id)
+	rows, err := s.query(ctx, `SELECT provider_id, result_type, translated_text, translated_ms, display_rank, task_mode
+		FROM history_result WHERE entry_id = ?1 ORDER BY display_rank, provider_id, task_mode`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -302,21 +332,21 @@ func (s *Store) Results(ctx context.Context, id int64) ([]Result, error) {
 	results := make([]Result, len(rows))
 	for i, row := range rows {
 		results[i] = Result{
-			Provider: row[0].(string), Type: ResultType(row[1].(int64)), Text: row[2].(string),
+			Task: Task{row[0].(string), config.PromptMode(row[5].(string))}, Type: ResultType(row[1].(int64)), Text: row[2].(string),
 			TranslatedMS: row[3].(int64), Rank: row[4].(int64),
 		}
 	}
 	return results, nil
 }
 
-func (s *Store) CopyText(ctx context.Context, id int64, provider string) (string, error) {
+func (s *Store) CopyText(ctx context.Context, id int64, task Task) (string, error) {
 	sql := "SELECT translated_text FROM history_result WHERE entry_id = ?1"
 	args := []any{id}
-	if provider != "" {
-		sql += " AND provider_id = ?2"
-		args = append(args, provider)
+	if task.Provider != "" {
+		sql += " AND provider_id = ?2 AND task_mode = ?3"
+		args = append(args, task.Provider, string(task.Mode))
 	}
-	rows, err := s.query(ctx, sql+" ORDER BY display_rank, provider_id LIMIT 1", args...)
+	rows, err := s.query(ctx, sql+" ORDER BY display_rank, provider_id, task_mode LIMIT 1", args...)
 	if err != nil {
 		return "", err
 	}

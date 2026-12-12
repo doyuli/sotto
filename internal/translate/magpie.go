@@ -208,17 +208,22 @@ func (m Magpie) translate(ctx context.Context, req Request, cfg config.Settings,
 	if err != nil {
 		return Result{}, err
 	}
+	mode := cfg.Services.PromptFor(m.Name()).Mode
+	messages, err := promptMessages(req, target, m.Name(), cfg)
+	if err != nil {
+		return Result{}, err
+	}
 	payload := map[string]any{
 		"model":    m.model,
-		"messages": translationMessages(req, target, cfg.TranslationInstructionsFor(m.Name())),
+		"messages": messages,
 	}
 	if m.disableReasoning {
 		payload["reasoning_effort"] = "none"
 	}
 	choice, err := requestChatCompletion(ctx, magpieHTTPClient, m.endpoint, magpieClientID, payload, "Magpie", stream, func(text string) {
 		if emit != nil {
-			emit(Result{Service: m.Name(), Text: cleanOpenAIText(text), Streaming: true})
+			emit(chatResult(m.Name(), mode, text, true))
 		}
 	})
-	return Result{Service: m.Name(), Text: cleanOpenAIText(choice.Message.Content)}, err
+	return chatResult(m.Name(), mode, choice.Message.Content, false), err
 }

@@ -162,6 +162,8 @@ type bubbleHeightMeasurement struct {
 }
 
 type bubbleCard struct {
+	speechLang string
+	Mode       config.PromptMode
 	Dictionary *translate.DictionaryEntry
 	MDict      []translate.MDictHit
 	Loading    bool
@@ -377,7 +379,7 @@ func (v *bubbleView) stopRenderedRun(nextRevision int64) {
 			card.Loading = false
 			card.Streaming = false
 			if card.Err == "" {
-				card.Err = "翻译已取消，请重试"
+				card.Err = "已取消，请重试"
 			}
 		}
 	}
@@ -443,7 +445,7 @@ func (v *bubbleView) applyResult(msg TranslationUpdateMsg) {
 		}
 	}
 	prev := v.cards[msg.Service]
-	card := &bubbleCard{Text: msg.Text, Streaming: msg.Streaming, Dictionary: msg.Dictionary}
+	card := &bubbleCard{Mode: msg.Mode, Text: msg.Text, Streaming: msg.Streaming, Dictionary: msg.Dictionary}
 	if msg.MDict != nil {
 		card.MDict = msg.MDict.Hits
 	}
@@ -454,6 +456,9 @@ func (v *bubbleView) applyResult(msg TranslationUpdateMsg) {
 			card.Dictionary = prev.Dictionary
 			card.MDict = prev.MDict
 		}
+	}
+	if !msg.Streaming && msg.Err == "" {
+		card.speechLang = shared.ResultLanguage(card.Mode, v.sourceLang, v.resultTargetLang(), card.Text)
 	}
 	v.cards[msg.Service] = card
 	if msg.MDict != nil && len(card.MDict) > 0 && slices.Contains(v.enabledServices(), "dictionary") {
@@ -494,8 +499,7 @@ func (v *bubbleView) isRecognizing() bool {
 }
 
 func (v *bubbleView) isDirty() bool {
-	return v.submittedText != "" &&
-		strings.TrimSpace(v.composerText) != strings.TrimSpace(v.submittedText)
+	return v.submittedText != "" && v.composerText != v.submittedText
 }
 
 func (v *bubbleView) editHintInHeader() bool {
@@ -581,16 +585,15 @@ func (v *bubbleView) setPendingCard(service string) {
 		delete(v.cards, service)
 		return
 	}
-	v.cards[service] = &bubbleCard{Loading: true}
+	v.cards[service] = &bubbleCard{Loading: true, Mode: v.settings.Services.PromptFor(service).Mode}
 }
 
 func (v *bubbleView) StartRun(text string, service string) {
 	v.revokeEditedSelection(text)
-	trimmed := strings.TrimSpace(text)
 	if v.sessionID == "" || v.isRecognizing() {
 		return
 	}
-	if trimmed == "" {
+	if strings.TrimSpace(text) == "" {
 		v.clearRun()
 		return
 	}
@@ -603,7 +606,7 @@ func (v *bubbleView) StartRun(text string, service string) {
 		return
 	}
 	// A retry after editing is a new full run; every card must match the draft.
-	if service != "" && trimmed != strings.TrimSpace(v.submittedText) {
+	if service != "" && text != v.submittedText {
 		service = ""
 	}
 
@@ -1395,7 +1398,7 @@ func renderCardHeader(c *ui.Context, p bubblePalette, title string, collapsed, s
 func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card *bubbleCard, hit *translate.MDictHit) bool {
 	hasContent := hit != nil || card.Text != ""
 	collapsed := v.collapsed[svc]
-	title := shared.ServiceDisplayName(v.settings.Services, svc)
+	title := shared.ResultTitle(shared.ServiceDisplayName(v.settings.Services, svc), card.Mode)
 	var goBack func()
 	if hit != nil {
 		collapsed = v.expandedMDict != hit.ID
@@ -1458,7 +1461,7 @@ func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card
 			if card.Err != "" {
 				errMsg := card.Err
 				if hasContent {
-					errMsg = "译文未完成：" + errMsg
+					errMsg = "生成未完成：" + errMsg
 				}
 				ui.Text(c, errMsg).FontSize(12).TextColor(p.error)
 				ui.Row(c).Gap(12).Wrap().Children(func() {
@@ -1481,23 +1484,23 @@ func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card
 					}
 
 					ui.Row(c).AlignItems(ui.Center).Gap(2).Shrink(0).Children(func() {
-						speakTip := "译文完成后可朗读"
+						speakTip := "生成完成后可朗读"
 						if ready {
 							speakTip = "朗读"
 						}
-						v.renderSpeakButton(c.Key("speak"), p, "result:"+svc, "朗读 "+title, speakTip, card.Text, v.resultTargetLang(), ready)
+						v.renderSpeakButton(c.Key("speak"), p, "result:"+svc, "朗读 "+title, speakTip, card.Text, card.speechLang, ready)
 
-						copyTip := "译文完成后可复制"
+						copyTip := "生成完成后可复制"
 						if ready {
 							copyTip = "复制"
 						}
 						v.renderResultCopyButton(c.Key("copy"), p, "复制 "+title, copyTip, card.Text, ready)
-						if ready && v.canReplaceOriginal() && strings.TrimSpace(card.Text) != "" {
+						if ready && card.Mode != config.Summarize && v.canReplaceOriginal() && strings.TrimSpace(card.Text) != "" {
 							v.renderReplaceButton(c.Key("replace"), p, title, card.Text)
 						}
 					})
 
-					if ready && v.resultTargetLang() == "en" && len(v.settings.Translation.CopyFormats) > 0 {
+					if ready && card.Mode == config.Translate && v.resultTargetLang() == "en" && len(v.settings.Translation.CopyFormats) > 0 {
 						words := naming.SplitWords(card.Text)
 						if len(words) > 0 {
 							ui.Box(c.Key("formats-sep")).Size(1, 12).Margin(0, 2).Background(p.pill)

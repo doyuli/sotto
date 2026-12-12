@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"sotto/internal/config"
 	"sotto/internal/history"
 	"sotto/internal/ui/shared"
 )
@@ -26,10 +27,9 @@ type Actions struct {
 	Speak              func(text, lang string, onDone func(error)) func()
 	Close              func()
 	OpenServices       func()
-	ServiceName        func(string) string
-	DictionaryEligible func(history.Entry) bool                 // runs on a detail worker after source preprocessing
-	Options            func() (providers, copyFormats []string) // current settings, in configured order
-	Retry              func(history.Entry, string) (RetryResult, error)
+	GetSettings        func() config.Settings
+	DictionaryEligible func(history.Entry) bool // runs on a detail worker after source preprocessing
+	Retry              func(history.Entry, history.Task) (RetryResult, error)
 }
 
 // RetryResult contains a completed translation that could not be added to the
@@ -40,12 +40,12 @@ type RetryResult struct {
 }
 
 type retryState struct {
-	provider       string
-	pending        bool
-	err            error
-	lastErr        error
-	result         RetryResult
-	resultProvider string
+	task       history.Task
+	pending    bool
+	err        error
+	lastErr    error
+	result     RetryResult
+	resultTask history.Task
 }
 
 // View owns UI state on the main thread. Jobs only retain snapshots and
@@ -499,11 +499,11 @@ func (v *View) delete(id int64) {
 	})
 }
 
-func (v *View) hasTranslation(entryID int64, provider string) bool {
+func (v *View) hasResult(entryID int64, task history.Task) bool {
 	retry := v.retries[entryID]
-	return retry.result.Text != "" && retry.resultProvider == provider ||
+	return retry.result.Text != "" && retry.resultTask == task ||
 		v.entry.ID == entryID && slices.ContainsFunc(v.results, func(result history.Result) bool {
-			return result.Provider == provider
+			return result.Task == task
 		})
 }
 
@@ -511,28 +511,28 @@ func (v *View) canLookup(entry history.Entry) bool {
 	return entry.ID != 0 && v.actions.DictionaryEligible != nil && v.actions.DictionaryEligible(entry)
 }
 
-func (v *View) providerEligible(provider string) bool {
-	return provider != "dictionary" || v.dictionaryEligible
+func (v *View) providerEligible(services config.ServiceSettings, provider string) bool {
+	return services.IsEnabled(provider) && services.KnowsService(provider) && (provider != "dictionary" || v.dictionaryEligible)
 }
 
-func (v *View) retry(entry history.Entry, provider string) {
+func (v *View) retry(entry history.Entry, task history.Task) {
+	provider := task.Provider
 	state := v.retries[entry.ID]
-	providers, _ := v.actions.Options()
+	services := v.actions.GetSettings().Services
 	if !v.detailUsable() || v.entry.ID != entry.ID || state.pending ||
-		v.actions.Retry == nil || !slices.Contains(providers, provider) ||
-		!v.providerEligible(provider) {
+		v.actions.Retry == nil || !v.providerEligible(services, provider) {
 		return
 	}
-	if state.provider == provider && state.err != nil {
+	if state.task == task && state.err != nil {
 		state.lastErr = state.err
 	} else {
 		state.lastErr = nil
 	}
-	state.provider, state.pending, state.err = provider, true, nil
+	state.task, state.pending, state.err = task, true, nil
 	v.retries[entry.ID] = state
 	life := v.life
 	v.actions.Run(func() {
-		result, err := v.actions.Retry(entry, provider)
+		result, err := v.actions.Retry(entry, task)
 		v.actions.Post(func() {
 			if life.Err() != nil || !v.retries[entry.ID].pending {
 				return
@@ -542,7 +542,7 @@ func (v *View) retry(entry history.Entry, provider string) {
 			} else {
 				state.pending, state.err, state.lastErr = false, err, nil
 				if err == nil {
-					state.result, state.resultProvider = result, provider
+					state.result, state.resultTask = result, task
 				}
 				v.retries[entry.ID] = state
 			}

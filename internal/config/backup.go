@@ -86,6 +86,11 @@ func SaveBackup(path string, cfg Settings, credentials map[string]string, passwo
 	if err != nil {
 		return err
 	}
+	// A hand-edited setting can load locally but fail stricter restore checks.
+	// Check the actual serialized settings before replacing an existing backup.
+	if _, err := decodeBackupSettings(file.Settings); err != nil {
+		return fmt.Errorf("validate exported settings: %w", err)
+	}
 	if password != "" {
 		if !ValidBackupPassword(password) {
 			return usermessage.New(fmt.Sprintf("备份密码至少 %d 个字符", BackupPasswordMin))
@@ -217,7 +222,7 @@ func decodeBackupSettings(data []byte) (Settings, error) {
 	if !has(doc["app"], "openAtLogin", "autoUpdate", "trayClickAction") ||
 		!has(doc["appearance"], "theme", "bodyFontSize") ||
 		!has(doc["selection"], "showButton", "protectClipboard") ||
-		!has(translation, "targetLanguage", "mode", "instructions", "copyFormats") ||
+		!has(translation, "targetLanguage", "displayMode", "instructions", "copyFormats") ||
 		!has(translation["input"], "splitIdentifiers", "stripCommentMarkers", "stripMarkdown", "flattenNewlines") ||
 		!has(translation["bubble"], "autoHide") || !has(translation["minimal"], "autoHide") {
 		return Settings{}, usermessage.New("偏好设置不完整")
@@ -262,6 +267,11 @@ func decodeBackupSettings(data []byte) (Settings, error) {
 	cfg, err := decodeV2(data)
 	if err != nil {
 		return Settings{}, err
+	}
+	for _, service := range cfg.Services {
+		if err := service.ValidatePrompt(); err != nil {
+			return Settings{}, err
+		}
 	}
 	if history["retentionDays"] != float64(cfg.History.RetentionDays) {
 		return Settings{}, usermessage.New("历史保留期限无效")

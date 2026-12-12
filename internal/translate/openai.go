@@ -81,22 +81,34 @@ func (o OpenAI) translate(ctx context.Context, req Request, k KeyStore, cfg conf
 	if model == "" {
 		model = "gpt-4o-mini"
 	}
+	mode := cfg.Services.PromptFor(serviceID).Mode
+	messages, err := promptMessages(req, target, serviceID, cfg)
+	if err != nil {
+		return Result{}, err
+	}
 	payload := map[string]any{
 		"model":       model,
-		"messages":    translationMessages(req, target, cfg.TranslationInstructionsFor(serviceID)),
+		"messages":    messages,
 		"temperature": 0.1,
 	}
 	choice, err := requestChatCompletionWithSchema(ctx, o.Client, endpoint.String(), key, payload, label, "OpenAI", stream, func(text string) {
 		if emit != nil {
-			emit(Result{Service: serviceID, Text: cleanOpenAIText(text), Streaming: true})
+			emit(chatResult(serviceID, mode, text, true))
 		}
 	})
-	// The reply may wrap the translation in quotes despite the prompt.
-	return Result{Service: serviceID, Text: cleanOpenAIText(choice.Message.Content)}, err
+	return chatResult(serviceID, mode, choice.Message.Content, false), err
 }
 
-func cleanOpenAIText(text string) string {
-	return strings.Trim(strings.TrimSpace(text), "\"'“”‘’")
+// Preserve formatting for whole-document tasks, including streamed code.
+func chatResult(id string, mode config.PromptMode, text string, streaming bool) Result {
+	if mode == config.Translate {
+		text = strings.TrimSpace(text)
+		if config.IsOpenAICompatibleID(id) || id == "magpie" {
+			// These providers sometimes wrap translations in quotes despite the prompt.
+			text = strings.Trim(text, "\"'“”‘’")
+		}
+	}
+	return Result{Service: id, Mode: mode, Text: text, Streaming: streaming}
 }
 
 type chatChoice struct {

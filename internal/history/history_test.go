@@ -30,7 +30,7 @@ func fixture(t *testing.T, days int) (*Store, *time.Time, string) {
 
 func record(t *testing.T, s *Store, r *Request, provider, value string, want bool) {
 	t.Helper()
-	if got, err := s.Record(ctx, r, provider, value, ResultTranslation); err != nil || got != want {
+	if got, err := s.Record(ctx, r, Task{Provider: provider}, value, ResultText); err != nil || got != want {
 		t.Fatalf("record %s: %v, %v, want %v", provider, got, err, want)
 	}
 }
@@ -75,7 +75,7 @@ func TestHistorySchemaAndSearch(t *testing.T) {
 	if match := page(t, s, "eXaMpLE", Cursor{}, 10); len(match) != 1 || match[0].Snippet != "" {
 		t.Fatalf("source match: %+v", match)
 	}
-	first, err := s.CopyText(ctx, id, "")
+	first, err := s.CopyText(ctx, id, Task{})
 	if err != nil || first != " 第一条完整译文\n " {
 		t.Fatalf("first: %q, %v", first, err)
 	}
@@ -85,12 +85,12 @@ func TestHistorySchemaAndSearch(t *testing.T) {
 	defer next.Done()
 	// A provider can return either kind for the same entry. Update the type with the text.
 	const nextText = "Example\n次日"
-	if saved, err := s.Record(ctx, next, "youdaoweb", nextText, ResultDictionary); err != nil || !saved {
+	if saved, err := s.Record(ctx, next, Task{Provider: "youdaoweb"}, nextText, ResultDictionary); err != nil || !saved {
 		t.Fatalf("record dictionary result: %v, %v", saved, err)
 	}
 	after := results(t, s, id)
 	if len(after) != 3 || after[0] != before[0] || after[2] != before[2] ||
-		before[1].Type != ResultTranslation || after[1].Type != ResultDictionary ||
+		before[1].Type != ResultText || after[1].Type != ResultDictionary ||
 		after[1].Text != nextText || after[1].Rank != before[1].Rank ||
 		page(t, s, "", Cursor{}, 1)[0].TranslatedMS != now.UnixMilli() {
 		t.Fatalf("next day: %+v", after)
@@ -237,7 +237,7 @@ func TestHistoryLateResultsAndDeletion(t *testing.T) {
 	b := s.Begin(Key{"B", "en", "zh-HANS"}, order)
 	defer b.Done()
 	record(t, s, b, "google", "B result", true)
-	if _, err := s.CopyText(ctx, a, ""); !errors.Is(err, ErrMissing) {
+	if _, err := s.CopyText(ctx, a, Task{}); !errors.Is(err, ErrMissing) {
 		t.Fatalf("stale copy: %v", err)
 	}
 	if err := s.Delete(ctx, a); !errors.Is(err, ErrMissing) {
@@ -286,7 +286,7 @@ func TestHistoryRetranslationAfterPruning(t *testing.T) {
 			// Matching by text let the late retry recreate the expired row or overwrite its replacement.
 			record(t, s, retry, "google", "late retry", false)
 			if tc.recreate {
-				if got, err := s.CopyText(ctx, replacementID, "google"); err != nil || got != "replacement" {
+				if got, err := s.CopyText(ctx, replacementID, Task{Provider: "google"}); err != nil || got != "replacement" {
 					t.Fatalf("replacement translation = %q, %v", got, err)
 				}
 			} else if entries := page(t, s, "", Cursor{}, 1); len(entries) != 0 {
@@ -348,20 +348,20 @@ func TestHistoryNewerSchemaAndWriteRollback(t *testing.T) {
 	s, now, dir := fixture(t, 30)
 	r := s.Begin(Key{"text", "en", "zh-HANS"}, []string{"google"})
 	defer r.Done()
-	if ok, err := s.Record(ctx, r, "google", "result", 3); err == nil || ok {
+	if ok, err := s.Record(ctx, r, Task{Provider: "google"}, "result", 3); err == nil || ok {
 		t.Fatalf("unsupported result type: %v, %v", ok, err)
 	}
 	if _, err := s.db.Load().Execute(ctx, `CREATE TRIGGER reject_result BEFORE INSERT ON history_result
 		BEGIN SELECT RAISE(ABORT, 'test failure'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := s.Record(ctx, r, "google", "result", ResultTranslation); err == nil || ok {
+	if ok, err := s.Record(ctx, r, Task{Provider: "google"}, "result", ResultText); err == nil || ok {
 		t.Fatalf("rejected result: %v, %v", ok, err)
 	}
 	if entries := page(t, s, "", Cursor{}, 10); len(entries) != 0 {
 		t.Fatalf("parent survived rollback: %+v", entries)
 	}
-	if _, err := s.db.Load().Execute(ctx, "PRAGMA user_version = 2"); err != nil {
+	if _, err := s.db.Load().Execute(ctx, "PRAGMA user_version = 3"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
@@ -375,7 +375,7 @@ func TestHistoryNewerSchemaAndWriteRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if rows, err := db.Query(ctx, "PRAGMA user_version"); err != nil || rows.Values[0][0] != int64(2) {
+	if rows, err := db.Query(ctx, "PRAGMA user_version"); err != nil || rows.Values[0][0] != int64(3) {
 		t.Fatalf("newer schema changed: %+v, %v", rows, err)
 	}
 }
@@ -514,7 +514,7 @@ func TestHistoryConcurrentReadsAndWrites(t *testing.T) {
 		<-start
 		for i := range 15 {
 			r := s.Begin(Key{strconv.Itoa(i), "en", "zh"}, nil)
-			ok, err := s.Record(ctx, r, "test", "value", ResultTranslation)
+			ok, err := s.Record(ctx, r, Task{Provider: "test"}, "value", ResultText)
 			r.Done()
 			if !ok || err != nil {
 				t.Errorf("write %d: %v, %v", i, ok, err)
@@ -542,5 +542,87 @@ func TestUnlimitedRetentionPreservesExpiredEntries(t *testing.T) {
 	}
 	if n, err := s.Count(ctx); err != nil || n != 1 {
 		t.Fatalf("history after policy change: count=%d err=%v", n, err)
+	}
+}
+
+func TestHistoryMigrationRollback(t *testing.T) {
+	// Fail the table swap after copying rows. A later launch must still be able to migrate v1.
+	db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), Filename), sqlite.OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	seed := append(slices.Clone(schemaV1),
+		sqlite.Statement{SQL: "INSERT INTO history_entry VALUES(1,'original','auto','en',123,1)"},
+		sqlite.Statement{SQL: "INSERT INTO history_result VALUES(1,'openai',1,'translation',123,0)"},
+		sqlite.Statement{SQL: "CREATE TABLE blocker (id, provider, FOREIGN KEY(id, provider) REFERENCES history_result(entry_id, provider_id))"},
+		sqlite.Statement{SQL: "INSERT INTO blocker VALUES(1,'openai')"})
+	if _, err := db.Transaction(ctx, seed); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrate(ctx, db); err == nil {
+		t.Fatal("expected the foreign key to prevent the table swap")
+	}
+	if version, err := scalar(ctx, db, "PRAGMA user_version"); err != nil || version != 1 {
+		t.Fatalf("schema after failed migration: %d, %v", version, err)
+	}
+	if _, err := db.Execute(ctx, "DROP TABLE blocker"); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrate(ctx, db); err != nil {
+		t.Fatalf("retry migration: %v", err)
+	}
+	if n, err := scalar(ctx, db, "SELECT count(*) FROM history_result WHERE translated_text='translation' AND task_mode=''"); err != nil || n != 1 {
+		t.Fatalf("lost original result: %d, %v", n, err)
+	}
+}
+
+func TestHistoryMigratesAndSeparatesPromptModes(t *testing.T) {
+	// A summary from the same service used to overwrite the translation on disk.
+	dir := t.TempDir()
+	db, err := sqlite.Open(ctx, filepath.Join(dir, Filename), sqlite.OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed := slices.Clone(schemaV1)
+	seed = append(seed, sqlite.Statement{SQL: "INSERT INTO history_entry VALUES(12,'original','auto','en',123,3)"},
+		sqlite.Statement{SQL: "INSERT INTO history_result VALUES(12,'openai',1,'older translation',123,0)"},
+		sqlite.Statement{SQL: "INSERT INTO history_result VALUES(12,'dictionary',2,'definition',123,1)"})
+	if _, err := db.Transaction(ctx, seed); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(ctx, dir, Policy{Enabled: true}, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	before := results(t, s, 12)
+	if len(before) != 2 || before[0].Text != "older translation" || before[0].Mode != "" || before[1].Type != ResultDictionary {
+		t.Fatalf("lost v1 rows: %+v", before)
+	}
+	key := Key{"original", "auto", "en"}
+	summary := Task{Provider: "openai", Mode: "summarize"}
+	r := s.Begin(key, []string{"openai"})
+	defer r.Done()
+	if ok, err := s.Record(ctx, r, summary, "summary needle", ResultText); !ok || err != nil {
+		t.Fatalf("summary: %t %v", ok, err)
+	}
+	record(t, s, r, "openai", "updated", true)
+	for task, want := range map[Task]string{summary: "summary needle", {Provider: "openai"}: "updated", {Provider: "dictionary"}: "definition"} {
+		if got, err := s.CopyText(ctx, 12, task); err != nil || got != want {
+			t.Fatalf("copy %+v: %q, %v", task, got, err)
+		}
+	}
+	if entries := page(t, s, "needle", Cursor{}, 10); len(entries) != 1 || entries[0].SnippetTask != summary {
+		t.Fatalf("wrong search result %+v", entries)
+	}
+	if err := s.Delete(ctx, 12); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := scalar(ctx, s.db.Load(), "SELECT count(*) FROM history_result"); err != nil || n != 0 {
+		t.Fatalf("cascade: %d %v", n, err)
 	}
 }

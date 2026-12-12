@@ -75,8 +75,8 @@ func TestChatTranslationPromptRequests(t *testing.T) {
 					defer server.Close()
 					cfg := config.Default()
 					const unrelated = "Unrelated service preference"
-					cfg.Services.Find("openai").Instructions = unrelated
-					cfg.Services.Find("zhipu").Instructions = unrelated
+					cfg.Services.Find("openai").Prompt.Translate = unrelated
+					cfg.Services.Find("zhipu").Prompt.Translate = unrelated
 					endpoint := server.URL + "/v1/chat/completions"
 					var translator Translator
 					switch provider.name {
@@ -99,19 +99,19 @@ func TestChatTranslationPromptRequests(t *testing.T) {
 						translator = SiliconFlow{Client: server.Client(), Endpoint: endpoint}
 					}
 					name := translator.Name()
-					cfg.Services.Find(name).Instructions = ""
+					cfg.Services.Find(name).Prompt.Translate = ""
 					var wantPreferences string
 					switch input.name {
 					case "instruction", "chinese-source":
 						cfg.Translation.Instructions = globalInstructions
-						cfg.Services.Find(name).Instructions = " \n" + customInstructions + "\t "
+						cfg.Services.Find(name).Prompt.Translate = " \n" + customInstructions + "\t "
 						wantPreferences = customInstructions
 					case "question":
 						cfg.Translation.Instructions = " \n" + globalInstructions + " \t"
 						wantPreferences = globalInstructions
 					case "formatting":
 						cfg.Translation.Instructions = globalInstructions
-						cfg.Services.Find(name).Instructions = " \n\t "
+						cfg.Services.Find(name).Prompt.Translate = " \n\t "
 						wantPreferences = globalInstructions
 					}
 					ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -199,7 +199,7 @@ func TestChatTranslationPromptRequests(t *testing.T) {
 						"Translate the user's input " + input.direction,
 					})
 					assertEnglishTranslationRules(t, messages[0].Content, englishName(input.target))
-					defaultPrompt := translationMessages(req, englishName(input.target), "")[0]["content"]
+					defaultPrompt := translationSystem(req.SourceLang, englishName(input.target))
 					assertSupplementedPrompt(t, messages[0].Content, defaultPrompt, wantPreferences)
 					if input.source == "auto" && strings.Contains(messages[0].Content, "from Auto") {
 						t.Error("automatic detection must not invent a source language")
@@ -241,5 +241,121 @@ func assertChatTranslationPromptFragments(t *testing.T, prompt string, fragments
 		if !strings.Contains(prompt, fragment) {
 			t.Errorf("missing translation constraint %q in %q", fragment, prompt)
 		}
+	}
+}
+
+func TestPromptVariablesAndRoles(t *testing.T) {
+	// Selected text can contain template syntax and should never reach system instructions.
+	req := Request{SourceLang: "auto", TargetLang: "zh-HANS", Text: "正文 {{source}} {{target}} {{text}}"}
+	cfg := config.Default()
+	cfg.Translation.Instructions = "global {{source}} {{target}}"
+	for _, tc := range []struct {
+		prompt       config.PromptSettings
+		system, user string
+	}{
+		{config.PromptSettings{}, "global auto Simplified Chinese", req.Text},
+		{config.PromptSettings{Translate: "translate {{text}}"}, "Translate the user's input", "translate " + req.Text},
+		{config.PromptSettings{Mode: config.Polish}, "Polish", req.Text},
+		{config.PromptSettings{Mode: config.Polish, Polish: "tone {{target}}"}, "tone Simplified Chinese", req.Text},
+		{config.PromptSettings{Mode: config.Summarize, Summarize: "short {{text}}"}, "Summarize", "short " + req.Text},
+		{config.PromptSettings{Mode: config.Custom, Custom: "{{target}} {{other}}"}, "Simplified Chinese {{other}}", req.Text},
+		{config.PromptSettings{Mode: config.Custom, Custom: "{{source}}:{{text}}!"}, "", "auto:" + req.Text + "!"},
+		{config.PromptSettings{Mode: config.Custom, Custom: "{{text}} / {{text}}"}, "", req.Text + " / " + req.Text},
+	} {
+		cfg.Services.Find("openai").Prompt = tc.prompt
+		messages, err := promptMessages(req, "Simplified Chinese", "openai", cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tc.system == "" {
+			if len(messages) != 1 {
+				t.Fatalf("unexpected built-in: %v", messages)
+			}
+		} else {
+			if len(messages) != 2 || messages[0].Role != "system" {
+				t.Fatalf("roles: %+v", messages)
+			}
+			system := messages[0].Content
+			if !strings.Contains(system, tc.system) || strings.Contains(system, req.Text) {
+				t.Fatalf("unexpected system message: %q", system)
+			}
+			if tc.prompt != (config.PromptSettings{}) && strings.Contains(system, "global") {
+				t.Fatalf("unexpected global instructions: %q", system)
+			}
+			if tc.prompt.Mode == config.Custom && system != tc.system {
+				t.Fatalf("custom prompt was modified: %q", system)
+			}
+		}
+		if last := messages[len(messages)-1]; last.Role != "user" || last.Content != tc.user {
+			t.Fatalf("messages: %+v", messages)
+		}
+	}
+}
+
+func TestPromptExpansionLimit(t *testing.T) {
+	// Repeated language names can also expand a small template past the budget.
+	cfg := config.Default()
+	req := Request{Text: strings.Repeat("x", MaxInputRunes), TargetLang: "zh-HANS"}
+	for _, template := range []string{strings.Repeat("{{text}}", 100), strings.Repeat("{{target}}", 60000)} {
+		cfg.Services.Find("openai").Prompt = config.PromptSettings{Mode: config.Custom, Custom: template}
+		if _, err := promptMessages(req, englishName(req.TargetLang), "openai", cfg); err == nil {
+			t.Fatal("accepted oversized prompt")
+		}
+	}
+}
+
+func TestLegacyPromptExpansion(t *testing.T) {
+	// v1 instructions and specialist one-message adapters follow the same variable rules.
+	var cfg config.Settings
+	if err := json.Unmarshal([]byte(`{"services":{"globalTranslationInstructions":"{{source}} / {{target}} / {{text}}"}}`), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	req := Request{Text: "where {{target}}", SourceLang: "fr", TargetLang: "en"}
+	for _, id := range []string{"openai", "siliconflow", "index-translate", "magpie", "zhipu"} {
+		messages, err := promptMessages(req, "English", id, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		user := messages[len(messages)-1]
+		if user.Role != "user" || strings.Count(user.Content, req.Text) != 1 || !strings.Contains(user.Content, "French / English / "+req.Text) {
+			t.Fatalf("%s: %v", id, messages)
+		}
+	}
+}
+
+func TestCustomModeStream(t *testing.T) {
+	// Every chat provider must preserve indentation and quotes in partial and final custom results.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct{ Messages []map[string]string }
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || len(payload.Messages) != 1 || payload.Messages[0]["content"] != "codes: getUserInfo" {
+			t.Errorf("payload %+v, %v", payload, err)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"  'x'\\n\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer server.Close()
+	cfg := config.Default()
+	cfg.Services.Find("openai").BaseURL = server.URL
+	cfg.Services.Find("siliconflow").Model = "Qwen/Qwen3-8B"
+	creds := fakeKeys{keys.OpenAIKey: "fixture", keys.SiliconFlowKey: "fixture", keys.ZhipuKey: "fixture"}
+	req := Request{Original: "getUserInfo", Text: "get User Info", TargetLang: "en"}
+	for _, provider := range []Translator{
+		OpenAI{}, Magpie{endpoint: server.URL, model: "chat"},
+		SiliconFlow{Endpoint: server.URL}, Zhipu{Endpoint: server.URL},
+	} {
+		t.Run(provider.Name(), func(t *testing.T) {
+			cfg.Services = cfg.Services.WithEnabled(provider.Name())
+			cfg.Services.Find(provider.Name()).Prompt = config.PromptSettings{Mode: config.Custom, Custom: "codes: {{text}}"}
+			var got []Result
+			RunWith(t.Context(), []Translator{provider}, cfg, creds, req, func(res Result) { got = append(got, res) })
+			if len(got) != 2 || !got[0].Streaming || got[1].Streaming {
+				t.Fatalf("results: %v", got)
+			}
+			for _, res := range got {
+				if res.Mode != config.Custom || res.Text != "  'x'\n" || res.Err != "" {
+					t.Fatalf("custom: %+v, text=%q", res, res.Text)
+				}
+			}
+		})
 	}
 }

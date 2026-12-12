@@ -86,6 +86,12 @@ func TestSettingsMagpieSelectsAndEnablesModel(t *testing.T) {
 		t.Fatal("Magpie can be enabled without choosing among several models")
 	}
 	settingsClick(t, tt, "Magpie")
+	// Adjacent form controls used to have different heights.
+	port, hasPort := tt.Find("编辑端口")
+	model, hasModel := tt.Find("选择 Magpie 模型")
+	if !hasPort || !hasModel || port.H != model.H {
+		t.Fatalf("inconsistent field heights: port=%+v, model=%+v", port, model)
+	}
 	settingsClick(t, tt, "编辑端口")
 	tt.Type("4425")
 	settingsClick(t, tt, "保存配置")
@@ -164,7 +170,7 @@ func TestSettingsCanConfigureMagpieWithLockedKeyring(t *testing.T) {
 	v := NewView(TabServices, cfg, Actions{
 		GetSettings: func() config.Settings { return cfg },
 		SaveService: func(_ string, changes ServiceChanges) (ServiceSaveResult, error) {
-			cfg.Services.Find("magpie").Instructions = *changes.TranslationInstructions
+			cfg.Services.Find("magpie").Prompt = *changes.Prompt
 			return ServiceSaveResult{}, nil
 		},
 		Credentials: func(string) (CredentialStatus, error) { return CredentialStatus{}, errors.New("locked") },
@@ -179,7 +185,7 @@ func TestSettingsCanConfigureMagpieWithLockedKeyring(t *testing.T) {
 	settingsClick(t, tt, "保存配置")
 	waitSettingsIdle(t, v)
 	tt.Frame()
-	if cfg.Services.Find("magpie").Instructions != "brief" {
+	if cfg.Services.Find("magpie").Prompt.Translate != "brief" {
 		t.Fatal("unavailable keyring prevented saving local settings")
 	}
 	settingsClick(t, tt, "删除Magpie")

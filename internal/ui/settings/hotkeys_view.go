@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"sotto/internal/design"
 	"sotto/internal/hotkey"
-	"sotto/internal/ui/shared"
 )
 
 func (v *View) renderHotkeys(c *ui.Context, p settingsPalette) {
@@ -140,20 +139,13 @@ func (v *View) renderHotkeyPicker(c *ui.Context, p settingsPalette, item hotkeyI
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 			selected := draft.Key
 			parts := ui.SelectBase(c, &selected)
-			trigger := parts.Trigger.Label(item.label+"主键").Disabled(busy).MinWidth(100).Padding(6, 10).Radius(6).Background(p.card).Border(1, p.border)
+			trigger := parts.Trigger.Label(item.label + "主键").Disabled(busy).MinWidth(100)
 			trigger.OnChange(func() { v.mu.Lock(); v.hotkeyDraft.Key = selected; v.mu.Unlock() })
-			trigger.Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					label := selected
-					color := p.fg
-					if label == "" {
-						label = "选择主键"
-						color = p.muted
-					}
-					ui.Text(c, label).Grow(1).FontSize(12).TextColor(color)
-					ui.Icon(c, shared.ChevronDown).Size(12, 12).TextColor(p.muted)
-				})
-			})
+			label, color := selected, p.fg
+			if label == "" {
+				label, color = "选择主键", p.muted
+			}
+			renderSelectTrigger(c, p, trigger, label, color)
 			parts.Popup(func(panel ui.Element) {
 				panel.Width(176).Padding(4).Margin(4, 0, 0, 0).Radius(8).Background(p.panel).Border(1, p.border)
 				ui.Scroll(c).Height(180).Children(func() {

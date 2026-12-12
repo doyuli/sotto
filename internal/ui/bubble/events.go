@@ -31,6 +31,7 @@ type BubbleState struct {
 // TranslationUpdateMsg carries cumulative text for one service and request.
 // Streaming is true until completion; Err settles a failure without losing text.
 type TranslationUpdateMsg struct {
+	Mode         config.PromptMode          `json:"mode,omitempty"`
 	Dictionary   *translate.DictionaryEntry `json:"dictionary,omitempty"`
 	MDict        *translate.MDictResult     `json:"mdict,omitempty"`
 	Streaming    bool                       `json:"streaming"`

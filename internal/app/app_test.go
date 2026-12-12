@@ -412,3 +412,22 @@ func TestSnapshotFailureOffersRetryOnlyForTemporaryFailure(t *testing.T) {
 		t.Fatalf("limit=%+v temporary=%+v", limit, temporary)
 	}
 }
+
+func TestCleanupOnlyBlocksTranslation(t *testing.T) {
+	// Markdown-only input can be removed by translation cleanup but still be valid for another task.
+	cfg := config.Default()
+	cfg.Translation.Input.StripMarkdown = true
+	cfg.Services = cfg.Services.WithEnabled("openai", "google")
+	cfg.Services.Find("openai").Prompt.Mode = config.Polish
+	const original = "  ---\n"
+	req, err := prepareServiceRequest(original, "", "", cfg, "")
+	if err != nil || req.Original != original || !errors.Is(req.TranslationErr, translate.ErrEmptySource) {
+		t.Fatalf("request %+v, %v", req, err)
+	}
+	if _, err := prepareServiceRequest(original, "", "", cfg, "google"); !errors.Is(err, translate.ErrEmptySource) {
+		t.Fatalf("translation-only retry: %v", err)
+	}
+	if _, err := prepareServiceRequest(strings.Repeat("x", translate.MaxInputRunes+1), "", "", cfg, "openai"); !errors.Is(err, translate.ErrInputLimit) {
+		t.Fatalf("raw input limit: %v", err)
+	}
+}

@@ -22,7 +22,7 @@ func TestHistoryRetentionConfirmationInSettings(t *testing.T) {
 	r := store.Begin(history.Key{Text: "old", SourceLang: "en", TargetLang: "zh-HANS"}, []string{"deepl", "google"})
 	defer r.Done()
 	for _, provider := range []string{"deepl", "google"} {
-		if ok, err := store.Record(t.Context(), r, provider, "旧译文", history.ResultTranslation); !ok || err != nil {
+		if ok, err := store.Record(t.Context(), r, history.Task{Provider: provider}, "旧译文", history.ResultText); !ok || err != nil {
 			t.Fatalf("fixture: %v, %v", ok, err)
 		}
 	}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"sotto/internal/config"
 	"sotto/internal/selection"
 )
 
@@ -142,5 +143,30 @@ func TestReplacementFeedbackAvoidsRetryForUnconfirmedWrite(t *testing.T) {
 	err := errors.Join(selection.ErrReplacementUnconfirmed, clipboardErr)
 	if got := replacementErrorMessage(err); got != "未能确认替换结果，请检查原应用" {
 		t.Fatalf("unconfirmed write reported %q", got)
+	}
+}
+
+func TestBubblePromptActions(t *testing.T) {
+	// A summary should not replace the selection or use the translation target voice.
+	cfg := testBubbleConfig()
+	cfg.Services = cfg.Services.WithEnabled("openai", "zhipu")
+	var written, spoken string
+	v := newBubbleView(1, cfg, bubbleViewActions{
+		replaceText: func(_ string, _ int64, text string) { written = text },
+		speakText:   func(_, lang string, _ func(error)) func() { spoken = lang; return func() {} },
+	})
+	v.applyState(BubbleState{SessionID: "s", ShowID: 1, ReqID: "run", Trigger: "selection", CanReplace: true, Text: "input", Settings: cfg}, false)
+	v.applyMeta(RunMetaMsg{ReqID: "run", Services: []string{"openai", "zhipu"}, TargetLang: "zh-HANS"})
+	v.applyResult(TranslationUpdateMsg{ReqID: "run", Service: "openai", Mode: config.Summarize, Text: "Short answer"})
+	v.applyResult(TranslationUpdateMsg{ReqID: "run", Service: "zhipu", Mode: config.Polish, Text: "Polished answer"})
+	tt := ui.NewTester(v.render, 480, 700)
+	if err := tt.Click("朗读 OpenAI · 总结"); err != nil || spoken != "en" {
+		t.Fatalf("speech: %s %v", spoken, err)
+	}
+	if _, ok := tt.Find("替换原文（OpenAI · 总结）"); ok {
+		t.Fatal("summary offered replacement")
+	}
+	if err := tt.Click("替换原文（智谱 · 润色）"); err != nil || written != "Polished answer" {
+		t.Fatalf("replacement: %q %v", written, err)
 	}
 }

@@ -19,6 +19,8 @@ import (
 
 // Request is one translation to fan out to every enabled service.
 type Request struct {
+	Original        string // original input for whole-document tasks
+	TranslationErr  error  // cleanup failure isolated from whole-document tasks
 	Text            string
 	SourceLang      string // app-internal code, "auto" to detect
 	TargetLang      string // app-internal code
@@ -29,13 +31,14 @@ type Request struct {
 // Result is one service's answer. Err carries a user-facing message from
 // UserMessage when the service failed.
 type Result struct {
-	Dictionary   *DictionaryEntry `json:"dictionary,omitempty"`
-	MDict        *MDictResult     `json:"mdict,omitempty"`
-	Streaming    bool             `json:"streaming"` // true until the terminal result
-	Service      string           `json:"service"`
-	Text         string           `json:"text"`
-	DetectedLang string           `json:"detectedLang"`
-	Err          string           `json:"err"`
+	Mode         config.PromptMode `json:"mode,omitempty"`
+	Dictionary   *DictionaryEntry  `json:"dictionary,omitempty"`
+	MDict        *MDictResult      `json:"mdict,omitempty"`
+	Streaming    bool              `json:"streaming"` // true until the terminal result
+	Service      string            `json:"service"`
+	Text         string            `json:"text"`
+	DetectedLang string            `json:"detectedLang"`
+	Err          string            `json:"err"`
 }
 
 // KeyStore reads service credentials, by the names in internal/keys.
@@ -115,10 +118,10 @@ func Configured(cfg config.Settings, k KeyStore) []string {
 	return out
 }
 
-// EnabledProviders follows the configured card order, excluding the dictionary.
+// EnabledProviders lists translation candidates for the minimal overlay in card order.
 func EnabledProviders(settings config.ServiceSettings) []Translator {
 	return slices.DeleteFunc(enabledTranslators(translatorsFor(settings, nil), settings), func(service Translator) bool {
-		return service.Name() == "dictionary"
+		return service.Name() == "dictionary" || settings.PromptFor(service.Name()).Mode != config.Translate
 	})
 }
 
@@ -149,24 +152,42 @@ func Test(ctx context.Context, name string, cfg config.Settings, k KeyStore) err
 
 // RunWith runs the configured members of the supplied service list.
 func RunWith(ctx context.Context, all []Translator, cfg config.Settings, k KeyStore, req Request, emit func(Result)) {
-	parts, inputErr := prepareParts(req.Text)
+	chunks, translationErr := prepareParts(req.Text)
+	if req.TranslationErr != nil {
+		translationErr = req.TranslationErr
+	}
+	original := req.Original
+	if original == "" {
+		original = req.Text
+	}
+	rawErr := ValidateInput(original)
 	var wg sync.WaitGroup
 	for _, t := range enabledTranslators(all, cfg.Services) {
+		mode := cfg.Services.PromptFor(t.Name()).Mode
+		// Keep streamed snapshots, failures and terminal results tied to the same task.
+		publish := func(result Result) {
+			result.Mode = mode
+			emit(result)
+		}
+		parts, inputErr := chunks, translationErr
+		if mode != config.Translate {
+			parts, inputErr = []string{original}, rawErr
+		}
 		if inputErr != nil {
 			if ctx.Err() == nil {
-				emit(Result{Service: t.Name(), Err: UserMessage(inputErr)})
+				publish(Result{Service: t.Name(), Err: UserMessage(inputErr)})
 			}
 			continue
 		}
 		if err := credentialError(k, t.Name()); err != nil {
 			if ctx.Err() == nil {
-				emit(Result{Service: t.Name(), Err: UserMessage(err)})
+				publish(Result{Service: t.Name(), Err: UserMessage(err)})
 			}
 			continue
 		}
 		if !t.Available(k, cfg) {
 			if ctx.Err() == nil {
-				emit(Result{Service: t.Name(), Err: UserMessage(ErrNotConfigured)})
+				publish(Result{Service: t.Name(), Err: UserMessage(ErrNotConfigured)})
 			}
 			continue
 		}
@@ -174,7 +195,7 @@ func RunWith(ctx context.Context, all []Translator, cfg config.Settings, k KeySt
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			progress, stopProgress := streamProgressWithPrefix(ctx, emit)
+			progress, stopProgress := streamProgressWithPrefix(ctx, publish)
 			res, err := translateParts(ctx, t, req, k, cfg, parts, progress)
 			// Stop scheduled partials before the terminal result can enable actions.
 			stopProgress()
@@ -185,7 +206,7 @@ func RunWith(ctx context.Context, all []Translator, cfg config.Settings, k KeySt
 				res.Service, res.Err, res.Streaming = t.Name(), UserMessage(err), false
 			}
 			if ctx.Err() == nil {
-				emit(res)
+				publish(res)
 			}
 		}()
 	}
@@ -245,7 +266,7 @@ func streamProgressWithPrefix(ctx context.Context, emit func(Result)) (func(stri
 	return progress, stop
 }
 
-// translateParts sends the shared source chunks sequentially and joins their
+// translateParts sends the selected source chunks sequentially and joins their
 // results, preserving completed output when a later request fails.
 func translateParts(ctx context.Context, t Translator, req Request, k KeyStore, cfg config.Settings, parts []string, emit func(string, Result)) (Result, error) {
 	if len(parts) > 1 {

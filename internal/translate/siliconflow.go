@@ -45,12 +45,10 @@ func (s SiliconFlow) translate(ctx context.Context, req Request, k KeyStore, cfg
 	if model == "" {
 		model = config.DefaultSiliconFlowModel
 	}
-	instructions := cfg.TranslationInstructionsFor(s.Name())
-	var messages []map[string]string
-	if strings.TrimPrefix(model, "Pro/") == config.DefaultSiliconFlowModel {
-		messages = []map[string]string{{"role": "user", "content": hunyuanTranslationPrompt(req, target, instructions)}}
-	} else {
-		messages = translationMessages(req, target, instructions)
+	mode := cfg.Services.PromptFor(s.Name()).Mode
+	messages, err := promptMessages(req, target, s.Name(), cfg)
+	if err != nil {
+		return Result{}, err
 	}
 	payload := map[string]any{
 		"model":       model,
@@ -71,8 +69,8 @@ func (s SiliconFlow) translate(ctx context.Context, req Request, k KeyStore, cfg
 	}
 	choice, err := requestChatCompletion(ctx, s.Client, endpoint, key, payload, service, stream, func(text string) {
 		if emit != nil {
-			emit(Result{Service: s.Name(), Text: strings.TrimSpace(text), Streaming: true})
+			emit(chatResult(s.Name(), mode, text, true))
 		}
 	})
-	return Result{Service: s.Name(), Text: strings.TrimSpace(choice.Message.Content)}, err
+	return chatResult(s.Name(), mode, choice.Message.Content, false), err
 }

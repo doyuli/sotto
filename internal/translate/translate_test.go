@@ -228,3 +228,18 @@ func TestLanguageMapping(t *testing.T) {
 		t.Errorf("unknown detected language should map to empty, got %q", got)
 	}
 }
+
+func TestFanOutPreservesWholeDocument(t *testing.T) {
+	// A summary must see the complete original, even alongside a chunked translation.
+	cfg := config.Default()
+	cfg.Services = cfg.Services.WithEnabled("google", "openai", "zhipu")
+	cfg.Services.Find("openai").Prompt.Mode = config.Summarize
+	cfg.Services.Find("zhipu").Prompt.Mode = config.Polish
+	google, summary, polish := &recordingTranslator{name: "google"}, &recordingTranslator{name: "openai"}, &recordingTranslator{name: "zhipu"}
+	original := strings.Repeat("## Paragraph\n", 500)
+	cleaned := strings.Repeat("Paragraph ", 500)
+	RunWith(t.Context(), []Translator{google, summary, polish}, cfg, nil, Request{Text: cleaned, Original: original}, func(Result) {})
+	if len(google.texts) < 2 || strings.Join(google.texts, "") != cleaned || !reflect.DeepEqual(summary.texts, []string{original}) || !reflect.DeepEqual(polish.texts, summary.texts) {
+		t.Fatalf("requests: %d %d %d", len(google.texts), len(summary.texts), len(polish.texts))
+	}
+}

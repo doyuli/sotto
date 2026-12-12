@@ -73,10 +73,10 @@ func (v *View) renderBackupForm(c *ui.Context, p settingsPalette) {
 					})
 				}
 				if form.file != nil || form.includeKeys {
-					ui.TextInput(c.Key("password"), &form.password).Label("备份密码").Placeholder("备份密码").Password().FillWidth()
+					settingsTextInput(c.Key("password"), &form.password).Label("备份密码").Placeholder("备份密码").Password().FillWidth()
 				}
 				if form.file == nil && form.includeKeys {
-					ui.TextInput(c.Key("repeat"), &form.repeat).Label("确认密码").Placeholder("确认密码").Password().FillWidth()
+					settingsTextInput(c.Key("repeat"), &form.repeat).Label("确认密码").Placeholder("确认密码").Password().FillWidth()
 					ui.Text(c, fmt.Sprintf("密码至少 %d 个字符，恢复时需输入此密码", config.BackupPasswordMin)).FillWidth().FontSize(12).TextColor(p.muted)
 				}
 			})

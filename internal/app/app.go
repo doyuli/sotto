@@ -210,7 +210,7 @@ func (a *application) updateSettings(s config.Settings) error {
 	defer a.configWriteMu.Unlock()
 
 	current := a.settings()
-	s.Translation.Mode = current.Translation.Mode
+	s.Translation.DisplayMode = current.Translation.DisplayMode
 	s.Translation.Instructions = current.Translation.Instructions
 	s.App.OpenAtLogin = current.App.OpenAtLogin
 	s.History = current.History
@@ -886,7 +886,7 @@ func (a *application) runTranslation(win *mygo.Window, req bubble.RunReq) {
 	}
 	cfg := a.settings()
 
-	request, inputErr := prepareTranslationRequest(req.Text, req.SourceLang, req.TargetLang, cfg)
+	request, inputErr := prepareServiceRequest(req.Text, req.SourceLang, req.TargetLang, cfg, req.Service)
 	if inputErr == nil {
 		// Resolve the actual request before publishing metadata or starting I/O.
 		req.SourceLang, req.TargetLang = request.SourceLang, request.TargetLang
@@ -945,7 +945,7 @@ func (a *application) bubbleResultHandler(ctx context.Context, record *history.R
 			return
 		}
 		accepted := push(bubble.TranslationUpdateMsg{
-			ReqID: reqID, Service: res.Service, Text: res.Text, DetectedLang: res.DetectedLang,
+			ReqID: reqID, Service: res.Service, Mode: res.Mode, Text: res.Text, DetectedLang: res.DetectedLang,
 			Err: res.Err, Streaming: res.Streaming, Dictionary: res.Dictionary, MDict: res.MDict,
 		})
 		if accepted && record != nil {
@@ -953,11 +953,32 @@ func (a *application) bubbleResultHandler(ctx context.Context, record *history.R
 			if text == "" {
 				return
 			}
-			service := res.Service
+			task := history.Task{Provider: res.Service, Mode: res.Mode}
 			// Once accepted, dismissing the bubble no longer owns the history write.
-			writes.Go(func() { a.writeHistoryResult(context.WithoutCancel(ctx), record, service, text, kind) })
+			writes.Go(func() { a.writeHistoryResult(context.WithoutCancel(ctx), record, task, text, kind) })
 		}
 	}
+}
+
+// Cleanup errors belong to translation cards. Other tasks can still use the original.
+func prepareServiceRequest(text, source, target string, cfg config.Settings, only string) (translate.Request, error) {
+	request, err := prepareTranslationRequest(text, source, target, cfg)
+	if err == nil {
+		request.Original = text
+		return request, nil
+	}
+	if translate.ValidateInput(text) == nil && strings.TrimSpace(text) != "" {
+		for _, service := range cfg.Services {
+			if service.Enabled && (only == "" || only == service.ID) && service.Prompt.Mode != config.Translate {
+				_, dominant := langdetect.Detect(text)
+				if source == "" {
+					source = "auto"
+				}
+				return translate.Request{Original: text, SourceLang: source, TargetLang: resolveTarget(dominant, target, cfg.Translation.TargetLanguage), TranslationErr: err}, nil
+			}
+		}
+	}
+	return request, err
 }
 
 func prepareTranslationRequest(text, source, target string, cfg config.Settings) (translate.Request, error) {

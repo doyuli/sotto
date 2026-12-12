@@ -21,7 +21,7 @@ func TestBackupRoundTrip(t *testing.T) {
 	cfg.Hotkeys.OcrText = "Ctrl+Shift+K"
 	cfg.Services = append(cfg.Services, Service{ID: "openai-relay", Provider: "openai-compatible", Name: "Relay", ServiceOptions: ServiceOptions{Model: "custom"}})
 	cfg.Services = cfg.Services.WithEnabled("openai-relay")
-	cfg.Services.Find("openai-relay").Instructions = "Keep code unchanged"
+	cfg.Services.Find("openai-relay").Prompt = PromptSettings{Mode: Custom, Translate: "Keep code unchanged", Polish: "Formal", Summarize: "Brief", Custom: "Explain {{text}} in {{target}}"}
 	cfg = Normalize(cfg)
 	const password = "备份密码六位"
 	const secret = "synthetic-service-credential"
@@ -286,7 +286,7 @@ func TestBackupRejectsPartialSettings(t *testing.T) {
 func TestPlainBackupReturnsIndependentSettings(t *testing.T) {
 	// An edit made during a restore attempt must not change a subsequent attempt.
 	cfg := Default()
-	cfg.Services.Find("openai").Instructions = "original"
+	cfg.Services.Find("openai").Prompt.Translate = "original"
 	path := filepath.Join(t.TempDir(), "saved.sotto-backup")
 	if err := SaveBackup(path, cfg, nil, ""); err != nil {
 		t.Fatal(err)
@@ -301,9 +301,42 @@ func TestPlainBackupReturnsIndependentSettings(t *testing.T) {
 	}
 	first.Translation.CopyFormats[0] = "edited"
 	first.Services[0].ID = "edited"
-	first.Services.Find("openai").Instructions = ""
+	first.Services.Find("openai").Prompt.Translate = ""
 	next, _, err := file.Decode("")
 	if err != nil || !reflect.DeepEqual(next, cfg) {
 		t.Fatalf("restore reused mutable settings: %+v (%v)", next, err)
+	}
+}
+
+func TestInvalidPromptOnlyBlocksAffectedServiceAndRestore(t *testing.T) {
+	// A prompt error in a hand-edited file must not send the entire settings document through damaged-file recovery.
+	cfg := Default()
+	cfg.Services.Find("openai").Prompt = PromptSettings{Mode: Custom, Translate: "saved"}
+	cfg.Translation.TargetLanguage = "de"
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := Save(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(path)
+	if err != nil || got.Translation.TargetLanguage != "de" || got.Services.PromptFor("openai").Translate != "saved" || got.Services.Find("openai").ValidatePrompt() == nil {
+		t.Fatalf("unexpected load: %v %v", got, err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := decodeBackupSettings(data); err == nil {
+		t.Fatal("invalid custom prompt accepted for restore")
+	}
+	// A failed export must leave the previous recovery point usable.
+	backup := filepath.Join(t.TempDir(), "previous."+BackupExtension)
+	if err := SaveBackup(backup, Default(), nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveBackup(backup, got, nil, ""); err == nil {
+		t.Fatal("exported an unrestorable backup")
+	}
+	if _, err := OpenBackup(backup); err != nil {
+		t.Fatalf("lost the existing backup: %v", err)
 	}
 }

@@ -19,6 +19,7 @@ import (
 
 	"sotto/internal/config"
 	"sotto/internal/keys"
+	"sotto/internal/translate"
 	"sotto/internal/ui/shared"
 )
 
@@ -355,7 +356,7 @@ func TestSettingsViewGeneralTab(t *testing.T) {
 			mu.Lock()
 			defer mu.Unlock()
 			s.App.OpenAtLogin = current.App.OpenAtLogin
-			s.Translation.Mode = current.Translation.Mode
+			s.Translation.DisplayMode = current.Translation.DisplayMode
 			current = s
 			saved = append(saved, s)
 			return nil
@@ -1059,12 +1060,12 @@ func TestSettingsServiceTranslationInstructions(t *testing.T) {
 		GetSettings: func() config.Settings { return current },
 		SaveService: func(name string, changes ServiceChanges) (ServiceSaveResult, error) {
 			writes++
-			if changes.TranslationInstructions == nil {
+			if changes.Prompt == nil {
 				t.Error("service save did not include the instruction edit")
 				return ServiceSaveResult{}, nil
 			}
 			current = current.Clone()
-			current.Services.Find(name).Instructions = *changes.TranslationInstructions
+			current.Services.Find(name).Prompt = *changes.Prompt
 			current = config.Normalize(current)
 			return ServiceSaveResult{}, nil
 		},
@@ -1097,7 +1098,7 @@ func TestSettingsServiceTranslationInstructions(t *testing.T) {
 	drainSettingsTasks(v)
 	tt.Frame()
 	const openAIInstructions = "将 workspace 译为工作区\n保留标识符"
-	if writes != 1 || current.Services.Find("openai").Instructions != openAIInstructions {
+	if writes != 1 || current.Services.Find("openai").Prompt.Translate != openAIInstructions {
 		t.Fatalf("saved instructions = %v after %d saves", current.Services, writes)
 	}
 	indexName := shared.ServiceName("index-translate")
@@ -1108,8 +1109,8 @@ func TestSettingsServiceTranslationInstructions(t *testing.T) {
 	click("保存配置")
 	drainSettingsTasks(v)
 	tt.Frame()
-	if writes != 2 || current.Services.Find("index-translate").Instructions != indexInstructions ||
-		current.Services.Find("openai").Instructions != openAIInstructions {
+	if writes != 2 || current.Services.Find("index-translate").Prompt.Translate != indexInstructions ||
+		current.Services.Find("openai").Prompt.Translate != openAIInstructions {
 		t.Fatalf("editing the second service changed another service's instructions: %v", current.Services)
 	}
 	click("OpenAI")
@@ -1118,7 +1119,7 @@ func TestSettingsServiceTranslationInstructions(t *testing.T) {
 	tt.Key(0, ui.KeyBackspace)
 	click("保存配置")
 	drainSettingsTasks(v)
-	if writes != 3 || current.Services.InstructionsFor("index-translate") != indexInstructions || current.Services.InstructionsFor("openai") != "" {
+	if writes != 3 || current.Services.PromptFor("index-translate").Translate != indexInstructions || current.Services.PromptFor("openai").Translate != "" {
 		t.Fatalf("clearing OpenAI changed the wrong instructions: %v", current.Services)
 	}
 }
@@ -2787,7 +2788,7 @@ func TestSettingsServiceSaveFitsSmallWorkArea(t *testing.T) {
 	v := NewView(TabServices, config.Default(), Actions{
 		Credentials: func(string) (CredentialStatus, error) { return CredentialStatus{}, nil },
 		SaveService: func(_ string, changes ServiceChanges) (ServiceSaveResult, error) {
-			saved <- *changes.TranslationInstructions
+			saved <- changes.Prompt.Translate
 			return ServiceSaveResult{}, nil
 		},
 	})
@@ -2856,5 +2857,110 @@ func TestSettingsAddCatalogShowsCredentialStatusAndRetry(t *testing.T) {
 	tt.Frame()
 	if _, ok := tt.Find("配置DeepL"); !ok {
 		t.Fatal("retrying credentials inside Add Service dialog did not reveal DeepL")
+	}
+}
+
+func TestPromptModeEditorLayout(t *testing.T) {
+	// Showing the template picker used to move the editor and its variable buttons.
+	cfg := testSettingsConfig()
+	cfg.Services = cfg.Services.WithEnabled("index-translate", "openai").Reorder("index-translate", "openai")
+	v := NewView(TabServices, cfg, Actions{
+		Credentials: func(string) (CredentialStatus, error) { return CredentialStatus{Stored: []string{keys.OpenAIKey}}, nil },
+	})
+	defer v.Dispose()
+	waitSettingsIdle(t, v)
+	tt := ui.NewTester(v.Render, 820, 800)
+	tt.Frame()
+	bounds := func(label string) ui.Rect {
+		t.Helper()
+		rect, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("missing control %q", label)
+		}
+		return rect
+	}
+	bilibili := bounds(serviceInstructionsEditor)
+	settingsClick(t, tt, "OpenAI")
+	editor := bounds(serviceInstructionsEditor)
+	if editor.H != bilibili.H {
+		t.Fatalf("OpenAI editor height %v differs from Bilibili %v", editor.H, bilibili.H)
+	}
+	variable := bounds("插入{{text}}")
+	for _, step := range []struct{ click, editor string }{
+		{"润色模式", "编辑润色补充指令"},
+		{"总结模式", "编辑总结补充指令"},
+		{"自定义模式", "编辑自定义提示词"},
+		{"填入内置模板", "编辑自定义提示词"},
+		{"翻译模板", "编辑自定义提示词"},
+		{"翻译模式", serviceInstructionsEditor},
+	} {
+		settingsClick(t, tt, step.click)
+		if got := bounds(step.editor); got != editor {
+			t.Fatalf("editor after %s: %+v, want %+v", step.click, got, editor)
+		}
+		if got := bounds("插入{{text}}"); got.Y != variable.Y {
+			t.Fatalf("variable button moved after %s: %v -> %v", step.click, variable.Y, got.Y)
+		}
+	}
+}
+
+func TestPromptModeDraftsAndVariables(t *testing.T) {
+	// Switching modes used to share a single instruction field. Each draft must survive saving the other modes.
+	cfg := testSettingsConfig()
+	cfg.Services = cfg.Services.WithEnabled("openai").Reorder("openai")
+	v := NewView(TabServices, cfg, Actions{
+		GetSettings: func() config.Settings { return cfg },
+		Credentials: func(string) (CredentialStatus, error) {
+			return CredentialStatus{Stored: []string{keys.OpenAIKey}, Configured: []string{"openai"}}, nil
+		},
+		SaveService: func(name string, changes ServiceChanges) (ServiceSaveResult, error) {
+			cfg = cfg.Clone()
+			cfg.Services.Find(name).Prompt = *changes.Prompt
+			return ServiceSaveResult{}, nil
+		},
+	})
+	defer v.Dispose()
+	waitSettingsIdle(t, v)
+	tt := ui.NewTester(v.Render, 980, 800)
+	click := func(label string) { settingsScrollClick(t, tt, label, 980, 800) }
+	click("OpenAI")
+	click("编辑自定义翻译指令")
+	tt.Type("术语")
+	click("润色模式")
+	click("编辑润色补充指令")
+	tt.Type("商务语气")
+	click("总结模式")
+	click("编辑总结补充指令")
+	tt.Type("使用")
+	click("插入{{target}}")
+	tt.Type("总结")
+	click("自定义模式")
+	click("编辑自定义提示词")
+	tt.Type("解释")
+	click("插入{{text}}")
+	click("润色模式")
+	click("保存配置")
+	drainSettingsTasks(v)
+	tt.Frame()
+	want := config.PromptSettings{Mode: config.Polish, Translate: "术语", Polish: "商务语气", Summarize: "使用{{target}}总结", Custom: "解释{{text}}"}
+	if got := cfg.Services.Find("openai").Prompt; got != want {
+		t.Fatalf("saved %+v, want %+v", got, want)
+	}
+	click("自定义模式")
+	click("填入内置模板")
+	click("翻译模板")
+	tt.Key(ui.Cmd, ui.KeyZ)
+	if input, ok := tt.AccessByRole(ui.RoleTextField, "编辑自定义提示词"); !ok || input.Value != want.Custom {
+		t.Fatalf("undo template replacement: got %q, want %q", input.Value, want.Custom)
+	}
+	click("填入内置模板")
+	click("总结模板")
+	click("保存配置")
+	drainSettingsTasks(v)
+	tt.Frame()
+	want.Mode = config.Custom
+	want.Custom = translate.BuiltinTemplate(config.Summarize)
+	if got := cfg.Services.Find("openai").Prompt; got != want {
+		t.Fatalf("saved template %+v, want %+v", got, want)
 	}
 }

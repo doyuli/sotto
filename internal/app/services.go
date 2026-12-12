@@ -103,11 +103,14 @@ func (s ConfigSvc) SaveService(name string, changes settings.ServiceChanges) (se
 		}
 		*model = strings.TrimSpace(*changes.Model)
 	}
-	if changes.TranslationInstructions != nil {
+	if changes.Prompt != nil {
 		if !config.SupportsTranslationInstructions(name) {
 			return settings.ServiceSaveResult{}, errors.New("该服务不支持自定义翻译指令")
 		}
-		item.Instructions = *changes.TranslationInstructions
+		item.Prompt = *changes.Prompt
+	}
+	if err := item.ValidatePrompt(); err != nil {
+		return settings.ServiceSaveResult{}, err
 	}
 	allowed := keys.ForServices(name)
 	for key := range changes.Credentials {
@@ -121,7 +124,7 @@ func (s ConfigSvc) SaveService(name string, changes settings.ServiceChanges) (se
 	}
 
 	disabled := previous.Services.IsEnabled(name) && !next.Services.IsEnabled(name)
-	optionsChanged := changes.Create || changes.Name != nil || changes.BaseURL != nil || changes.Port != nil || changes.Model != nil || changes.TranslationInstructions != nil
+	optionsChanged := changes.Create || changes.Name != nil || changes.BaseURL != nil || changes.Port != nil || changes.Model != nil || changes.Prompt != nil
 	if err := a.commitService(next, optionsChanged || disabled, changes.Credentials); err != nil {
 		return settings.ServiceSaveResult{}, err
 	}

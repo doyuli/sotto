@@ -62,13 +62,13 @@ type Actions struct {
 // ServiceChanges contains only edited fields. Nil options are unchanged,
 // empty options restore defaults, and empty credential values remove credentials.
 type ServiceChanges struct {
-	Create                  bool
-	Name                    *string
-	BaseURL                 *string
-	Port                    *string
-	Model                   *string
-	TranslationInstructions *string
-	Credentials             map[string]string
+	Create      bool
+	Name        *string
+	BaseURL     *string
+	Port        *string
+	Model       *string
+	Prompt      *config.PromptSettings
+	Credentials map[string]string
 }
 
 type ServiceSaveResult struct {
@@ -76,12 +76,12 @@ type ServiceSaveResult struct {
 }
 
 type serviceDraft struct {
-	name                    *string
-	baseURL                 *string
-	port                    *string
-	model                   *string
-	translationInstructions *string
-	credentials             map[string]credentialDraft
+	name        *string
+	baseURL     *string
+	port        *string
+	model       *string
+	prompt      *config.PromptSettings
+	credentials map[string]credentialDraft
 }
 
 type credentialDraft struct {
@@ -679,10 +679,10 @@ func credentialFieldsFor(name string) []serviceCredentialField {
 func (v *View) needsServiceSetupLocked(name string) bool {
 	services := v.settings.Services
 	if name == "magpie" {
-		return v.magpie.gateway.Port == 0 && services.MagpieOptions() == (config.MagpieOptions{}) && services.InstructionsFor(name) == "" && !services.IsEnabled(name)
+		return v.magpie.gateway.Port == 0 && services.MagpieOptions() == (config.MagpieOptions{}) && services.PromptFor(name) == (config.PromptSettings{}) && !services.IsEnabled(name)
 	}
 	if config.IsOpenAICompatibleID(name) {
-		configured := services.HasCustomOpenAIOptions() || services.InstructionsFor("openai") != "" || services.IsEnabled("openai")
+		configured := services.HasCustomOpenAIOptions() || services.PromptFor("openai") != (config.PromptSettings{}) || services.IsEnabled("openai")
 		if name != "openai" || configured {
 			return false
 		}
@@ -774,7 +774,7 @@ func (v *View) canDeleteServiceLocked(name string) bool {
 		return false
 	}
 	if name == "magpie" {
-		return v.settings.Services.MagpieOptions() != (config.MagpieOptions{}) || v.settings.Services.InstructionsFor(name) != ""
+		return v.settings.Services.MagpieOptions() != (config.MagpieOptions{}) || v.settings.Services.PromptFor(name) != (config.PromptSettings{})
 	}
 	if v.settings.Services.IsOpenAICompatible(name) {
 		return true
@@ -805,7 +805,7 @@ func (v *View) canEditServiceLocked(name string) bool {
 }
 
 func (v *View) updateServiceDraftLocked(name string, draft serviceDraft) {
-	if draft.name == nil && draft.baseURL == nil && draft.port == nil && draft.model == nil && draft.translationInstructions == nil && len(draft.credentials) == 0 {
+	if draft.name == nil && draft.baseURL == nil && draft.port == nil && draft.model == nil && draft.prompt == nil && len(draft.credentials) == 0 {
 		delete(v.serviceDrafts, name)
 	} else {
 		v.serviceDrafts[name] = draft
@@ -867,15 +867,18 @@ func (v *View) editServiceModel(name, value string) {
 	v.updateServiceDraftLocked(name, draft)
 }
 
-func (v *View) editServiceTranslationInstructions(name, value string) {
+func (v *View) editServicePrompt(name string, value config.PromptSettings) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if !v.canEditServiceLocked(name) || !config.SupportsTranslationInstructions(name) {
 		return
 	}
-	saved := v.settings.Services.InstructionsFor(name)
+	saved := v.settings.Services.PromptFor(name)
 	draft := v.serviceDrafts[name]
-	draft.translationInstructions = changedOption(value, saved)
+	draft.prompt = nil
+	if value != saved {
+		draft.prompt = &value
+	}
 	v.updateServiceDraftLocked(name, draft)
 }
 
@@ -962,7 +965,7 @@ func (v *View) saveService(name string) {
 	changes := ServiceChanges{
 		Create: create,
 		Name:   draft.name, BaseURL: draft.baseURL, Port: draft.port, Model: draft.model,
-		TranslationInstructions: draft.translationInstructions,
+		Prompt: draft.prompt,
 	}
 	if len(draft.credentials) != 0 {
 		changes.Credentials = make(map[string]string, len(draft.credentials))

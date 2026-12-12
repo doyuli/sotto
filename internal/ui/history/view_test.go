@@ -18,7 +18,6 @@ import (
 	"sotto/internal/history"
 	"sotto/internal/naming"
 	"sotto/internal/translate"
-	"sotto/internal/ui/shared"
 )
 
 type harness struct {
@@ -36,6 +35,7 @@ type harness struct {
 	closed         int
 	copyErr        error
 	onRetry        func(context.Context, history.Entry, string) error
+	cfg            config.Settings
 	providers      []string
 	openedServices int
 }
@@ -52,7 +52,7 @@ func newHarness(t *testing.T) *harness {
 
 func newHarnessWithDirectory(t *testing.T, directory func() (string, error)) *harness {
 	t.Helper()
-	h := &harness{t: t, now: time.Date(2026, 11, 24, 10, 42, 0, 0, time.Local),
+	h := &harness{t: t, cfg: config.Default(), now: time.Date(2026, 11, 24, 10, 42, 0, 0, time.Local),
 		providers: []string{"deepl", "google", "youdao"}}
 	h.store = history.New(history.Policy{Enabled: true}, func() time.Time { return h.now })
 	t.Cleanup(func() { _ = h.store.Close() })
@@ -78,11 +78,16 @@ func newHarnessWithDirectory(t *testing.T, directory func() (string, error)) *ha
 			h.speechDone = append(h.speechDone, done)
 			return func() { h.speechStops++ }
 		},
-		Close:              func() { h.closed++ },
-		OpenServices:       func() { h.openedServices++ },
-		Options:            func() ([]string, []string) { return h.providers, naming.Styles },
+		Close:        func() { h.closed++ },
+		OpenServices: func() { h.openedServices++ },
+		GetSettings: func() config.Settings {
+			cfg := h.cfg
+			cfg.Services = cfg.Services.WithEnabled(h.providers...).Reorder(h.providers...)
+			return cfg
+		},
 		DictionaryEligible: func(e history.Entry) bool { return translate.AllowsEnglishLookup(e.Text, e.SourceLang) },
-		Retry: func(e history.Entry, provider string) (RetryResult, error) {
+		Retry: func(e history.Entry, task history.Task) (RetryResult, error) {
+			provider := task.Provider
 			return RetryResult{}, h.onRetry(h.t.Context(), e, provider)
 		},
 	}, func() time.Time { return h.now })
@@ -95,7 +100,7 @@ func (h *harness) put(text string, translations ...string) {
 	r := h.store.Begin(history.Key{Text: text, SourceLang: "en", TargetLang: "zh-HANS"}, order)
 	defer r.Done()
 	for i, value := range translations {
-		if ok, err := h.store.Record(h.t.Context(), r, order[i], value, history.ResultTranslation); err != nil || !ok {
+		if ok, err := h.store.Record(h.t.Context(), r, history.Task{Provider: order[i]}, value, history.ResultText); err != nil || !ok {
 			h.t.Fatalf("fixture write: %v, %v", ok, err)
 		}
 	}
@@ -233,12 +238,11 @@ func TestHistoryCustomProviderLabelAndCopyAfterRemoval(t *testing.T) {
 	// Labels follow configuration changes while copy and retry stay keyed by provider ID.
 	const id = "openai-relay"
 	h := newHarness(t)
-	services := config.ServiceSettings{config.NewOpenAICompatibleService(id)}
-	services[0].Name = "First name"
-	h.view.actions.ServiceName = func(id string) string { return shared.ServiceDisplayName(services, id) }
+	h.cfg.Services = config.ServiceSettings{config.NewOpenAICompatibleService(id)}
+	h.cfg.Services[0].Name = "First name"
 	h.providers = []string{id}
 	r := h.store.Begin(history.Key{Text: "hello", SourceLang: "en", TargetLang: "ja"}, h.providers)
-	ok, err := h.store.Record(t.Context(), r, id, "こんにちは", history.ResultTranslation)
+	ok, err := h.store.Record(t.Context(), r, history.Task{Provider: id}, "こんにちは", history.ResultText)
 	r.Done()
 	if !ok || err != nil {
 		t.Fatalf("fixture: %t, %v", ok, err)
@@ -247,10 +251,10 @@ func TestHistoryCustomProviderLabelAndCopyAfterRemoval(t *testing.T) {
 	if !h.ui.HasText("First name") {
 		t.Fatal("saved result did not use its custom display name")
 	}
-	services[0].Name = "New name"
+	h.cfg.Services[0].Name = "New name"
 	h.ui.Frame()
 	h.click("复制 New name 译文")
-	services.RemoveOrReset(id)
+	h.cfg.Services.RemoveOrReset(id)
 	h.providers = nil
 	h.ui.Frame()
 	if _, ok := h.ui.Find("重译 OpenAI 兼容 译文"); ok {
@@ -298,13 +302,13 @@ func TestHistorySpeaksCurrentOriginalTranslationAndHeadword(t *testing.T) {
 	h := newHarness(t)
 	h.put("water", "水")
 	request := h.store.Begin(history.Key{Text: "water", SourceLang: "en", TargetLang: "zh-HANS"}, []string{"youdaoweb"})
-	if ok, err := h.store.Record(t.Context(), request, "youdaoweb", "water\n英 /ˈwɔːtə/  美 /ˈwɔːtər/\nn. 水", history.ResultDictionary); err != nil || !ok {
+	if ok, err := h.store.Record(t.Context(), request, history.Task{Provider: "youdaoweb"}, "water\n英 /ˈwɔːtə/  美 /ˈwɔːtər/\nn. 水", history.ResultDictionary); err != nil || !ok {
 		t.Fatalf("dictionary fixture: %v, %v", ok, err)
 	}
 	request.Done()
 	h.now = h.now.Add(time.Second)
 	request = h.store.Begin(history.Key{Text: "こんにちは", SourceLang: "ja", TargetLang: "en"}, []string{"deepl"})
-	if ok, err := h.store.Record(t.Context(), request, "deepl", "Hello", history.ResultTranslation); err != nil || !ok {
+	if ok, err := h.store.Record(t.Context(), request, history.Task{Provider: "deepl"}, "Hello", history.ResultText); err != nil || !ok {
 		t.Fatalf("translation fixture: %v, %v", ok, err)
 	}
 	request.Done()
@@ -334,7 +338,7 @@ func TestHistorySpeaksImportedHeadwordInSourceLanguage(t *testing.T) {
 		t.Run(tc.source, func(t *testing.T) {
 			h := newHarness(t)
 			r := h.store.Begin(history.Key{Text: tc.word, SourceLang: tc.source, TargetLang: "zh-HANS"}, []string{"dictionary"})
-			if ok, err := h.store.Record(t.Context(), r, "dictionary", tc.word+"\n本地词典：双语词典", history.ResultDictionary); !ok || err != nil {
+			if ok, err := h.store.Record(t.Context(), r, history.Task{Provider: "dictionary"}, tc.word+"\n本地词典：双语词典", history.ResultDictionary); !ok || err != nil {
 				t.Fatalf("record = %t, %v", ok, err)
 			}
 			r.Done()
@@ -586,7 +590,7 @@ func TestHistoryRetryShowsProviderAndCanRetryFailure(t *testing.T) {
 		}
 		request := h.store.Begin(entry.Key, []string{"deepl", "google"})
 		defer request.Done()
-		if saved, err := h.store.Record(ctx, request, provider, "新译文", history.ResultTranslation); err != nil || !saved {
+		if saved, err := h.store.Record(ctx, request, history.Task{Provider: provider}, "新译文", history.ResultText); err != nil || !saved {
 			t.Fatalf("save fixture retry: %v, %v", saved, err)
 		}
 		return nil
@@ -632,7 +636,7 @@ func TestHistoryRetranslatesOnlyChosenSavedProvider(t *testing.T) {
 		}
 		request := h.store.Begin(entry.Key, h.providers)
 		defer request.Done()
-		if saved, err := h.store.Record(ctx, request, provider, "更新后的译文", history.ResultTranslation); err != nil || !saved {
+		if saved, err := h.store.Record(ctx, request, history.Task{Provider: provider}, "更新后的译文", history.ResultText); err != nil || !saved {
 			t.Fatalf("save retranslation: %v, %v", saved, err)
 		}
 		return nil
@@ -661,7 +665,7 @@ func TestHistoryRetryFinishesAfterWindowDismissal(t *testing.T) {
 		}
 		request := h.store.Begin(entry.Key, []string{"deepl", "google"})
 		defer request.Done()
-		if saved, err := h.store.Record(ctx, request, provider, "后台译文", history.ResultTranslation); err != nil || !saved {
+		if saved, err := h.store.Record(ctx, request, history.Task{Provider: provider}, "后台译文", history.ResultText); err != nil || !saved {
 			t.Fatalf("save after dismissal: %v, %v", saved, err)
 		}
 		return nil
@@ -684,9 +688,10 @@ func TestHistoryRetryFinishesAfterWindowDismissal(t *testing.T) {
 func TestHistoryRetryKeepsUnsavedTranslationAfterFailure(t *testing.T) {
 	h := newHarness(t)
 	h.put("old original", "已有译文")
-	h.view.actions.Retry = func(_ history.Entry, provider string) (RetryResult, error) {
+	h.view.actions.Retry = func(_ history.Entry, task history.Task) (RetryResult, error) {
+		provider := task.Provider
 		if provider == "google" {
-			return RetryResult{Text: "临时译文", Type: history.ResultTranslation, Notice: "本次译文未写入翻译历史"}, nil
+			return RetryResult{Text: "临时译文", Type: history.ResultText, Notice: "本次译文未写入翻译历史"}, nil
 		}
 		return RetryResult{}, errors.New("服务暂时不可用")
 	}
@@ -805,7 +810,7 @@ func TestHistorySameOriginalDifferentDirections(t *testing.T) {
 	h.put("apple", "苹果")
 	r := h.store.Begin(history.Key{Text: "apple", SourceLang: "en", TargetLang: "ja"}, []string{"deepl"})
 	defer r.Done()
-	if ok, err := h.store.Record(t.Context(), r, "deepl", "りんご", history.ResultTranslation); err != nil || !ok {
+	if ok, err := h.store.Record(t.Context(), r, history.Task{Provider: "deepl"}, "りんご", history.ResultText); err != nil || !ok {
 		t.Fatal(err)
 	}
 	h.open()
@@ -971,7 +976,7 @@ func TestHistoryResultTypeControlsFormattingWithoutChangingText(t *testing.T) {
 	const text = "Memo\n/ˈmeməʊ/\nn. 备忘录\n示例：write a memo"
 	p := palette{mark: ui.Hex("#d4e6fe")}
 	// Identical multiline text can be a translation or a dictionary entry.
-	for _, resultType := range []history.ResultType{history.ResultTranslation, history.ResultDictionary} {
+	for _, resultType := range []history.ResultType{history.ResultText, history.ResultDictionary} {
 		spans := resultSpans(resultType, text, "MEMO", p)
 		var displayed strings.Builder
 		var matches []string
@@ -1025,7 +1030,7 @@ func TestHistoryFindsAndCopiesBothDictionaryAccents(t *testing.T) {
 	const definition = "water\n" + british + "  美 /ˈwɔːtər/\nn. 水"
 	request := h.store.Begin(history.Key{Text: "water", SourceLang: "en", TargetLang: "zh-HANS"}, []string{provider})
 	defer request.Done()
-	if ok, err := h.store.Record(t.Context(), request, provider, definition, history.ResultDictionary); err != nil || !ok {
+	if ok, err := h.store.Record(t.Context(), request, history.Task{Provider: provider}, definition, history.ResultDictionary); err != nil || !ok {
 		t.Fatalf("dictionary fixture: %v, %v", ok, err)
 	}
 	h.open()
@@ -1045,10 +1050,10 @@ func TestHistoryFindsAndCopiesBothDictionaryAccents(t *testing.T) {
 func TestHistoryCopyOriginalNamingChipsAndToastFeedback(t *testing.T) {
 	h := newHarness(t)
 	r := h.store.Begin(history.Key{Text: "用户名称", SourceLang: "zh-HANS", TargetLang: "en"}, []string{"deepl", "google"})
-	if ok, err := h.store.Record(t.Context(), r, "deepl", "user name", history.ResultTranslation); err != nil || !ok {
+	if ok, err := h.store.Record(t.Context(), r, history.Task{Provider: "deepl"}, "user name", history.ResultText); err != nil || !ok {
 		t.Fatalf("seed deepl: %v, %v", ok, err)
 	}
-	if ok, err := h.store.Record(t.Context(), r, "google", "account name", history.ResultTranslation); err != nil || !ok {
+	if ok, err := h.store.Record(t.Context(), r, history.Task{Provider: "google"}, "account name", history.ResultText); err != nil || !ok {
 		t.Fatalf("seed google: %v, %v", ok, err)
 	}
 	r.Done()
@@ -1073,7 +1078,7 @@ func TestHistoryCopyOriginalNamingChipsAndToastFeedback(t *testing.T) {
 	}
 
 	// Respect configured CopyFormats when provided.
-	h.view.actions.Options = func() ([]string, []string) { return h.providers, []string{naming.Kebab} }
+	h.cfg.Translation.CopyFormats = []string{naming.Kebab}
 	h.ui.Frame()
 	if _, ok := h.ui.Find("下划线：user_name"); ok {
 		t.Fatal("disabled naming format chip is still visible")
@@ -1220,7 +1225,7 @@ func TestHistoryDictionaryProviderRequiresSingleEnglishWord(t *testing.T) {
 		{"memo", "en", "zh-HANS", "备忘录"},
 	} {
 		r := h.store.Begin(history.Key{Text: item.text, SourceLang: item.source, TargetLang: item.target}, []string{"deepl"})
-		if ok, err := h.store.Record(t.Context(), r, "deepl", item.translated, history.ResultTranslation); err != nil || !ok {
+		if ok, err := h.store.Record(t.Context(), r, history.Task{Provider: "deepl"}, item.translated, history.ResultText); err != nil || !ok {
 			t.Fatalf("seed %s: %v, %v", item.text, ok, err)
 		}
 		r.Done()
@@ -1469,7 +1474,7 @@ func TestHistoryNamingChipsSkipLongOrMultilineTranslations(t *testing.T) {
 			h := newHarness(t)
 			req := h.store.Begin(history.Key{Text: "中文输入", SourceLang: "zh-HANS", TargetLang: "en"}, []string{"deepl"})
 			defer req.Done()
-			if ok, err := h.store.Record(t.Context(), req, "deepl", text, history.ResultTranslation); err != nil || !ok {
+			if ok, err := h.store.Record(t.Context(), req, history.Task{Provider: "deepl"}, text, history.ResultText); err != nil || !ok {
 				t.Fatalf("seed English translation: %v, %v", ok, err)
 			}
 			h.open()
@@ -1582,7 +1587,7 @@ func TestHistoryPreview(t *testing.T) {
 	h.now = h.now.Add(time.Second)
 	r := h.store.Begin(history.Key{Text: "memo", SourceLang: "en", TargetLang: "zh-HANS"}, []string{"youdaoweb"})
 	defer r.Done()
-	if ok, err := h.store.Record(t.Context(), r, "youdaoweb", "memo\n英 /ˈmeməʊ/  美 /ˈmemoʊ/\nn. 备忘录\n示例：write a memo", history.ResultDictionary); err != nil || !ok {
+	if ok, err := h.store.Record(t.Context(), r, history.Task{Provider: "youdaoweb"}, "memo\n英 /ˈmeməʊ/  美 /ˈmemoʊ/\nn. 备忘录\n示例：write a memo", history.ResultDictionary); err != nil || !ok {
 		t.Fatalf("dictionary fixture: %v, %v", ok, err)
 	}
 	h.view.Refresh()
@@ -1593,7 +1598,8 @@ func TestHistoryPreview(t *testing.T) {
 	h.ui.Type("memo")
 	h.settle()
 	save("dictionary")
-	h.providers = []string{"google", "youdaoweb"}
+	h.providers = []string{"google", "youdaoweb", "openai"}
+	h.cfg.Services.Find("openai").Prompt.Mode = config.Summarize
 	h.ui.Frame()
 	h.click("换源翻译")
 	save("providers")
@@ -1610,8 +1616,8 @@ func TestHistoryPreview(t *testing.T) {
 	h.now = h.now.Add(time.Second)
 	enReq := h.store.Begin(history.Key{Text: "用户名称", SourceLang: "zh-HANS", TargetLang: "en"}, []string{"deepl", "google"})
 	defer enReq.Done()
-	_, _ = h.store.Record(t.Context(), enReq, "deepl", "user name", history.ResultTranslation)
-	_, _ = h.store.Record(t.Context(), enReq, "google", "account name", history.ResultTranslation)
+	_, _ = h.store.Record(t.Context(), enReq, history.Task{Provider: "deepl"}, "user name", history.ResultText)
+	_, _ = h.store.Record(t.Context(), enReq, history.Task{Provider: "google"}, "account name", history.ResultText)
 	h.click("清空搜索")
 	h.click("折叠 Google")
 	h.click("清空历史")
@@ -1623,4 +1629,45 @@ func TestHistoryPreview(t *testing.T) {
 	h.click("下划线：user_name")
 	h.ui.Advance(200 * time.Millisecond)
 	save("naming-and-toast")
+}
+
+func TestHistoryModeActions(t *testing.T) {
+	// Two answers from the same provider need independent copy, collapse and retry targets.
+	h := newHarness(t)
+	h.providers = []string{"openai"}
+	r := h.store.Begin(history.Key{Text: "original", SourceLang: "en", TargetLang: "zh-HANS"}, h.providers)
+	defer r.Done()
+	summary := history.Task{Provider: "openai", Mode: config.Summarize}
+	for task, text := range map[history.Task]string{{Provider: "openai"}: "译文内容", summary: "Key points"} {
+		if ok, err := h.store.Record(t.Context(), r, task, text, history.ResultText); err != nil || !ok {
+			t.Fatalf("record: %v, %v", ok, err)
+		}
+	}
+	var retried history.Task
+	h.view.actions.Retry = func(_ history.Entry, task history.Task) (RetryResult, error) {
+		retried = task
+		return RetryResult{}, nil
+	}
+	h.open()
+	h.click("复制 OpenAI · 总结 结果")
+	h.click("复制 OpenAI 译文")
+	if !slices.Equal(h.copied, []string{"Key points", "译文内容"}) {
+		t.Fatal(h.copied)
+	}
+	h.click("折叠 OpenAI")
+	if h.ui.HasText("译文内容") || !h.ui.HasText("Key points") {
+		t.Fatalf("collapse changed another task: %v", h.ui.Texts())
+	}
+	h.click("重新生成 OpenAI · 总结 结果")
+	if retried != summary {
+		t.Fatalf("retry task = %+v", retried)
+	}
+	// Changing the active mode can offer another result from a previously used service.
+	h.cfg.Services.Find("openai").Prompt.Mode = config.Polish
+	h.ui.Frame()
+	h.click("换源翻译")
+	h.click("OpenAI · 润色 · 新增结果")
+	if retried != (history.Task{Provider: "openai", Mode: config.Polish}) {
+		t.Fatalf("new task = %+v", retried)
+	}
 }

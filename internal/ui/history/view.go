@@ -201,12 +201,13 @@ func (v *View) Render(c *ui.Context) {
 				v.renderPlaceholder(c, p)
 			} else {
 				ui.Row(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
+					cfg := v.actions.GetSettings()
 					railW := max(180, min(210, width*0.29))
 					ui.Column(c).Width(railW).FillHeight().Background(p.rail).Children(func() {
-						v.renderRail(c, p, rows)
+						v.renderRail(c, p, rows, cfg.Services)
 					})
 					ui.Box(c).Width(railDividerWidth).FillHeight().Background(p.line)
-					v.renderDetail(c, p, width-railW-railDividerWidth)
+					v.renderDetail(c, p, width-railW-railDividerWidth, cfg)
 				})
 			}
 			rule(c, p)
@@ -317,7 +318,7 @@ func (v *View) renderPlaceholder(c *ui.Context, p palette) {
 	})
 }
 
-func (v *View) renderRail(c *ui.Context, p palette, rows []railRow) {
+func (v *View) renderRail(c *ui.Context, p palette, rows []railRow, services config.ServiceSettings) {
 	v.rail.NearEnd = 3
 	v.rail.EndReached = func(int) {
 		if v.canExtend() {
@@ -344,7 +345,7 @@ func (v *View) renderRail(c *ui.Context, p palette, rows []railRow) {
 			// Enter copies the current selection even if an arrow key moved it past this focused row.
 			button.OnShortcut(0, ui.KeyEnter, v.copySelected)
 			if button.DoubleClicked() {
-				v.copy(entry.ID, "", false)
+				v.copy(entry.ID, history.Task{}, false)
 			}
 			button.Children(func() {
 				textColor := p.ink.Alpha(0.88)
@@ -355,7 +356,7 @@ func (v *View) renderRail(c *ui.Context, p palette, rows []railRow) {
 					v.marked(c, p, singleLine.Replace(entry.Text)).FillWidth().MaxLines(2).Ellipsis("…").
 						FontSize(13).FontWeight(400).LineHeight(1.38).TextColor(textColor)
 					if entry.Snippet != "" {
-						spans := []ui.Span{{Text: v.providerName(entry.SnippetProvider) + " · "}}
+						spans := []ui.Span{{Text: taskTitle(services, entry.SnippetTask) + " · "}}
 						spans = append(spans, searchSpans(singleLine.Replace(entry.Snippet), v.query, p.mark, ui.Span{})...)
 						ui.RichText(c, spans...).FillWidth().SingleLine().Ellipsis("…").FontSize(11.5).LineHeight(1.35).TextColor(p.muted)
 					}
@@ -457,7 +458,7 @@ func (v *View) renderGroup(c *ui.Context, p palette, row railRow, first bool) {
 	})
 }
 
-func (v *View) renderDetail(c *ui.Context, p palette, width float32) {
+func (v *View) renderDetail(c *ui.Context, p palette, width float32, cfg config.Settings) {
 	ui.Scroll(c).Grow(1).MinWidth(0).FillHeight().TrackScroll(&v.detailScroll).Children(func() {
 		ui.Column(c.Key(v.selected)).FillWidth().Padding(16, detailPaddingX).Gap(8).Children(func() {
 			if v.detailError {
@@ -479,7 +480,7 @@ func (v *View) renderDetail(c *ui.Context, p palette, width float32) {
 			direction := shared.LanguageName(entry.SourceLang) + " → " + shared.LanguageName(entry.TargetLang)
 			ui.Row(c).FillWidth().Gap(2).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "原文 · "+direction).Grow(1).MinWidth(0).FontSize(12).TextColor(p.muted).SingleLine().Ellipsis("…")
-				v.renderSpeakButton(c, p, entry.ID, "source", "朗读原文", "朗读原文", entry.Text, entry.SourceLang)
+				v.renderSpeakButton(c, p, entry.ID, "source", "朗读原文", "朗读原文", entry.Text, func() string { return entry.SourceLang })
 				v.renderCopyButton(c, p, "复制原文", "复制原文", "source", false, v.copySource)
 			})
 			sourceText := v.marked(c, p, entry.Text).FillWidth().Selectable().SelectionColor(p.selection).
@@ -502,42 +503,58 @@ func (v *View) renderDetail(c *ui.Context, p palette, width float32) {
 				})
 			}
 			translated := time.UnixMilli(entry.TranslatedMS).In(v.now().Location())
-			ui.Text(c, "最近翻译 "+translated.Format("2006-01-02 15:04")).FontSize(12).TextColor(p.muted)
+			ui.Text(c, "最近更新 "+translated.Format("2006-01-02 15:04")).FontSize(12).TextColor(p.muted)
 
-			providers, formats := v.actions.Options()
 			retry := v.retries[entry.ID]
 			ui.Row(c).FillWidth().MinHeight(28).Margin(6, 0, 0, 0).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "译文").FontSize(14).FontWeight(600).TextColor(p.ink)
-				ui.Text(c, fmt.Sprintf("· %d 个源", len(v.results))).FontSize(12).TextColor(p.muted)
+				ui.Text(c, fmt.Sprintf("· %d 条", len(v.results))).FontSize(12).TextColor(p.muted)
 				ui.Box(c).Grow(1)
-				v.renderProviders(c, p, entry, providers, retry.pending)
+				v.renderProviders(c, p, entry, cfg.Services, retry.pending)
 			})
-			v.renderRetryStatus(c, p, entry, retry, slices.Contains(providers, retry.provider))
+			v.renderRetryStatus(c, p, entry, retry, cfg.Services)
 
 			for _, result := range v.results {
-				v.renderResult(c, p, entry, result, providers, formats, false, measured.defaultCollapsed[result.Provider])
+				v.renderResult(c, p, entry, result, cfg, false, measured.defaultCollapsed[taskKey(result.Task)])
 			}
 			if unsaved := retry.result.Text; unsaved != "" {
-				result := history.Result{Provider: retry.resultProvider, Text: unsaved, Type: retry.result.Type}
-				v.renderResult(c, p, entry, result, providers, formats, true, false)
+				result := history.Result{Task: retry.resultTask, Text: unsaved, Type: retry.result.Type}
+				v.renderResult(c, p, entry, result, cfg, true, false)
 			}
 		})
 	})
 }
 
-func (v *View) renderResult(c *ui.Context, p palette, entry history.Entry, result history.Result, providers, formats []string, unsaved, defaultCollapsed bool) {
+func taskKey(task history.Task) string {
+	return string(task.Mode) + ":" + task.Provider
+}
+
+func resultNoun(task history.Task) string {
+	if task.Mode == config.Translate {
+		return "译文"
+	}
+	return "结果"
+}
+
+func taskTitle(services config.ServiceSettings, task history.Task) string {
+	return shared.ResultTitle(shared.ServiceDisplayName(services, task.Provider), task.Mode)
+}
+
+func (v *View) renderResult(c *ui.Context, p palette, entry history.Entry, result history.Result, cfg config.Settings, unsaved, defaultCollapsed bool) {
 	provider, text, resultType := result.Provider, result.Text, result.Type
-	name := v.providerName(provider)
+	name := taskTitle(cfg.Services, result.Task)
+	key := taskKey(result.Task)
+	noun := resultNoun(result.Task)
 	title, speechName := name, name
-	collapseKey, copyFeedbackKey, copyLabel := provider, "provider:"+provider, "复制 "+name+" 译文"
+	collapseKey, copyFeedbackKey, copyLabel := key, "provider:"+key, "复制 "+name+" "+noun
 	if unsaved {
-		title += " · 本次译文（未保存）"
+		title += " · 本次" + noun + "（未保存）"
 		speechName += "（未保存）"
-		collapseKey = "unsaved:" + provider
-		copyFeedbackKey, copyLabel = collapseKey, "复制未保存的译文"
+		collapseKey = "unsaved:" + key
+		copyFeedbackKey, copyLabel = collapseKey, "复制未保存的"+noun
 	}
 	retry := v.retries[entry.ID]
-	canRetry := slices.Contains(providers, provider) && v.providerEligible(provider) && (unsaved || retry.result.Text == "" || retry.resultProvider != provider)
+	canRetry := v.providerEligible(cfg.Services, provider) && (unsaved || retry.result.Text == "" || retry.resultTask != result.Task)
 	rowKey := "result:" + collapseKey
 	collapsed, manual := v.manualCollapse[collapseKey]
 	if !manual {
@@ -568,18 +585,22 @@ func (v *View) renderResult(c *ui.Context, p palette, entry history.Entry, resul
 				ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(color).SingleLine().Ellipsis("…")
 			})
 
-			v.renderResultSpeakButton(c, p, entry, rowKey, "朗读译文 · "+speechName, "朗读单词 · "+speechName, resultType, text)
+			v.renderResultSpeakButton(c, p, entry, rowKey, speechName, result)
 			if canRetry {
-				iconButton(c.Key("retry"), p, retranslateIcon, "重译 "+title+" 译文", "重译", retry.pending, func() { v.retry(entry, provider) })
+				action := "重译"
+				if result.Mode != config.Translate {
+					action = "重新生成"
+				}
+				iconButton(c.Key("retry"), p, retranslateIcon, action+" "+title+" "+noun, action, retry.pending, func() { v.retry(entry, result.Task) })
 			}
 			v.renderCopyButton(c, p, copyLabel, "复制", copyFeedbackKey, false, func() {
 				if !v.detailUsable() {
 					return
 				}
 				if unsaved {
-					v.copyCustom(entry.ID, "", text, "已复制译文", copyFeedbackKey, false)
+					v.copyCustom(entry.ID, history.Task{}, text, "已复制"+noun, copyFeedbackKey, false)
 				} else {
-					v.copy(entry.ID, provider, false)
+					v.copy(entry.ID, result.Task, false)
 				}
 			})
 		})
@@ -589,8 +610,8 @@ func (v *View) renderResult(c *ui.Context, p palette, entry history.Entry, resul
 		}
 
 		v.renderResultText(c, p, resultType, text)
-		if entry.TargetLang == "en" && resultType != history.ResultDictionary {
-			v.renderNamingChips(c, p, entry, collapseKey, text, formats)
+		if result.Mode == config.Translate && entry.TargetLang == "en" && resultType != history.ResultDictionary {
+			v.renderNamingChips(c, p, entry, collapseKey, text, cfg.Translation.CopyFormats)
 		}
 	})
 }
@@ -628,7 +649,7 @@ func (v *View) renderNamingChips(c *ui.Context, p palette, entry history.Entry, 
 				Center().
 				OnClick(func() {
 					if v.detailUsable() {
-						v.copyCustom(entry.ID, "", val, "已复制 "+label, chipKey, false)
+						v.copyCustom(entry.ID, history.Task{}, val, "已复制 "+label, chipKey, false)
 					}
 				})
 			if copied {
@@ -654,11 +675,12 @@ func (v *View) renderNamingChips(c *ui.Context, p palette, entry history.Entry, 
 	})
 }
 
-func (v *View) renderResultSpeakButton(c *ui.Context, p palette, entry history.Entry, key, transLabel, wordLabel string, resultType history.ResultType, text string) {
-	label, tip, lang := transLabel, "朗读译文", entry.TargetLang
-	if resultType == history.ResultDictionary {
+func (v *View) renderResultSpeakButton(c *ui.Context, p palette, entry history.Entry, key, speechName string, result history.Result) {
+	text := result.Text
+	label, tip, lang := "朗读"+resultNoun(result.Task)+" · "+speechName, "朗读", entry.TargetLang
+	if result.Type == history.ResultDictionary {
 		text, _, _ = strings.Cut(text, "\n")
-		label, tip, lang = wordLabel, "朗读词头", entry.SourceLang
+		label, tip, lang = "朗读单词 · "+speechName, "朗读词头", entry.SourceLang
 		if lang == "" || lang == "auto" {
 			lang, _ = langdetect.Detect(text)
 			switch lang {
@@ -669,16 +691,16 @@ func (v *View) renderResultSpeakButton(c *ui.Context, p palette, entry history.E
 			}
 		}
 	}
-	v.renderSpeakButton(c, p, entry.ID, key, label, tip, text, lang)
+	v.renderSpeakButton(c, p, entry.ID, key, label, tip, text, func() string { return shared.ResultLanguage(result.Mode, entry.SourceLang, lang, text) })
 }
 
-func (v *View) renderSpeakButton(c *ui.Context, p palette, id int64, key, label, tip, text, lang string) {
+func (v *View) renderSpeakButton(c *ui.Context, p palette, id int64, key, label, tip, text string, lang func() string) {
 	if v.actions.Speak != nil {
 		icon := shared.SpeakIcon
 		if v.playback.Active(key) {
 			icon, label, tip = shared.StopIcon, "停止"+label, "停止播放"
 		}
-		iconButton(c.Key("speak"), p, icon, label, tip, false, func() { v.speak(id, key, text, lang) })
+		iconButton(c.Key("speak"), p, icon, label, tip, false, func() { v.speak(id, key, text, lang()) })
 	}
 }
 
@@ -735,7 +757,7 @@ func (v *View) measureDetail(c *ui.Context, entry history.Entry, textW float32) 
 		m.defaultCollapsed = make(map[string]bool)
 		for _, r := range v.results[1:] {
 			if !foldedContains(r.Text, v.query) {
-				m.defaultCollapsed[r.Provider] = true
+				m.defaultCollapsed[taskKey(r.Task)] = true
 			}
 		}
 	}
@@ -780,25 +802,18 @@ func resultSpans(resultType history.ResultType, text, query string, p palette) [
 	return append(spans, searchSpans(definition, query, p.mark, ui.Span{})...)
 }
 
-func (v *View) providerName(id string) string {
-	if v.actions.ServiceName != nil {
-		if name := v.actions.ServiceName(id); name != "" {
-			return name
-		}
-	}
-	return shared.ServiceName(id)
-}
-
-func (v *View) renderProviders(c *ui.Context, p palette, entry history.Entry, providers []string, pending bool) {
+func (v *View) renderProviders(c *ui.Context, p palette, entry history.Entry, services config.ServiceSettings, pending bool) {
+	providers := services.ActiveIDs()
 	if len(providers) == 0 {
 		v.providerOpen = false
 		quietButton(c, p, "启用翻译源", "启用翻译源", v.actions.OpenServices == nil, v.actions.OpenServices)
 		return
 	}
-	available := make([]string, 0, len(providers))
+	available := make([]history.Task, 0, len(providers))
 	for _, provider := range providers {
-		if !v.hasTranslation(entry.ID, provider) && v.providerEligible(provider) {
-			available = append(available, provider)
+		task := history.Task{Provider: provider, Mode: services.PromptFor(provider).Mode}
+		if !v.hasResult(entry.ID, task) && v.providerEligible(services, provider) {
+			available = append(available, task)
 		}
 	}
 	if len(available) == 0 {
@@ -829,13 +844,13 @@ func (v *View) renderProviders(c *ui.Context, p palette, entry history.Entry, pr
 	})
 	menu.Popup(func(panel ui.Element) {
 		shared.StylePopup(panel.Label("换源翻译选项").Width(providerMenuWidth).Gap(2), p.panel, p.border)
-		for _, provider := range available {
-			name := v.providerName(provider)
-			c.Key(provider)
+		for _, task := range available {
+			name := taskTitle(services, task)
+			c.Key(taskKey(task))
 			item := menu.Item().FillWidth().MinHeight(30).Padding(5, 8).Radius(6).
-				Label(name + " · 新增译文").Cursor(ui.CursorPointer).OnClick(func() {
-				if !v.hasTranslation(entry.ID, provider) {
-					v.retry(entry, provider)
+				Label(name + " · 新增" + resultNoun(task)).Cursor(ui.CursorPointer).OnClick(func() {
+				if !v.hasResult(entry.ID, task) {
+					v.retry(entry, task)
 				}
 			})
 			if item.Highlighted() {
@@ -848,14 +863,18 @@ func (v *View) renderProviders(c *ui.Context, p palette, entry history.Entry, pr
 	})
 }
 
-func (v *View) renderRetryStatus(c *ui.Context, p palette, entry history.Entry, retry retryState, enabled bool) {
-	if retry.provider == "" {
+func (v *View) renderRetryStatus(c *ui.Context, p palette, entry history.Entry, retry retryState, services config.ServiceSettings) {
+	if retry.task.Provider == "" {
 		return
 	}
-	name := v.providerName(retry.provider)
+	name := taskTitle(services, retry.task)
+	verb := "翻译"
+	if retry.task.Mode != config.Translate {
+		verb = "生成"
+	}
 	switch {
 	case retry.err != nil || retry.pending && retry.lastErr != nil:
-		title, color, err := name+" 翻译失败", p.error, retry.err
+		title, color, err := name+" "+verb+"失败", p.error, retry.err
 		if retry.pending {
 			title, color, err = name+" 重试中…", p.ink, retry.lastErr
 		}
@@ -864,16 +883,16 @@ func (v *View) renderRetryStatus(c *ui.Context, p palette, entry history.Entry, 
 				ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(color).SingleLine().Ellipsis("…")
 				ui.Text(c, err.Error()).FillWidth().FontSize(12).TextColor(p.muted)
 			})
-			if enabled {
-				quietButton(c, p, "重试", "重试 "+name+" 翻译", retry.pending, func() { v.retry(entry, retry.provider) })
+			if v.providerEligible(services, retry.task.Provider) {
+				quietButton(c, p, "重试", "重试 "+name+" "+verb, retry.pending, func() { v.retry(entry, retry.task) })
 			}
 		})
 	case retry.pending:
-		ui.Text(c.Key("retry-pending"), "正在用 "+name+" 翻译…").FontSize(12).TextColor(p.muted)
+		ui.Text(c.Key("retry-pending"), "正在用 "+name+" "+verb+"…").FontSize(12).TextColor(p.muted)
 	case retry.result.Notice != "":
 		ui.Text(c.Key("retry-notice"), retry.result.Notice).FontSize(12).TextColor(p.muted)
 	default:
-		ui.Text(c.Key("retry-saved"), "已保存 "+name+" 译文").FontSize(12).TextColor(p.muted)
+		ui.Text(c.Key("retry-saved"), "已保存 "+name+" "+resultNoun(retry.task)).FontSize(12).TextColor(p.muted)
 	}
 }
 

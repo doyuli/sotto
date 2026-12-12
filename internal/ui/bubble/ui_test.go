@@ -934,6 +934,8 @@ func TestBubbleViewRetryUsesCurrentComposer(t *testing.T) {
 	}{
 		{name: "unchanged retries one service", text: "A", service: "google"},
 		{name: "edited starts all services", edit: true, text: "B"},
+		// Whole-document prompts preserve indentation, so whitespace edits also invalidate other cards.
+		{name: "indentation starts all services", edit: true, text: "  A"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var runs []RunReq
@@ -955,9 +957,9 @@ func TestBubbleViewRetryUsesCurrentComposer(t *testing.T) {
 					t.Fatal(err)
 				}
 				tt.Key(ui.Cmd, ui.KeyA)
-				tt.Type("B")
-				if v.composerText != "B" {
-					t.Fatalf("composer = %q, want B before retry", v.composerText)
+				tt.Type(tc.text)
+				if !v.isDirty() {
+					t.Fatalf("edit to %q did not invalidate the submitted text", tc.text)
 				}
 			}
 			if err := tt.Click("重试"); err != nil {

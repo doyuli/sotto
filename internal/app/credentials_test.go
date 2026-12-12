@@ -218,7 +218,7 @@ func TestSaveServiceTranslationInstructions(t *testing.T) {
 	}
 	for name, instructions := range want {
 		value := " \n" + instructions + "\t "
-		if _, err := svc.SaveService(name, settings.ServiceChanges{TranslationInstructions: &value}); err != nil {
+		if _, err := svc.SaveService(name, settings.ServiceChanges{Prompt: &config.PromptSettings{Translate: value}}); err != nil {
 			t.Fatalf("save %s instructions: %v", name, err)
 		}
 	}
@@ -228,7 +228,7 @@ func TestSaveServiceTranslationInstructions(t *testing.T) {
 	}
 	snapshot := a.settings()
 	value := " \n\t "
-	changes := settings.ServiceChanges{TranslationInstructions: &value}
+	changes := settings.ServiceChanges{Prompt: &config.PromptSettings{Translate: value}}
 	if _, err := svc.SaveService("google", changes); err == nil {
 		t.Fatal("accepted instructions for a service without model prompts")
 	}
@@ -258,7 +258,7 @@ func TestSaveGlobalTranslationInstructions(t *testing.T) {
 		t.Fatal(err)
 	}
 	override := "Preserve identifiers"
-	if _, err := svc.SaveService("openai", settings.ServiceChanges{TranslationInstructions: &override}); err != nil {
+	if _, err := svc.SaveService("openai", settings.ServiceChanges{Prompt: &config.PromptSettings{Translate: override}}); err != nil {
 		t.Fatal(err)
 	}
 	cfg.Translation.TargetLanguage = "ja"
@@ -411,7 +411,7 @@ func TestCustomServiceRejectsStaleEditsAndRollsBackDelete(t *testing.T) {
 	cfg := config.Default()
 	cfg.Services = append(cfg.Services, config.Service{ID: id, Provider: "openai-compatible", Name: "Relay", ServiceOptions: config.ServiceOptions{Model: "model"}})
 	cfg.Services = cfg.Services.WithEnabled(id)
-	cfg.Services.Find(id).Instructions = "short"
+	cfg.Services.Find(id).Prompt.Translate = "short"
 	cfg = config.Normalize(cfg)
 	key := keys.OpenAIKeyFor(id)
 	keyring := &serviceTestKeyring{values: map[string]string{key: "saved"}}
@@ -426,7 +426,7 @@ func TestCustomServiceRejectsStaleEditsAndRollsBackDelete(t *testing.T) {
 		t.Fatal("deleted service without a writable settings directory")
 	}
 	after := a.settings().Services
-	if !after.IsOpenAICompatible(id) || !after.IsEnabled(id) || after.InstructionsFor(id) != "short" || keyring.values[key] != "saved" {
+	if !after.IsOpenAICompatible(id) || !after.IsEnabled(id) || after.PromptFor(id).Translate != "short" || keyring.values[key] != "saved" {
 		t.Fatal("failed deletion changed the active service")
 	}
 	a.cfgPath = filepath.Join(root, "settings.json")
@@ -442,8 +442,8 @@ func TestCustomServiceRejectsStaleEditsAndRollsBackDelete(t *testing.T) {
 func serviceInstructions(services config.ServiceSettings) map[string]string {
 	out := make(map[string]string)
 	for _, item := range services {
-		if item.Instructions != "" {
-			out[item.ID] = item.Instructions
+		if item.Prompt.Translate != "" {
+			out[item.ID] = item.Prompt.Translate
 		}
 	}
 	return out
@@ -490,5 +490,33 @@ func TestTranslationRefreshesInstructionsWithCredentials(t *testing.T) {
 			cfg.TranslationInstructionsFor("openai") != "after" {
 			t.Fatalf("%s mixed settings across a restore: %v", mode, err)
 		}
+	}
+}
+
+func TestSavePromptAndModelTogether(t *testing.T) {
+	// A switch back to Hunyuan-MT must not silently leave a non-translation task active.
+	a := &application{cfg: config.Default(), cfgPath: filepath.Join(t.TempDir(), "settings.json"), keys: &unusedKeyring{t: t}, bubbles: bubble.NewManager(nil, bubble.Actions{})}
+	svc := ConfigSvc{a}
+	prompt := config.PromptSettings{Mode: config.Custom, Custom: "Explain {{text}}"}
+	for _, id := range []string{"siliconflow", "index-translate"} {
+		if _, err := svc.SaveService(id, settings.ServiceChanges{Prompt: &prompt}); err == nil {
+			t.Fatalf("%s accepted a custom task", id)
+		}
+	}
+	model := "Qwen/Qwen3-8B"
+	if _, err := svc.SaveService("siliconflow", settings.ServiceChanges{Model: &model, Prompt: &prompt}); err != nil {
+		t.Fatal(err)
+	}
+	for _, specialist := range []string{"", "Pro/" + config.DefaultSiliconFlowModel} {
+		if _, err := svc.SaveService("siliconflow", settings.ServiceChanges{Model: &specialist}); err == nil {
+			t.Fatal("accepted incompatible model")
+		}
+	}
+	if _, err := svc.SaveService("siliconflow", settings.ServiceChanges{Prompt: &config.PromptSettings{Mode: config.Custom, Custom: "  "}}); err == nil {
+		t.Fatal("accepted empty custom prompt")
+	}
+	saved, err := config.Load(a.cfgPath)
+	if err != nil || saved.Services.ModelName("siliconflow") != model || saved.Services.PromptFor("siliconflow") != prompt {
+		t.Fatalf("lost previous service: %v %v", saved.Services, err)
 	}
 }
