@@ -87,7 +87,7 @@ func (v *View) renderDetailBoxAndActions(c *ui.Context, p settingsPalette, cfg c
 				if name.Truncated() {
 					name.Tooltip(title)
 				}
-				v.renderExecutionSwitch(c.Key("execution"), p, svc, cfg.Services, draft, locked)
+				v.renderExecutionSwitch(c.Key("execution"), p, svc, cfg.Services.IsManual(svc), locked)
 			})
 
 			ui.Box(c).FillWidth().Height(1).Background(p.divider)
@@ -204,8 +204,7 @@ func (v *View) renderDetailBoxAndActions(c *ui.Context, p settingsPalette, cfg c
 
 // Keep the per-service policy next to the name, independent of the
 // connection fields, dictionary list and prompt modes available below.
-func (v *View) renderExecutionSwitch(c *ui.Context, p settingsPalette, svc string, saved config.ServiceSettings, draft serviceDraft, locked bool) {
-	manual := draft.manualExecution(saved, svc)
+func (v *View) renderExecutionSwitch(c *ui.Context, p settingsPalette, svc string, manual, locked bool) {
 	auto := !manual
 	toggle := func() { v.editServiceExecution(svc, !manual) }
 	const tip = "关闭后，在翻译气泡中点击「执行」才会运行此服务"

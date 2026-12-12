@@ -120,7 +120,7 @@ Key invariants:
 
 ## Service Configuration
 
-- Changing **自动执行** on an existing service takes effect immediately and leaves unsaved form edits intact. The add dialog saves this choice when creating the service. Settings and backups store `manual` alongside `enabled` for every service. Restore rejects a missing execution preference. Switching from translation to a document task suggests manual execution when saving that task, unless the user explicitly overrides the suggestion.
+- New services default to automatic execution in every mode. Only the **自动执行** switch in the service detail panel changes this preference. It takes effect immediately and leaves unsaved form edits intact. Settings and backups store `manual` alongside `enabled` for every service. Restore rejects a missing execution preference.
 - OpenAI, SiliconFlow, and Zhipu save model settings independently; leaving a model blank restores its default. Credentials remain in the system keyring.
 - All three share model-draft logic. Settings synchronization preserves unsubmitted input. Changing a model clears the old test result; model fields and the OpenAI address are locked during testing.
 - Connection tests start after preceding settings tasks in the queue finish. If the latest save failed, abort the test; retry is allowed after a later successful save. Show save errors and read back from the backend after the queue drains. A failure does not stop the save queue. See [settings window closure](resource-lifecycle.md#windows-and-translation-tasks) for the lifetime of drafts and submitted writes.

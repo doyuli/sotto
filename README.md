@@ -62,7 +62,7 @@ Toggle engines, drag to reorder cards, or configure custom LLM endpoints right i
 
 In **Settings → Translation Services**, choose **Translate** (default), **Polish**, **Summarize**, or **Custom** for each supported AI service.
 
-To run a service on demand, turn off **Automatic execution** and click **Run** on its bubble card. Minimal mode uses the first available translation service set to run automatically.
+New services run automatically by default. To run one on demand, turn off **Automatic execution** in its details and click **Run** on its bubble card. Minimal mode uses the first available translation service set to run automatically.
 
 > Polish, Summarize, and Custom send the full input to the service. Backups include prompts, so keep secrets out of them.
 

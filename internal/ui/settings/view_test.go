@@ -2938,9 +2938,6 @@ func TestServiceSaveRequiresValidPrompt(t *testing.T) {
 				}
 			}
 			settingsClick(t, tt, "自定义模式")
-			if sw, ok := tt.AccessByRole(ui.RoleSwitch, "切换自动执行"); !ok || sw.Checked {
-				t.Fatal("custom mode did not switch the visible form to manual execution")
-			}
 			checkSave(false)
 			settingsClick(t, tt, "编辑自定义提示词")
 			tt.Type("   ")
@@ -3147,47 +3144,72 @@ func TestServiceExecutionChoice(t *testing.T) {
 		t.Fatal("switch remained pending after restoring automatic execution")
 	}
 	click("总结模式")
-	checkAuto(false)
+	checkAuto(true)
 	save()
-	if !cfg.Services.IsManual("openai") || cfg.Services.PromptFor("openai").Mode != config.Summarize {
-		t.Fatal("summary did not default to manual")
+	if cfg.Services.IsManual("openai") || cfg.Services.PromptFor("openai").Mode != config.Summarize {
+		t.Fatal("saving a summary changed automatic execution")
 	}
 	click("自动执行")
 	flush()
 	click("编辑总结补充指令")
 	tt.Type("一句话")
 	save()
-	if cfg.Services.IsManual("openai") || !cfg.Services.IsManual("google") {
+	checkAuto(false)
+	if !cfg.Services.IsManual("openai") || !cfg.Services.IsManual("google") {
 		t.Fatal("editing instructions reset an explicit execution preference")
 	}
 }
 
-func TestNewServiceExecutionWaitsForCreation(t *testing.T) {
-	// Writing the switch before the instance exists would leave a partial service on cancel.
-	var writes []ServiceChanges
-	v := NewView(TabServices, testSettingsConfig(), Actions{
-		Credentials: func(string) (CredentialStatus, error) { return CredentialStatus{}, nil },
-		SaveService: func(name string, changes ServiceChanges) (ServiceSaveResult, error) {
-			writes = append(writes, changes)
-			return ServiceSaveResult{}, nil
-		},
-	})
-	defer v.Dispose()
-	drainSettingsTasks(v)
-	tt := ui.NewTester(v.Render, 980, 900)
-	settingsClick(t, tt, "添加服务")
-	settingsClick(t, tt, "添加OpenAI 兼容服务")
-	settingsClick(t, tt, "切换自动执行")
-	drainSettingsTasks(v)
-	if len(writes) != 0 {
-		t.Fatal("switch wrote a service before creation")
-	}
-	settingsClick(t, tt, "编辑API Key")
-	tt.Type("test-key")
-	settingsClick(t, tt, "保存配置")
-	drainSettingsTasks(v)
-	if len(writes) != 1 || !writes[0].Create || writes[0].Manual == nil || !*writes[0].Manual {
-		t.Fatal("new service was not created with the selected execution policy")
+func TestNewServicesDefaultToAutomaticExecution(t *testing.T) {
+	// Selecting a document task during setup used to silently make the service manual.
+	for _, tile := range []string{"添加OpenAI 兼容服务", "配置智谱"} {
+		t.Run(tile, func(t *testing.T) {
+			cfg := testSettingsConfig()
+			var added string
+			v := NewView(TabServices, cfg, Actions{
+				GetSettings: func() config.Settings { return cfg },
+				Credentials: func(string) (CredentialStatus, error) {
+					if added == "" {
+						return CredentialStatus{}, nil
+					}
+					return CredentialStatus{Configured: []string{added}, Stored: keys.ForServices(added)}, nil
+				},
+				SaveService: func(name string, changes ServiceChanges) (ServiceSaveResult, error) {
+					cfg = cfg.Clone()
+					if changes.Create {
+						cfg.Services = append(cfg.Services, config.NewOpenAICompatibleService(name))
+					}
+					applyServiceTestOptions(&cfg, name, changes)
+					added = name
+					return ServiceSaveResult{}, nil
+				},
+			})
+			defer v.Dispose()
+			drainSettingsTasks(v)
+			tt := ui.NewTester(v.Render, 980, 900)
+			settingsClick(t, tt, "添加服务")
+			settingsClick(t, tt, tile)
+			settingsClick(t, tt, "编辑API Key")
+			tt.Type("test-key")
+			settingsClick(t, tt, "总结模式")
+			if _, ok := tt.AccessByRole(ui.RoleSwitch, "切换自动执行"); ok {
+				t.Fatal("execution switch is available in the add dialog")
+			}
+			settingsClick(t, tt, "保存配置")
+			drainSettingsTasks(v)
+			tt.Frame()
+			if added == "" || cfg.Services.IsManual(added) || cfg.Services.PromptFor(added).Mode != config.Summarize {
+				t.Fatal("new summary service did not default to automatic execution")
+			}
+			if sw, ok := tt.AccessByRole(ui.RoleSwitch, "切换自动执行"); !ok || !sw.Checked {
+				t.Fatal("new service details did not offer automatic execution")
+			}
+			settingsClick(t, tt, "切换自动执行")
+			drainSettingsTasks(v)
+			if !cfg.Services.IsManual(added) {
+				t.Fatal("the service panel did not save the manual choice")
+			}
+		})
 	}
 }
 
@@ -3267,10 +3289,6 @@ func TestCompactServiceModePreservesDraft(t *testing.T) {
 	drainSettingsTasks(v)
 	tt := ui.NewTester(v.Render, 600, 800)
 	settingsClick(t, tt, "润色模式")
-	if sw, ok := tt.AccessByRole(ui.RoleSwitch, "切换自动执行"); !ok || sw.Checked {
-		t.Fatal("polish mode did not suggest manual execution")
-	}
-	settingsClick(t, tt, "切换自动执行")
 	settingsClick(t, tt, "编辑润色补充指令")
 	tt.Type("简洁")
 	tt.SetSize(820, 800)
@@ -3283,6 +3301,6 @@ func TestCompactServiceModePreservesDraft(t *testing.T) {
 		t.Fatal("switching modes after resize lost the draft")
 	}
 	if sw, ok := tt.AccessByRole(ui.RoleSwitch, "切换自动执行"); !ok || !sw.Checked {
-		t.Fatal("changing modes lost explicit automatic execution")
+		t.Fatal("changing modes changed automatic execution")
 	}
 }

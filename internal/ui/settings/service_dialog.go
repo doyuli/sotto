@@ -257,7 +257,6 @@ func (v *View) renderAddServiceDialogForm(c *ui.Context, p settingsPalette, cfg 
 			})
 		})
 		ui.Text(c, "添加 "+title).FontSize(16).FontWeight(600).TextColor(p.fg).Grow(1).SingleLine().Ellipsis("…")
-		v.renderExecutionSwitch(c.Key("execution:"+svc), p, svc, cfg.Services, draft, locked)
 		closeBtn := ui.ButtonBase(c.Key("close-add")).
 			Label("关闭添加服务").
 			Disabled(busy).

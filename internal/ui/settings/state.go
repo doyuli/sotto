@@ -77,14 +77,12 @@ type ServiceSaveResult struct {
 }
 
 type serviceDraft struct {
-	name            *string
-	baseURL         *string
-	port            *string
-	model           *string
-	prompt          *config.PromptSettings
-	manual          *bool // Only the add dialog defers an explicit choice.
-	executionChosen bool
-	credentials     map[string]credentialDraft
+	name        *string
+	baseURL     *string
+	port        *string
+	model       *string
+	prompt      *config.PromptSettings
+	credentials map[string]credentialDraft
 }
 
 func (d serviceDraft) connectionChanged() bool {
@@ -825,7 +823,7 @@ func (v *View) canEditServiceLocked(name string) bool {
 }
 
 func (v *View) updateServiceDraftLocked(name string, draft serviceDraft) {
-	if draft.prompt == nil && draft.manual == nil && !draft.connectionChanged() {
+	if draft.prompt == nil && !draft.connectionChanged() {
 		delete(v.serviceDrafts, name)
 	} else {
 		v.serviceDrafts[name] = draft
@@ -898,23 +896,8 @@ func (v *View) editServicePrompt(name string, value config.PromptSettings) {
 	draft.prompt = nil
 	if value != saved {
 		draft.prompt = &value
-	} else {
-		draft.executionChosen = false
-		if draft.manual != nil && *draft.manual == v.settings.Services.IsManual(name) {
-			draft.manual = nil
-		}
 	}
 	v.updateServiceDraftLocked(name, draft)
-}
-
-// Suggest manual execution when first switching a translation to a document
-// task. An explicit choice in the editor always wins, including during creation.
-func (d serviceDraft) manualExecution(saved config.ServiceSettings, name string) bool {
-	if d.manual != nil {
-		return *d.manual
-	}
-	newTask := d.prompt != nil && d.prompt.Mode != config.Translate && saved.PromptFor(name).Mode == config.Translate
-	return saved.IsManual(name) || (newTask && !d.executionChosen)
 }
 
 func (v *View) editServiceExecution(name string, manual bool) {
@@ -922,20 +905,6 @@ func (v *View) editServiceExecution(name string, manual bool) {
 	defer v.mu.Unlock()
 	if !v.canEditServiceLocked(name) {
 		return
-	}
-	draft := v.serviceDrafts[name]
-	if v.addingService == name {
-		draft.manual = nil
-		if manual != draft.manualExecution(v.settings.Services, name) {
-			draft.manual = &manual
-		}
-		v.updateServiceDraftLocked(name, draft)
-		return
-	}
-	// Opting out of a suggested default can leave the stored value unchanged.
-	if draft.prompt != nil {
-		draft.executionChosen = true
-		v.serviceDrafts[name] = draft
 	}
 	next := v.settings.Clone()
 	item := next.Services.Find(name)
@@ -1043,9 +1012,6 @@ func (v *View) saveService(name string) {
 		Create: create,
 		Name:   draft.name, BaseURL: draft.baseURL, Port: draft.port, Model: draft.model,
 		Prompt: draft.prompt,
-	}
-	if manual := draft.manualExecution(v.settings.Services, name); manual != v.settings.Services.IsManual(name) {
-		changes.Manual = &manual
 	}
 	if len(draft.credentials) != 0 {
 		changes.Credentials = make(map[string]string, len(draft.credentials))
