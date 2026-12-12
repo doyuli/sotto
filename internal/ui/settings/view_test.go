@@ -2901,6 +2901,10 @@ func TestServiceSaveRequiresValidPrompt(t *testing.T) {
 			}
 			checkSave := func(enabled bool) {
 				t.Helper()
+				// Entering or clearing Custom used to show an error before any save attempt.
+				if tt.HasText(config.ErrEmptyCustomPrompt.Error()) {
+					t.Fatal("an unfinished prompt showed a persistent validation error")
+				}
 				if save, ok := tt.AccessByRole(ui.RoleButton, "保存配置"); !ok || save.Disabled == enabled {
 					t.Fatalf("save enabled = %v, want %v", ok && !save.Disabled, enabled)
 				}

@@ -65,6 +65,8 @@ func SupportsPromptModes(id, model string) bool {
 	return true
 }
 
+var ErrEmptyCustomPrompt = usermessage.New("请填写自定义提示词")
+
 // A bad local prompt should only block its own request, not reset the settings file.
 func (s Service) ValidatePrompt() error {
 	if s.Prompt.Mode == Translate {
@@ -76,7 +78,7 @@ func (s Service) ValidatePrompt() error {
 	switch s.Prompt.Mode {
 	case Custom:
 		if strings.TrimSpace(s.Prompt.Custom) == "" {
-			return usermessage.New("请填写自定义提示词")
+			return ErrEmptyCustomPrompt
 		}
 	case Polish, Summarize:
 	default:

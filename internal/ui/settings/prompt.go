@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"errors"
 	"math"
 	"slices"
 
@@ -107,7 +108,8 @@ func (v *View) renderPrompt(c *ui.Context, p settingsPalette, id string, saved c
 			v.editServicePrompt(id, prompt)
 		}
 		ink := p.muted
-		if err != nil {
+		// An empty draft blocks saving but is normal when entering Custom mode.
+		if err != nil && !errors.Is(err, config.ErrEmptyCustomPrompt) {
 			help, ink = usermessage.Text(err), p.warning
 		}
 		ui.Text(c, help).FillWidth().FontSize(12).TextColor(ink)
