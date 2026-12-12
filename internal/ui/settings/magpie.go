@@ -110,7 +110,7 @@ func (v *View) renderMagpieOptions(c *ui.Context, p settingsPalette, saved confi
 		ui.Text(c, "模型").FontSize(13).FontWeight(500).TextColor(p.fg)
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-				renderGeneralSelect(c.Key("picker"), p, model, models, func(id string) string {
+				renderSelect(c.Key("picker"), p, model, models, func(id string) string {
 					if id != "" {
 						return id
 					}
@@ -118,11 +118,14 @@ func (v *View) renderMagpieOptions(c *ui.Context, p settingsPalette, saved confi
 						return "自动 · " + models[1]
 					}
 					return "选择模型"
-				}, "选择 Magpie 模型", "Magpie 模型选项", locked || draft.port != nil || len(models) == 0, func(id string) {
+				}, selectOptions{
+					label: "选择 Magpie 模型", popup: "Magpie 模型选项", width: 176,
+					disabled: locked || draft.port != nil || len(models) == 0,
+				}, func(id string) {
 					v.editServiceModel("magpie", id)
 				})
 			})
-			v.renderSecondaryButtonDisabled(c.Key("refresh"), p, "刷新", "刷新 Magpie 模型", locked || draft.port != nil, v.RefreshMagpieAsync)
+			p.button(c.Key("refresh"), "刷新", locked || draft.port != nil, v.RefreshMagpieAsync).Label("刷新 Magpie 模型")
 		})
 	})
 }

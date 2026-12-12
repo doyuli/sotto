@@ -84,6 +84,10 @@ type serviceDraft struct {
 	credentials map[string]credentialDraft
 }
 
+func (d serviceDraft) connectionChanged() bool {
+	return d.name != nil || d.baseURL != nil || d.port != nil || d.model != nil || len(d.credentials) != 0
+}
+
 type credentialDraft struct {
 	value  string
 	remove bool
@@ -120,6 +124,7 @@ type View struct {
 
 	openAtLogin              *bool // Last observed system state, independent of the saved preference.
 	savingOpenAtLogin        bool
+	editingGlobal            bool
 	globalInstructionsDraft  *string
 	savingGlobalInstructions bool
 	historyBusy              bool
@@ -217,17 +222,29 @@ func (v *View) invalidate() {
 	}
 }
 
+// Submitted writes no longer need a reminder unless the write fails.
+func (v *View) unsavedPagesLocked() (behavior, services bool) {
+	behavior = v.globalInstructionsDraft != nil && !v.savingGlobalInstructions
+	for id := range v.serviceDrafts {
+		if !v.serviceSaving[id] {
+			return behavior, true
+		}
+	}
+	return behavior, false
+}
+
 func (v *View) SetActiveTab(tab Tab) {
 	v.mu.Lock()
+	// An external navigation request must not orphan a new service's draft.
+	if tab != v.activeTab && v.addingMode && v.addingService != "" {
+		v.mu.Unlock()
+		return
+	}
 	if tab != TabHotkeys {
 		v.hotkeyListening = ""
 		v.hotkeyEditor = ""
 	}
 	if v.activeTab == TabServices && tab != TabServices {
-		for name := range v.serviceDrafts {
-			delete(v.testStatuses, name)
-		}
-		clear(v.serviceDrafts)
 		v.addingMode = false
 		v.addingService = ""
 		v.deletingService = ""
@@ -298,6 +315,14 @@ func (v *View) enqueueTask(task func()) {
 	v.mu.Lock()
 	v.enqueueTaskLocked(task)
 	v.mu.Unlock()
+}
+
+func (v *View) changeSetting(change func(*config.Settings)) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	next := v.settings.Clone()
+	change(&next)
+	v.enqueueSaveLocked(next)
 }
 
 func (v *View) enqueueSaveLocked(next config.Settings) {
@@ -392,6 +417,7 @@ func (v *View) saveGlobalTranslationInstructions() {
 		if err == nil {
 			v.settings.Translation.Instructions = value
 			v.globalInstructionsDraft = nil
+			v.editingGlobal = false
 			v.pendingToast = "全局翻译指令已保存"
 		}
 		return err
@@ -482,6 +508,7 @@ func (v *View) runTaskLoop() {
 func (v *View) DetachWindow() {
 	v.mu.Lock()
 	v.windowGeneration++
+	v.editingGlobal = false
 	v.cancelBackupLocked()
 	v.credentials = CredentialStatus{}
 	v.credentialsLoaded = false
@@ -744,29 +771,19 @@ func (v *View) startAddingService(name string) {
 	}
 }
 
-func (v *View) backFromAddService() {
-	v.mu.Lock()
-	if v.addingService != "" && !v.serviceSaving[v.addingService] {
-		delete(v.serviceDrafts, v.addingService)
-		delete(v.testStatuses, v.addingService)
-	}
-	v.addingService = ""
-	v.mu.Unlock()
-}
+func (v *View) backFromAddService() { v.leaveAddService(true) }
+func (v *View) closeAddService()    { v.leaveAddService(false) }
 
-func (v *View) closeAddService() {
+func (v *View) leaveAddService(back bool) {
 	v.mu.Lock()
-	if v.addingService != "" && v.serviceSaving[v.addingService] {
-		v.mu.Unlock()
+	defer v.mu.Unlock()
+	if v.serviceSaving[v.addingService] {
 		return
 	}
-	if v.addingService != "" {
-		delete(v.serviceDrafts, v.addingService)
-		delete(v.testStatuses, v.addingService)
-	}
-	v.addingMode = false
+	delete(v.serviceDrafts, v.addingService)
+	delete(v.testStatuses, v.addingService)
 	v.addingService = ""
-	v.mu.Unlock()
+	v.addingMode = back
 }
 
 func (v *View) canDeleteServiceLocked(name string) bool {
@@ -805,7 +822,7 @@ func (v *View) canEditServiceLocked(name string) bool {
 }
 
 func (v *View) updateServiceDraftLocked(name string, draft serviceDraft) {
-	if draft.name == nil && draft.baseURL == nil && draft.port == nil && draft.model == nil && draft.prompt == nil && len(draft.credentials) == 0 {
+	if draft.prompt == nil && !draft.connectionChanged() {
 		delete(v.serviceDrafts, name)
 	} else {
 		v.serviceDrafts[name] = draft
@@ -1004,7 +1021,11 @@ func (v *View) saveService(name string) {
 		if !disposed {
 			delete(v.serviceSaving, name)
 			if writeErr != nil {
-				v.testStatuses[name] = serviceTestStatus{result: usermessage.Format("保存失败", writeErr), isError: true}
+				message := usermessage.Format("保存失败", writeErr)
+				v.testStatuses[name] = serviceTestStatus{result: message, isError: true}
+				if v.activeTab != TabServices {
+					v.pendingToast = shared.ServiceDisplayName(v.settings.Services, name) + " " + message
+				}
 			} else {
 				delete(v.serviceDrafts, name)
 				v.testStatuses[name] = serviceTestStatus{result: "配置已保存"}

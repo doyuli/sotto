@@ -245,7 +245,7 @@ func TestClearShortcutKeepsBindingOnFailureAndCanBeRecordedAgain(t *testing.T) {
 	if clear, ok := tt.Access(clearButton); !ok || !clear.Disabled {
 		t.Fatal("clear should be disabled for an unbound shortcut")
 	}
-	const hint = "可在「通用」中开启「划词后显示翻译按钮」"
+	const hint = "可在「翻译行为」中开启「划词后显示翻译按钮」"
 	if !tt.HasText("未绑定") || !tt.HasText(hint) || v.settings.Hotkeys.Selection != "" {
 		t.Fatal(tt.Texts())
 	}

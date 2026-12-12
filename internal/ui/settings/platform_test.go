@@ -79,7 +79,7 @@ func TestSettingsPlatformShortcutPresentation(t *testing.T) {
 	}
 }
 
-func TestSettingsPlatformGeneralAndNamingPreview(t *testing.T) {
+func TestSettingsPlatformPreferencesPreview(t *testing.T) {
 	output := os.Getenv("SOTTO_SETTINGS_PREVIEW")
 	if output == "" {
 		return
@@ -87,17 +87,38 @@ func TestSettingsPlatformGeneralAndNamingPreview(t *testing.T) {
 	if err := os.MkdirAll(output, 0755); err != nil {
 		t.Fatal(err)
 	}
-	for _, tab := range []Tab{TabGeneral, TabNaming} {
+	for _, tab := range []Tab{TabGeneral, TabBehavior, TabText} {
 		for _, dark := range []bool{false, true} {
-			for _, width := range []int{660, 980} {
+			for _, width := range []int{820, 980} {
 				name := fmt.Sprintf("%s-%d-dark-%t", tab, width, dark)
 				t.Run(name, func(t *testing.T) {
-					v := NewView(tab, config.Default(), Actions{})
+					v := NewView(tab, config.Default(), Actions{
+						SaveGlobalInstructions: func(string) error { return nil },
+						SaveHistory:            func(config.HistorySettings, int64) error { return nil },
+						ClearHistory:           func() error { return nil },
+						ExportBackup:           func(context.Context, string) (bool, error) { return false, nil },
+						OpenBackup:             func(context.Context) (*config.BackupFile, error) { return nil, nil },
+						RestoreBackup:          func(context.Context, *config.BackupFile, string) (string, error) { return "", nil },
+					})
 					defer v.Dispose()
-					tt := ui.NewTester(v.Render, width, 700)
+					height := 700
+					if width == 820 {
+						height = 560
+					}
+					tt := ui.NewTester(v.Render, width, height)
 					tt.SetDark(dark)
 					tt.Frame()
 					writeSettingsPreview(t, tt, filepath.Join(output, name+".png"))
+					if tab == TabBehavior {
+						settingsClick(t, tt, "编辑指令")
+						tt.Type("保留产品名称")
+						writeSettingsPreview(t, tt, filepath.Join(output, name+"-editing.png"))
+						tt.Type("\n保留技术术语\n保留代码格式\n统一人名译法\n保留链接\n使用简洁的措辞")
+						writeSettingsPreview(t, tt, filepath.Join(output, name+"-overflow.png"))
+						settingsClick(t, tt, "通用")
+						writeSettingsPreview(t, tt, filepath.Join(output, name+"-draft.png"))
+
+					}
 				})
 			}
 		}
@@ -120,6 +141,8 @@ func TestSettingsPlatformServicesPreview(t *testing.T) {
 				cfg.Services = append(cfg.Services, config.Service{ID: "openai-deepseek", Provider: "openai-compatible", Name: "DeepSeek", ServiceOptions: config.ServiceOptions{BaseURL: "https://api.deepseek.com/v1", Model: "deepseek-chat"}})
 				cfg.Services = cfg.Services.WithEnabled("index-translate", "dictionary", "youdaoweb", "openai-deepseek")
 				cfg = config.Normalize(cfg)
+				cfg.Services.Find("openai-deepseek").Prompt.Mode = config.Summarize
+				cfg.Translation.Instructions = "保留产品名称和代码标识符\n将 workspace 统一译为「工作区」\n保留原文的 Markdown 格式"
 				v := NewView(TabServices, cfg, Actions{
 					Credentials: func(string) (CredentialStatus, error) {
 						return CredentialStatus{
@@ -160,13 +183,22 @@ func TestSettingsPlatformServicesPreview(t *testing.T) {
 				drainSettingsTasks(v)
 				tt.Frame()
 				save("dictionary")
-				settingsClick(t, tt, "DeepSeek")
+				settingsClick(t, tt, "DeepSeek · 总结")
 				save("selected")
+				settingsClick(t, tt, "编辑连接")
+				save("connection")
+				settingsClick(t, tt, "收起连接")
+				settingsClick(t, tt, "翻译模式")
+				save("translate")
 				settingsScrollClick(t, tt, "自定义模式", width, height)
+				save("empty-custom")
 				tt.Scroll(float32(width)-44, float32(height)/2, 0, 240)
 				settingsScrollClick(t, tt, "编辑自定义提示词", width, height)
 				tt.Type("请用 {{target}} 解释以下内容：\n\n{{text}}")
 				save("custom")
+				settingsClick(t, tt, "翻译行为")
+				save("draft")
+				settingsClick(t, tt, "翻译服务")
 				settingsClick(t, tt, "填入内置模板")
 				save("templates")
 				tt.Key(0, ui.KeyEscape)

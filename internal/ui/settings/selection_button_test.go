@@ -12,7 +12,7 @@ import (
 
 func TestSelectionButtonSettingSavesBothValues(t *testing.T) {
 	saved := make(chan bool, 2)
-	v := NewView(TabGeneral, config.Default(), Actions{SaveSettings: func(next config.Settings) error {
+	v := NewView(TabBehavior, config.Default(), Actions{SaveSettings: func(next config.Settings) error {
 		saved <- next.Selection.ShowButton
 		return nil
 	}})
@@ -20,9 +20,7 @@ func TestSelectionButtonSettingSavesBothValues(t *testing.T) {
 	tester := ui.NewTester(v.Render, 780, 600)
 	tester.Frame()
 	for _, want := range []bool{true, false} {
-		if err := tester.Click("切换划词翻译按钮"); err != nil {
-			t.Fatal(err)
-		}
+		settingsScrollClick(t, tester, "切换划词翻译按钮", 780, 600)
 		select {
 		case got := <-saved:
 			if got != want {
@@ -38,7 +36,7 @@ func TestClipboardProtectionSettingPersists(t *testing.T) {
 	// The preference applies to shortcut reads even when the selection button is off.
 	path := filepath.Join(t.TempDir(), "settings.json")
 	saved := make(chan error, 1)
-	v := NewView(TabGeneral, config.Default(), Actions{SaveSettings: func(next config.Settings) error {
+	v := NewView(TabBehavior, config.Default(), Actions{SaveSettings: func(next config.Settings) error {
 		err := config.Save(path, next)
 		saved <- err
 		return err
@@ -47,9 +45,7 @@ func TestClipboardProtectionSettingPersists(t *testing.T) {
 	tester := ui.NewTester(v.Render, 660, 600)
 	tester.Frame()
 	for _, want := range []bool{true, false} {
-		if err := tester.Click("切换划词剪贴板保护"); err != nil {
-			t.Fatal(err)
-		}
+		settingsScrollClick(t, tester, "切换划词剪贴板保护", 660, 600)
 		select {
 		case err := <-saved:
 			if err != nil {

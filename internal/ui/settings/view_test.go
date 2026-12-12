@@ -48,7 +48,7 @@ func TestSettingsBodyFontSizeSlider(t *testing.T) {
 	cfg := testSettingsConfig()
 	var saved []int
 	started, release := make(chan struct{}), make(chan struct{})
-	v := NewView(TabGeneral, cfg, Actions{
+	v := NewView(TabBehavior, cfg, Actions{
 		GetSettings: func() config.Settings { return cfg },
 		SaveBodyFontSize: func(size int) error {
 			saved = append(saved, size)
@@ -223,7 +223,7 @@ func TestSettingsWithoutConfirmedServicesShowsLoading(t *testing.T) {
 	finishRead()
 	drainSettingsTasks(v)
 	tt.Frame()
-	if _, ok := tt.Find("编辑API Key"); !ok || tt.HasText("正在读取服务状态…") {
+	if _, ok := tt.Find("编辑连接"); !ok || tt.HasText("正在读取服务状态…") {
 		t.Fatal("the loading message did not give way to the selected service")
 	}
 }
@@ -281,12 +281,12 @@ func TestSettingsRemovedServiceDoesNotStaySelectedWhileCredentialsLoad(t *testin
 	v.SetActiveTab(TabServices)
 	tt := ui.NewTester(v.Render, 980, 700)
 	settingsClick(t, tt, "自定义服务")
-	if _, ok := tt.Find("编辑API Key"); !ok {
+	if _, ok := tt.Find("编辑连接"); !ok {
 		t.Fatal("missing selected custom service editor")
 	}
 	v.ApplyExternalSettings(updated)
 	tt.Frame()
-	if _, ok := tt.Find("编辑API Key"); ok {
+	if _, ok := tt.Find("编辑连接"); ok {
 		t.Fatal("the removed service still has an editor")
 	}
 	if _, ok := tt.Find("编辑自定义翻译指令"); !ok {
@@ -388,12 +388,10 @@ func TestSettingsViewGeneralTab(t *testing.T) {
 		t.Fatalf("missing general tab content: %v", tt.Texts())
 	}
 
-	if err := tt.Click("切换简约翻译模式"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.Click("切换气泡失焦自动隐藏"); err != nil {
-		t.Fatalf("Click 切换气泡失焦自动隐藏: %v", err)
-	}
+	settingsClick(t, tt, "翻译行为")
+	settingsScrollClick(t, tt, "切换简约翻译模式", 780, 600)
+	settingsScrollClick(t, tt, "切换气泡失焦自动隐藏", 780, 600)
+	settingsClick(t, tt, "通用")
 	settingsScrollClick(t, tt, "切换开机自启", 780, 600)
 	settingsScrollClick(t, tt, "切换自动检查更新", 780, 600)
 
@@ -416,7 +414,7 @@ func TestSettingsGlobalTranslationInstructions(t *testing.T) {
 	// A failed save must keep the multiline draft available for retry.
 	current := testSettingsConfig()
 	var attempts int
-	v := NewView(TabGeneral, current, Actions{
+	v := NewView(TabBehavior, current, Actions{
 		GetSettings: func() config.Settings { return current },
 		SaveGlobalInstructions: func(value string) error {
 			attempts++
@@ -431,9 +429,10 @@ func TestSettingsGlobalTranslationInstructions(t *testing.T) {
 	const width, height = 660, 600
 	tt := ui.NewTester(v.Render, width, height)
 	click := func(label string) { settingsScrollClick(t, tt, label, width, height) }
-	const field = "编辑全局自定义翻译指令"
+	const field = "编辑全局翻译指令"
 	const save = "保存全局翻译指令"
 	const instructions = "保留品牌名\n使用简洁措辞"
+	click("编辑指令")
 	click(field)
 	tt.Type("保留品牌名")
 	tt.Key(0, ui.KeyEnter)
@@ -455,6 +454,7 @@ func TestSettingsGlobalTranslationInstructions(t *testing.T) {
 	if attempts != 2 || current.Translation.Instructions != instructions {
 		t.Fatalf("retry saved %q after %d attempts", current.Translation.Instructions, attempts)
 	}
+	click("编辑指令")
 	click(field)
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Key(0, ui.KeyBackspace)
@@ -470,7 +470,7 @@ func TestSettingsMinimalOverlayAutoHide(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
 	persisted := make(chan error, 2)
 	cfg := testSettingsConfig()
-	v := NewView(TabGeneral, cfg, Actions{
+	v := NewView(TabBehavior, cfg, Actions{
 		SaveSettings: func(next config.Settings) error {
 			err := config.Save(path, next)
 			persisted <- err
@@ -482,9 +482,7 @@ func TestSettingsMinimalOverlayAutoHide(t *testing.T) {
 	tt := ui.NewTester(v.Render, 660, 600)
 	tt.Frame()
 	for _, enabled := range []bool{true, false} {
-		if err := tt.Click("切换简约浮层自动隐藏"); err != nil {
-			t.Fatal(err)
-		}
+		settingsScrollClick(t, tt, "切换简约浮层自动隐藏", 660, 600)
 		select {
 		case err := <-persisted:
 			if err != nil {
@@ -800,7 +798,7 @@ func TestSettingsConsolePageDoesNotBlockUIOrSettingsWrites(t *testing.T) {
 
 	// Both closing the modal, switching tabs, and the persistent write must finish before shell release.
 	settingsClick(t, tt, "关闭添加服务")
-	settingsClick(t, tt, "命名转换")
+	settingsClick(t, tt, "文本处理")
 	settingsClick(t, tt, "切换自动拆分标识符")
 	if settings := <-written; settings.Translation.Input.SplitIdentifiers {
 		t.Fatal("settings write did not apply")
@@ -951,11 +949,11 @@ func TestSettingsViewHotkeysTab(t *testing.T) {
 	}, "expected panel hotkey saved as Ctrl+Shift+K")
 }
 
-func TestSettingsViewNamingTabAndThemeFollow(t *testing.T) {
+func TestSettingsViewTextTabAndThemeFollow(t *testing.T) {
 	current := testSettingsConfig()
 	current.Translation.CopyFormats = []string{"lowerCamel", "snake"}
 
-	v := NewView(TabNaming, current, Actions{
+	v := NewView(TabText, current, Actions{
 		GetSettings: func() config.Settings { return current },
 		SaveSettings: func(s config.Settings) error {
 			current = config.Normalize(s)
@@ -1027,6 +1025,7 @@ func TestSettingsServiceDraftSavesOnlyOnExplicitAction(t *testing.T) {
 	waitSettingsIdle(t, v)
 	tt := ui.NewTester(v.Render, 780, 660)
 	settingsClick(t, tt, "OpenAI")
+	settingsClick(t, tt, "编辑连接")
 	settingsClick(t, tt, "编辑Base URL")
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("https://proxy.example/v1")
@@ -1124,8 +1123,8 @@ func TestSettingsServiceTranslationInstructions(t *testing.T) {
 	}
 }
 
-func TestSettingsServiceDraftDiscardedOnLeave(t *testing.T) {
-	// Leaving the editor used to retain both its unsaved options and credentials.
+func TestSettingsServiceDraftNavigationAndClose(t *testing.T) {
+	// A tab change used to silently drop edits, including staged credential removal.
 	for _, closeWindow := range []bool{false, true} {
 		t.Run(fmt.Sprintf("closeWindow=%t", closeWindow), func(t *testing.T) {
 			cfg := testSettingsConfig()
@@ -1142,6 +1141,7 @@ func TestSettingsServiceDraftDiscardedOnLeave(t *testing.T) {
 			waitSettingsIdle(t, v)
 			tt := ui.NewTester(v.Render, 780, 660)
 			settingsClick(t, tt, "OpenAI")
+			settingsClick(t, tt, "编辑连接")
 			settingsClick(t, tt, "编辑Base URL")
 			tt.Key(ui.Cmd, ui.KeyA)
 			tt.Type("https://draft.example/v1")
@@ -1159,11 +1159,24 @@ func TestSettingsServiceDraftDiscardedOnLeave(t *testing.T) {
 				settingsClick(t, tt, "OpenAI")
 			} else {
 				settingsClick(t, tt, "通用")
+				if _, ok := tt.Find("切换开机自启"); !ok {
+					t.Fatal("credential draft blocked navigation")
+				}
 				settingsClick(t, tt, "翻译服务")
-				settingsClick(t, tt, "OpenAI")
+				endpoint, found := tt.AccessByRole(ui.RoleTextField, "编辑Base URL")
+				if !found || endpoint.Value != "https://draft.example/v1" {
+					t.Fatal("lost the selected service or its pending endpoint")
+				}
+				if _, ok := tt.Find("撤销清除API Key"); !ok {
+					t.Fatal("lost staged credential removal")
+				}
+				settingsClick(t, tt, "放弃更改")
 			}
 			tt.Frame()
 			waitSettingsIdle(t, v)
+			if _, collapsed := tt.Find("编辑连接"); collapsed {
+				settingsClick(t, tt, "编辑连接")
+			}
 			endpoint, found := tt.AccessByRole(ui.RoleTextField, "编辑Base URL")
 			if !found || endpoint.Value != cfg.Services.Find("openai").BaseURL {
 				t.Fatalf("editor did not restore the saved endpoint: %+v", endpoint)
@@ -1283,6 +1296,7 @@ func TestSettingsViewModelsIndependentAndNormalized(t *testing.T) {
 			tt := ui.NewTester(v.Render, 780, 500)
 			click := func(label string) { settingsScrollClick(t, tt, label, 780, 500) }
 			click(shared.ServiceName(svc))
+			click("编辑连接")
 			click("编辑模型")
 			tt.Key(ui.Cmd, ui.KeyA)
 			tt.Type(" custom-model ")
@@ -1337,6 +1351,7 @@ func TestSettingsViewCredentialClearAndReorderPreserveDraft(t *testing.T) {
 	waitSettingsIdle(t, v)
 	tt := ui.NewTester(v.Render, 780, 900)
 	settingsClick(t, tt, "OpenAI")
+	settingsClick(t, tt, "编辑连接")
 	settingsClick(t, tt, "编辑API Key")
 	tt.Type("unfinished-secret")
 	v.mu.Lock()
@@ -1405,6 +1420,7 @@ func TestSettingsUndoCredentialRemovalRestoresReplacement(t *testing.T) {
 	waitSettingsIdle(t, v)
 	tt := ui.NewTester(v.Render, 780, 660)
 	settingsClick(t, tt, "OpenAI")
+	settingsClick(t, tt, "编辑连接")
 	settingsClick(t, tt, "编辑API Key")
 	tt.Type("replacement")
 	settingsClick(t, tt, "清除API Key")
@@ -1792,6 +1808,7 @@ func TestSettingsViewDragOnlySavesCompletedDrop(t *testing.T) {
 			tt := ui.NewTester(v.Render, 780, 900)
 			// The enabled row must accept a click to select as well as a reorder drag.
 			settingsClick(t, tt, "OpenAI")
+			settingsClick(t, tt, "编辑连接")
 			settingsClick(t, tt, "编辑API Key")
 			tt.Type("draft-secret")
 			from, ok := tt.Find("拖动OpenAI")
@@ -2266,6 +2283,7 @@ func TestSettingsServiceSwitchKeepsFocusAfterRollback(t *testing.T) {
 	}
 	// Moving focus to another control must still work normally.
 	settingsClick(t, tt, "OpenAI")
+	settingsClick(t, tt, "编辑连接")
 	settingsClick(t, tt, "编辑API Key")
 	tt.Frame()
 	if !tt.Focused("编辑API Key") {
@@ -2307,7 +2325,7 @@ func TestSettingsQuitWaitsForQueuedWrites(t *testing.T) {
 func TestSettingsTargetLanguageSelectAlignmentAndToggle(t *testing.T) {
 	for _, width := range []int{660, 780} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
-			v := NewView(TabGeneral, testSettingsConfig(), Actions{})
+			v := NewView(TabBehavior, testSettingsConfig(), Actions{})
 			defer v.Dispose()
 			tt := ui.NewTester(v.Render, width, 600)
 			trigger, ok := tt.Find("选择默认翻译语言")
@@ -2398,7 +2416,7 @@ func TestSettingsTrayClickActionSelect(t *testing.T) {
 
 	const width, height = 780, 500
 	tt := ui.NewTester(v.Render, width, height)
-	// Exercise the tray selector when it starts below the initial viewport.
+	// The popup should dismiss after choosing a new action.
 	settingsScrollClick(t, tt, "选择点击托盘图标动作", width, height)
 	if _, ok := tt.Find("点击托盘图标选项"); !ok {
 		t.Fatal("tray click action popup did not open")
@@ -2778,8 +2796,9 @@ func TestSettingsResizeKeepsListWidthAndContentInsets(t *testing.T) {
 		}
 	})
 
-	settingsClick(t, tt, "通用")
-	checkEditorResize("编辑全局自定义翻译指令", nil)
+	settingsClick(t, tt, "翻译行为")
+	settingsClick(t, tt, "编辑指令")
+	checkEditorResize("编辑全局翻译指令", nil)
 }
 
 func TestSettingsServiceSaveFitsSmallWorkArea(t *testing.T) {
@@ -2857,6 +2876,48 @@ func TestSettingsAddCatalogShowsCredentialStatusAndRetry(t *testing.T) {
 	tt.Frame()
 	if _, ok := tt.Find("配置DeepL"); !ok {
 		t.Fatal("retrying credentials inside Add Service dialog did not reveal DeepL")
+	}
+}
+
+func TestServiceSaveRequiresValidPrompt(t *testing.T) {
+	// The form used to offer Save even when the active mode could not be persisted.
+	for _, adding := range []bool{false, true} {
+		t.Run(map[bool]string{false: "existing", true: "new"}[adding], func(t *testing.T) {
+			cfg := testSettingsConfig()
+			cfg.Services = cfg.Services.WithEnabled("openai").Reorder("openai")
+			v := NewView(TabServices, cfg, Actions{
+				Credentials: func(string) (CredentialStatus, error) {
+					return CredentialStatus{Stored: []string{keys.OpenAIKey}, Configured: []string{"openai"}}, nil
+				},
+			})
+			defer v.Dispose()
+			drainSettingsTasks(v)
+			tt := ui.NewTester(v.Render, 980, 900)
+			if adding {
+				settingsClick(t, tt, "添加服务")
+				settingsClick(t, tt, "添加OpenAI 兼容服务")
+				settingsClick(t, tt, "编辑API Key")
+				tt.Type("test-key")
+			}
+			checkSave := func(enabled bool) {
+				t.Helper()
+				if save, ok := tt.AccessByRole(ui.RoleButton, "保存配置"); !ok || save.Disabled == enabled {
+					t.Fatalf("save enabled = %v, want %v", ok && !save.Disabled, enabled)
+				}
+			}
+			settingsClick(t, tt, "自定义模式")
+			checkSave(false)
+			settingsClick(t, tt, "编辑自定义提示词")
+			tt.Type("   ")
+			checkSave(false)
+			tt.Type("解释代码")
+			checkSave(true)
+			tt.Key(ui.Cmd, ui.KeyA)
+			tt.Key(0, ui.KeyBackspace)
+			checkSave(false)
+			settingsClick(t, tt, "总结模式")
+			checkSave(true)
+		})
 	}
 }
 
@@ -2962,5 +3023,30 @@ func TestPromptModeDraftsAndVariables(t *testing.T) {
 	want.Custom = translate.BuiltinTemplate(config.Summarize)
 	if got := cfg.Services.Find("openai").Prompt; got != want {
 		t.Fatalf("saved template %+v, want %+v", got, want)
+	}
+}
+
+func TestPromptModeRechecksDraftModel(t *testing.T) {
+	// Reverting to a translation-only model invalidates a previously selected summary mode.
+	cfg := config.Default()
+	cfg.Services = cfg.Services.WithEnabled("siliconflow").Reorder("siliconflow")
+	cfg.Services.Find("siliconflow").Model = "chat"
+	v := NewView(TabServices, cfg, Actions{Credentials: func(string) (CredentialStatus, error) {
+		return CredentialStatus{Configured: []string{"siliconflow"}}, nil
+	}})
+	defer v.Dispose()
+	drainSettingsTasks(v)
+	tt := ui.NewTester(v.Render, 980, 800)
+	settingsClick(t, tt, "总结模式")
+	settingsClick(t, tt, "编辑连接")
+	settingsClick(t, tt, "编辑模型")
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type(config.DefaultSiliconFlowModel)
+	if save, ok := tt.AccessByRole(ui.RoleButton, "保存配置"); !ok || !save.Disabled {
+		t.Fatal("offered to save an incompatible model and mode")
+	}
+	settingsClick(t, tt, "翻译模式")
+	if save, ok := tt.AccessByRole(ui.RoleButton, "保存配置"); !ok || save.Disabled {
+		t.Fatal("switching back to translation did not restore saving")
 	}
 }

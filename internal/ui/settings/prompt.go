@@ -9,6 +9,7 @@ import (
 	"sotto/internal/config"
 	"sotto/internal/translate"
 	"sotto/internal/ui/shared"
+	"sotto/internal/usermessage"
 )
 
 func promptPlaceholder(mode config.PromptMode) string {
@@ -44,56 +45,39 @@ func renderPromptVariables(c *ui.Context, p settingsPalette, input ui.Element, l
 	})
 }
 
-func (v *View) renderPrompt(c *ui.Context, p settingsPalette, id string, saved config.ServiceSettings, draft serviceDraft, locked bool) {
-	prompt := saved.PromptFor(id)
+// Use the same model and prompt for the mode selector, validation and save eligibility.
+func (v *View) renderPrompt(c *ui.Context, p settingsPalette, id string, saved config.ServiceSettings, draft serviceDraft, locked bool) bool {
+	item := config.Service{ID: id}
+	if current := saved.Find(id); current != nil {
+		item = *current
+	}
 	if draft.prompt != nil {
-		prompt = *draft.prompt
+		item.Prompt = *draft.prompt
 	}
-	model := saved.ModelName(id)
 	if draft.model != nil {
-		model = *draft.model
+		item.Model = *draft.model
 	}
-	multi := config.SupportsPromptModes(id, model)
+	prompt := item.Prompt
+	multi := config.SupportsPromptModes(id, item.Model)
+	err := item.ValidatePrompt()
 	ui.Column(c).FillWidth().Gap(6).Children(func() {
 		if multi || prompt.Mode != config.Translate {
 			modes := []config.PromptMode{config.Translate, config.Polish, config.Summarize, config.Custom}
 			selected := slices.Index(modes, prompt.Mode)
-			if selected < 0 || !multi {
-				ui.Text(c, "当前模式不可用，请选择翻译或更换模型").FontSize(12).TextColor(p.warning)
+			settingsTitle(c, p, "处理模式", 13)
+			options := make([]segmentOption, len(modes))
+			for i, mode := range modes {
+				label := shared.PromptLabel(mode)
+				options[i] = segmentOption{label: label, accessLabel: label + "模式", disabled: locked || (!multi && mode != config.Translate)}
 			}
-			segments := ui.SegmentedBase(c.Key("modes"), &selected, len(modes))
-			track := segments.Track.Label("处理模式").FillWidth().Padding(2).Gap(2).Radius(6).Background(p.field).Border(1, p.inputBorder)
-			track.Children(func() {
-				for i, mode := range modes {
-					disabled := locked || (!multi && mode != config.Translate)
-					label := shared.PromptLabel(mode)
-					segment := segments.Segment(i).Label(label + "模式").Disabled(disabled).Grow(1).MinHeight(25).Radius(5).Cursor(ui.CursorPointer)
-					ink := p.fg
-					if mode == prompt.Mode {
-						segment.Background(p.primaryBg)
-						ink = p.onAccent
-					} else if segment.Hovered() {
-						segment.Background(p.hover)
-					}
-					if disabled {
-						segment.Opacity(.5)
-					}
-					segment.Children(func() { ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(ink).SingleLine() })
-					// An unknown saved mode has no selected segment, but MyGo clamps the index to zero.
-					if segment.Clicked() && !disabled && !slices.Contains(modes, prompt.Mode) {
-						prompt.Mode = mode
-						v.editServicePrompt(id, prompt)
-					}
-				}
-			})
-			if track.Changed() && !locked && modes[selected] != prompt.Mode {
-				prompt.Mode = modes[selected]
+			if index := renderSegments(c.Key("modes"), p, "处理模式", selected, true, options); index >= 0 {
+				prompt.Mode = modes[index]
 				v.editServicePrompt(id, prompt)
 			}
 		} else if id == "siliconflow" {
 			ui.Text(c, "当前模型仅支持翻译，换用通用对话模型可选择其他模式").FontSize(12).TextColor(p.muted)
 		}
-		title, help := "自定义翻译指令", "留空沿用全局翻译指令"
+		title, help := "自定义翻译指令", "仅对当前服务生效，留空沿用默认设置"
 		switch prompt.Mode {
 		case config.Polish:
 			title, help = "润色补充指令", "保留原文语言，改善语法、措辞和表达"
@@ -113,7 +97,7 @@ func (v *View) renderPrompt(c *ui.Context, p settingsPalette, id string, saved c
 			}
 		})
 		value := prompt.ActiveText()
-		input := promptTextArea(c.Key("editor:"+string(prompt.Mode)), p, title, value, prompt.Mode, locked).Lines(5, 5)
+		input := promptTextArea(c.Key("editor:"+string(prompt.Mode)), p, title, value, prompt.Mode, locked)
 		if template != "" && !locked {
 			// Replacing a draft from the menu should be undoable in one step.
 			input.ReplaceText(0, math.MaxInt, template).Focus()
@@ -122,14 +106,19 @@ func (v *View) renderPrompt(c *ui.Context, p settingsPalette, id string, saved c
 		if input.Changed() && !locked {
 			v.editServicePrompt(id, prompt)
 		}
-		ui.Text(c, help).FillWidth().FontSize(11.5).TextColor(p.muted)
+		ink := p.muted
+		if err != nil {
+			help, ink = usermessage.Text(err), p.warning
+		}
+		ui.Text(c, help).FillWidth().FontSize(12).TextColor(ink)
 	})
+	return err == nil
 }
 
 func promptTextArea(c *ui.Context, p settingsPalette, title string, value *string, mode config.PromptMode, locked bool) ui.Element {
 	return ui.TextArea(c, value).Label("编辑"+title).
 		Placeholder(promptPlaceholder(mode)).PlaceholderColor(p.placeholder).
-		Disabled(locked).FillWidth().MinHeight(0).Padding(7, 10).Radius(6).FontSize(13)
+		Disabled(locked).FillWidth().MinHeight(0).Lines(5, 5).Padding(7, 10).Radius(6).FontSize(13)
 }
 
 func promptTemplateMenu(c *ui.Context, p settingsPalette, open *bool, locked bool) string {

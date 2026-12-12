@@ -21,7 +21,7 @@ func (v *View) renderMDict(c *ui.Context, p settingsPalette) {
 					ui.Text(c, fmt.Sprintf("已导入 %d 本", len(books))).FontSize(12).TextColor(p.muted)
 				}
 			})
-			v.renderSecondaryButtonDisabled(c.Key("import"), p, "导入 MDX 词典", "导入 MDX 词典", busy, func() {
+			p.button(c.Key("import"), "导入 MDX 词典", busy, func() {
 				v.changeMDict(func(ctx context.Context) error { return v.actions.ImportMDict(ctx, "") })
 			})
 		})
@@ -31,7 +31,7 @@ func (v *View) renderMDict(c *ui.Context, p settingsPalette) {
 			ui.Text(c, errText).FontSize(12).TextColor(p.error)
 		}
 		if len(books) == 0 {
-			ui.Text(c, "尚未导入本地 MDX 词典，当前使用内置英文词典。").FontSize(12).LineHeight(1.5).TextColor(p.muted)
+			ui.Text(c, "尚未导入本地 MDX 词典，当前使用内置英文词典").FontSize(12).LineHeight(1.5).TextColor(p.muted)
 			return
 		}
 
@@ -47,11 +47,11 @@ func (v *View) renderMDict(c *ui.Context, p settingsPalette) {
 						}
 					})
 					if book.Unavailable {
-						v.renderSecondaryButtonDisabled(c.Key("relocate"), p, "重新定位", "重新定位"+title, busy, func() {
+						p.button(c.Key("relocate"), "重新定位", busy, func() {
 							v.changeMDict(func(ctx context.Context) error { return v.actions.ImportMDict(ctx, book.ID) })
-						})
+						}).Label("重新定位" + title)
 					}
-					remove := settingsButton(c.Key("remove"), "移除"+title, busy, 8, func() {
+					remove := ui.ButtonBase(c.Key("remove")).Label("移除"+title).Disabled(busy).Padding(0, 8).Radius(6).Cursor(ui.CursorPointer).OnClick(func() {
 						v.changeMDict(func(context.Context) error { return v.actions.RemoveMDict(book.ID) })
 					}).MinHeight(28)
 					ink := p.muted

@@ -34,41 +34,24 @@ func (v *View) renderHistorySettings(c *ui.Context, p settingsPalette, cfg confi
 	v.mu.Unlock()
 
 	renderSettingsSection(c, p, "翻译历史", "", func() {
-		enabled := cfg.Enabled
-		v.renderSettingRow(c, p, "记录翻译历史", "原文和译文保存在本机。关闭后仍可查看已有记录", true, func() {
-			ui.Switch(c, &enabled).Label("切换记录翻译历史").Disabled(busy).OnClick(func() {
+		renderSwitchRow(c, p, "记录翻译历史", "原文和译文保存在本机，关闭后仍可查看已有记录", "切换记录翻译历史", cfg.Enabled, true, busy, func(enabled bool) {
+			next := cfg
+			next.Enabled = enabled
+			v.saveHistory(next, 0)
+		})
+		renderSettingRow(c, p, "保留期限", "从每条原文最近一次翻译起算，过期记录自动删除", true, func() {
+			renderSelect(c, p, cfg.RetentionDays, []int{7, 14, 30, 0}, retentionLabel, selectOptions{label: "选择历史保留期限", popup: "历史保留期限选项", width: 100, disabled: busy}, func(days int) {
 				next := cfg
-				next.Enabled = enabled
+				next.RetentionDays = days
 				v.saveHistory(next, 0)
 			})
 		})
-		v.renderSettingRow(c, p, "保留期限", "从每条原文最近一次翻译起算，过期记录自动删除", true, func() {
-			selected := cfg.RetentionDays
-			parts := ui.SelectBase(c, &selected)
-			trigger := parts.Trigger.Label("选择历史保留期限").Disabled(busy).MinWidth(100)
-			trigger.OnChange(func() {
-				next := cfg
-				next.RetentionDays = selected
-				v.saveHistory(next, 0)
-			})
-			renderSelectTrigger(c, p, trigger, retentionLabel(selected), p.fg)
-			parts.Popup(func(panel ui.Element) {
-				shared.StylePopup(panel.Width(110), p.panel, p.border)
-				for _, days := range []int{7, 14, 30, 0} {
-					item := parts.Item(days).Height(30).Padding(0, 8).Radius(5)
-					if item.Highlighted() || days == selected {
-						item.Background(p.hover)
-					}
-					item.Children(func() { ui.Text(c, retentionLabel(days)).FontSize(12).TextColor(p.fg) })
-				}
-			})
-		})
-		v.renderSettingRow(c, p, "清空历史", "删除所有已保存的原文和译文", false, func() {
-			v.renderSecondaryButtonDisabled(c, p, "清空历史", "清空翻译历史", busy || v.actions.ClearHistory == nil, func() {
+		renderSettingRow(c, p, "清空历史", "删除所有已保存的原文和译文", false, func() {
+			p.button(c, "清空历史", busy || v.actions.ClearHistory == nil, func() {
 				v.mu.Lock()
 				v.historyPrompt = &historyConfirmation{clear: true}
 				v.mu.Unlock()
-			})
+			}).Label("清空翻译历史")
 		})
 	})
 }

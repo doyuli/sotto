@@ -49,13 +49,23 @@ Operate. The translation bubble is a frameless desktop panel where the editable 
 
 ## Settings surface
 
-The settings window adds a navigation rail, a two-column master-detail view for translation services, and recessed fields. The [settings palette](internal/ui/settings/view.go) owns the colors specific to those surfaces, including the rail, selected list row, modal dialog, field, order badge and warning states. Its primary buttons use the light accent text color and the dark accent color for their backgrounds.
+The settings window adds a navigation rail, a two-column master-detail view for translation services, and recessed fields. The [settings palette](internal/ui/settings/palette.go) owns the colors specific to those surfaces, including the rail, selected list row, modal dialog, field, order badge and warning states. Its primary buttons use the light accent text color and the dark accent color for their backgrounds.
+
+“通用” groups app preferences, history and backups. “翻译行为” covers target language, global translation instructions, result presentation and selection. “翻译服务” owns service order and per-service configuration. “快捷键” manages bindings. “文本处理” groups translation preprocessing and copy formats. The single-column pages remember their own scroll positions while the window is open.
+
+Settings and dialogs share the [text button](internal/ui/shared/button.go). Keep selectors, segmented controls and switch rows in the settings package. A switch row accepts clicks across its label and description while the native switch owns keyboard focus. Keep Chinese hints short, using commas between related clauses and omitting final periods.
 
 Settings pages use 24 DIP top and side insets. Page titles are 18 DIP and section titles are 16 DIP, both semibold. Optional 12 DIP descriptions sit 4 DIP below their title. Page blocks are spaced 16 DIP apart, with 8 DIP between a section heading and its content. Use spacing rather than a rule below the page header.
 
 The left service list has a fixed width, and the detail pane fills the remaining space. The list groups “已启用” (following translation order, with numbered drag handles) above “可启用” (configured and keyless services), plus `+` / `-` actions below the list to open the add-service catalog or remove the selected service's configuration. Unconfigured built-in services and repeatable OpenAI-compatible instances are added through the “添加翻译服务” modal dialog; saved endpoints with missing credentials stay in the left list so credentials can be repaired.
 
-The right detail pane holds a draft for the selected service's configuration fields. “保存配置” applies the draft, “放弃更改” restores saved values, and “测试连接” uses the saved configuration when the draft is clean. Selecting another service retains pending edits and flags the previous row with an unsaved hint. Switching away from the translation services tab or closing Settings discards unsaved drafts. An explicit save already in progress continues. Undoing a staged credential removal restores any replacement value already entered in the draft. Removing a required credential from an enabled service shows the effect before saving. Previously saved credentials are never displayed.
+The service list shows the saved mode next to the name for non-translation modes. Configured AI services summarize the model, host and credential status above the mode selector. “编辑连接” expands the fields. Service-specific translation instructions take precedence over the global instructions managed in “翻译行为”.
+
+The right detail pane holds a draft for the selected service's configuration fields. “保存配置” applies the draft, “放弃更改” restores saved values, and “测试连接” uses the saved configuration when the draft is clean. Selecting another service retains pending edits and flags the previous row with an unsaved hint. Undoing a staged credential removal restores any replacement value already entered in the draft. Removing a required credential from an enabled service shows the effect before saving. Previously saved credentials are never displayed.
+
+Switching tabs keeps service and global instruction drafts in memory without a prompt or an implicit save. Inactive tabs with pending edits show “未保存”. Both instruction editors stay five lines tall and scroll internally.
+
+Restoring a backup requires saving or discarding pending edits first. Leaving the add-service form silently drops only its own draft. Closing Settings silently discards all unsubmitted drafts. Submitted saves continue across navigation and closing. If a write fails while the window stays open, the draft remains available for retry.
 
 ## History surface
 

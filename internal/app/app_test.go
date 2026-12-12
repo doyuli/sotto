@@ -49,7 +49,7 @@ func TestOpenAtLoginSurvivesQueuedSettingsSave(t *testing.T) {
 	a := &application{cfg: cfg, cfgPath: filepath.Join(t.TempDir(), "settings.json"), bubbles: bubble.NewManager(nil, bubble.Actions{})}
 	started, release := make(chan struct{}), make(chan struct{})
 	done := make(chan error, 1)
-	view := settings.NewView(settings.TabGeneral, cfg, settings.Actions{
+	view := settings.NewView(settings.TabBehavior, cfg, settings.Actions{
 		GetSettings: a.settings,
 		SaveSettings: func(s config.Settings) error {
 			close(started)

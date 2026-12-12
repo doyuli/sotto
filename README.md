@@ -62,6 +62,8 @@ Toggle engines, drag to reorder cards, or configure custom LLM endpoints right i
 
 In **Settings → Translation Services**, choose **Translate** (default), **Polish**, **Summarize**, or **Custom** for each supported AI service. Set one to translate and another to summarize the same selection. Minimal mode uses the first available translation service.
 
+Set global translation instructions in **Settings → Translation Behavior**. In Translate mode, supported services use these instructions unless you enter a per-service override. Adjust cleanup rules and copy formats in **Text Processing**.
+
 **Custom** replaces the built-in prompt. Try `Explain this code in {{target}}. {{text}}`. Prompts support `{{source}}` (source language or `auto`), `{{target}}` (target language), and `{{text}}` (input, appended if omitted).
 
 > [!NOTE]

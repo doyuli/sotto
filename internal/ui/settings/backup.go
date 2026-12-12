@@ -32,16 +32,16 @@ func (v *View) renderBackupSettings(c *ui.Context, p settingsPalette) {
 		return
 	}
 	renderSettingsSection(c, p, "设置备份", "", func() {
-		v.renderSettingRow(c, p, "备份与恢复", "备份偏好、服务配置和快捷键，不含翻译历史和本地词典", false, func() {
+		renderSettingRow(c, p, "备份与恢复", "备份偏好、服务配置和快捷键，不含翻译历史和本地词典", false, func() {
 			ui.Row(c).Gap(8).Children(func() {
-				v.renderSecondaryButton(c.Key("export"), p, "备份设置", func() {
+				p.button(c.Key("export"), "备份设置", false, func() {
 					v.mu.Lock()
 					defer v.mu.Unlock()
 					if !v.disposed && v.backupCancel == nil {
 						v.backupForm = &backupForm{}
 					}
 				})
-				v.renderSecondaryButton(c.Key("restore"), p, "从备份恢复", v.openBackup)
+				p.button(c.Key("restore"), "从备份恢复", false, v.openBackup)
 			})
 		})
 	})
@@ -121,6 +121,18 @@ func (v *View) openBackup() {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.runBackupLocked(func(ctx context.Context) (*backupForm, string, error) {
+		// Run after queued writes so successful saves don't block restore and failed drafts survive.
+		v.mu.Lock()
+		global, services := v.unsavedPagesLocked()
+		v.mu.Unlock()
+		switch {
+		case global && services:
+			return nil, "", usermessage.New("请先保存或放弃「翻译行为」和「翻译服务」中的修改")
+		case global:
+			return nil, "", usermessage.New("请先保存或放弃「翻译行为」中的全局指令修改")
+		case services:
+			return nil, "", usermessage.New("请先保存或放弃「翻译服务」中的修改")
+		}
 		file, err := v.actions.OpenBackup(ctx)
 		if file == nil || err != nil || ctx.Err() != nil {
 			return nil, "", err

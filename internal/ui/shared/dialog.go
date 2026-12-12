@@ -98,52 +98,28 @@ func GrayscaleSurface(c ui.Color) ui.Color {
 	return c
 }
 
-type buttonColors struct {
-	bg, hover, pressed, border, text ui.Color
-}
-
-func dialogButtonStyle(colors ConfirmDialogColors) buttonColors {
+func dialogButtonStyle(colors ConfirmDialogColors) ButtonStyle {
 	if colors.Dark {
-		return buttonColors{
-			bg:      GrayscaleSurface(ui.Hex("#2c2d30")),
-			hover:   GrayscaleSurface(ui.Hex("#35373b")),
-			pressed: GrayscaleSurface(ui.Hex("#3e4046")),
-			border:  ui.Hex("#3a3c42"),
-			text:    colors.Text,
+		return ButtonStyle{
+			Background: GrayscaleSurface(ui.Hex("#2c2d30")),
+			Hover:      GrayscaleSurface(ui.Hex("#35373b")),
+			Pressed:    GrayscaleSurface(ui.Hex("#3e4046")),
+			Border:     ui.Hex("#3a3c42"),
+			Text:       colors.Text,
 		}
 	}
-	return buttonColors{
-		bg:      GrayscaleSurface(ui.Hex("#f3f4f6")),
-		hover:   GrayscaleSurface(ui.Hex("#ebedf0")),
-		pressed: GrayscaleSurface(ui.Hex("#e2e5ea")),
-		border:  ui.Hex(design.BorderLight),
-		text:    colors.Text,
+	return ButtonStyle{
+		Background: GrayscaleSurface(ui.Hex("#f3f4f6")),
+		Hover:      GrayscaleSurface(ui.Hex("#ebedf0")),
+		Pressed:    GrayscaleSurface(ui.Hex("#e2e5ea")),
+		Border:     ui.Hex(design.BorderLight),
+		Text:       colors.Text,
 	}
 }
 
-func dialogButton(c *ui.Context, label string, autoFocus, disabled bool, style buttonColors, onClick func()) {
-	btn := ui.ButtonBase(c).
-		Label(label).
-		Radius(7).
-		MinHeight(30).
-		Padding(0, 14).
-		Border(1, style.border).
-		Disabled(disabled).
-		FocusRing(true).
-		Cursor(ui.CursorPointer)
+func dialogButton(c *ui.Context, label string, autoFocus, disabled bool, style ButtonStyle, onClick func()) {
+	btn := TextButton(c, label, style, disabled, 14, onClick)
 	if autoFocus {
 		btn.AutoFocus()
 	}
-	bg := style.bg
-	switch {
-	case btn.Pressed():
-		bg = style.pressed
-	case btn.Hovered():
-		bg = style.hover
-	}
-	btn.Background(bg).OnClick(onClick)
-	btn.Children(func() {
-		// 1 DIP bottom padding balances DirectWrite YaHei upper headroom on Windows.
-		ui.Text(c, label).FontSize(13).TextColor(style.text).SingleLine().Padding(0, 0, 1, 0)
-	})
 }
