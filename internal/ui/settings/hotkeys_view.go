@@ -35,9 +35,12 @@ func (v *View) renderHotkeys(c *ui.Context, p settingsPalette) {
 				saving := pending == item.id
 				// Lock other rows as a group without dimming their controls.
 				ui.Column(c.Key(item.id)).Disabled(pending != "" && !saving).DimDisabled(false).
-					FillWidth().Padding(14, 16).Gap(8).Children(func() {
+					FillWidth().Padding(10, 16).Gap(8).Children(func() {
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-						ui.Text(c, item.label).Grow(1).FontSize(13).FontWeight(500).TextColor(p.fg)
+						ui.Column(c).Grow(1).Gap(3).Children(func() {
+							ui.Text(c, item.label).FontSize(13).FontWeight(500).TextColor(p.fg)
+							settingsDescription(c, item.description, p.muted)
+						})
 						text := displayHotkey(current)
 						if recording {
 							text = "按下组合键…"

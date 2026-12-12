@@ -11,15 +11,15 @@ import (
 	"sotto/internal/usermessage"
 )
 
-type hotkeyItem struct{ id, label string }
+type hotkeyItem struct{ id, label, description string }
 
 var settingsHotkeys = []hotkeyItem{
-	{"panel", "翻译面板"},
-	{"ocr", "截图翻译"},
-	{"selection", "划词翻译"},
-	{"ocrText", "截图识字"},
-	{"minimalTranslation", "简约翻译模式"},
-	{"history", "翻译历史"},
+	{"panel", "翻译面板", "手动输入或粘贴文本"},
+	{"ocr", "截图翻译", "框选屏幕区域并翻译"},
+	{"selection", "划词翻译", "翻译选中的文本"},
+	{"ocrText", "截图识字", "提取框选区域的文字"},
+	{"minimalTranslation", "简约翻译模式", "开启后仅显示译文"},
+	{"history", "翻译历史", "查看和搜索翻译记录"},
 }
 
 func displayHotkey(value string) string { return hotkeyDisplayForPlatform(value, runtime.GOOS) }
