@@ -63,9 +63,13 @@ func TestBackupRoundTrip(t *testing.T) {
 			if _, _, err := file.Decode("incorrect password"); err == nil {
 				t.Fatal("opened encrypted backup with a wrong password")
 			}
-			file.Platform = ""
+			if file.Platform == "windows" {
+				file.Platform = "darwin"
+			} else {
+				file.Platform = "windows"
+			}
 			if _, _, err := file.Decode(password); !errors.Is(err, ErrBackupUnlock) {
-				t.Fatalf("removed platform was not detected: %v", err)
+				t.Fatalf("changed platform was not detected: %v", err)
 			}
 			file.Platform = runtime.GOOS
 			file.Ciphertext[len(file.Ciphertext)-1] ^= 1
@@ -73,6 +77,40 @@ func TestBackupRoundTrip(t *testing.T) {
 				t.Fatal("opened encrypted backup after tampering")
 			}
 		})
+	}
+}
+
+func TestBackupRequiresSourcePlatform(t *testing.T) {
+	// Reject incomplete headers before offering a password or choosing shortcut defaults.
+	path := filepath.Join(t.TempDir(), "missing-platform.sotto-backup")
+	for _, password := range []string{"", "sample"} {
+		if err := SaveBackup(path, Default(), nil, password); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc map[string]json.RawMessage
+		if err := json.Unmarshal(data, &doc); err != nil {
+			t.Fatal(err)
+		}
+		for _, platform := range []string{"", `null`, `""`, `"unknown"`} {
+			delete(doc, "platform")
+			if platform != "" {
+				doc["platform"] = json.RawMessage(platform)
+			}
+			data, err := json.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := OpenBackup(path); err == nil {
+				t.Fatalf("accepted platform %q (encrypted=%v)", platform, password != "")
+			}
+		}
 	}
 }
 
@@ -86,11 +124,11 @@ func TestBackupRejectsInvalidFile(t *testing.T) {
 	}
 	for _, data := range []string{
 		`{"targetLanguage":"ja"}`,
-		`{"format":"sotto-settings","version":1,"settings":{}}`,
-		`{"format":"sotto-settings","version":1,"settings":{"schemaVersion":2}}`,
-		`{"format":"sotto-settings","version":1,"settings":{"schemaVersion":2,"services":[],"hotkeys":{},"History":{}}}`,
-		`{"format":"sotto-settings","version":1,"settings":{"schemaVersion":2,"services":[],"hotkeys":null,"history":{}}}`,
-		`{"format":"sotto-settings","version":1,"settings":{},"ciphertext":"YQ=="}`,
+		`{"format":"sotto-settings","version":1,"platform":"windows","settings":{}}`,
+		`{"format":"sotto-settings","version":1,"platform":"windows","settings":{"schemaVersion":2}}`,
+		`{"format":"sotto-settings","version":1,"platform":"windows","settings":{"schemaVersion":2,"services":[],"hotkeys":{},"History":{}}}`,
+		`{"format":"sotto-settings","version":1,"platform":"windows","settings":{"schemaVersion":2,"services":[],"hotkeys":null,"history":{}}}`,
+		`{"format":"sotto-settings","version":1,"platform":"windows","settings":{},"ciphertext":"YQ=="}`,
 	} {
 		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 			t.Fatal(err)
@@ -168,8 +206,6 @@ func TestBackupRejectsUnsupportedVersions(t *testing.T) {
 	}
 
 	file.Version = 1
-	// Before platform hints, the authenticated header contained only format and version.
-	file.Platform = ""
 	file.Settings = nil
 	file.Salt = []byte("0123456789abcdef")
 	const password = "sample"
@@ -183,7 +219,7 @@ func TestBackupRejectsUnsupportedVersions(t *testing.T) {
 		`{"schemaVersion":3}`,
 		`{"schemaVersion":2,"services":[],"hotkeys":{},"history":{}}`,
 	} {
-		file.Ciphertext = aead.Seal(nil, nil, []byte(`{"settings":`+settings+`}`), []byte("sotto-settings/v1"))
+		file.Ciphertext = aead.Seal(nil, nil, []byte(`{"settings":`+settings+`}`), []byte("sotto-settings/v1/"+runtime.GOOS))
 		if _, _, err := file.Decode(password); err == nil || errors.Is(err, ErrBackupUnlock) {
 			t.Fatalf("invalid settings after decryption: %s, %v", settings, err)
 		}

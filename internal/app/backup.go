@@ -120,7 +120,7 @@ func restoreBackupPrompt(source, target string, hasCredentials bool) mygo.Messag
 		Type: mygo.MessageQuestion, Title: "从备份恢复",
 		Message: "要用备份替换当前设置吗？", Detail: detail, Buttons: []string{"继续恢复", "取消"},
 		DefaultButton: 1, CancelButton: 1, CheckboxLabel: "保留本机快捷键",
-		CheckboxChecked: source != "" && source != target,
+		CheckboxChecked: source != target,
 	}
 }
 

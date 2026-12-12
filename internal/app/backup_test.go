@@ -36,7 +36,6 @@ func TestRestoreBackupHotkeyDefault(t *testing.T) {
 	}{
 		{"windows", "darwin", true}, {"darwin", "windows", true},
 		{"windows", "windows", false}, {"darwin", "darwin", false},
-		{"", "windows", false}, {"", "darwin", false},
 	} {
 		for _, credentials := range []bool{false, true} {
 			prompt := restoreBackupPrompt(tc.source, tc.target, credentials)

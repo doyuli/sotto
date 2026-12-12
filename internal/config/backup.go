@@ -33,7 +33,7 @@ type BackupFile struct {
 	plain      *Settings
 	Format     string          `json:"format"`
 	Version    int             `json:"version"`
-	Platform   string          `json:"platform,omitempty"`
+	Platform   string          `json:"platform"`
 	Settings   json.RawMessage `json:"settings,omitempty"`
 	Salt       []byte          `json:"salt,omitempty"`
 	Ciphertext []byte          `json:"ciphertext,omitempty"`
@@ -48,13 +48,7 @@ func newBackup(cfg Settings) (BackupFile, error) {
 }
 
 func (f *BackupFile) associatedData() []byte {
-	header := fmt.Appendf(nil, "%s/v%d", f.Format, f.Version)
-	// Authenticate the restore default while keeping platform-less backups readable.
-	if f.Platform != "" {
-		header = append(header, '/')
-		header = append(header, f.Platform...)
-	}
-	return header
+	return fmt.Appendf(nil, "%s/v%d/%s", f.Format, f.Version, f.Platform)
 }
 
 type backupPayload struct {
@@ -154,7 +148,7 @@ func OpenBackup(path string) (*BackupFile, error) {
 	if err := jsonv2.Unmarshal(data, &file); err != nil || file.Format != backupFormat {
 		return nil, usermessage.New("请选择有效的 Sotto 备份文件")
 	}
-	if file.Version != backupVersion {
+	if file.Version != backupVersion || (file.Platform != "windows" && file.Platform != "darwin") {
 		return nil, usermessage.New("当前版本不支持此备份格式")
 	}
 	if file.Encrypted() {
