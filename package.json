@@ -4,6 +4,7 @@
   "license": "GPL-3.0-only",
   "private": true,
   "type": "module",
+  "workspaces": ["website"],
   "scripts": {
     "dev": "mygo dev",
     "build": "mygo build",
@@ -11,6 +12,8 @@
     "build:win": "mygo build -platform windows/amd64,windows/arm64",
     "build:win:x64": "mygo build -platform windows/amd64",
     "build:win:arm64": "mygo build -platform windows/arm64",
+    "website:dev": "bun run --filter sotto-website dev",
+    "website:build": "bun run --filter sotto-website build",
     "release": "bun scripts/release.ts"
   },
   "devDependencies": {

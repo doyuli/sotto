@@ -8,6 +8,7 @@ on:
       - 'website/**'
       - 'resources/icons/app/**'
       - package.json
+      - bun.lock
       - '.github/workflows/website.yml'
   push:
     branches: [main]
