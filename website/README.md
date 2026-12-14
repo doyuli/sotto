@@ -16,6 +16,10 @@ bun run dev
 
 首页入口是 `src/App.tsx`，交互示例位于 `src/components/demos/`，其中的译文、润色结果和截图识别结果均为预设内容。
 
+首页默认跟随系统的浅色或深色偏好；桌面端导航栏的配色菜单、移动端导航菜单里的配色选项都可切换「跟随系统」「浅色」「深色」，选择保存在 `localStorage` 的 `sotto-theme` 中（默认 `system`）。两套配色共用 `src/styles/global.css` 和 `src/styles/bubble.css` 里的同一组 `light-dark()` token；翻译气泡的深色值与应用内气泡保持一致。
+
+配色依赖 CSS `light-dark()`，需要 Chrome / Edge 123+、Firefox 120+ 或 Safari 17.5+。
+
 ## 验证与构建
 
 在 `website/` 目录下运行以下命令。

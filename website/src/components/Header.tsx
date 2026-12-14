@@ -11,6 +11,7 @@ import {
 import { createSignal, onSettled } from "solid-js";
 import mark from "../../../resources/icons/app/app-icon-windows.svg?url";
 import { repo, tag } from "../release";
+import ThemePicker, { MOBILE_NAV, ThemePanel } from "./ThemePicker";
 
 const links = [
   { href: "#preview", label: "翻译演示", icon: PanelsTopLeft },
@@ -30,7 +31,13 @@ export default function Header() {
   onSettled(() => {
     const scroll = () => setStuck(window.scrollY > 15);
     function close(event: MouseEvent) {
-      if (!event.composedPath().includes(toggle)) setOpen(false);
+      if (event.composedPath().includes(toggle)) return;
+      if (
+        event.target instanceof Element &&
+        event.target.closest(".theme-row")
+      )
+        return;
+      setOpen(false);
     }
     function leaveMenu(event: FocusEvent) {
       if (
@@ -40,7 +47,7 @@ export default function Header() {
       )
         setOpen(false);
     }
-    const desktop = window.matchMedia("(min-width: 731px)");
+    const mobile = window.matchMedia(MOBILE_NAV);
     const resetMenu = () => setOpen(false);
     function escape(event: KeyboardEvent) {
       if (event.key === "Escape" && open()) {
@@ -49,13 +56,13 @@ export default function Header() {
       }
     }
     scroll();
-    desktop.addEventListener("change", resetMenu);
+    mobile.addEventListener("change", resetMenu);
     document.addEventListener("focusin", leaveMenu);
     window.addEventListener("scroll", scroll, { passive: true });
     document.addEventListener("click", close);
     window.addEventListener("keydown", escape);
     return () => {
-      desktop.removeEventListener("change", resetMenu);
+      mobile.removeEventListener("change", resetMenu);
       document.removeEventListener("focusin", leaveMenu);
       window.removeEventListener("scroll", scroll);
       document.removeEventListener("click", close);
@@ -87,12 +94,14 @@ export default function Header() {
               {label}
             </a>
           ))}
+          <ThemePanel />
         </div>
         <div class="actions">
           <a href={repo} class="star" title="在 GitHub 上为 Sotto 加星">
             <Star aria-hidden="true" />
             <span>为我 Star</span>
           </a>
+          <ThemePicker />
           <a class="pill" href="#download-area">
             <Download />
             下载

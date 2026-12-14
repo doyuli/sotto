@@ -3,11 +3,31 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#faf9f5" />
     <title>Sotto · 轻巧的桌面翻译工具</title>
     <meta
       name="description"
       content="Sotto 是一款适用于 Windows 和 macOS 的开源桌面翻译工具，支持划词翻译、截图翻译、截图识字和离线查词，还能并排对照多种译文。"
     />
+    <script>
+      (() => {
+        try {
+          const saved = localStorage.getItem("sotto-theme");
+          const preference =
+            saved === "light" || saved === "dark" ? saved : "system";
+          if (preference !== "system")
+            document.documentElement.dataset.theme = preference;
+          const dark =
+            preference === "dark" ||
+            (preference === "system" &&
+              matchMedia("(prefers-color-scheme: dark)").matches);
+          document
+            .querySelector('meta[name="theme-color"]')
+            ?.setAttribute("content", dark ? "#171614" : "#faf9f5");
+        } catch {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -1,6 +1,25 @@
+:root {
+  --bubble-bg: light-dark(#ffffff, #202124);
+  --bubble-card: light-dark(#f5f6f8, #2a2b2f);
+  --bubble-fg: light-dark(#18191b, #f1f3f5);
+  --bubble-muted: light-dark(#6b7280, #9aa0a6);
+  --bubble-icon: light-dark(#535d6c, #aeb4bc);
+  --bubble-label: light-dark(#626b79, #9aa0a6);
+  --bubble-chevron: light-dark(#828b98, #aeb4bc);
+  --bubble-accent: light-dark(#1a5fae, #7db4ff);
+  --bubble-hover-bg: light-dark(#e8eaed, #323439);
+  --bubble-pressed-bg: light-dark(#e2efff, #7db4ff29);
+  --bubble-edge: light-dark(#edeff1, #35373c);
+  --bubble-tooltip-bg: light-dark(#252932, #35373c);
+  --bubble-tooltip-fg: light-dark(#ffffff, #f1f3f5);
+  --bubble-reopen-shadow:
+    0 4px 20px light-dark(#19334b24, #00000066),
+    0 0 0 1px light-dark(#00000000, #ffffff1f);
+}
+
 .scene .popup {
-  --muted: #6b7280;
-  --accent: #1a5fae;
+  --muted: var(--bubble-muted);
+  --accent: var(--bubble-accent);
   top: 32px;
   right: 8%;
   width: min(45%, 424px);
@@ -8,8 +27,8 @@
   overflow: auto;
   scrollbar-width: thin;
   border-radius: 12px;
-  color: #18191b;
-  background: white;
+  color: var(--bubble-fg);
+  background: var(--bubble-bg);
   font-size: 14px;
   line-height: 1.65;
   padding: 6px 14px 14px;
@@ -50,7 +69,7 @@
   width: 26px;
   height: 26px;
   border-radius: 6px;
-  color: #535d6c;
+  color: var(--bubble-icon);
   transition:
     background-color 0.15s,
     color 0.15s;
@@ -67,18 +86,18 @@
   height: 14px;
 }
 .result-title svg {
-  color: #828b98;
+  color: var(--bubble-chevron);
 }
 .result-title:hover svg {
   color: var(--accent);
 }
 .bubble-tools button:hover,
 .run:hover {
-  background: #e8eaed;
-  color: #18191b;
+  background: var(--bubble-hover-bg);
+  color: var(--bubble-fg);
 }
 .bubble-tools button[aria-pressed="true"] {
-  background: #e2efff;
+  background: var(--bubble-pressed-bg);
   color: var(--accent);
 }
 /* Keep the live region out of the icon's grid even before it has text. */
@@ -89,8 +108,8 @@
   bottom: 100%;
   left: 0;
   z-index: 1;
-  background: #252932;
-  color: white;
+  background: var(--bubble-tooltip-bg);
+  color: var(--bubble-tooltip-fg);
   border-radius: 5px;
   white-space: nowrap;
   font-size: 12px;
@@ -109,14 +128,14 @@
   gap: 10px;
   color: var(--muted);
   padding-bottom: 6px;
-  border-bottom: 1px solid #edeff1;
+  border-bottom: 1px solid var(--bubble-edge);
 }
 .language b {
   color: var(--accent);
   font-weight: 500;
 }
 .composer > .language:nth-child(3) {
-  color: #18191b;
+  color: var(--bubble-fg);
 }
 .language svg {
   width: 11px;
@@ -136,14 +155,14 @@
 }
 .result,
 .manual {
-  background: #f5f6f8;
+  background: var(--bubble-card);
   border-radius: 10px;
 }
 .result-title {
   width: 100%;
   font-size: 12px;
   font-weight: 550;
-  color: #626b79;
+  color: var(--bubble-label);
   padding: 8px 12px 2px;
 }
 .result-title[aria-expanded="false"] {
@@ -167,7 +186,7 @@
 .manual span {
   font-size: 13px;
   font-weight: 500;
-  color: #18191b;
+  color: var(--bubble-fg);
 }
 .run,
 .restore {
@@ -184,9 +203,10 @@
   bottom: 8%;
   right: 8%;
   border-radius: 24px;
-  background: white;
+  background: var(--bubble-bg);
+  color: var(--bubble-fg);
   padding: 8px 16px;
-  box-shadow: 0 4px 20px #19334b24;
+  box-shadow: var(--bubble-reopen-shadow);
 }
 @media (max-width: 960px) {
   .scene .popup {
