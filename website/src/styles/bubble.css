@@ -1,0 +1,218 @@
+.scene .popup {
+  --muted: #6b7280;
+  --accent: #1a5fae;
+  top: 32px;
+  right: 8%;
+  width: min(45%, 424px);
+  max-height: calc(100% - 52px);
+  overflow: auto;
+  scrollbar-width: thin;
+  border-radius: 12px;
+  color: #18191b;
+  background: white;
+  font-size: 14px;
+  line-height: 1.65;
+  padding: 6px 14px 14px;
+}
+.popup
+  :is(
+    .bubble-head,
+    .bubble-tools,
+    .composer,
+    .language,
+    .result-title,
+    .manual,
+    .run
+  ) {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.bubble-head,
+.result-title {
+  justify-content: space-between;
+}
+.bubble-head {
+  margin-right: -4px;
+}
+.bubble-head img {
+  width: 20px;
+}
+.popup svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 2;
+}
+.bubble-tools button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  color: #535d6c;
+  transition:
+    background-color 0.15s,
+    color 0.15s;
+}
+.bubble-tools button[aria-pressed="true"] svg {
+  fill: currentColor;
+}
+.popup .run {
+  font-weight: 500;
+  gap: 4px;
+}
+.popup .run svg {
+  width: 14px;
+  height: 14px;
+}
+.result-title svg {
+  color: #828b98;
+}
+.result-title:hover svg {
+  color: var(--accent);
+}
+.bubble-tools button:hover,
+.run:hover {
+  background: #e8eaed;
+  color: #18191b;
+}
+.bubble-tools button[aria-pressed="true"] {
+  background: #e2efff;
+  color: var(--accent);
+}
+/* Keep the live region out of the icon's grid even before it has text. */
+.bubble-message {
+  position: absolute;
+}
+.bubble-message:not(:empty) {
+  bottom: 100%;
+  left: 0;
+  z-index: 1;
+  background: #252932;
+  color: white;
+  border-radius: 5px;
+  white-space: nowrap;
+  font-size: 12px;
+  padding: 3px 8px;
+}
+.composer .bubble-message {
+  left: auto;
+  right: 0;
+}
+.source {
+  margin: 8px 0;
+  line-height: 1.5;
+}
+.popup .composer {
+  font-size: 12px;
+  gap: 10px;
+  color: var(--muted);
+  padding-bottom: 6px;
+  border-bottom: 1px solid #edeff1;
+}
+.language b {
+  color: var(--accent);
+  font-weight: 500;
+}
+.composer > .language:nth-child(3) {
+  color: #18191b;
+}
+.language svg {
+  width: 11px;
+  height: 11px;
+}
+.composer .bubble-tools,
+.manual .run {
+  margin-left: auto;
+}
+.composer .bubble-tools {
+  margin-right: -4px;
+}
+.results {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+}
+.result,
+.manual {
+  background: #f5f6f8;
+  border-radius: 10px;
+}
+.result-title {
+  width: 100%;
+  font-size: 12px;
+  font-weight: 550;
+  color: #626b79;
+  padding: 8px 12px 2px;
+}
+.result-title[aria-expanded="false"] {
+  padding-block: 9px;
+}
+.result-title[aria-expanded="false"] svg {
+  transform: rotate(90deg);
+}
+.result-body {
+  padding: 2px 12px 8px;
+}
+.result-body .bubble-tools {
+  margin: 5px 0 0 -5px;
+}
+.popup .manual {
+  padding: 5px 8px 5px 12px;
+  font-size: 12px;
+  color: var(--muted);
+  gap: 6px;
+}
+.manual span {
+  font-size: 13px;
+  font-weight: 500;
+  color: #18191b;
+}
+.run,
+.restore {
+  color: var(--accent);
+  font-size: 12px;
+  padding: 4px 6px;
+  border-radius: 6px;
+}
+.restore {
+  margin-top: 12px;
+}
+.reopen {
+  position: absolute;
+  bottom: 8%;
+  right: 8%;
+  border-radius: 24px;
+  background: white;
+  padding: 8px 16px;
+  box-shadow: 0 4px 20px #19334b24;
+}
+@media (max-width: 960px) {
+  .scene .popup {
+    right: 4%;
+    width: 49%;
+  }
+}
+@media (max-width: 730px) {
+  .scene .popup {
+    top: 190px;
+    width: min(94%, 410px);
+    right: 3%;
+    max-height: 430px;
+  }
+}
+@media (max-width: 390px) {
+  .popup .composer {
+    gap: 4px;
+    font-size: 11px;
+  }
+  .scene .popup {
+    padding-inline: 10px;
+  }
+}
+@media (max-width: 350px) {
+  .language svg {
+    display: none;
+  }
+}

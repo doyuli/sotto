@@ -1,0 +1,22 @@
+{
+  "name": "sotto-website",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "check": "tsc --noEmit",
+    "build": "vite build && vite build --ssr src/prerender.tsx --outDir .ssr && node .ssr/prerender.js",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@lucide/solid": "^1.91.0",
+    "@solidjs/web": "^2.0.5",
+    "solid-js": "^2.0.5"
+  },
+  "devDependencies": {
+    "@solidjs/vite-plugin": "^3.0.1",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.2"
+  }
+}
