@@ -11,6 +11,16 @@ import {
 import { createSignal, onSettled } from "solid-js";
 import mark from "../../../resources/icons/app/app-icon-windows.svg?url";
 import { repo, tag } from "../release";
+
+const links = [
+  { href: "#preview", label: "翻译演示", icon: PanelsTopLeft },
+  { href: "#features", label: "功能", icon: Layers },
+  { href: "#shortcuts", label: "快捷键", icon: Keyboard },
+  { href: "#faq", label: "常见问题", icon: CircleHelp },
+  { href: repo + "#快捷键与上手", label: "使用指南", icon: BookOpen },
+  { href: repo + "/releases", label: "更新日志", icon: History },
+];
+
 export default function Header() {
   const [open, setOpen] = createSignal(false);
   const [stuck, setStuck] = createSignal(false);
@@ -71,30 +81,12 @@ export default function Header() {
             menu = el;
           }}
         >
-          <a href="#preview">
-            <PanelsTopLeft aria-hidden="true" />
-            翻译演示
-          </a>
-          <a href="#features">
-            <Layers aria-hidden="true" />
-            功能
-          </a>
-          <a href="#shortcuts">
-            <Keyboard aria-hidden="true" />
-            快捷键
-          </a>
-          <a href="#faq">
-            <CircleHelp aria-hidden="true" />
-            常见问题
-          </a>
-          <a href={repo + "#快捷键与上手"}>
-            <BookOpen aria-hidden="true" />
-            使用指南
-          </a>
-          <a href={repo + "/releases"}>
-            <History aria-hidden="true" />
-            更新日志
-          </a>
+          {links.map(({ href, label, icon: Icon }) => (
+            <a href={href}>
+              <Icon aria-hidden="true" />
+              {label}
+            </a>
+          ))}
         </div>
         <div class="actions">
           <a href={repo} class="star" title="在 GitHub 上为 Sotto 加星">
