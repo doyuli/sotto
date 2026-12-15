@@ -420,28 +420,34 @@ footer span {
   margin-right: auto;
 }
 dialog {
-  width: min(400px, 92%);
+  width: min(392px, 100% - 32px);
+  max-width: none;
   border: 0;
-  border-radius: 18px;
-  background: var(--popover-bg);
+  border-radius: 22px;
+  background:
+    radial-gradient(ellipse 210px 140px at 50% 0, var(--hero-glow), transparent),
+    var(--popover-bg);
   color: var(--text);
-  padding: 26px;
+  text-align: center;
+  padding: 32px clamp(18px, 7vw, 32px) 26px;
   box-shadow: var(--dialog-shadow);
 }
 dialog::backdrop {
   background: var(--backdrop);
 }
+dialog .icon {
+  width: 52px;
+  margin: 0 auto 14px;
+}
 dialog h3 {
   margin: 0;
-  font-size: 20px;
-}
-dialog p {
-  color: var(--sub);
-  margin: 16px 0 22px;
+  font-size: 22px;
+  line-height: 1.35;
 }
 dialog form {
-  float: right;
-  margin: -4px -6px 0 0;
+  position: absolute;
+  top: 12px;
+  right: 12px;
 }
 dialog form button {
   display: grid;
@@ -454,6 +460,104 @@ dialog form button {
 dialog form button:hover {
   background: var(--edge);
   color: var(--text);
+}
+.installer-version {
+  margin: 5px 0 24px;
+  font-size: 13px;
+  color: var(--sub);
+}
+.installer-version a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--cool-edge);
+}
+.installer-hint {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--nav-text);
+}
+.installer-hint svg {
+  width: 15px;
+  height: 15px;
+  color: var(--accent-text);
+}
+.installer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 48px;
+  background: var(--chip-bg);
+  border-radius: 12px;
+  font-size: 15px;
+  font-weight: 550;
+}
+.installer:hover {
+  background: var(--hover-bg);
+}
+.installer.local {
+  background: var(--solid-bg);
+  color: var(--solid-fg);
+}
+.installer.local:hover {
+  background: color-mix(in srgb, var(--solid-bg) 90%, var(--solid-fg));
+}
+.installer-alt {
+  display: grid;
+  place-items: center;
+  margin: 10px auto -6px;
+  width: fit-content;
+  min-height: 36px;
+  padding: 0 12px;
+  color: var(--sub);
+  font-size: 13px;
+}
+.installer-choices {
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+}
+.installer-choices a {
+  display: flex;
+  align-items: center;
+  font-size: 15px;
+  justify-content: space-between;
+  padding: 12px 16px;
+  text-align: left;
+  line-height: 1.5;
+  border-radius: 13px 13px 0 0;
+}
+.installer-choices a + a {
+  border-top: 1px solid var(--edge);
+  border-radius: 0 0 13px 13px;
+}
+.installer-choices a:hover {
+  background: var(--chip-bg);
+  color: var(--text);
+}
+.installer-choices strong {
+  font-weight: 600;
+}
+.installer-choices small {
+  display: block;
+  margin-top: 2px;
+  color: var(--sub);
+  font-size: 12px;
+}
+.installer-action {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--accent-text);
+}
+.installer-action svg {
+  width: 15px;
+  height: 15px;
 }
 html:has(dialog[open]) {
   overflow: hidden;
@@ -1447,14 +1551,4 @@ nav > .actions:last-child {
   .theme-toggle {
     transition: none;
   }
-}
-
-dialog .pill + .pill {
-  margin-top: 10px;
-}
-.all-releases {
-  display: block;
-  text-align: center;
-  margin-top: 16px;
-  color: var(--sub);
 }
