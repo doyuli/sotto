@@ -32,6 +32,14 @@ func TestLayoutParagraphsAndBoundaries(t *testing.T) {
 		{"nested-box", []Line{line("Header", 0, 0, 80, 20), line("Label", 55, 0, 25, 20)}, "Header\n\nLabel"},
 		{"blank", []Line{line("First paragraph.", 0, 0, 200, 16), line("Another paragraph.", 0, 52, 200, 16)}, "First paragraph.\n\nAnother paragraph."},
 		{"list", []Line{line("- First item", 0, 0, 100, 16), line("2. Second item", 0, 20, 100, 16)}, "- First item\n2. Second item"},
+		{"flush numbered list", []Line{line("1. 朗读时可以随时切换", 0, 0, 188, 18), line("当前使用的声音。", 0, 24, 146, 18)}, "1. 朗读时可以随时切换当前使用的声音。"},
+		{"multiple flush wraps", []Line{
+			line("- The current glossary is", 0, 0, 231, 18), line("available offline in the", 1, 24, 225, 18),
+			line("search panel.", 0, 48, 120, 18), line("Next section", 0, 72, 112, 18),
+		}, "- The current glossary is available offline in the search panel.\n\nNext section"},
+		{"short list label", []Line{line("- Pin the result", 0, 0, 141, 18), line("Another note.", 0, 24, 120, 18)}, "- Pin the result\n\nAnother note."},
+		{"complete list sentence", []Line{line("- Copy the original text.", 0, 0, 228, 18), line("See the settings.", 0, 24, 160, 18)}, "- Copy the original text.\n\nSee the settings."},
+		{"short last item", []Line{line("- Choose the default destination folder", 0, 0, 356, 18), line("- Clear recent queries", 0, 24, 203, 18), line("More information", 0, 48, 153, 18)}, "- Choose the default destination folder\n- Clear recent queries\n\nMore information"},
 		{"code", []Line{line("func main() {", 0, 0, 200, 16), line("  return value", 0, 20, 190, 16), line("}", 0, 40, 10, 16)}, "func main() {\n  return value\n}"},
 		{"table", []Line{line("Name | Value", 0, 0, 200, 16), line("Count | 100", 0, 20, 200, 16)}, "Name | Value\nCount | 100"},
 		{"hyphen", []Line{line("A long English hyphen-", 0, 0, 200, 16), line("ated word stays intact", 0, 20, 190, 16)}, "A long English hyphen-\nated word stays intact"},
@@ -195,6 +203,29 @@ func TestLayoutListContinuation(t *testing.T) {
 	if err != nil || doc.Text != "1. Choose a language for the source text in the menu.\n2. Pin the result\n\nThe panel stays visible." ||
 		len(doc.Blocks) != 3 || !reflect.DeepEqual(doc.Blocks[0].Rows, [][]int{{0}, {1}, {2}}) {
 		t.Fatalf("list %+v, err %v", doc, err)
+	}
+}
+
+func TestLayoutFlushListContinuation(t *testing.T) {
+	// A soft wrap in a plain-text editor can start under the marker itself.
+	// The last word may be capitalized and occupy just a fraction of the row.
+	lines := []Line{
+		line("- **History**: reopen a saved entry from the recent", 28, 12, 612, 28),
+		line("queries menu or", 31, 46, 192, 30), line("use the shortcut.", 223, 49, 202, 24),
+		line("- **Speech**: choose a voice", 28, 83, 360, 24), line("for reading aloud in", 387, 83, 286, 27),
+		line("Japanese.", 31, 119, 115, 22),
+		line("The voice can be changed later.", 28, 151, 407, 26),
+	}
+	doc, err := Layout(lines, LayoutOptions{})
+	want := "- **History**: reopen a saved entry from the recent queries menu or use the shortcut.\n" +
+		"- **Speech**: choose a voice for reading aloud in Japanese.\n\nThe voice can be changed later."
+	if err != nil || doc.Text != want || len(doc.Blocks) != 3 {
+		t.Fatalf("got %q (%d blocks), want %q, err %v", doc.Text, len(doc.Blocks), want, err)
+	}
+	for i, rows := range [][][]int{{{0}, {1, 2}}, {{3, 4}, {5}}} {
+		if b := doc.Blocks[i]; b.Kind != "list" || !reflect.DeepEqual(b.Rows, rows) {
+			t.Fatalf("item %d: %+v", i, b)
+		}
 	}
 }
 

@@ -18,6 +18,7 @@ const (
 type rowMetrics struct {
 	height, gap float64
 	left, right float64
+	listRight   float64
 }
 
 func measureRows(rows []layoutRow, lines []Line, preserve bool) rowMetrics {
@@ -25,7 +26,10 @@ func measureRows(rows []layoutRow, lines []Line, preserve bool) rowMetrics {
 	for i, r := range rows {
 		heights[i] = r.box.height()
 	}
-	m := rowMetrics{height: medianInPlace(heights), left: math.Inf(1), right: math.Inf(-1)}
+	m := rowMetrics{
+		height: medianInPlace(heights),
+		left:   math.Inf(1), right: math.Inf(-1), listRight: math.Inf(-1),
+	}
 	var gaps []float64
 	for i := range rows {
 		r := &rows[i]
@@ -35,6 +39,9 @@ func measureRows(rows []layoutRow, lines []Line, preserve bool) rowMetrics {
 			r.kind = "lines"
 		case listItem(r.text):
 			r.kind = "list"
+			if !r.cell {
+				m.listRight = max(m.listRight, r.box.x1)
+			}
 		case r.box.height() > 1.3*m.height:
 			r.kind = "heading"
 		default:
@@ -56,8 +63,10 @@ func measureRows(rows []layoutRow, lines []Line, preserve bool) rowMetrics {
 	return m
 }
 
-func (m rowMetrics) breakBefore(prev, next layoutRow, block *Block) rowBreak {
-	if next.kind != "paragraph" || (block.Kind != "paragraph" && block.Kind != "list") {
+func (m rowMetrics) breakBefore(block []layoutRow, next layoutRow) rowBreak {
+	prev := block[len(block)-1]
+	list := block[0].kind == "list"
+	if next.kind != "paragraph" || (block[0].kind != "paragraph" && !list) {
 		return paragraphBreak
 	}
 	if prev.cell && next.cell {
@@ -76,23 +85,37 @@ func (m rowMetrics) breakBefore(prev, next layoutRow, block *Block) rowBreak {
 	}
 	dx := b.x0 - a.x0
 	last, _ := utf8.DecodeLastRuneInString(prev.text)
-	if block.Kind == "list" {
-		// Follow a hanging indent until another marker or a return to the margin.
-		hanging := len(block.Rows) == 1 && dx > .6*h && dx <= 3*h
-		aligned := len(block.Rows) > 1 && math.Abs(dx) <= .4*h
-		if gap > .8*h || (!hanging && !aligned) {
+	ended := strings.ContainsRune("。！？.!?", last)
+	n := utf8.RuneCountInString(prev.text)
+	if list {
+		if gap > .8*h {
 			return paragraphBreak
 		}
-		return wrap
-	}
-	// An indented first line returns to the body margin; the reverse starts a paragraph.
-	returnsToMargin := len(block.Rows) == 1 && dx < 0 && -dx <= 2.5*m.height && b.x0-m.left <= .5*m.height
-	if math.Abs(dx) > .6*m.height && !returnsToMargin {
-		return paragraphBreak
+		// A hanging indent identifies the continuation even after punctuation.
+		if len(block) == 1 && dx > .6*h && dx <= 3*h {
+			return wrap
+		}
+		if math.Abs(dx) > .4*h {
+			return paragraphBreak
+		}
+		if a.x0-block[0].box.x0 > .6*h {
+			return wrap
+		}
+		// Editors can wrap at the marker's margin. Require an unfinished
+		// line of prose and apply the same right-margin test as body text.
+		longEnough := n >= 20 || cjk(last) && n >= 8
+		if ended || !longEnough {
+			return paragraphBreak
+		}
+		m.right = max(m.right, m.listRight)
+	} else if math.Abs(dx) > .6*m.height {
+		// An indented first line can return to the body margin.
+		if len(block) != 1 || dx >= 0 || -dx > 2.5*m.height || b.x0-m.left > .5*m.height {
+			return paragraphBreak
+		}
 	}
 
 	first, _ := utf8.DecodeRuneInString(next.text)
-	ended := strings.ContainsRune("。！？.!?", last)
 	wideGap := gap > max(.7*h, m.gap+.4*h)
 	if wideGap && (ended || !unicode.IsLower(first)) {
 		return paragraphBreak
@@ -100,7 +123,6 @@ func (m rowMetrics) breakBefore(prev, next layoutRow, block *Block) rowBreak {
 
 	// Estimate what would have fit at the right margin. A long first word can
 	// wrap even when the previous line occupied much less than the column width.
-	n := utf8.RuneCountInString(prev.text)
 	remaining := (m.right - a.x1) * float64(n) / a.width()
 	limit := 2.0
 	if !cjk(first) && !cjk(last) && !ended {
@@ -111,7 +133,7 @@ func (m rowMetrics) breakBefore(prev, next layoutRow, block *Block) rowBreak {
 	// wrap when another paragraph extends farther to the right.
 	continuous := n >= 30 && !ended && unicode.IsLower(first) && gap <= .5*h && a.width() >= .75*(m.right-m.left)
 	if remaining > limit && !continuous {
-		if ended || wideGap {
+		if list || ended || wideGap {
 			return paragraphBreak
 		}
 		return lineBreak

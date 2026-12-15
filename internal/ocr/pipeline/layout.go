@@ -98,7 +98,7 @@ func Layout(lines []Line, options LayoutOptions) (Document, error) {
 
 func (doc *Document) appendRows(text *strings.Builder, rows []layoutRow, metrics rowMetrics, knownWord func(string) bool) {
 	var block Block
-	start := 0
+	var start, firstRow int
 	action := paragraphBreak
 	for i, row := range rows {
 		if len(block.Rows) == 0 {
@@ -111,6 +111,7 @@ func (doc *Document) appendRows(text *strings.Builder, rows []layoutRow, metrics
 				}
 			}
 			start = text.Len()
+			firstRow = i
 			block.Kind = row.kind
 		}
 		block.Rows = append(block.Rows, row.indices)
@@ -118,7 +119,7 @@ func (doc *Document) appendRows(text *strings.Builder, rows []layoutRow, metrics
 		// Decide the boundary before writing a possible line-end hyphen.
 		action = paragraphBreak
 		if i+1 < len(rows) {
-			action = metrics.breakBefore(row, rows[i+1], &block)
+			action = metrics.breakBefore(rows[firstRow:i+1], rows[i+1])
 			if action == wrap {
 				if writeWrap(text, row.text, rows[i+1].text, knownWord) {
 					continue
