@@ -10,11 +10,18 @@ import (
 	"log"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"sotto/internal/ocr/pipeline"
+	"sotto/internal/translate/dictionarydata"
 )
 
+// Text carries a recognition result. Engines with positioned lines leave
+// PreserveLayout unset. Engines that know the reading order can supply final
+// text (including Markdown), paragraph blocks or ordered lines without boxes.
 type Text struct {
+	PreserveLayout bool `json:"-"`
+
 	Lines       []pipeline.Line      `json:"lines"`
 	Blocks      []pipeline.Block     `json:"blocks"`
 	Text        string               `json:"text"`
@@ -123,23 +130,67 @@ func validateImageSize(w, h int) error {
 	return nil
 }
 
-// Raw lines and scores remain available for diagnostics; only the copy passed
-// to layout is cleaned. Without geometry, preserve the engine's formatting.
+// An engine may include both a formatted document and boxes for highlighting.
+// Only run the local geometry heuristics on raw observations.
 func finish(t Text) (Text, error) {
-	if len(t.Lines) == 0 && t.Text != "" {
+	if len(t.Lines) > pipeline.MaxLayoutLines || len(t.Blocks) > pipeline.MaxLayoutLines {
+		return Text{}, fmt.Errorf("ocr layout: %w", pipeline.ErrLimit)
+	}
+	if t.PreserveLayout || (len(t.Lines) == 0 && (t.Text != "" || len(t.Blocks) > 0)) {
+		text, err := providedText(t)
+		if err != nil {
+			return Text{}, fmt.Errorf("ocr layout: %w", err)
+		}
+		t.Text = text
 		return t, nil
 	}
+	// Keep raw lines and scores intact for diagnostics.
 	t.Risks = pipeline.Assess(pipeline.Result{Lines: t.Lines, Diagnostics: t.Diagnostics}).Risks
 	lines := append([]pipeline.Line(nil), t.Lines...)
 	for i := range lines {
 		lines[i].Text = strings.ReplaceAll(cleanText(lines[i].Text), "\n", " ")
 	}
-	doc, err := pipeline.Layout(lines, pipeline.LayoutOptions{})
+	doc, err := pipeline.Layout(lines, pipeline.LayoutOptions{KnownWord: dictionarydata.Contains})
 	if err != nil {
 		return Text{}, fmt.Errorf("ocr layout: %w", err)
 	}
 	t.Text, t.Blocks = doc.Text, doc.Blocks
 	return t, nil
+}
+
+// Preserve the most complete representation, including indentation and hard
+// breaks. Ordered lines need no synthetic coordinates or confidence scores.
+func providedText(t Text) (string, error) {
+	var parts []string
+	var sep string
+	switch {
+	case t.Text != "":
+		parts = []string{t.Text}
+	case len(t.Blocks) > 0:
+		parts = make([]string, 0, 2*len(t.Blocks)-1)
+		for i, block := range t.Blocks {
+			if i > 0 {
+				parts = append(parts, pipeline.BlockSeparator(t.Blocks[i-1].Kind, block.Kind))
+			}
+			parts = append(parts, block.Text)
+		}
+	default:
+		parts, sep = make([]string, len(t.Lines)), "\n"
+		for i, line := range t.Lines {
+			parts[i] = line.Text
+		}
+	}
+	size := max(0, len(parts)-1) * len(sep)
+	for _, part := range parts {
+		size += len(part)
+		if size > pipeline.MaxLayoutBytes {
+			return "", pipeline.ErrLimit
+		}
+		if !utf8.ValidString(part) {
+			return "", errors.New("invalid UTF-8 text")
+		}
+	}
+	return strings.Join(parts, sep), nil
 }
 
 // FailureFeedback explains recognition errors and whether selecting a new region can help.

@@ -6,10 +6,9 @@ import (
 	"unicode/utf8"
 )
 
-// cleanText is the single post-processing step every engine's output goes
-// through: it removes the characters no consumer should see — control and
+// cleanText cleans raw observations before layout. It removes control and
 // zero-width code points, BOM, replacement characters, private-use glyphs
-// and Unicode noncharacters — normalizes line endings, joins the spaces
+// and Unicode noncharacters. It normalizes line endings, joins the spaces
 // OCR puts inside CJK runs, and trims the ragged whitespace screenshots
 // produce. Ordinary punctuation is left alone.
 func cleanText(s string) string {

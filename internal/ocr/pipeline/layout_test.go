@@ -2,6 +2,8 @@ package pipeline
 
 import (
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -19,7 +21,7 @@ func TestLayoutParagraphsAndBoundaries(t *testing.T) {
 		{"english", []Line{line("This is the first part of", 0, 0, 200, 16), line("an English paragraph.", 0, 20, 180, 16)}, "This is the first part of an English paragraph."},
 		{"cjk", []Line{line("这是连续中文段落的", 0, 0, 200, 16), line("第二行内容。", 0, 20, 100, 16)}, "这是连续中文段落的第二行内容。"},
 		{"mixed", []Line{line("我们可以在这里使用 Windows", 0, 0, 200, 16), line("进行截图翻译。", 0, 20, 150, 16)}, "我们可以在这里使用 Windows进行截图翻译。"},
-		{"ui-labels", []Line{line("Save", 0, 0, 40, 16), line("Cancel", 0, 20, 40, 16)}, "Save\n\nCancel"},
+		{"ui-labels", []Line{line("Save", 0, 0, 40, 16), line("Cancel", 0, 20, 40, 16)}, "Save\nCancel"},
 		// Expanded boxes on the same baseline used to turn "On Windows" into two paragraphs.
 		{"overlapping-fragments", []Line{line("Windows, set GOFLAGS", 26, 2, 608, 19), line("On", 3, 4, 33, 17)}, "On Windows, set GOFLAGS"},
 		// A few pixels of detector overlap used to split narrow punctuation from its word.
@@ -115,5 +117,181 @@ func TestAssessKnownAndUnknownScores(t *testing.T) {
 		if !reasons[want] {
 			t.Fatalf("missing %s in %+v", want, a)
 		}
+	}
+}
+
+// Detector padding and screenshot scale should not turn wraps into blank lines.
+func TestLayoutReadingOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		lines []Line
+		want  string
+	}{
+		{"tight selection", []Line{
+			line("按下快捷键后可以直接", 11, 8, 200, 21), line("输入待查询的词组。", 10, 27, 180, 21),
+		}, "按下快捷键后可以直接输入待查询的词组。"},
+		{"indented instructions", []Line{
+			line("清理历史前，请先检查", 44, 8, 210, 21), line("保留期限。", 2, 37, 105, 21),
+			line("删除本地记录以后，", 44, 66, 189, 21), line("需要重新查询。", 2, 95, 147, 21),
+		}, "清理历史前，请先检查保留期限。\n\n删除本地记录以后，需要重新查询。"},
+		{"short prompt", []Line{
+			line("同步词库", 14, 8, 96, 24), line("需要登录。", 14, 38, 120, 24),
+		}, "同步词库需要登录。"},
+		{"adjacent controls", []Line{
+			line("自动复制原文", 15, 7, 144, 24), line("启动后检查更新", 15, 38, 168, 24),
+		}, "自动复制原文\n启动后检查更新"},
+		{"word too long for margin", []Line{
+			line("Adjust the panel", 6, 7, 145, 18), line("transparency after pinning.", 7, 30, 241, 18),
+		}, "Adjust the panel transparency after pinning."},
+		{"room for next word", []Line{
+			line("Adjust the panel", 6, 7, 145, 18), line("to fit the selected area.", 7, 30, 241, 18),
+		}, "Adjust the panel\nto fit the selected area."},
+		{"room after sentence", []Line{
+			line("Your notes are saved.", 5, 9, 183, 17), line("Select a term for pronunciation.", 5, 31, 296, 17),
+		}, "Your notes are saved.\n\nSelect a term for pronunciation."},
+		{"loose line spacing", []Line{
+			line("Some entries stay available", 9, 8, 239, 18), line("after the app closes.", 9, 41, 210, 18),
+		}, "Some entries stay available after the app closes."},
+		{"different paragraph widths", []Line{
+			line("The keyboard shortcut applies in all applications.", 5, 6, 449, 25),
+			line("You can pin the result above other items", 5, 52, 350, 25),
+			line("and dismiss the panel when you are finished.", 5, 83, 420, 25),
+		}, "The keyboard shortcut applies in all applications.\n\nYou can pin the result above other items and dismiss the panel when you are finished."},
+		{"paragraph gap", []Line{
+			line("Look up the selection", 11, 6, 193, 19), line("in the local glossary.", 11, 30, 193, 19),
+			line("Clear recent queries.", 11, 64, 193, 19),
+		}, "Look up the selection in the local glossary.\n\nClear recent queries."},
+		{"aligned prose", []Line{
+			line("Press the shortcut", 6, 44, 174, 18), line("to start typing", 6, 67, 155, 18), line("in a panel.", 6, 90, 110, 18),
+			line("Select a sentence", 273, 44, 173, 18), line("to read the result", 273, 67, 171, 18), line("near the mouse.", 273, 90, 135, 18),
+		}, "Press the shortcut to start typing in a panel.\n\nSelect a sentence to read the result near the mouse."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, scale := range []float64{1, 1.5, 2} {
+				input := slices.Clone(tc.lines)
+				for i := range input {
+					for j, p := range input[i].Quad {
+						input[i].Quad[j] = Point{X: p.X * scale, Y: p.Y * scale}
+					}
+				}
+				slices.Reverse(input)
+				doc, err := Layout(input, LayoutOptions{})
+				if err != nil || doc.Text != tc.want {
+					t.Fatalf("scale %g: got %q, want %q, err %v", scale, doc.Text, tc.want, err)
+				}
+			}
+		})
+	}
+}
+
+func TestLayoutListContinuation(t *testing.T) {
+	// A hanging indent belongs to the same instruction until the next marker.
+	lines := []Line{
+		line("1. Choose a language", 8, 12, 186, 21), line("for the source text", 32, 39, 166, 21),
+		line("in the menu.", 32, 66, 112, 21), line("2. Pin the result", 8, 93, 155, 21),
+		line("The panel stays visible.", 8, 120, 206, 21),
+	}
+	doc, err := Layout(lines, LayoutOptions{})
+	if err != nil || doc.Text != "1. Choose a language for the source text in the menu.\n2. Pin the result\n\nThe panel stays visible." ||
+		len(doc.Blocks) != 3 || !reflect.DeepEqual(doc.Blocks[0].Rows, [][]int{{0}, {1}, {2}}) {
+		t.Fatalf("list %+v, err %v", doc, err)
+	}
+}
+
+func TestLayoutNarrowReadingColumns(t *testing.T) {
+	// Aligned prose used to become six independent cells in a narrow viewport.
+	for _, tc := range []struct {
+		left, right []string
+		space       string
+	}{
+		{[]string{"The audio is available", "while the reader keeps", "the note in the panel"},
+			[]string{"The recent entries stay", "on this device until", "you clear the history"}, " "},
+		{[]string{"正在朗读的段落会在", "窗口关闭之后继续播放", "直到用户主动停止朗读"},
+			[]string{"最近查询的词条保存在", "当前设备的历史记录中", "方便随时查看原文"}, ""},
+	} {
+		for _, width := range []float64{210, 252, 253, 320} {
+			var lines []Line
+			for i := range tc.left {
+				y := float64(5 + i*27)
+				lines = append(lines, line(tc.right[i], 410, y, width, 18), line(tc.left[i], 10, y, width, 18))
+			}
+			doc, err := Layout(lines, LayoutOptions{})
+			want := strings.Join(tc.left, tc.space) + "\n\n" + strings.Join(tc.right, tc.space)
+			if err != nil || len(doc.Blocks) != 2 || doc.Text != want {
+				t.Errorf("width %g: got %q (%d blocks), want %q, err %v", width, doc.Text, len(doc.Blocks), want, err)
+			}
+		}
+	}
+}
+
+func TestLayoutLowercaseGrid(t *testing.T) {
+	// Lowercase labels can look like continuations but still share a baseline.
+	var lines []Line
+	for i, pair := range [][2]string{
+		{"copy the source", "copy the result"},
+		{"read the source", "read the result"},
+		{"save the source", "save the result"},
+	} {
+		y := float64(5 + i*27)
+		lines = append(lines, line(pair[0], 10, y, 141, 18), line(pair[1], 174, y, 141, 18))
+	}
+	doc, err := Layout(lines, LayoutOptions{})
+	if err != nil || len(doc.Blocks) != len(lines) {
+		t.Fatalf("grid %+v, err %v", doc, err)
+	}
+	for i, b := range doc.Blocks {
+		if b.Text != lines[i].Text {
+			t.Fatalf("cell %d: got %q, want %q", i, b.Text, lines[i].Text)
+		}
+	}
+}
+
+func TestLayoutShortcutGrid(t *testing.T) {
+	// Controls in a grid can be separated by less than a normal word gap.
+	// Their icons and word fragments must stay attached to the right control.
+	labels := [][2]string{{"Copy source text", "Copy the result"}, {"Speak this phrase", "Pause the audio"}, {"Search for terms", "Clear the search"}, {"Pin this result", "Close this panel"}}
+	for _, pitch := range []float64{194, 255} {
+		var lines []Line
+		var want []string
+		for i, pair := range labels {
+			y := float64(9 + i*36)
+			lines = append(lines, line("●", 7, y, 16, 22), line(pair[0], 46, y, 129, 22))
+			first, rest, _ := strings.Cut(pair[1], " ")
+			lines = append(lines, line(first, pitch+7, y, 55, 22), line(rest, pitch+69, y, 100, 22))
+			want = append(want, "● "+pair[0], pair[1])
+		}
+		doc, err := Layout(lines, LayoutOptions{})
+		if err != nil || len(doc.Blocks) != len(want) {
+			t.Fatalf("pitch %g: %+v, err %v", pitch, doc, err)
+		}
+		var got []string
+		for _, block := range doc.Blocks {
+			got = append(got, block.Text)
+		}
+		slices.Sort(want)
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Fatalf("pitch %g: got %q, want %q", pitch, got, want)
+		}
+	}
+}
+
+func TestLayoutLiteralHyphens(t *testing.T) {
+	// Never let a possible dictionary hit rewrite a command, path or code sample.
+	options := LayoutOptions{KnownWord: func(word string) bool {
+		t.Fatalf("unexpected lookup %q", word)
+		return false
+	}}
+	for _, first := range []string{"https://notes.test/navi-", "~/Library/navi-", "const navi-", "item_navi-", "sotto --navi-"} {
+		lines := []Line{line(first, 6, 3, 193, 21), line("gation", 6, 32, 69, 21)}
+		doc, err := Layout(lines, options)
+		if err != nil || len(doc.Blocks) != 2 || doc.Blocks[0].Text != first || doc.Blocks[1].Text != "gation" {
+			t.Fatalf("literal %q, err %v", doc.Text, err)
+		}
+	}
+	options.PreserveLines = true
+	doc, err := Layout([]Line{line("navi-", 7, 9, 54, 21), line("gation", 7, 36, 73, 21)}, options)
+	if err != nil || doc.Text != "navi-\ngation" {
+		t.Fatalf("verbatim %q, err %v", doc.Text, err)
 	}
 }

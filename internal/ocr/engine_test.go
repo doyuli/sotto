@@ -397,3 +397,89 @@ func TestRunEnginePreservesFormattedText(t *testing.T) {
 		t.Fatalf("got %q, err=%v", got.Text, err)
 	}
 }
+
+func TestFinishWrappedWords(t *testing.T) {
+	// The built-in lookup must repair split words without damaging compounds or flags.
+	for _, tc := range []struct{ first, second, want string }{
+		{"Check the notifi-", "cation settings.", "Check the notification settings."},
+		{"Read the mes-", "sage again.", "Read the message again."},
+		{"Click to im-", "port a glossary.", "Click to import a glossary."},
+		{"Navi-", "gation", "Navigation"},
+		{"Enable the on-", "screen hint.", "Enable the on-screen hint."},
+		// A prefix missing from the dictionary used to turn compounds into unrelated words.
+		{"Place the pre-", "position marker", "Place the pre-position marker"},
+		{"co-", "op", "co-op"},
+		{"Co-", "op membership.", "Co-op membership."},
+		{"re-", "cover", "re-cover"},
+		{"sotto --show-", "history", "sotto --show-\nhistory"},
+	} {
+		lines := []pipeline.Line{testLine(tc.first, 9, 7, 185, 21, .95), testLine(tc.second, 9, 34, 169, 21, .91)}
+		got, err := finish(Text{Lines: lines})
+		if err != nil || got.Text != tc.want || got.Lines[0].Text != tc.first || got.Lines[1].Text != tc.second {
+			t.Errorf("%q + %q got %q, want %q, err %v", tc.first, tc.second, got.Text, tc.want, err)
+		}
+	}
+}
+
+func TestEngineProvidedLayout(t *testing.T) {
+	// Auxiliary boxes must not undo formatting or override a provider's reading order.
+	const note = "## 术语  \n\n- 宽度\t12 px\n  - 例外\n"
+	boxes := []pipeline.Line{testLine("宽 度", 188, 81, 47, 23, .96), testLine("术 语", 18, 15, 52, 25, .93)}
+	blocks := []pipeline.Block{{Text: "术语", Rows: [][]int{{1}}}, {Text: "宽度\t12 px", Rows: [][]int{{0}}}}
+	for _, tc := range []struct {
+		name string
+		in   Text
+		want string
+	}{
+		{"formatted with boxes", Text{PreserveLayout: true, Text: note, Blocks: blocks, Lines: boxes}, note},
+		{"paragraphs and boxes", Text{PreserveLayout: true, Blocks: blocks, Lines: boxes}, "术语\n\n宽度\t12 px"},
+		{"paragraphs only", Text{Blocks: []pipeline.Block{{Text: "通知"}, {Text: "已保存\n保留 7 天"}}}, "通知\n\n已保存\n保留 7 天"},
+		{"ordered without boxes", Text{PreserveLayout: true, Lines: []pipeline.Line{{Text: "页码"}, {}, {Text: "  03 / 16"}}}, "页码\n\n  03 / 16"},
+		{"ordered with boxes", Text{PreserveLayout: true, Lines: boxes}, "宽 度\n术 语"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := runEngine(t.Context(), nil, "", func(context.Context, image.Image, string) (Text, error) { return tc.in, nil })
+			if err != nil || got.Text != tc.want || !reflect.DeepEqual(got.Blocks, tc.in.Blocks) || !reflect.DeepEqual(got.Lines, tc.in.Lines) || len(got.Risks) != 0 {
+				t.Fatalf("result %+v, err %v", got, err)
+			}
+		})
+	}
+}
+
+func TestProvidedLayoutLimits(t *testing.T) {
+	// The formatted path skips geometry validation but must still bound the result.
+	for _, in := range []Text{
+		{Text: strings.Repeat("x", pipeline.MaxLayoutBytes+1)},
+		{PreserveLayout: true, Lines: make([]pipeline.Line, pipeline.MaxLayoutLines+1)},
+		{Blocks: []pipeline.Block{{Text: strings.Repeat("x", pipeline.MaxLayoutBytes)}, {Text: "tail"}}},
+	} {
+		if got, err := finish(in); !errors.Is(err, pipeline.ErrLimit) || got.Text != "" {
+			t.Fatalf("oversized result: %d bytes, err %v", len(got.Text), err)
+		}
+	}
+	if _, err := finish(Text{Text: "\xff"}); err == nil {
+		t.Fatal("accepted invalid UTF-8")
+	}
+}
+
+func TestProvidedBlockSpacing(t *testing.T) {
+	// Inserting blank lines between every block broke lists and code snippets.
+	blocks := []pipeline.Block{
+		{Kind: "paragraph", Text: "操作步骤"},
+		{Kind: "list", Text: "1. 选择文字"},
+		{Kind: "list", Text: "2. 复制译文"},
+		{Kind: "lines", Text: "if ready {"},
+		{Kind: "lines", Text: "\tcopyText()"},
+		{Kind: "lines", Text: "}"},
+	}
+	const want = "操作步骤\n\n1. 选择文字\n2. 复制译文\n\nif ready {\n\tcopyText()\n}"
+	got, err := finish(Text{Blocks: blocks})
+	if err != nil || got.Text != want {
+		t.Fatalf("got %q, want %q, err %v", got.Text, want, err)
+	}
+	// The byte budget includes the actual separator between the two blocks.
+	blocks = []pipeline.Block{{Kind: "lines", Text: strings.Repeat("x", pipeline.MaxLayoutBytes-2)}, {Kind: "lines", Text: "y"}}
+	if got, err = finish(Text{Blocks: blocks}); err != nil || len(got.Text) != pipeline.MaxLayoutBytes {
+		t.Fatalf("length %d, err %v", len(got.Text), err)
+	}
+}
