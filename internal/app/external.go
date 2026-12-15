@@ -31,6 +31,10 @@ func launchArgs(args []string, stdin io.Reader) ([]string, error) {
 	// Extensions don't display stderr. Forward the limit error without the
 	// oversized payload, even if the bounded read split a UTF-8 sequence.
 	if len(data) > maxBytes {
+		// Keep consuming the pipe so the extension finishes writing even though
+		// the payload is discarded. Otherwise its writer can block indefinitely
+		// when a cold-launched Sotto stays resident.
+		_, _ = io.Copy(io.Discard, stdin)
 		return args, nil
 	}
 	if !utf8.Valid(data) {

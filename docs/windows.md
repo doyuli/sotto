@@ -54,8 +54,8 @@ This document records the architectural structure, Win32/COM subsystem integrati
 | **Selection (Fallback)**| `SendInput` (`Ctrl+C`) + Hooks | Win32 Low-Level Hooks | `internal/selection` | Serial transaction with mutex |
 | **Clipboard Safety** | Win32 Clipboard + 3 Exclusion Formats | Win32 API | `internal/selection` | Serialized transaction; sequence checks |
 | **Screen Capture** | GDI (`BitBlt`, `CreateDIBSection`) | Win32 GDI | `internal/capture` | Background worker |
-| **Offline OCR (Primary)**| PP-OCRv6 Small (ONNX Runtime 1.31.1)| Direct CPU DLLs (`purego`)| `internal/ocr` | Serial admission gate |
-| **Offline OCR (Fallback)**| `Windows.Media.Ocr` | PowerShell WinRT Worker | `internal/ocr` | One process per attempt |
+| **Local OCR (default)** | PP-OCRv6 Small (ONNX Runtime 1.31.1) | Direct CPU DLLs (`purego`) | `internal/ocr` | Serial admission gate |
+| **Local OCR (direct or fallback)** | `Windows.Media.Ocr` | PowerShell WinRT worker | `internal/ocr` | One process per attempt |
 | **Speech Synthesis** | SAPI (`SAPI.SpVoice`) | COM Dispatch (`go-ole`) | `internal/speech` | Locked OS thread |
 | **Secure Credentials** | Windows Credential Manager | Managed via `mygo.Secrets` | `internal/keys` | Worker goroutine |
 
@@ -128,21 +128,29 @@ Implemented in `internal/capture/capture_windows.go`:
 
 ---
 
-## 5. Offline OCR Engine and Runtime Integration
+## 5. OCR Engines and Runtime Integration
 
-Dual-engine architecture for Windows offline recognition:
+Screen OCR and Screenshot Translation use the engine selected in **Settings → 文字识别**. Only Screenshot Translation automatically sends recognized text to translation services.
 
-### Primary: PP-OCRv6 Small via ONNX Runtime 1.31.1
+Both local engines keep images on the device. Sotto never falls back to an online service. Uniform crops skip OCR entirely.
 
-- **CPU Inference**: A one-shot `Sotto.exe --ocr-worker` loads the ONNX Runtime CPU DLL and models before reading pixels. Screenshot drags can start this worker before mouse-up.
-- **Models**: Uses RapidOCR v3.10.0 distributed PP-OCRv6 small models (`det.onnx`, `rec.onnx`, and `ppocr_keys.txt`), covering 50 languages.
-- **Packaging**: MyGo builds place the models and architecture-specific DLLs into `ocr/` beside `Sotto.exe` (`resources/windows-amd64/ocr` or `resources/windows-arm64/ocr`).
+### PP-OCRv6 Small (default)
+
+- A one-shot `Sotto.exe --ocr-worker` loads the ONNX Runtime 1.31.1 CPU DLL and models before reading pixels. A drag can start this worker before mouse-up.
+- RapidOCR v3.10.0 supplies the 50-language model files (`det.onnx`, `rec.onnx`, and `ppocr_keys.txt`). MyGo packages them with the architecture-specific DLLs in `ocr/` beside `Sotto.exe`.
 - The pipeline consumes native model outputs directly to avoid full tensor copies. See [tensor ownership](resource-lifecycle.md#capture-and-ocr).
 
-### Windows.Media.Ocr (WinRT)
+### Windows OCR (WinRT)
 
-- Native Windows OCR runs via an out-of-process PowerShell worker script (`winrt.ps1`).
-- Selecting **Windows OCR** in **设置 → 文字识别** runs WinRT directly for screenshots and skips PP-OCR preparation. With the default routing, WinRT runs if PP-OCR cannot start or initialize, or for an explicitly requested language outside PP-OCR's scope (e.g., Korean, Arabic, Thai, Russian) with an installed Windows OCR language pack. Empty local text and per-image errors do not trigger WinRT. Exactly uniform crops skip both engines.
+- Selecting **Windows OCR** runs `Windows.Media.Ocr` in a PowerShell worker (`winrt.ps1`) and skips PP-OCR preparation.
+- By default, screenshots fall back to Windows OCR only if PP-OCR cannot start or initialize. Empty results and per-image errors do not trigger fallback.
+- The `--ocr` diagnostic command routes explicit language hints outside PP-OCR's coverage directly to Windows OCR. The corresponding Windows OCR language pack must be installed.
+
+### Online OCR (optional)
+
+Sotto supports OpenAI-compatible vision models, Baidu OCR, Tencent Cloud OCR, and Volcengine OCR. OCR credentials are separate from translation credentials.
+
+With online OCR selected, neither local worker starts. Both features send only the confirmed crop to the provider. Dragging or canceling sends no image. Testing a service uses a bundled sample. Charges may apply.
 
 ### OCR Resource Lifecycle
 

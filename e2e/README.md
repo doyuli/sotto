@@ -18,6 +18,7 @@ Build with `bun run build:extensions` on macOS or Linux. Install the matching So
 2. Keep Sotto running and enable bubble auto-hide. Repeat the action a few times. Check the source app keeps focus, the bubble stays visible after the toolbar closes, and a click outside dismisses it. Check that the input hotkey still opens a focused editor.
 3. Switch to minimal mode and select `--settings`. Verify the overlay translates the literal text without opening Settings. Submit another selection while translation is in progress and check that the earlier request cannot overwrite it.
 4. Send 18,001 non-whitespace characters through `--translate-stdin` in each mode. Check for the size warning and no partial translation. Confirm the clipboard is unchanged and an ordinary relaunch does not replay the request.
+5. Quit Sotto, then pipe 1 MiB of ASCII text to `Sotto --translate-stdin`. Verify that the writer finishes without a broken pipe, Sotto shows the size warning, and the app stays running. Wait for the writer only.
 
 ## Idle resource acceptance
 

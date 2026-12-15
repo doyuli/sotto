@@ -52,7 +52,7 @@ This document records the architectural structure, subsystem bridges, threading 
 | **Selection Capture** | ApplicationServices (AX) | C symbols (`AXUIElementCopyAttributeValue`) | `internal/selection` |
 | **Guarded Copy Fallback** | AppKit, CoreGraphics, Carbon | Objective-C (`NSPasteboard`) & CGEvent | `internal/selection` |
 | **Screen Region Capture** | ScreenCaptureKit, CoreGraphics | Objective-C (`SCScreenshotManager`) | `internal/capture` |
-| **Offline Screen OCR** | Vision, CoreGraphics | Objective-C (`VNRecognizeTextRequest`) | `internal/ocr` |
+| **Local Screen OCR** | Vision, CoreGraphics | Objective-C (`VNRecognizeTextRequest`) | `internal/ocr` |
 | **Speech Synthesis** | AVFoundation | Objective-C (`AVSpeechSynthesizer`) | `internal/speech` |
 | **Secure Credentials** | Security (Keychain) | Managed via `mygo.Secrets` | `internal/keys` |
 
@@ -97,9 +97,9 @@ All `NSPasteboard` and `NSPasteboardItem` access stays on the main thread. Snaps
 
 ---
 
-## 4. Screen Capture and Offline OCR
+## 4. Screen Capture and OCR
 
-Unlike the Windows build, which bundles ONNX Runtime DLLs and PP-OCRv6 neural network models, the macOS port requires **zero bundled OCR models or external binaries**:
+Screen OCR and Screenshot Translation share the same OCR engine. Only Screenshot Translation automatically sends recognized text to the configured translation services.
 
 ### ScreenCaptureKit Capture (`internal/capture/capture_darwin.go`)
 
@@ -107,13 +107,19 @@ Unlike the Windows build, which bundles ONNX Runtime DLLs and PP-OCRv6 neural ne
 - **Self-Window Exclusion**: The capture filter (`SCContentFilter`) explicitly excludes Sotto's own transparent selection overlay window and active translation bubbles so they never appear in the captured image.
 - The preview and the OCR crop share the same display snapshot. Selection geometry accounts for the actual overlay client origin and the snapshot's physical pixel dimensions.
 
-### Apple Vision OCR (`internal/ocr/vision_darwin.go`)
+### Apple Vision (default)
 
-- Text recognition runs entirely on-device through Apple's `Vision.framework` using `VNRecognizeTextRequest` configured with `VNRequestTextRecognitionLevelAccurate`.
-- Sotto delegates compute-device selection to Vision and makes no guarantee about CPU, GPU, or Neural Engine usage. OCR makes no network requests and does not upload captured images; recognized text is passed to the configured translation services.
-- Without an explicit language hint, `visionLanguages` selects the available Simplified Chinese (`zh-Hans`), Traditional Chinese (`zh-Hant`), and English (`en-US`) entries and enables automatic language detection. Explicit hints are normalized and matched against the system-supported languages; an unavailable language returns an error.
-- Vision is the only macOS OCR engine; there is no secondary-engine fallback. Exactly uniform images return no text without invoking Vision. Recognition results are normalized into Sotto's shared `ocr.Text` pipeline structures.
-- Capture converts CGImage directly into owned sRGB RGBA pixels. Vision receives a native CGImage snapshot of those pixels, avoiding PNG encoding/decoding in both bridges. The conversion supports subimages and premultiplied alpha. See [capture and OCR ownership](resource-lifecycle.md#capture-and-ocr) for object lifetimes.
+[Apple Vision](../internal/ocr/vision_darwin.go) recognizes text on-device. Images stay on the Mac. Sotto bundles no OCR models or runtimes and never falls back to an online service.
+
+- Sotto uses `VNRecognizeTextRequest` in accurate mode and lets Vision choose the compute device. Uniform images return no text without invoking Vision. Results use the shared `ocr.Text` format.
+- Without a language hint, `visionLanguages` enables automatic detection and selects the supported entries from `zh-Hans`, `zh-Hant`, and `en-US`. An unsupported explicit hint returns an error.
+- Capture converts `CGImage` to owned sRGB RGBA pixels. Vision reads a `CGImage` snapshot without a PNG round trip. The conversion supports subimages and premultiplied alpha. See [capture and OCR ownership](resource-lifecycle.md#capture-and-ocr).
+
+### Online OCR (optional)
+
+In **Settings → 文字识别**, select an OpenAI-compatible vision model, Baidu OCR, Tencent Cloud OCR, or Volcengine OCR. Sotto stores OCR credentials separately from translation credentials.
+
+With online OCR selected, both features send only the confirmed crop to the provider. Dragging or canceling sends no image. Testing a service uses a bundled sample. Charges may apply.
 
 ---
 

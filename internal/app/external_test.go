@@ -56,10 +56,19 @@ func TestTranslationLaunch(t *testing.T) {
 func TestOversizedTranslationLaunch(t *testing.T) {
 	// Both toolbars discard stderr. Show the normal size error, never a
 	// truncated translation, including when the read ends inside a rune.
-	for _, input := range []string{strings.Repeat("字", translate.MaxInputRunes+1), "x" + strings.Repeat("🌏", translate.MaxInputRunes+2)} {
-		args, err := launchArgs([]string{"--translate-stdin"}, strings.NewReader(input))
+	for _, input := range []string{
+		strings.Repeat("字", translate.MaxInputRunes+1),
+		"x" + strings.Repeat("🌏", translate.MaxInputRunes+2),
+		strings.Repeat("x", 1<<20),
+	} {
+		reader := strings.NewReader(input)
+		args, err := launchArgs([]string{"--translate-stdin"}, reader)
 		if err != nil {
 			t.Fatal(err)
+		}
+		// Leaving bytes unread can block the extension's writer when Sotto stays resident.
+		if reader.Len() != 0 {
+			t.Fatalf("left %d oversized input bytes unread", reader.Len())
 		}
 		sel, err := launchSelection(args)(t.Context())
 		for _, minimal := range []bool{true, false} {
