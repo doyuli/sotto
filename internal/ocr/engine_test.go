@@ -402,6 +402,8 @@ func TestFinishWrappedWords(t *testing.T) {
 	// The built-in lookup must repair split words without damaging compounds or flags.
 	for _, tc := range []struct{ first, second, want string }{
 		{"Check the notifi-", "cation settings.", "Check the notification settings."},
+		{"Check the notifi-", "cations.", "Check the notifications."},
+		{"Several co-", "ops.", "Several co-ops."},
 		{"Read the mes-", "sage again.", "Read the message again."},
 		{"Click to im-", "port a glossary.", "Click to import a glossary."},
 		{"Navi-", "gation", "Navigation"},

@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"math"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -16,9 +17,7 @@ const (
 )
 
 type rowMetrics struct {
-	height, gap float64
-	left, right float64
-	listRight   float64
+	height, left, right float64
 }
 
 func measureRows(rows []layoutRow, lines []Line, preserve bool) rowMetrics {
@@ -26,76 +25,57 @@ func measureRows(rows []layoutRow, lines []Line, preserve bool) rowMetrics {
 	for i, r := range rows {
 		heights[i] = r.box.height()
 	}
-	m := rowMetrics{
-		height: medianInPlace(heights),
-		left:   math.Inf(1), right: math.Inf(-1), listRight: math.Inf(-1),
-	}
-	var gaps []float64
+	// Use the lower median so a title followed by one line stays a title.
+	slices.Sort(heights)
+	m := rowMetrics{height: heights[(len(rows)-1)/2], left: math.Inf(1), right: math.Inf(-1)}
 	for i := range rows {
 		r := &rows[i]
 		q := lines[r.indices[0]].Quad
 		switch {
 		case preserve || literal(r.text) || math.Abs(q[1].Y-q[0].Y) > .3*r.box.height():
 			r.kind = "lines"
+			continue
 		case listItem(r.text):
 			r.kind = "list"
-			if !r.cell {
-				m.listRight = max(m.listRight, r.box.x1)
-			}
-		case r.box.height() > 1.3*m.height:
+		case r.box.height() > 1.5*m.height:
 			r.kind = "heading"
+			continue
 		default:
 			r.kind = "paragraph"
 		}
-		// A wide title should not set the wrapping width for the body.
-		if r.kind != "paragraph" || r.cell {
-			continue
-		}
 		m.left = min(m.left, r.box.x0)
 		m.right = max(m.right, r.box.x1)
-		if i > 0 && rows[i-1].kind == "paragraph" && !rows[i-1].cell {
-			if gap := r.box.y0 - rows[i-1].box.y1; gap >= 0 && gap <= .65*m.height {
-				gaps = append(gaps, gap)
-			}
-		}
 	}
-	m.gap = medianInPlace(gaps)
 	return m
 }
 
 func (m rowMetrics) breakBefore(block []layoutRow, next layoutRow) rowBreak {
 	prev := block[len(block)-1]
 	list := block[0].kind == "list"
-	if next.kind != "paragraph" || (block[0].kind != "paragraph" && !list) {
-		return paragraphBreak
-	}
-	if prev.cell && next.cell {
-		return lineBreak
-	}
-	if prev.cell || next.cell {
+	if next.kind != "paragraph" || (!list && block[0].kind != "paragraph") {
 		return paragraphBreak
 	}
 	a, b := prev.box, next.box
 	h := min(a.height(), b.height())
-	gap := b.y0 - a.y1
-	// Expanded detector boxes may overlap slightly even on consecutive baselines.
+	gap, dx := b.y0-a.y1, b.x0-a.x0
+	if prev.columns && next.columns {
+		return lineBreak
+	}
 	if gap < -.25*h || gap > h || b.x0 >= a.x1 || a.x0 >= b.x1 {
 		return paragraphBreak
 	}
-	// A size change can distinguish a heading from body text. In a list,
-	// a single wrapped word often has a much tighter box than the full line.
-	if !list && max(a.height(), b.height()) > 1.3*h {
-		return paragraphBreak
-	}
-	dx := b.x0 - a.x0
+	first, _ := utf8.DecodeRuneInString(next.text)
 	last, _ := utf8.DecodeLastRuneInString(prev.text)
+	if linkDestination(last, next.text) {
+		return wrap
+	}
 	ended := strings.ContainsRune("。！？.!?", last)
 	n := utf8.RuneCountInString(prev.text)
 	if list {
+		// Follow a hanging indent, but stop when the text returns to the margin.
 		if gap > .8*h {
 			return paragraphBreak
 		}
-		// A hanging indent identifies the continuation even after punctuation.
 		if len(block) == 1 && dx > .6*h && dx <= 3*h {
 			return wrap
 		}
@@ -105,39 +85,30 @@ func (m rowMetrics) breakBefore(block []layoutRow, next layoutRow) rowBreak {
 		if a.x0-block[0].box.x0 > .6*h {
 			return wrap
 		}
-		// Editors can wrap at the marker's margin. Require an unfinished
-		// line of prose and apply the same right-margin test as body text.
-		longEnough := n >= 20 || cjk(last) && n >= 8
-		if ended || !longEnough {
+		if ended || n < 20 && !cjk(last) {
 			return paragraphBreak
 		}
-		m.right = max(m.right, m.listRight)
 	} else if math.Abs(dx) > .6*m.height {
-		// An indented first line can return to the body margin.
+		// Only an indented first line can return to the body margin.
 		if len(block) != 1 || dx >= 0 || -dx > 2.5*m.height || b.x0-m.left > .5*m.height {
 			return paragraphBreak
 		}
 	}
-
-	first, _ := utf8.DecodeRuneInString(next.text)
-	wideGap := gap > max(.7*h, m.gap+.4*h)
-	if wideGap && (ended || !unicode.IsLower(first)) {
+	if gap > .7*h && (ended || !unicode.IsLower(first)) {
 		return paragraphBreak
 	}
 
-	// Estimate what would have fit at the right margin. A long first word can
-	// wrap even when the previous line occupied much less than the column width.
+	// A natural wrap leaves too little room for the next word. Allow for
+	// ragged margins when a long line continues in lowercase.
 	remaining := (m.right - a.x1) * float64(n) / a.width()
-	limit := 2.0
+	limit := 2
 	if !cjk(first) && !cjk(last) && !ended {
 		word, _, _ := strings.Cut(next.text, " ")
-		limit += float64(utf8.RuneCountInString(word))
+		limit += utf8.RuneCountInString(word)
 	}
-	// A lowercase continuation in tightly set long prose can still be a
-	// wrap when another paragraph extends farther to the right.
-	continuous := n >= 30 && !ended && unicode.IsLower(first) && gap <= .5*h && a.width() >= .75*(m.right-m.left)
-	if remaining > limit && !continuous {
-		if list || ended || wideGap {
+	continuous := n >= 20 && !ended && unicode.IsLower(first) && a.width() >= .75*(m.right-m.left)
+	if remaining > float64(limit) && !continuous {
+		if list || ended {
 			return paragraphBreak
 		}
 		return lineBreak
@@ -145,16 +116,13 @@ func (m rowMetrics) breakBefore(block []layoutRow, next layoutRow) rowBreak {
 	if last == '-' || last == '‐' {
 		return wrap
 	}
-	// Two compact, unpunctuated labels give little evidence of a wrapped sentence.
-	if n < 20 && len(strings.Fields(prev.text)) < 3 {
-		chars := 0
-		for _, r := range prev.text {
-			if cjk(r) {
-				chars++
+	// Compact labels often form aligned rows without a visible gutter.
+	if n <= 20 {
+		if strings.IndexFunc(prev.text, cjk) >= 0 {
+			if n <= 8 && utf8.RuneCountInString(next.text) <= 8 && !strings.ContainsAny(prev.text+next.text, "，。！？、；：") {
+				return lineBreak
 			}
-		}
-		if chars < 4 || (n <= 7 && utf8.RuneCountInString(next.text) <= 7 &&
-			!strings.ContainsAny(prev.text+next.text, "，。！？、；：")) {
+		} else if len(strings.Fields(prev.text)) < 3 || unicode.IsUpper(first) && !ended {
 			return lineBreak
 		}
 	}
@@ -191,7 +159,12 @@ func writeWrap(out *strings.Builder, prev, next string, knownWord func(string) b
 	// The index omits some productive prefixes. Treat them like standalone
 	// words before a known base, without protecting arbitrary splits like mes-sage.
 	prefix := strings.EqualFold(left, "co") || strings.EqualFold(left, "pre")
-	if knownWord(word) && !(knownWord(right) && (prefix || knownWord(left))) {
+	// Check the singular form on both sides of the decision so a plural
+	// compound gets the same protection as its singular form.
+	known := func(s string) bool {
+		return knownWord(s) || strings.HasSuffix(s, "s") && knownWord(strings.TrimSuffix(s, "s"))
+	}
+	if known(word) && !(known(right) && (prefix || knownWord(left))) {
 		prev = prev[:len(prev)-1]
 	}
 	out.WriteString(prev)

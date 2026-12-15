@@ -36,6 +36,7 @@ func TestLayoutParagraphsAndBoundaries(t *testing.T) {
 		{"nested-box", []Line{line("Header", 0, 0, 80, 20), line("Label", 55, 0, 25, 20)}, "Header\n\nLabel"},
 		{"blank", []Line{line("First paragraph.", 0, 0, 200, 16), line("Another paragraph.", 0, 52, 200, 16)}, "First paragraph.\n\nAnother paragraph."},
 		{"list", []Line{line("- First item", 0, 0, 100, 16), line("2. Second item", 0, 20, 100, 16)}, "- First item\n2. Second item"},
+		{"decimal continuation", []Line{line("The updated release is version", 0, 0, 256, 20), line("2.5 for both platforms.", 1, 26, 192, 20)}, "The updated release is version 2.5 for both platforms."},
 		{"flush numbered list", []Line{line("1. 朗读时可以随时切换", 0, 0, 188, 18), line("当前使用的声音。", 0, 24, 146, 18)}, "1. 朗读时可以随时切换当前使用的声音。"},
 		{"multiple flush wraps", []Line{
 			line("- The current glossary is", 0, 0, 231, 18), line("available offline in the", 1, 24, 225, 18),
@@ -45,6 +46,8 @@ func TestLayoutParagraphsAndBoundaries(t *testing.T) {
 		{"complete list sentence", []Line{line("- Copy the original text.", 0, 0, 228, 18), line("See the settings.", 0, 24, 160, 18)}, "- Copy the original text.\n\nSee the settings."},
 		{"short last item", []Line{line("- Choose the default destination folder", 0, 0, 356, 18), line("- Clear recent queries", 0, 24, 203, 18), line("More information", 0, 48, 153, 18)}, "- Choose the default destination folder\n- Clear recent queries\n\nMore information"},
 		{"code", []Line{line("func main() {", 0, 0, 200, 16), line("  return value", 0, 20, 190, 16), line("}", 0, 40, 10, 16)}, "func main() {\n  return value\n}"},
+		{"bare return", []Line{line("func stop() {", 0, 0, 140, 16), line("return", 16, 20, 54, 16), line("}", 0, 40, 10, 16)}, "func stop() {\nreturn\n}"},
+		{"short link label", []Line{line("1. [Guide]", 0, 0, 93, 16), line("(https://docs.test/start)", 0, 21, 228, 16)}, "1. [Guide](https://docs.test/start)"},
 		{"table", []Line{line("Name | Value", 0, 0, 200, 16), line("Count | 100", 0, 20, 200, 16)}, "Name | Value\nCount | 100"},
 		{"hyphen", []Line{line("A long English hyphen-", 0, 0, 200, 16), line("ated word stays intact", 0, 20, 190, 16)}, "A long English hyphen-\nated word stays intact"},
 		{"identifiers", []Line{line("https://a.test/path-1", 0, 0, 200, 16), line("C:\\Dir\\file_v2.txt", 0, 20, 200, 16)}, "https://a.test/path-1\n\nC:\\Dir\\file_v2.txt"},
@@ -153,6 +156,18 @@ func TestLayoutReadingOrder(t *testing.T) {
 		{"adjacent controls", []Line{
 			line("自动复制原文", 15, 7, 144, 24), line("启动后检查更新", 15, 38, 168, 24),
 		}, "自动复制原文\n启动后检查更新"},
+		// Control labels and wrapped sentences can have the same left margin.
+		{"settings menu", []Line{
+			line("复制译文到剪贴板", 20, 18, 284, 36), line("开机时自动启动", 20, 70, 250, 36),
+			line("保存翻译历史", 20, 122, 214, 36), line("选择目标语言", 20, 174, 214, 36),
+		}, "复制译文到剪贴板\n开机时自动启动\n保存翻译历史\n选择目标语言"},
+		{"actions with a tall first box", []Line{
+			line("Copy the translation", 7, 9, 344, 51), line("Translate again", 17, 69, 242, 39), line("Clear history", 17, 123, 203, 36),
+		}, "Copy the translation\nTranslate again\nClear history"},
+		{"ragged column", []Line{
+			line("You can change the default language", 7, 9, 610, 51), line("without closing the document", 16, 60, 481, 51),
+			line("or losing your place.", 14, 123, 329, 36),
+		}, "You can change the default language without closing the document or losing your place."},
 		{"word too long for margin", []Line{
 			line("Adjust the panel", 6, 7, 145, 18), line("transparency after pinning.", 7, 30, 241, 18),
 		}, "Adjust the panel transparency after pinning."},
@@ -208,6 +223,30 @@ func TestLayoutListContinuation(t *testing.T) {
 	if err != nil || doc.Text != "1. Choose a language for the source text in the menu.\n2. Pin the result\n\nThe panel stays visible." ||
 		len(doc.Blocks) != 3 || !reflect.DeepEqual(doc.Blocks[0].Rows, [][]int{{0}, {1}, {2}}) {
 		t.Fatalf("list %+v, err %v", doc, err)
+	}
+}
+
+func TestLayoutNumberedListWithWrappedLink(t *testing.T) {
+	// OCR can mix full-width and ASCII markers in one list. The label and
+	// its URL used to become separate paragraphs when the first box was tall.
+	for _, tc := range []struct{ first, second, label string }{
+		{"1．", "2.", "［导入指南］"},
+		{"1.", "2．", "[导入指南]"},
+		{"１）", "２、", "【导入指南】"},
+	} {
+		first := tc.first + "导入词库前请先核对文件格式，详见" + tc.label
+		url := "(https://docs.test/import)。"
+		second := tc.second + "选择需要使用的词库。"
+		lines := []Line{
+			line(first, 12, 7, 548, 43),
+			line(url, 15, 51, 362, 30),
+			line(second, 12, 84, 270, 30),
+		}
+		doc, err := Layout(lines, LayoutOptions{})
+		if err != nil || doc.Text != first+url+"\n"+second || len(doc.Blocks) != 2 ||
+			doc.Blocks[0].Kind != "list" || doc.Blocks[1].Kind != "list" {
+			t.Errorf("got %+v, err %v", doc, err)
+		}
 	}
 }
 

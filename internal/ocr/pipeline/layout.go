@@ -38,7 +38,7 @@ type layoutRow struct {
 	box     bounds
 	text    string
 	kind    string
-	cell    bool
+	columns bool
 }
 
 // Layout separates strong whitespace gutters before joining fragments. It
@@ -71,24 +71,11 @@ func Layout(lines []Line, options LayoutOptions) (Document, error) {
 			indices = append(indices, i)
 		}
 	}
-	groups := partition(indices, boxes, 0)
-	grid := make([]bool, len(lines))
-	var page []layoutRow
-	if !options.PreserveLines && len(indices) >= 6 {
-		// A grid needs evidence across gutters. For a single region we can
-		// reuse the same baselines; separate columns need independent baselines.
-		page = baselines(indices, boxes, false)
-		markGridStarts(grid, page, boxes, lines)
-	}
 	var text strings.Builder
 	text.Grow(textBytes + 2*len(indices))
-	for _, group := range groups {
-		rows := page
-		if len(groups) > 1 || rows == nil {
-			rows = baselines(group, boxes, options.PreserveLines)
-		}
-		rows = mergeFragments(rows, lines, boxes, grid)
-		restoreProseColumns(rows)
+	for _, group := range partition(indices, boxes, 0) {
+		rows := baselines(group, boxes, options.PreserveLines)
+		rows = mergeFragments(rows, lines, boxes)
 		metrics := measureRows(rows, lines, options.PreserveLines)
 		doc.appendRows(&text, rows, metrics, options.KnownWord)
 	}
@@ -247,18 +234,28 @@ func baselines(indices []int, boxes []bounds, preserve bool) []layoutRow {
 
 // A word-level engine can return hundreds of fragments on one baseline.
 // Join each run once and retain the original indices for diagnostics.
-func mergeFragments(rows []layoutRow, lines []Line, boxes []bounds, grid []bool) []layoutRow {
+func mergeFragments(rows []layoutRow, lines []Line, boxes []bounds) []layoutRow {
 	merged := make([]layoutRow, 0, len(rows))
 	var parts []string
-	for _, row := range rows {
+	for i, row := range rows {
 		indices := row.indices
+		columns := false
 		for len(indices) != 0 {
 			first := indices[0]
 			box := boxes[first]
 			parts = append(parts[:0], lines[first].Text)
 			n := 1
-			for n < len(indices) && !grid[indices[n]] {
+			for n < len(indices) {
 				left, right := indices[n-1], indices[n]
+				// Keep repeated gutters between controls, but allow a single
+				// generous space in running text or after a leading icon.
+				h := row.box.height()
+				if boxes[right].x0-box.x1 >= h && boxes[left].width() > h &&
+					(i > 0 && alignedGap(rows[i-1], boxes, boxes[right].x0) ||
+						i+1 < len(rows) && alignedGap(rows[i+1], boxes, boxes[right].x0)) {
+					columns = true
+					break
+				}
 				next := fragmentTail(box, boxes[left], boxes[right], lines[left].Text, lines[right].Text)
 				if next == "" {
 					break
@@ -268,13 +265,25 @@ func mergeFragments(rows []layoutRow, lines []Line, boxes []bounds, grid []bool)
 				n++
 			}
 			merged = append(merged, layoutRow{
-				indices: indices[:n:n], box: box, cell: grid[first],
+				indices: indices[:n:n], box: box, columns: columns,
 				text: strings.Join(parts, ""),
 			})
 			indices = indices[n:]
 		}
 	}
 	return merged
+}
+
+func alignedGap(row layoutRow, boxes []bounds, x float64) bool {
+	h := row.box.height()
+	i, _ := slices.BinarySearchFunc(row.indices, x-.5*h, func(index int, target float64) int {
+		return cmp.Compare(boxes[index].x0, target)
+	})
+	if i == 0 || i == len(row.indices) {
+		return false
+	}
+	start := boxes[row.indices[i]].x0
+	return start <= x+.5*h && start-boxes[row.indices[i-1]].x1 >= h
 }
 
 // fragmentTail returns the text that extends the current run, or an empty
@@ -316,6 +325,11 @@ func cjk(r rune) bool {
 	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana)
 }
 
+// A Markdown destination can start on the next visual line.
+func linkDestination(last rune, next string) bool {
+	return strings.ContainsRune("]］】", last) && (strings.HasPrefix(next, "(https://") || strings.HasPrefix(next, "(http://"))
+}
+
 func joinSeparator(a, b string) string {
 	last, _ := utf8.DecodeLastRuneInString(a)
 	first, _ := utf8.DecodeRuneInString(b)
@@ -325,7 +339,7 @@ func joinSeparator(a, b string) string {
 	if strings.ContainsRune("，。！？、：；）】》」』,.!?;:)]}", first) || strings.ContainsRune("（【《「『([{", last) {
 		return ""
 	}
-	if cjk(last) || cjk(first) {
+	if cjk(last) || cjk(first) || linkDestination(last, b) {
 		return ""
 	}
 	return " "
@@ -338,11 +352,14 @@ func listItem(text string) bool {
 			return true
 		}
 	}
-	i := 0
-	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
-		i++
+	// The same numbered list can contain both ASCII and full-width markers.
+	rest := strings.TrimLeftFunc(s, unicode.IsDigit)
+	if rest == s || rest == "" {
+		return false
 	}
-	return i > 0 && i < len(s) && (s[i] == '.' || s[i] == ')' || strings.HasPrefix(s[i:], "、"))
+	marker, size := utf8.DecodeRuneInString(rest)
+	next, _ := utf8.DecodeRuneInString(rest[size:])
+	return strings.ContainsRune(")）、", marker) || (marker == '.' || marker == '．') && !unicode.IsDigit(next)
 }
 
 func literal(text string) bool {
@@ -350,7 +367,7 @@ func literal(text string) bool {
 	if strings.Contains(text, "\t") || strings.Contains(text, "  ") || strings.Contains(text, "|") {
 		return true
 	}
-	if strings.ContainsAny(s, "{}") || strings.Contains(s, ":=") || strings.HasSuffix(s, ";") {
+	if s == "return" || strings.ContainsAny(s, "{}") || strings.Contains(s, ":=") || strings.HasSuffix(s, ";") {
 		return true
 	}
 	for _, prefix := range []string{"//", "#", "func ", "def ", "class ", "const ", "let ", "var ", "import ", "return ", "http://", "https://"} {
