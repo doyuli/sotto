@@ -79,8 +79,12 @@ func (m rowMetrics) breakBefore(block []layoutRow, next layoutRow) rowBreak {
 	h := min(a.height(), b.height())
 	gap := b.y0 - a.y1
 	// Expanded detector boxes may overlap slightly even on consecutive baselines.
-	if gap < -.25*h || gap > h || max(a.height(), b.height()) > 1.3*h ||
-		b.x0 >= a.x1 || a.x0 >= b.x1 {
+	if gap < -.25*h || gap > h || b.x0 >= a.x1 || a.x0 >= b.x1 {
+		return paragraphBreak
+	}
+	// A size change can distinguish a heading from body text. In a list,
+	// a single wrapped word often has a much tighter box than the full line.
+	if !list && max(a.height(), b.height()) > 1.3*h {
 		return paragraphBreak
 	}
 	dx := b.x0 - a.x0
@@ -95,7 +99,7 @@ func (m rowMetrics) breakBefore(block []layoutRow, next layoutRow) rowBreak {
 		if len(block) == 1 && dx > .6*h && dx <= 3*h {
 			return wrap
 		}
-		if math.Abs(dx) > .4*h {
+		if math.Abs(dx) > .6*h {
 			return paragraphBreak
 		}
 		if a.x0-block[0].box.x0 > .6*h {

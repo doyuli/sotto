@@ -224,26 +224,19 @@ func baselines(indices []int, boxes []bounds, preserve bool) []layoutRow {
 	var rows []layoutRow
 	for _, index := range ordered {
 		b := boxes[index]
-		match := -1
-		if !preserve {
-			for j := len(rows) - 1; j >= 0; j-- {
-				r := rows[j].box
-				if b.y0-r.y1 > max(b.height(), r.height()) {
-					break
-				}
-				if math.Abs(b.y1-r.y1) <= .35*min(b.height(), r.height()) &&
-					max(b.height(), r.height()) <= 1.5*min(b.height(), r.height()) {
-					match = j
-					break
-				}
+		// A tight word box can sit inside the line without sharing its bottom
+		// edge. Group by vertical overlap before ordering fragments by X.
+		if !preserve && len(rows) > 0 {
+			row := &rows[len(rows)-1]
+			r := row.box
+			overlap := min(r.y1, b.y1) - b.y0
+			if overlap >= .6*min(b.height(), r.height()) {
+				row.indices = append(row.indices, index)
+				row.box = r.union(b)
+				continue
 			}
 		}
-		if match < 0 {
-			rows = append(rows, layoutRow{indices: []int{index}, box: b})
-		} else {
-			rows[match].indices = append(rows[match].indices, index)
-			rows[match].box = rows[match].box.union(b)
-		}
+		rows = append(rows, layoutRow{indices: []int{index}, box: b})
 	}
 	for i := range rows {
 		r := &rows[i]
@@ -256,19 +249,27 @@ func baselines(indices []int, boxes []bounds, preserve bool) []layoutRow {
 // Join each run once and retain the original indices for diagnostics.
 func mergeFragments(rows []layoutRow, lines []Line, boxes []bounds, grid []bool) []layoutRow {
 	merged := make([]layoutRow, 0, len(rows))
+	var parts []string
 	for _, row := range rows {
 		indices := row.indices
 		for len(indices) != 0 {
 			first := indices[0]
 			box := boxes[first]
+			parts = append(parts[:0], lines[first].Text)
 			n := 1
-			for n < len(indices) && !grid[indices[n]] && adjacentFragments(box, boxes[indices[n-1]], boxes[indices[n]]) {
-				box = box.union(boxes[indices[n]])
+			for n < len(indices) && !grid[indices[n]] {
+				left, right := indices[n-1], indices[n]
+				next := fragmentTail(box, boxes[left], boxes[right], lines[left].Text, lines[right].Text)
+				if next == "" {
+					break
+				}
+				parts = append(parts, joinSeparator(lines[left].Text, next), next)
+				box = box.union(boxes[right])
 				n++
 			}
 			merged = append(merged, layoutRow{
 				indices: indices[:n:n], box: box, cell: grid[first],
-				text: fragmentText(lines, indices[:n]),
+				text: strings.Join(parts, ""),
 			})
 			indices = indices[n:]
 		}
@@ -276,38 +277,39 @@ func mergeFragments(rows []layoutRow, lines []Line, boxes []bounds, grid []bool)
 	return merged
 }
 
-func fragmentText(lines []Line, indices []int) string {
-	first := lines[indices[0]].Text
-	if len(indices) == 1 {
-		return first
-	}
-	var text strings.Builder
-	size := len(indices) - 1
-	for _, index := range indices {
-		size += len(lines[index].Text)
-	}
-	text.Grow(size)
-	text.WriteString(first)
-	for _, index := range indices[1:] {
-		next := lines[index].Text
-		text.WriteString(joinSeparator(text.String(), next))
-		text.WriteString(next)
-	}
-	return text.String()
-}
-
-func adjacentFragments(row, left, right bounds) bool {
+// fragmentTail returns the text that extends the current run, or an empty
+// string when the observations should stay separate.
+func fragmentTail(row, left, right bounds, prev, next string) string {
 	if gap := right.x0 - row.x1; gap >= 0 {
-		return gap <= 1.5*min(row.height(), right.height())
+		if gap > 1.5*min(row.height(), right.height()) {
+			return ""
+		}
+		return next
 	}
-	// A contained box cannot extend the text on this baseline.
 	if left.x0 == right.x0 || right.x1 <= left.x1 {
-		return false
+		return ""
 	}
 	// Even a small overlap can cover more than half of a narrow punctuation mark.
 	height := min(left.height(), right.height())
 	overlap := left.x1 - right.x0
-	return overlap <= .1*height || overlap <= min(height, left.width()/2, right.width()/2)
+	if overlap <= .1*height || overlap <= min(height, left.width()/2, right.width()/2) {
+		return next
+	}
+	// Overlapping observations can repeat part of a line. Require an exact
+	// match of at least two complete words before omitting the shared text.
+	first, _, ok := strings.Cut(next, " ")
+	if !ok || first == "" {
+		return ""
+	}
+	start := strings.LastIndex(prev, " "+first+" ")
+	if start < 0 {
+		return ""
+	}
+	rest, matched := strings.CutPrefix(next, prev[start+1:]+" ")
+	if !matched {
+		return ""
+	}
+	return rest
 }
 
 func cjk(r rune) bool {

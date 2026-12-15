@@ -29,6 +29,10 @@ func TestLayoutParagraphsAndBoundaries(t *testing.T) {
 		{"contained-punctuation", []Line{line("Warning", 0, 0, 90, 36), line("!", 87, 0, 3, 36)}, "Warning\n\n!"},
 		// A shorter middle fragment used to shrink the gap allowed before the next word.
 		{"mixed-fragment-heights", []Line{line("Set", 0, 0, 40, 24), line("GOFLAGS", 45, 8, 60, 16), line("for Windows", 135, 0, 120, 24)}, "Set GOFLAGS for Windows"},
+		// Overlapping observations can both include the same run of words.
+		{"shared words", []Line{line("Read the selected text", 0, 4, 220, 24), line("the selected text aloud.", 50, 1, 240, 28)}, "Read the selected text aloud."},
+		{"intentional repetition", []Line{line("On and on", 0, 0, 100, 24), line("and on it goes", 106, 0, 140, 24)}, "On and on and on it goes"},
+		{"conflicting overlap", []Line{line("Read the note", 0, 0, 130, 24), line("the word aloud", 50, 0, 140, 24)}, "Read the note\n\nthe word aloud"},
 		{"nested-box", []Line{line("Header", 0, 0, 80, 20), line("Label", 55, 0, 25, 20)}, "Header\n\nLabel"},
 		{"blank", []Line{line("First paragraph.", 0, 0, 200, 16), line("Another paragraph.", 0, 52, 200, 16)}, "First paragraph.\n\nAnother paragraph."},
 		{"list", []Line{line("- First item", 0, 0, 100, 16), line("2. Second item", 0, 20, 100, 16)}, "- First item\n2. Second item"},
@@ -44,6 +48,7 @@ func TestLayoutParagraphsAndBoundaries(t *testing.T) {
 		{"table", []Line{line("Name | Value", 0, 0, 200, 16), line("Count | 100", 0, 20, 200, 16)}, "Name | Value\nCount | 100"},
 		{"hyphen", []Line{line("A long English hyphen-", 0, 0, 200, 16), line("ated word stays intact", 0, 20, 190, 16)}, "A long English hyphen-\nated word stays intact"},
 		{"identifiers", []Line{line("https://a.test/path-1", 0, 0, 200, 16), line("C:\\Dir\\file_v2.txt", 0, 20, 200, 16)}, "https://a.test/path-1\n\nC:\\Dir\\file_v2.txt"},
+		{"heading and one line", []Line{line("Changes in this release", 0, 0, 320, 32), line("Open the panel for details.", 0, 36, 230, 16)}, "Changes in this release\n\nOpen the panel for details."},
 		{"heading", []Line{line("Title", 0, 0, 210, 32), line("This is a paragraph with", 0, 40, 200, 16), line("a second line of text.", 0, 60, 190, 16)}, "Title\n\nThis is a paragraph with a second line of text."},
 	}
 	for _, tc := range cases {
@@ -226,6 +231,25 @@ func TestLayoutFlushListContinuation(t *testing.T) {
 		if b := doc.Blocks[i]; b.Kind != "list" || !reflect.DeepEqual(b.Rows, rows) {
 			t.Fatalf("item %d: %+v", i, b)
 		}
+	}
+}
+
+func TestLayoutUnevenWordBoxes(t *testing.T) {
+	// Short words can have much tighter boxes than the rest of the line.
+	// Sorting those boxes into a row of their own moved words past the sentence.
+	lines := []Line{
+		line("- **Voice**:", 28, 80, 166, 27),
+		line("choose", 204, 89, 80, 15),
+		line("a default voice for reading text in", 294, 80, 510, 33),
+		line("Japanese.", 31, 120, 116, 21),
+	}
+	for range 2 {
+		doc, err := Layout(lines, LayoutOptions{})
+		if err != nil || doc.Text != "- **Voice**: choose a default voice for reading text in Japanese." ||
+			len(doc.Blocks) != 1 || doc.Blocks[0].Kind != "list" {
+			t.Errorf("got %q (%d blocks), err %v", doc.Text, len(doc.Blocks), err)
+		}
+		slices.Reverse(lines)
 	}
 }
 
