@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
+
+	"sotto/internal/config"
 )
 
 func TestSnapshotDistinguishesMissingAndUnreadable(t *testing.T) {
@@ -55,5 +57,17 @@ func TestOpenAICompatibleKeys(t *testing.T) {
 	got := snapshot(ForServices("openai-abc123"), func(string) ([]byte, error) { return nil, failure })
 	if !errors.Is(got.Err(), failure) {
 		t.Fatalf("missing custom credential read failure: %v", got.Err())
+	}
+}
+
+func TestOCRBackupKeys(t *testing.T) {
+	// An unavailable provider must never read or export credentials based on its ID.
+	cfg := config.Default()
+	vision := config.NewOCRService(config.OCROpenAI)
+	unknown := config.NewOCRService("future")
+	cfg.OCR.Services = []config.OCRService{vision, unknown}
+	names := BackupNames(cfg)
+	if !slices.Contains(names, vision.ID+"-secret") || len(ForOCR(unknown)) != 0 {
+		t.Fatal("incorrect OCR credential scope")
 	}
 }

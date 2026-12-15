@@ -364,10 +364,6 @@ type SelectionSettings struct {
 	ProtectClipboard bool `json:"protectClipboard"`
 }
 
-type OCRSettings struct {
-	Engine string `json:"engine"`
-}
-
 const (
 	EnginePPOCR  = "ppocr"
 	EngineWinRT  = "winrt"
@@ -419,6 +415,7 @@ func (s *TranslationSettings) SetMinimal(enabled bool) {
 // Clone isolates editable slices from other snapshots.
 func (s Settings) Clone() Settings {
 	s.Services = s.Services.Clone()
+	s.OCR.Services = slices.Clone(s.OCR.Services)
 	s.Translation.CopyFormats = slices.Clone(s.Translation.CopyFormats)
 	return s
 }
@@ -564,7 +561,9 @@ func stageFile(dir, pattern string, data []byte) (string, error) {
 // Normalize fills defaults and appends newly available built-in services.
 func Normalize(s Settings) Settings {
 	s.SchemaVersion = schemaVersion
-	s.OCR.Engine = ocrEngineFor(runtime.GOOS, s.OCR.Engine)
+	if item, ok := s.OCR.Find(s.OCR.Engine); !ok || !item.Supported() {
+		s.OCR.Engine = ocrEngineFor(runtime.GOOS, s.OCR.Engine)
+	}
 	s.Appearance.BodyFontSize = NormalizeBodyFontSize(s.Appearance.BodyFontSize)
 	switch s.History.RetentionDays {
 	case 0, 7, 14, 30:

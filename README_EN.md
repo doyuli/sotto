@@ -34,7 +34,7 @@
 - Minimal Translation Mode: Display selection and snip results as compact, text-only floating overlays right beside your target region. Multiple results coexist independently with smooth scrolling and drag-to-reposition, keeping reading and side-by-side work distraction-free—while the input shortcut still summons the full bubble anytime.
 
 ### 2. Crafted for Code & Daily Reading
-- **Screen OCR** extracts text from any screen region locally. Review, edit, and copy the text in the bubble without sending it to a translation service.
+- **Screen OCR** extracts text from any screen region, locally by default. Review, edit, and copy the text in the bubble without sending it to a translation service.
 - Identifier Naming Styles: Copy English translations with one click into `camelCase`, `PascalCase`, `snake_case`, `CONSTANT_CASE`, or `kebab-case`.
 - Smart Text Preprocessing: In **Settings → Text Processing**, you can split `camelCase`/`snake_case` identifiers, strip code comments and Markdown syntax, or flatten line breaks from PDFs and docs before translating.
 - Search local history by original text or translation. Use the arrow keys to select an entry and press `Enter` to copy the first translation. You can also listen to it or translate the original with another service.
@@ -42,7 +42,9 @@
 ### 3. Native, Lightweight & Private by Default
 - Pure-Go Native UI: Built with `CGO_ENABLED=0` with no bundled browser runtime—the system WebView (WebView2 on Windows) is loaded only on demand when viewing an imported MDict entry. Runs as a menu-bar accessory with no Dock icon on macOS; non-activating result overlays stay out of your focus and dismiss automatically on blur.
 - Clipboard-Friendly Selection: Reads selected text via OS accessibility APIs (Windows UIA / macOS AX) first, preserving your existing clipboard whenever possible; optional clipboard protection skips simulated copy when a full backup cannot be prepared.
-- Offline Screen OCR & Dictionaries: Windows defaults to the bundled PP-OCR and falls back to Windows OCR if initialization fails. You can also select Windows OCR directly in Settings → 文字识别 (Text Recognition). macOS uses Apple Vision. Screenshots stay on your device. A bundled offline dictionary gives instant phonetics and Chinese definitions for single English words, and you can import local MDX/MDD dictionaries under Settings → Translation Services → Dictionary to render full entries with companion styles and audio.
+- Screen OCR runs locally by default. Windows defaults to the bundled PP-OCR and falls back to Windows OCR if initialization fails. You can also select Windows OCR directly in Settings → 文字识别 (Text Recognition). macOS defaults to Apple Vision.
+- Under Settings → 文字识别 (Text Recognition), add an OpenAI-compatible vision model, Baidu OCR, Tencent Cloud OCR, or Volcengine OCR. OCR credentials are separate from translation credentials. Testing sends a bundled sample. Once you select an online service, both Screen OCR and Screenshot Translation send the selected crop to that service. Charges may apply. Restoring a backup requires reactivating online OCR.
+- A bundled offline dictionary gives instant phonetics and Chinese definitions for single English words, and you can import local MDX/MDD dictionaries under Settings → Translation Services → Dictionary to render full entries with companion styles and audio.
 - Zero Telemetry & OS Keyring: Zero analytics or tracking; API keys live securely in Windows Credential Manager or macOS Keychain.
 
 <p align="center">
@@ -82,7 +84,7 @@ You can change or clear each global shortcut in **Settings → Shortcuts**. Assi
 | Action | Windows Default | macOS Default | Description |
 | :--- | :--- | :--- | :--- |
 | Translation Panel | `Ctrl + Alt + A` | `⌥ Option + A` | Toggle the input bubble (`Enter` to translate, `Shift + Enter` for newline) |
-| Screenshot Translation | `Ctrl + Alt + S` | `⌥ Option + S` | Capture any screen region for local OCR and instant translation |
+| Screenshot Translation | `Ctrl + Alt + S` | `⌥ Option + S` | Capture any screen region for OCR and instant translation |
 | Selection Translation | `Ctrl + Alt + D` | `⌥ Option + D` | Read highlighted text in the active app and pop up results beside it |
 | Screen OCR | Unassigned | Unassigned | Select a region, then press `Enter` to copy the text and close the bubble, or click **Copy Original** to keep it open |
 | Minimal Translation Mode | `Ctrl + Alt + F` | `⌥ Option + F` | Switch future selection/snip results between full Bubble and text-only Overlay |
@@ -101,7 +103,7 @@ If the buttons overlap, turn off Sotto’s selection button in **Settings → Tr
 
 ## Back up and restore settings
 
-Go to **Settings → General → Settings Backup** and click **Back Up Settings**. On your new computer, choose **Restore from Backup** and open the saved `.sotto-backup` file. Backups include preferences, shortcuts, and translation service settings. They exclude translation history and local dictionaries.
+Go to **Settings → General → Settings Backup** and click **Back Up Settings**. On your new computer, choose **Restore from Backup** and open the saved `.sotto-backup` file. Backups include preferences, shortcuts, translation services, and OCR settings. They exclude translation history and local dictionaries.
 
 - When moving between Windows and macOS, Sotto selects **Keep local shortcuts** by default. Clear this checkbox to use the shortcuts from the backup.
 - Sotto excludes **service credentials** by default. To transfer API keys and other credentials, turn on **Include service credentials** and set a backup password. If credentials conflict during restore, you can keep the local credentials or overwrite them.

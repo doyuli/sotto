@@ -24,6 +24,9 @@ var errSettingsVersion = usermessage.New("设置版本无效或当前版本不�
 type settingsDocument Settings
 
 func (s Settings) MarshalJSON() ([]byte, error) {
+	if err := s.OCR.validate(); err != nil {
+		return nil, err
+	}
 	if err := s.Services.validate(); err != nil {
 		return nil, err
 	}
@@ -72,6 +75,9 @@ func decodeV2(data []byte) (Settings, error) {
 	cfg := Default()
 	if err := jsonv2.Unmarshal(data, (*settingsDocument)(&cfg)); err != nil {
 		return Settings{}, fmt.Errorf("decode settings: %w", err)
+	}
+	if err := cfg.OCR.validate(); err != nil {
+		return Settings{}, err
 	}
 	if err := cfg.Services.validate(); err != nil {
 		return Settings{}, err

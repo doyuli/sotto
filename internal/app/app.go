@@ -217,6 +217,18 @@ func (a *application) updateSettings(s config.Settings) error {
 	s.Translation.Instructions = current.Translation.Instructions
 	s.App.OpenAtLogin = current.App.OpenAtLogin
 	s.History = current.History
+	requested, online := s.OCR.Find(s.OCR.Engine)
+	actual, _ := current.OCR.Find(s.OCR.Engine)
+	if requested != actual {
+		return usermessage.New("文字识别服务已更改，请重新选择")
+	}
+	// A settings-only restore may have imported the endpoint without its keys.
+	if online && s.OCR.Engine != current.OCR.Engine {
+		if _, err := a.ocrCredentials(context.Background(), settings.OCREdit{Service: actual}); err != nil {
+			return err
+		}
+	}
+	s.OCR.Services = current.OCR.Services
 	s.Hotkeys = current.Hotkeys
 	s.Appearance.BodyFontSize = current.Appearance.BodyFontSize
 	// The ordinary form owns the service list. Editors save their options separately.
@@ -361,7 +373,7 @@ func (a *application) beginEntry(action string) *entryTask {
 	}
 	task := a.entry.begin(action != "panel" && action != bubble.TriggerOCRText && cfg.Translation.IsMinimal())
 	task.ocrText = action == bubble.TriggerOCRText
-	task.ocrEngine = cfg.OCR.Engine
+	task.ocr = cfg.OCR
 	return task
 }
 
@@ -869,6 +881,9 @@ func (a *application) settingsController() *settings.View {
 		SaveOpenAtLogin:        a.setOpenAtLogin,
 		Credentials:            svc.Credentials,
 		SaveService:            svc.SaveService,
+		SaveOCR:                a.saveOCR,
+		DeleteOCR:              a.deleteOCR,
+		TestOCR:                a.testOCR,
 		DeleteService:          svc.DeleteService,
 		TestService:            svc.TestService,
 		DiscoverMagpie:         translate.DiscoverMagpie,

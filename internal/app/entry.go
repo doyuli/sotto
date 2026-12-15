@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo"
 
+	"sotto/internal/config"
 	"sotto/internal/platform"
 	"sotto/internal/selection"
 )
@@ -25,7 +26,7 @@ type entryTask struct {
 	workspace uint64
 	minimal   bool
 	ocrText   bool
-	ocrEngine string
+	ocr       config.OCRSettings
 	cursor    mygo.Point
 }
 

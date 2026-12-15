@@ -3,9 +3,6 @@ package translate
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"sotto/internal/cloudsign"
 	"sotto/internal/config"
 	"sotto/internal/keys"
 )
@@ -73,7 +71,7 @@ func (t Tencent) Translate(ctx context.Context, req Request, k KeyStore, _ confi
 		endpoint = tencentEndpoint
 	}
 	now := t.now()
-	auth := tc3Authorization(id, secret, tencentService, tencentHost(endpoint), tencentAction, payload, now)
+	auth := cloudsign.TC3Authorization(id, secret, tencentService, tencentHost(endpoint), tencentAction, payload, now)
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
@@ -136,58 +134,6 @@ func tencentError(code string, status int) error {
 	default:
 		return responseCodeError("腾讯云", code)
 	}
-}
-
-// tc3Authorization builds the TC3-HMAC-SHA256 Authorization header for a
-// POST of payload to action at host, per Tencent Cloud's signature v3.
-func tc3Authorization(secretID, secretKey, service, host, action string, payload []byte, now time.Time) string {
-	date := now.UTC().Format("2006-01-02")
-	timestamp := strconv.FormatInt(now.Unix(), 10)
-	credentialScope := date + "/" + service + "/tc3_request"
-	stringToSign := tc3StringToSign(timestamp, credentialScope,
-		sha256hex([]byte(tc3CanonicalRequest(host, action, payload))))
-	// The key derives date → service → the request string, key first and
-	// message second in every HMAC.
-	kDate := hmacSHA256([]byte("TC3"+secretKey), []byte(date))
-	kService := hmacSHA256(kDate, []byte(service))
-	kSigning := hmacSHA256(kService, []byte("tc3_request"))
-	signature := hex.EncodeToString(hmacSHA256(kSigning, []byte(stringToSign)))
-	return "TC3-HMAC-SHA256 Credential=" + secretID + "/" + credentialScope +
-		", SignedHeaders=content-type;host;x-tc-action" +
-		", Signature=" + signature
-}
-
-// tc3CanonicalRequest is the canonical request for a POST of payload to
-// action at host: the method, the path, an empty query, the three signed
-// headers in ASCII order, and the payload's hash.
-func tc3CanonicalRequest(host, action string, payload []byte) string {
-	return strings.Join([]string{
-		"POST",
-		"/",
-		"",
-		"content-type:application/json; charset=utf-8",
-		"host:" + host,
-		"x-tc-action:" + strings.ToLower(action),
-		"",
-		"content-type;host;x-tc-action",
-		sha256hex(payload),
-	}, "\n")
-}
-
-// tc3StringToSign is the string the derived signing key signs.
-func tc3StringToSign(timestamp, credentialScope, hashedCanonical string) string {
-	return strings.Join([]string{"TC3-HMAC-SHA256", timestamp, credentialScope, hashedCanonical}, "\n")
-}
-
-func sha256hex(b []byte) string {
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
-}
-
-func hmacSHA256(key, data []byte) []byte {
-	mac := hmac.New(sha256.New, key)
-	mac.Write(data)
-	return mac.Sum(nil)
 }
 
 // tencentHost extracts the Host header's value from the endpoint URL.

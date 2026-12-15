@@ -1,4 +1,4 @@
-// Package ocr recognizes screenshots locally with PP-OCR/Windows.Media.Ocr on
+// Package ocr recognizes screenshots with online services or local PP-OCR/Windows.Media.Ocr on
 // Windows and Vision on macOS. Engines can supply raw lines or formatted text.
 package ocr
 
@@ -195,7 +195,10 @@ func providedText(t Text) (string, error) {
 
 // FailureFeedback explains recognition errors and whether selecting a new region can help.
 func FailureFeedback(err error) (message string, retryRegion bool) {
+	var online onlineError
 	switch {
+	case errors.As(err, &online):
+		return online.Error(), false
 	case errors.Is(err, context.Canceled):
 		return "文字识别已取消", true
 	case errors.Is(err, context.DeadlineExceeded):

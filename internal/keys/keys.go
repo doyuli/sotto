@@ -139,3 +139,23 @@ func snapshot(names []string, read func(string) ([]byte, error)) snapshotData {
 	}
 	return out
 }
+
+// ForOCR returns the secret first, followed by the account ID for signed APIs.
+func ForOCR(s config.OCRService) []string {
+	if !s.Supported() {
+		return nil
+	}
+	names := []string{s.ID + "-secret"}
+	if s.Provider != config.OCROpenAI {
+		names = append(names, s.ID+"-access")
+	}
+	return names
+}
+
+func BackupNames(cfg config.Settings) []string {
+	names := NamesFor(cfg.Services.OpenAICompatibleIDs()...)
+	for _, s := range cfg.OCR.Services {
+		names = append(names, ForOCR(s)...)
+	}
+	return names
+}

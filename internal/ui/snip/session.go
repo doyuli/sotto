@@ -44,14 +44,14 @@ type Manager struct {
 // Keep each batch's admission until the UI has taken or dropped its pixels.
 var snapshotAdmission = make(chan struct{}, 1)
 
-func (s *Manager) Show(task Task, engine string) {
+func (s *Manager) Show(task Task, engine *ocr.Screenshot) {
 	s.Hide()
 	displays := mygo.Screen.Displays()
 	if len(displays) == 0 {
 		task.Cancel()
 		return
 	}
-	s.ocr = ocr.NewScreenshot(engine)
+	s.ocr = engine
 	s.beginSnapshot(task)
 	if s.SuspendResults != nil {
 		s.resumeResults = s.SuspendResults()

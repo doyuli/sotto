@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"sotto/internal/cloudsign"
 	"sotto/internal/config"
 	"sotto/internal/keys"
 )
@@ -35,7 +36,7 @@ func TestVolcengineSign(t *testing.T) {
 	payload := []byte(`{"TargetLanguage":"zh","TextList":["Hello world"]}`)
 	req := httptest.NewRequest(http.MethodPost, volcEndpoint, nil)
 	now := time.Date(2020, 4, 9, 12, 34, 56, 0, time.UTC)
-	volcSign(req, payload, "example-access", "example-secret", now)
+	cloudsign.Volcengine(req, payload, "example-access", "example-secret", "translate", "application/json", now)
 
 	const want = "HMAC-SHA256 Credential=example-access/20200409/cn-north-1/translate/request, " +
 		"SignedHeaders=content-type;host;x-content-sha256;x-date, " +

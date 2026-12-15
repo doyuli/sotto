@@ -59,7 +59,7 @@ func Layout(lines []Line, options LayoutOptions) (Document, error) {
 		if !utf8.ValidString(line.Text) || strings.ContainsAny(line.Text, "\r\n") {
 			return doc, fmt.Errorf("layout line %d: expected one UTF-8 line", i)
 		}
-		if !validQuad(line.Quad) {
+		if !line.Quad.Valid() {
 			return doc, fmt.Errorf("layout line %d: invalid quad", i)
 		}
 		b := line.Quad.bounds()

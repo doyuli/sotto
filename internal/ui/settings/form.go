@@ -28,8 +28,12 @@ func renderSettingsHeading(c *ui.Context, p settingsPalette, title, description 
 func renderSettingsSection(c *ui.Context, p settingsPalette, title, description string, rows func()) {
 	ui.Column(c).FillWidth().Gap(settingsSectionGap).Children(func() {
 		renderSettingsHeading(c, p, title, description, settingsSectionTitleSize)
-		ui.Column(c).FillWidth().Radius(design.CardRadius).Background(p.card).Border(1, p.border).Shadow(0, 1, 3, 0, p.cardShadow).Clip().Children(rows)
+		renderSettingsCard(c, p, rows)
 	})
+}
+
+func renderSettingsCard(c *ui.Context, p settingsPalette, rows func()) {
+	ui.Column(c).FillWidth().Radius(design.CardRadius).Background(p.card).Border(1, p.border).Shadow(0, 1, 3, 0, p.cardShadow).Clip().Children(rows)
 }
 
 func renderSettingRow(c *ui.Context, p settingsPalette, title, sub string, divider bool, control func()) ui.Element {

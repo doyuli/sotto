@@ -14,6 +14,7 @@ const preparedHold = 8 * time.Second
 // The engine is fixed before selection. The UI may start one speculative
 // worker, then hands the entire screenshot to the recognition goroutine.
 type Screenshot struct {
+	online   bool
 	onDemand recognizeFunc
 	start    prepareWorker
 	system   recognizeFunc
@@ -116,6 +117,9 @@ func (s *Screenshot) Cancel() {
 }
 
 func (s *Screenshot) Recognize(ctx context.Context, img image.Image) (Text, error) {
+	if s.online {
+		return recognizeRequest(ctx, img, "", nil, s.onDemand)
+	}
 	if s.done == nil {
 		return recognizeRequest(ctx, img, "", admission, s.onDemand)
 	}

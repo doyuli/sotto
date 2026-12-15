@@ -3,7 +3,6 @@ package translate
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,14 +10,13 @@ import (
 	"strings"
 	"time"
 
+	"sotto/internal/cloudsign"
 	"sotto/internal/config"
 	"sotto/internal/keys"
 )
 
 const (
 	volcEndpoint = "https://translate.volcengineapi.com/?Action=TranslateText&Version=2020-06-01"
-	volcRegion   = "cn-north-1"
-	volcService  = "translate"
 )
 
 // Volcengine calls the TranslateText API using an AK/SK signature.
@@ -59,7 +57,7 @@ func (v Volcengine) Translate(ctx context.Context, req Request, k KeyStore, _ co
 	if err != nil {
 		return Result{}, fmt.Errorf("火山引擎：构造请求：%w", err)
 	}
-	volcSign(httpReq, body, access, secret, time.Now())
+	cloudsign.Volcengine(httpReq, body, access, secret, "translate", "application/json", time.Now())
 	client := v.Client
 	if client == nil {
 		client = defaultClient
@@ -101,34 +99,6 @@ func (v Volcengine) Translate(ctx context.Context, req Request, k KeyStore, _ co
 		Text:         tr.Translation,
 		DetectedLang: fromDetected(v.Name(), tr.DetectedSourceLanguage),
 	}, nil
-}
-
-func volcSign(req *http.Request, body []byte, access, secret string, now time.Time) {
-	const algorithm = "HMAC-SHA256"
-	const signedHeaders = "content-type;host;x-content-sha256;x-date"
-	const contentType = "application/json"
-
-	date := now.UTC().Format("20060102T150405Z")
-	bodyHash := sha256hex(body)
-	req.Header.Set("Content-Type", contentType)
-	req.Header.Set("X-Date", date)
-	req.Header.Set("X-Content-Sha256", bodyHash)
-
-	// Canonical headers end in a newline before the signed header names.
-	headers := fmt.Sprintf("content-type:%s\nhost:%s\nx-content-sha256:%s\nx-date:%s\n",
-		contentType, req.Host, bodyHash, date)
-	query := strings.ReplaceAll(req.URL.Query().Encode(), "+", "%20")
-	canonical := strings.Join([]string{req.Method, req.URL.EscapedPath(), query, headers, signedHeaders, bodyHash}, "\n")
-	scope := strings.Join([]string{date[:8], volcRegion, volcService, "request"}, "/")
-	toSign := strings.Join([]string{algorithm, date, scope, sha256hex([]byte(canonical))}, "\n")
-
-	key := []byte(secret)
-	for _, part := range []string{date[:8], volcRegion, volcService, "request"} {
-		key = hmacSHA256(key, []byte(part))
-	}
-	signature := hex.EncodeToString(hmacSHA256(key, []byte(toSign)))
-	req.Header.Set("Authorization", fmt.Sprintf("%s Credential=%s/%s, SignedHeaders=%s, Signature=%s",
-		algorithm, access, scope, signedHeaders, signature))
 }
 
 func volcError(status int, code string, number int) error {

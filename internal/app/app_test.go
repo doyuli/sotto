@@ -457,7 +457,7 @@ func TestScreenshotKeepsEngineAtEntry(t *testing.T) {
 		a.cfg.OCR.Engine = config.EngineWinRT
 		shot := a.beginEntry(action)
 		a.cfg.OCR.Engine = config.EnginePPOCR
-		if shot.ocrEngine != config.EngineWinRT || a.beginEntry(action).ocrEngine != config.EnginePPOCR {
+		if shot.ocr.Engine != config.EngineWinRT || a.beginEntry(action).ocr.Engine != config.EnginePPOCR {
 			t.Fatalf("%s did not keep its engine for one capture", action)
 		}
 	}

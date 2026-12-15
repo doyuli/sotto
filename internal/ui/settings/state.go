@@ -31,6 +31,7 @@ type DeeplUsage struct {
 	Used  int `json:"used"`
 	Limit int `json:"limit"`
 }
+
 type Actions struct {
 	GetSettings            func() config.Settings
 	SaveSettings           func(config.Settings) error
@@ -45,6 +46,9 @@ type Actions struct {
 	SaveService            func(name string, changes ServiceChanges) (ServiceSaveResult, error)
 	DeleteService          func(name string) error
 	TestService            func(ctx context.Context, name string) string
+	SaveOCR                func(OCREdit) error
+	DeleteOCR              func(string) error
+	TestOCR                func(context.Context, OCREdit) error
 	DiscoverMagpie         func(context.Context, int) (translate.MagpieGateway, error)
 	OpenKeyPage            func(service string) error
 	DeeplUsage             func(context.Context) (DeeplUsage, error)
@@ -134,6 +138,7 @@ type View struct {
 	mdictBooks               []mdict.Book
 	mdictCancel              context.CancelFunc
 	mdictError               string
+	ocrEditor                *ocrEditor
 	backupForm               *backupForm
 	previousBackupLabel      string
 	backupCancel             context.CancelFunc
@@ -206,6 +211,7 @@ func (v *View) Dispose() {
 	}
 	v.disposed = true
 	v.cancelBackupLocked()
+	v.closeOCREditorLocked()
 	clear(v.serviceDrafts)
 	v.resetUsageLocked()
 	v.cancelMagpieLocked()
@@ -239,7 +245,7 @@ func (v *View) unsavedPagesLocked() (behavior, services bool) {
 func (v *View) SetActiveTab(tab Tab) {
 	v.mu.Lock()
 	// An external navigation request must not orphan a new service's draft.
-	if tab != v.activeTab && v.addingMode && v.addingService != "" {
+	if tab != v.activeTab && ((v.addingMode && v.addingService != "") || (v.ocrEditor != nil && v.ocrEditor.edit.Service.ID != "")) {
 		v.mu.Unlock()
 		return
 	}
@@ -252,6 +258,9 @@ func (v *View) SetActiveTab(tab Tab) {
 		v.addingService = ""
 		v.deletingService = ""
 		v.cancelMagpieLocked()
+	}
+	if tab != TabOCR {
+		v.closeOCREditorLocked()
 	}
 	v.activeTab = tab
 	loadCredentials := tab == TabServices && !v.credentialsLoaded
@@ -330,6 +339,7 @@ func (v *View) changeSetting(change func(*config.Settings)) {
 
 func (v *View) enqueueSaveLocked(next config.Settings) {
 	previous := v.settings.Services
+	engineChanged := next.OCR.Engine != v.settings.OCR.Engine
 	snap := next.Clone()
 	v.enqueueSettingsWriteLocked(next, func() error {
 		if v.actions.SaveSettings == nil {
@@ -339,6 +349,9 @@ func (v *View) enqueueSaveLocked(next config.Settings) {
 		if v.actions.GetSettings != nil {
 			current := v.actions.GetSettings()
 			snap.Hotkeys = current.Hotkeys
+			if !engineChanged {
+				snap.OCR = current.OCR
+			}
 			// Apply only this action's enablement change. A queued service
 			// save may have removed credentials and disabled another service.
 			desired := snap.Services.Clone()
@@ -513,6 +526,7 @@ func (v *View) DetachWindow() {
 	v.windowGeneration++
 	v.editingGlobal = false
 	v.cancelBackupLocked()
+	v.closeOCREditorLocked()
 	v.credentials = CredentialStatus{}
 	v.credentialsLoaded = false
 	clear(v.credentialErrors)

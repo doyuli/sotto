@@ -37,6 +37,17 @@ func (v *View) renderAddServiceDialog(c *ui.Context, p settingsPalette) {
 	}
 	v.mu.Unlock()
 
+	renderServiceDialog(c.Key("add-service-dialog"), p, "添加翻译服务", addingService == "", v.closeAddService, func(panelW, maxH float32) {
+		if addingService == "" {
+			v.renderAddServiceDialogCatalog(c, p, unconfigured, stored, loaded, credErr, readingCredentials, panelW, maxH)
+		} else {
+			v.renderAddServiceDialogForm(c, p, cfg, addingService, maxH)
+		}
+	})
+}
+
+// Service pickers and editors share the same modal frame and window margins.
+func renderServiceDialog(c *ui.Context, p settingsPalette, label string, catalog bool, closeDialog func(), body func(panelW, maxH float32)) {
 	w, h := c.Size()
 	backdropAlpha := float32(0.32)
 	shadowAlpha := float32(0.18)
@@ -46,15 +57,15 @@ func (v *View) renderAddServiceDialog(c *ui.Context, p settingsPalette) {
 	}
 
 	panelW := min(float32(620), max(float32(340), w-44))
-	if addingService != "" {
+	if !catalog {
 		panelW = min(float32(500), max(float32(340), w-44))
 	}
 	maxH := max(float32(260), h-44)
 
 	dialogOpen := true
-	dialog := ui.DialogBase(c.Key("add-service-dialog"), &dialogOpen, func(backdrop, panel ui.Element) {
+	dialog := ui.DialogBase(c, &dialogOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, backdropAlpha))
-		panel.Label("添加翻译服务").
+		panel.Label(label).
 			Width(panelW).
 			MaxHeight(maxH).
 			Padding(18, 20).
@@ -64,41 +75,51 @@ func (v *View) renderAddServiceDialog(c *ui.Context, p settingsPalette) {
 			Shadow(0, 14, 36, 0, ui.RGBA(0, 0, 0, shadowAlpha))
 
 		ui.Column(c).FillWidth().Gap(12).Children(func() {
-			if addingService == "" {
-				v.renderAddServiceDialogCatalog(c, p, unconfigured, stored, loaded, credErr, readingCredentials, panelW, maxH)
-			} else {
-				v.renderAddServiceDialogForm(c, p, cfg, addingService, maxH)
-			}
+			body(panelW, maxH)
 		})
 	})
 
 	if dialog.Dismissed() || !dialogOpen {
-		v.closeAddService()
+		closeDialog()
 	}
 }
 
 func (v *View) renderAddServiceDialogCatalog(c *ui.Context, p settingsPalette, unconfigured, stored []string, loaded bool, credErr string, readingCredentials bool, panelW, maxH float32) {
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-			ui.Text(c, "添加翻译服务").FontSize(16).FontWeight(600).TextColor(p.fg)
-			ui.Text(c, "选择需要接入的服务，保存后将加入左侧可启用列表").FontSize(12).TextColor(p.muted)
-		})
-		closeBtn := ui.ButtonBase(c.Key("close-add")).
-			Label("关闭添加服务").
-			Size(28, 28).
-			Radius(6).
-			Center().
-			Cursor(ui.CursorPointer)
-		if closeBtn.Hovered() {
-			closeBtn.Background(p.hover)
+	renderCatalogHeader(c, p, "添加翻译服务", "选择需要接入的服务，保存后将加入左侧可启用列表", v.closeAddService)
+	renderServiceCatalog(c, p, panelW, maxH, v.closeAddService, func() {
+		renderCompatibleCard(c, p, "OpenAI 兼容服务", "添加OpenAI 兼容服务", "支持 OpenAI、DeepSeek 和本地模型，可选翻译、润色、总结或自定义", func() { v.startAddingService(config.NewOpenAICompatibleID()) })
+	}, func(cols int) {
+		if !loaded || credErr != "" {
+			ui.Row(c.Key("catalog-cred-status")).FillWidth().Padding(10, 12).Radius(8).Background(p.card).Border(1, p.tileBorder).AlignItems(ui.Center).Gap(10).Children(func() {
+				msg := "正在读取其余内置服务状态…"
+				color := p.muted
+				if credErr != "" {
+					msg = credErr
+					color = p.error
+				}
+				ui.Text(c, msg).FontSize(12).TextColor(color).Grow(1)
+				if credErr != "" {
+					p.button(c, "重试", readingCredentials, v.RefreshCredentialsAsync).Label("重试读取服务状态")
+				}
+			})
 		}
-		closeBtn.OnClick(v.closeAddService)
-		closeBtn.Children(func() {
-			ui.Icon(c, shared.CloseIcon).Size(14, 14).TextColor(p.muted)
+		if len(unconfigured) == 0 {
+			if loaded && credErr == "" {
+				ui.Box(c).FillWidth().Padding(14, 16).Radius(8).Background(p.card).Border(1, p.tileBorder).Children(func() {
+					ui.Text(c, "其他内置翻译服务均已配置").FontSize(12).TextColor(p.muted)
+				})
+			}
+			return
+		}
+		ui.Grid(c).FillWidth().Columns(cols).Gap(8).Children(func() {
+			for _, svc := range unconfigured {
+				v.renderAddServiceTile(c, p, svc, stored)
+			}
 		})
 	})
-	ui.Box(c).FillWidth().Height(1).Background(p.divider)
+}
 
+func renderServiceCatalog(c *ui.Context, p settingsPalette, panelW, maxH float32, closeDialog, custom func(), builtins func(cols int)) {
 	cols := 3
 	if panelW < 460 {
 		cols = 2
@@ -108,78 +129,19 @@ func (v *View) renderAddServiceDialogCatalog(c *ui.Context, p settingsPalette, u
 		ui.Column(c).FillWidth().Gap(14).Children(func() {
 			ui.Column(c).FillWidth().Gap(7).Children(func() {
 				ui.Text(c, "自定义接口").FontSize(12).FontWeight(600).TextColor(p.muted)
-				openAICard := ui.ButtonBase(c.Key("add-openai")).
-					Label("添加OpenAI 兼容服务").
-					Justify(ui.Start).
-					FillWidth().
-					Padding(11, 14).
-					Radius(8).
-					Background(p.btnFace).
-					Border(1, p.tileBorder).
-					Shadow(0, 1, 2, 0, p.cardShadow).
-					AlignItems(ui.Center).
-					Gap(12).
-					Cursor(ui.CursorPointer)
-				if openAICard.Hovered() {
-					openAICard.Background(p.btnHover).Border(1, p.accent.Alpha(0.55))
-				}
-				openAICard.OnClick(func() { v.startAddingService(config.NewOpenAICompatibleID()) })
-				openAICard.Children(func() {
-					ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-						ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
-							ui.Text(c, "OpenAI 兼容服务").FontSize(13.5).FontWeight(600).TextColor(p.fg).SingleLine()
-							ui.Box(c).Shrink(0).Padding(2, 7).Radius(6).Background(p.accentSoft).Children(func() {
-								ui.Text(c, "可重复添加").FontSize(11).FontWeight(500).TextColor(p.accentText).SingleLine()
-							})
-						})
-						ui.Text(c, "支持 OpenAI、DeepSeek 和本地模型，可选翻译、润色、总结或自定义").FontSize(12).TextColor(p.muted)
-					})
-					pillBg := p.btnFace
-					if openAICard.Hovered() {
-						pillBg = p.btnHover
-					}
-					ui.Box(c).Shrink(0).Padding(6, 11).Radius(6).Background(pillBg).Border(1, p.btnBorder).Shadow(0, 1, 2, 0, p.btnShadow).Children(func() {
-						ui.Text(c, "添加").FontSize(12).FontWeight(500).TextColor(p.fg).SingleLine()
-					})
-				})
+				custom()
 			})
 
 			ui.Column(c).FillWidth().Gap(7).Children(func() {
 				ui.Text(c, "内置服务").FontSize(12).FontWeight(600).TextColor(p.muted)
-				if !loaded || credErr != "" {
-					ui.Row(c.Key("catalog-cred-status")).FillWidth().Padding(10, 12).Radius(8).Background(p.card).Border(1, p.tileBorder).AlignItems(ui.Center).Gap(10).Children(func() {
-						msg := "正在读取其余内置服务状态…"
-						color := p.muted
-						if credErr != "" {
-							msg = credErr
-							color = p.error
-						}
-						ui.Text(c, msg).FontSize(12).TextColor(color).Grow(1)
-						if credErr != "" {
-							p.button(c, "重试", readingCredentials, v.RefreshCredentialsAsync).Label("重试读取服务状态")
-						}
-					})
-				}
-				if len(unconfigured) == 0 {
-					if loaded && credErr == "" {
-						ui.Box(c).FillWidth().Padding(14, 16).Radius(8).Background(p.card).Border(1, p.tileBorder).Children(func() {
-							ui.Text(c, "其他内置翻译服务均已配置").FontSize(12).TextColor(p.muted)
-						})
-					}
-					return
-				}
-				ui.Grid(c).FillWidth().Columns(cols).Gap(8).Children(func() {
-					for _, svc := range unconfigured {
-						v.renderAddServiceTile(c, p, svc, stored)
-					}
-				})
+				builtins(cols)
 			})
 		})
 	})
 
 	ui.Box(c).FillWidth().Height(1).Background(p.divider)
 	ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
-		p.button(c.Key("cancel-catalog"), "取消", false, v.closeAddService)
+		p.button(c.Key("cancel-catalog"), "取消", false, closeDialog)
 	})
 }
 
@@ -191,8 +153,72 @@ func (v *View) renderAddServiceTile(c *ui.Context, p settingsPalette, svc string
 	} else if config.SupportsPromptModes(svc, "") {
 		hint += " · 多种模式"
 	}
-	tile := ui.ButtonBase(c.Key("unconfigured:"+svc)).Column().AlignItems(ui.Start).Justify(ui.Start).
-		Label("配置"+title).
+	renderCatalogTile(c.Key("unconfigured:"+svc), p, title, "配置"+title, hint, func() { v.startAddingService(svc) })
+}
+
+func renderCatalogHeader(c *ui.Context, p settingsPalette, title, subtitle string, closeDialog func()) {
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+			ui.Text(c, title).FontSize(16).FontWeight(600).TextColor(p.fg)
+			ui.Text(c, subtitle).FontSize(12).TextColor(p.muted)
+		})
+		closeBtn := ui.ButtonBase(c.Key("close-add")).
+			Label("关闭添加服务").
+			Size(28, 28).
+			Radius(6).
+			Center().
+			Cursor(ui.CursorPointer)
+		if closeBtn.Hovered() {
+			closeBtn.Background(p.hover)
+		}
+		closeBtn.OnClick(closeDialog)
+		closeBtn.Children(func() {
+			ui.Icon(c, shared.CloseIcon).Size(14, 14).TextColor(p.muted)
+		})
+	})
+	ui.Box(c).FillWidth().Height(1).Background(p.divider)
+}
+
+func renderCompatibleCard(c *ui.Context, p settingsPalette, title, label, hint string, add func()) {
+	openAICard := ui.ButtonBase(c.Key("add-openai")).
+		Label(label).
+		Justify(ui.Start).
+		FillWidth().
+		Padding(11, 14).
+		Radius(8).
+		Background(p.btnFace).
+		Border(1, p.tileBorder).
+		Shadow(0, 1, 2, 0, p.cardShadow).
+		AlignItems(ui.Center).
+		Gap(12).
+		Cursor(ui.CursorPointer)
+	if openAICard.Hovered() {
+		openAICard.Background(p.btnHover).Border(1, p.accent.Alpha(0.55))
+	}
+	openAICard.OnClick(add)
+	openAICard.Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
+				ui.Text(c, title).FontSize(13.5).FontWeight(600).TextColor(p.fg).SingleLine()
+				ui.Box(c).Shrink(0).Padding(2, 7).Radius(6).Background(p.accentSoft).Children(func() {
+					ui.Text(c, "可重复添加").FontSize(11).FontWeight(500).TextColor(p.accentText).SingleLine()
+				})
+			})
+			ui.Text(c, hint).FontSize(12).TextColor(p.muted)
+		})
+		pillBg := p.btnFace
+		if openAICard.Hovered() {
+			pillBg = p.btnHover
+		}
+		ui.Box(c).Shrink(0).Padding(6, 11).Radius(6).Background(pillBg).Border(1, p.btnBorder).Shadow(0, 1, 2, 0, p.btnShadow).Children(func() {
+			ui.Text(c, "添加").FontSize(12).FontWeight(500).TextColor(p.fg).SingleLine()
+		})
+	})
+}
+
+func renderCatalogTile(c *ui.Context, p settingsPalette, title, label, hint string, add func()) {
+	tile := ui.ButtonBase(c).Column().AlignItems(ui.Start).Justify(ui.Start).
+		Label(label).
 		FillWidth().
 		FillHeight().
 		Padding(10, 12).
@@ -205,7 +231,7 @@ func (v *View) renderAddServiceTile(c *ui.Context, p settingsPalette, svc string
 	if tile.Hovered() {
 		tile.Background(p.btnHover).Border(1, p.accent.Alpha(0.55))
 	}
-	tile.OnClick(func() { v.startAddingService(svc) })
+	tile.OnClick(add)
 	tile.Children(func() {
 		ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(p.fg).SingleLine().Ellipsis("…")
 		if hint != "" {
@@ -232,47 +258,7 @@ func (v *View) renderAddServiceDialogForm(c *ui.Context, p settingsPalette, cfg 
 	magpie := v.magpie
 	v.mu.Unlock()
 	promptValid := true
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-		backBtn := ui.ButtonBase(c.Key("back")).
-			Label("返回添加服务").
-			Disabled(busy).
-			Cursor(ui.CursorPointer).
-			Padding(5, 9).
-			Radius(6).
-			Background(p.btnFace).
-			Border(1, p.btnBorder)
-		if busy {
-			backBtn.Opacity(0.45)
-		} else {
-			backBtn.Shadow(0, 1, 2, 0, p.btnShadow)
-			if backBtn.Hovered() {
-				backBtn.Background(p.btnHover)
-			}
-		}
-		backBtn.OnClick(v.backFromAddService)
-		backBtn.Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(3).Children(func() {
-				ui.Icon(c, shared.ChevronLeftIcon).Size(12, 12).TextColor(p.fg)
-				ui.Text(c, "返回").FontSize(12).TextColor(p.fg).SingleLine()
-			})
-		})
-		ui.Text(c, "添加 "+title).FontSize(16).FontWeight(600).TextColor(p.fg).Grow(1).SingleLine().Ellipsis("…")
-		closeBtn := ui.ButtonBase(c.Key("close-add")).
-			Label("关闭添加服务").
-			Disabled(busy).
-			Size(28, 28).
-			Radius(6).
-			Center().
-			Cursor(ui.CursorPointer)
-		if !busy && closeBtn.Hovered() {
-			closeBtn.Background(p.hover)
-		}
-		closeBtn.OnClick(v.closeAddService)
-		closeBtn.Children(func() {
-			ui.Icon(c, shared.CloseIcon).Size(14, 14).TextColor(p.muted)
-		})
-	})
-	ui.Box(c).FillWidth().Height(1).Background(p.divider)
+	renderServiceFormHeader(c, p, "添加 "+title, busy, v.backFromAddService, v.closeAddService)
 
 	ui.Column(c.Key("add-form:" + svc)).FillWidth().Gap(12).Children(func() {
 		ui.Scroll(c.Key("add-form-scroll:" + svc)).FillWidth().MaxHeight(max(float32(150), maxH-148)).Children(func() {
@@ -323,6 +309,56 @@ func (v *View) renderAddServiceDialogForm(c *ui.Context, p settingsPalette, cfg 
 			p.saveButton(c.Key("save"), "保存配置", busy, !dirty || locked || !promptValid, func() { v.saveService(svc) })
 		})
 	})
+}
+
+func renderServiceFormHeader(c *ui.Context, p settingsPalette, title string, busy bool, back, closeDialog func()) {
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+		if back != nil {
+			backBtn := ui.ButtonBase(c.Key("back")).
+				Label("返回添加服务").
+				Disabled(busy).
+				Cursor(ui.CursorPointer).
+				Padding(5, 9).
+				Radius(6).
+				Background(p.btnFace).
+				Border(1, p.btnBorder)
+			if busy {
+				backBtn.Opacity(0.45)
+			} else {
+				backBtn.Shadow(0, 1, 2, 0, p.btnShadow)
+				if backBtn.Hovered() {
+					backBtn.Background(p.btnHover)
+				}
+			}
+			backBtn.OnClick(back)
+			backBtn.Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(3).Children(func() {
+					ui.Icon(c, shared.ChevronLeftIcon).Size(12, 12).TextColor(p.fg)
+					ui.Text(c, "返回").FontSize(12).TextColor(p.fg).SingleLine()
+				})
+			})
+		}
+		ui.Text(c, title).FontSize(16).FontWeight(600).TextColor(p.fg).Grow(1).SingleLine().Ellipsis("…")
+		closeLabel := "关闭添加服务"
+		if back == nil {
+			closeLabel = "关闭编辑服务"
+		}
+		closeBtn := ui.ButtonBase(c.Key("close-add")).
+			Label(closeLabel).
+			Disabled(busy).
+			Size(28, 28).
+			Radius(6).
+			Center().
+			Cursor(ui.CursorPointer)
+		if !busy && closeBtn.Hovered() {
+			closeBtn.Background(p.hover)
+		}
+		closeBtn.OnClick(closeDialog)
+		closeBtn.Children(func() {
+			ui.Icon(c, shared.CloseIcon).Size(14, 14).TextColor(p.muted)
+		})
+	})
+	ui.Box(c).FillWidth().Height(1).Background(p.divider)
 }
 
 func addServiceHint(svc string, stored []string) string {

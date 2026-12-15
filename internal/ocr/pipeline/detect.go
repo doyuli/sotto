@@ -125,7 +125,7 @@ func detect(ctx context.Context, t Tensor, tr detectorTransform, c Config) ([]de
 				min(float64(tr.originalHeight-1), max(0, math.RoundToEven(p.Y/float64(h)*float64(tr.paddedHeight))-float64(tr.padTop)))}
 		}
 		q = orderQuad(q)
-		if !validQuad(q) || int(distance(q[0], q[1])) <= 3 || int(distance(q[0], q[3])) <= 3 {
+		if !q.Valid() || int(distance(q[0], q[1])) <= 3 || int(distance(q[0], q[3])) <= 3 {
 			stats.DegenerateBoxes++
 			continue
 		}

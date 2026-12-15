@@ -9,7 +9,8 @@ func distance(a, b Point) float64 { return math.Hypot(a.X-b.X, a.Y-b.Y) }
 func cross(a, b, c Point) float64 { return (b.X-a.X)*(c.Y-a.Y) - (b.Y-a.Y)*(c.X-a.X) }
 func dot(a, b Point) float64      { return a.X*b.X + a.Y*b.Y }
 
-func validQuad(q Quad) bool {
+// Valid reports whether the four finite corners form a convex quadrilateral.
+func (q Quad) Valid() bool {
 	for _, p := range q {
 		if !finite(p.X) || !finite(p.Y) {
 			return false

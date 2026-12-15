@@ -35,7 +35,7 @@ func Assess(result Result) Assessment {
 		if strings.TrimSpace(line.Text) == "" {
 			add("empty-line", i, nil)
 		}
-		if !validQuad(line.Quad) {
+		if !line.Quad.Valid() {
 			add("invalid-geometry", i, nil)
 		} else {
 			h := min(distance(line.Quad[0], line.Quad[3]), distance(line.Quad[1], line.Quad[2]))

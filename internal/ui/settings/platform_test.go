@@ -120,6 +120,26 @@ func TestSettingsPlatformPreferencesPreview(t *testing.T) {
 						other := ui.NewTester(func(c *ui.Context) { v.render(c, goos) }, width, height)
 						other.SetDark(dark)
 						writeSettingsPreview(t, other, filepath.Join(output, name+"-"+goos+".png"))
+						settingsClick(t, other, "添加在线识别服务")
+						writeSettingsPreview(t, other, filepath.Join(output, name+"-catalog.png"))
+						settingsClick(t, other, "添加 OpenAI 兼容视觉模型")
+						writeSettingsPreview(t, other, filepath.Join(output, name+"-vision.png"))
+						settingsClick(t, other, "返回添加服务")
+						settingsClick(t, other, "添加 百度 OCR")
+						writeSettingsPreview(t, other, filepath.Join(output, name+"-cloud.png"))
+						settingsClick(t, other, "关闭添加服务")
+						vision := config.NewOCRService(config.OCROpenAI)
+						vision.Name, vision.Model, vision.BaseURL = "Magpie OCR", "workbuddy/deepseek-v4.1-flash", "http://127.0.0.1:3425/v1"
+						cfg.OCR.Services = []config.OCRService{vision, config.NewOCRService(config.OCRTencent)}
+						cfg.OCR.Engine = vision.ID
+						v.ApplyExternalSettings(cfg)
+						other.Frame()
+						writeSettingsPreview(t, other, filepath.Join(output, name+"-online.png"))
+						tt.Frame()
+						writeSettingsPreview(t, tt, filepath.Join(output, name+"-online-host.png"))
+						settingsClick(t, other, "编辑 Magpie OCR")
+						other.Frame()
+						writeSettingsPreview(t, other, filepath.Join(output, name+"-editor.png"))
 					}
 					if tab == TabBehavior {
 						settingsClick(t, tt, "编辑指令")

@@ -158,8 +158,11 @@ func (v *View) openBackupWith(open func(context.Context) (*config.BackupFile, er
 		// Run after queued writes so successful saves don't block restore and failed drafts survive.
 		v.mu.Lock()
 		global, services := v.unsavedPagesLocked()
+		editingOCR := v.ocrEditor != nil && v.ocrEditor.edit.Service.ID != ""
 		v.mu.Unlock()
 		switch {
+		case editingOCR:
+			return nil, "", usermessage.New("请先保存或放弃「文字识别」中的修改")
 		case global && services:
 			return nil, "", usermessage.New("请先保存或放弃「翻译行为」和「翻译服务」中的修改")
 		case global:

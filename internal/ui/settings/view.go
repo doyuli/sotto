@@ -87,6 +87,9 @@ func (v *View) render(c *ui.Context, goos string) {
 				})
 			}
 		})
+		if active == TabOCR {
+			v.renderOCRDialog(c, p)
+		}
 		v.renderHistoryConfirmation(c, p)
 		v.renderAddServiceDialog(c, p)
 		v.renderDeleteServiceConfirmation(c, p)

@@ -64,7 +64,7 @@ func (a *application) exportSettingsBackup(ctx context.Context, password string)
 	cfg := a.settings()
 	var credentials map[string]string
 	if password != "" {
-		names := keys.NamesFor(cfg.Services.OpenAICompatibleIDs()...)
+		names := keys.BackupNames(cfg)
 		current := a.keys.Snapshot(names)
 		err = current.Err(names...)
 		credentials = make(map[string]string)
@@ -150,7 +150,7 @@ func (a *application) restoreSettingsBackup(ctx context.Context, file *config.Ba
 	if err != nil {
 		return "", err
 	}
-	allowed := keys.NamesFor(cfg.Services.OpenAICompatibleIDs()...)
+	allowed := keys.BackupNames(cfg)
 	for name, value := range credentials {
 		if strings.TrimSpace(value) == "" || !slices.Contains(allowed, name) {
 			return "", usermessage.New("备份包含无效的服务凭证")
@@ -176,6 +176,10 @@ func (a *application) restoreSettingsBackup(ctx context.Context, file *config.Ba
 			names := make([]string, 0, len(conflicts))
 			current := a.settings()
 			for _, id := range conflicts {
+				if item, ok := cfg.OCR.Find(id); ok {
+					names = append(names, "文字识别 · "+item.DisplayName())
+					continue
+				}
 				name := shared.ServiceDisplayName(cfg.Services, id)
 				if local := shared.ServiceDisplayName(current.Services, id); local != name && current.Services.KnowsService(id) {
 					name = fmt.Sprintf("%s（本机为 %s）", name, local)
@@ -219,7 +223,7 @@ func (a *application) commitSettingsBackup(ctx context.Context, cfg config.Setti
 		return "", err
 	}
 	previous := a.settings()
-	original, writes, err := a.backupCredentialWrites(previous.Services, cfg.Services, credentials, choices.replace)
+	original, writes, err := a.backupCredentialWrites(previous, cfg, credentials, choices.replace)
 	if err != nil {
 		return "", err
 	}
@@ -246,6 +250,27 @@ func (a *application) commitSettingsBackup(ctx context.Context, cfg config.Setti
 		services = append(services, next)
 	}
 	cfg.Services = services
+	// Importing preferences cannot consent to sending a screenshot to a server.
+	_, wasOnline := cfg.OCR.Find(cfg.OCR.Engine)
+	if wasOnline {
+		cfg.OCR.Engine = config.Default().OCR.Engine
+	}
+	var imported []config.OCRService
+	for _, item := range cfg.OCR.Services {
+		old, found := previous.OCR.Find(item.ID)
+		if item.Provider == config.OCROpenAI && !old.SameEndpoint(item) {
+			key := keys.ForOCR(item)[0]
+			if writes[key] == "" && original.Get(key) != "" {
+				skipped = append(skipped, item.DisplayName())
+				if !found {
+					continue
+				}
+				item = old
+			}
+		}
+		imported = append(imported, item)
+	}
+	cfg.OCR.Services = imported
 	cfg = restorePreferences(previous, cfg, choices.keepHotkeys)
 	var staged string
 	err = a.commitBackupHotkeys(&cfg, previous.Hotkeys, func() error {
@@ -267,6 +292,9 @@ func (a *application) commitSettingsBackup(ctx context.Context, cfg config.Setti
 	}
 	a.applySettings(cfg)
 	message := "已恢复设置"
+	if wasOnline {
+		message += "，已切回本机识别，请在「文字识别」中重新启用在线服务"
+	}
 	if err := os.Rename(staged, filepath.Join(filepath.Dir(a.cfgPath), previousSettingsBackup)); err != nil {
 		message += "，恢复前的设置已另存为 " + filepath.Base(staged)
 	}
@@ -290,16 +318,24 @@ func endpointChanged(previous config.ServiceSettings, next config.Service) bool 
 	return old == nil || old.BaseURL != next.BaseURL
 }
 
-func (a *application) backupCredentialWrites(previous, services config.ServiceSettings, incoming map[string]string, replace map[string]bool) (keys.Snapshot, map[string]string, error) {
+func (a *application) backupCredentialWrites(previous, cfg config.Settings, incoming map[string]string, replace map[string]bool) (keys.Snapshot, map[string]string, error) {
 	var affected, names []string
-	for _, service := range services {
-		group := keys.ForServices(service.ID)
+	groups := map[string][]string{}
+	include := func(id string, group []string, changed bool) {
 		if slices.ContainsFunc(group, func(name string) bool { return incoming[name] != "" }) {
-			affected = append(affected, service.ID)
-		} else if !endpointChanged(previous, service) {
-			continue
+			affected = append(affected, id)
+			groups[id] = group
+		} else if !changed {
+			return
 		}
 		names = append(names, group...)
+	}
+	for _, service := range cfg.Services {
+		include(service.ID, keys.ForServices(service.ID), endpointChanged(previous.Services, service))
+	}
+	for _, item := range cfg.OCR.Services {
+		old, _ := previous.OCR.Find(item.ID)
+		include(item.ID, keys.ForOCR(item), item.Provider == config.OCROpenAI && !old.SameEndpoint(item))
 	}
 	if len(names) == 0 {
 		return nil, nil, nil
@@ -311,7 +347,7 @@ func (a *application) backupCredentialWrites(previous, services config.ServiceSe
 	var conflicts backupCredentialConflicts
 	writes := make(map[string]string)
 	for _, service := range affected {
-		group := keys.ForServices(service)
+		group := groups[service]
 		if slices.ContainsFunc(group, func(name string) bool { return original.Get(name) != "" }) {
 			overwrite, decided := replace[service]
 			if !decided {

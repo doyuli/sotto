@@ -4,10 +4,10 @@ export default function Capture() {
   return (
     <section class="chapter">
       <div class="intro">
-        <small>截图翻译 · 本地 OCR</small>
+        <small>截图翻译 · 默认本机识别</small>
         <h2>选不中的字，框起来读</h2>
         <p>
-          图片里的外文、视频里的字幕，框选后就能翻译。只想提取原文时，用「截图识字」在本机识别，按回车即可复制。
+          图片里的外文、视频里的字幕，框选后就能翻译。只想提取原文时，用「截图识字」，按回车即可复制。
         </p>
       </div>
       <div class="scan">

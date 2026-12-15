@@ -16,6 +16,9 @@ func TestBackupRoundTrip(t *testing.T) {
 	// Explicitly cleared shortcuts and custom service IDs must survive a restore.
 	cfg := Default()
 	cfg.OCR.Engine = EngineWinRT
+	vision := NewOCRService(OCROpenAI)
+	vision.Name, vision.Model, vision.Prompt.Recognize = "Vision", "image-model", "Keep whitespace"
+	cfg.OCR.Services = []OCRService{NewOCRService(OCRBaidu), vision}
 	cfg.Translation.TargetLanguage = "ja"
 	cfg.Translation.Input = InputSettings{FlattenNewlines: true, StripMarkdown: true}
 	cfg.Translation.CopyFormats = []string{"kebab", "snake"}
@@ -28,7 +31,7 @@ func TestBackupRoundTrip(t *testing.T) {
 	cfg = Normalize(cfg)
 	const password = "备份密码六位"
 	const secret = "synthetic-service-credential"
-	credentials := map[string]string{"openai-relay-key": secret}
+	credentials := map[string]string{"openai-relay-key": secret, "ocr-baidu-secret": secret, "ocr-baidu-access": "account", vision.ID + "-secret": secret}
 
 	for _, tc := range []struct {
 		name, password string

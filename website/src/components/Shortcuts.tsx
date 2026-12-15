@@ -7,7 +7,7 @@ const shortcuts = [
   },
   {
     name: "截图翻译",
-    description: "框选屏幕区域，在本机识别文字后翻译",
+    description: "框选屏幕区域，识别文字后翻译",
     windows: "Ctrl + Alt + S",
     mac: "⌥ S",
   },

@@ -252,7 +252,7 @@ func cubicWeight(x float64) float64 {
 // a perspective trapezoid; bilinear interpolation of corners would not.
 func projective(q Quad) ([8]float64, error) {
 	var m [8]float64
-	if !validQuad(q) {
+	if !q.Valid() {
 		return m, fmt.Errorf("degenerate crop quad")
 	}
 	dx1, dx2 := q[1].X-q[2].X, q[3].X-q[2].X
