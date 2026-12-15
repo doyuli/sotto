@@ -139,10 +139,10 @@ Dual-engine architecture for Windows offline recognition:
 - **Packaging**: MyGo builds place the models and architecture-specific DLLs into `ocr/` beside `Sotto.exe` (`resources/windows-amd64/ocr` or `resources/windows-arm64/ocr`).
 - The pipeline consumes native model outputs directly to avoid full tensor copies. See [tensor ownership](resource-lifecycle.md#capture-and-ocr).
 
-### Fallback: Windows.Media.Ocr (WinRT)
+### Windows.Media.Ocr (WinRT)
 
 - Native Windows OCR runs via an out-of-process PowerShell worker script (`winrt.ps1`).
-- Used only if PP-OCR cannot start or initialize, or directly for an explicitly requested language outside PP-OCR's scope (e.g., Korean, Arabic, Thai, Russian) with an installed Windows OCR language pack. Empty local text and per-image errors do not trigger WinRT. Exactly uniform crops skip both engines.
+- Selecting **Windows OCR** in **设置 → 文字识别** runs WinRT directly for screenshots and skips PP-OCR preparation. With the default routing, WinRT runs if PP-OCR cannot start or initialize, or for an explicitly requested language outside PP-OCR's scope (e.g., Korean, Arabic, Thai, Russian) with an installed Windows OCR language pack. Empty local text and per-image errors do not trigger WinRT. Exactly uniform crops skip both engines.
 
 ### OCR Resource Lifecycle
 

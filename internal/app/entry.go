@@ -25,6 +25,7 @@ type entryTask struct {
 	workspace uint64
 	minimal   bool
 	ocrText   bool
+	ocrEngine string
 	cursor    mygo.Point
 }
 

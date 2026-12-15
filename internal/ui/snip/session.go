@@ -38,20 +38,20 @@ type Manager struct {
 	RegisterEscape func(func()) (func(), error)
 	SuspendResults func() func()
 	resumeResults  func()
-	ocrPrepared    bool
-	preparedOCR    *ocr.PreparedScreenshot
+	ocr            *ocr.Screenshot
 }
 
 // Keep each batch's admission until the UI has taken or dropped its pixels.
 var snapshotAdmission = make(chan struct{}, 1)
 
-func (s *Manager) Show(task Task) {
+func (s *Manager) Show(task Task, engine string) {
 	s.Hide()
 	displays := mygo.Screen.Displays()
 	if len(displays) == 0 {
 		task.Cancel()
 		return
 	}
+	s.ocr = ocr.NewScreenshot(engine)
 	s.beginSnapshot(task)
 	if s.SuspendResults != nil {
 		s.resumeResults = s.SuspendResults()
@@ -261,16 +261,15 @@ func (s *Manager) newScreen(display mygo.Display, round *snipRound) (*snipScreen
 }
 
 func (s *Manager) prepareOCR(task Task) {
-	if s.task == task && task.Valid() && !s.ocrPrepared {
-		s.ocrPrepared = true
-		s.preparedOCR = ocr.PrepareScreenshot()
+	if s.task == task && task.Valid() {
+		s.ocr.Prepare()
 	}
 }
 
 func (s *Manager) Hide() {
 	s.task = nil
-	s.preparedOCR.Cancel()
-	s.preparedOCR, s.ocrPrepared = nil, false
+	s.ocr.Cancel()
+	s.ocr = nil
 	s.stopPendingEscape()
 	screens := s.screens
 	s.screens = nil

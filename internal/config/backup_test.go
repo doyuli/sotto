@@ -15,6 +15,7 @@ import (
 func TestBackupRoundTrip(t *testing.T) {
 	// Explicitly cleared shortcuts and custom service IDs must survive a restore.
 	cfg := Default()
+	cfg.OCR.Engine = EngineWinRT
 	cfg.Translation.TargetLanguage = "ja"
 	cfg.Translation.Input = InputSettings{FlattenNewlines: true, StripMarkdown: true}
 	cfg.Translation.CopyFormats = []string{"kebab", "snake"}

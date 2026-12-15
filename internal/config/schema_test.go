@@ -248,3 +248,26 @@ func TestServiceExecutionRoundTrip(t *testing.T) {
 		t.Fatal("disabled service was available for an explicit request")
 	}
 }
+
+func TestOCREngineCompatibility(t *testing.T) {
+	// Missing preferences and engines from a different desktop must never disable screenshots.
+	for _, tt := range []struct{ goos, engine, want string }{
+		{"windows", "", EnginePPOCR},
+		{"windows", EngineWinRT, EngineWinRT},
+		{"windows", EngineVision, EnginePPOCR},
+		{"windows", "missing", EnginePPOCR},
+		{"darwin", "", EngineVision},
+		{"darwin", EngineWinRT, EngineVision},
+		{"darwin", EnginePPOCR, EngineVision},
+	} {
+		if got := ocrEngineFor(tt.goos, tt.engine); got != tt.want {
+			t.Errorf("%s: %q became %q, want %q", tt.goos, tt.engine, got, tt.want)
+		}
+	}
+	for _, doc := range []string{`{}`, `{"schemaVersion":2}`, `{"schemaVersion":2,"ocr":{"engine":"missing"}}`} {
+		var cfg Settings
+		if err := json.Unmarshal([]byte(doc), &cfg); err != nil || cfg.OCR.Engine != ocrEngineFor(runtime.GOOS, "") {
+			t.Errorf("load %s: OCR=%+v, err=%v", doc, cfg.OCR, err)
+		}
+	}
+}

@@ -4,6 +4,6 @@ package ocr
 
 func HandleWorkerCommand() (bool, error) { return false, nil }
 
-func PrepareScreenshot() *PreparedScreenshot { return nil }
+func NewScreenshot(_ string) *Screenshot { return &Screenshot{onDemand: recognizeWith} }
 
 func WaitForScreenshotWorkers() {}

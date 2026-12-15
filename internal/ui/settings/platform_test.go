@@ -87,7 +87,7 @@ func TestSettingsPlatformPreferencesPreview(t *testing.T) {
 	if err := os.MkdirAll(output, 0755); err != nil {
 		t.Fatal(err)
 	}
-	for _, tab := range []Tab{TabGeneral, TabBehavior, TabText} {
+	for _, tab := range []Tab{TabGeneral, TabBehavior, TabOCR, TabText} {
 		for _, dark := range []bool{false, true} {
 			for _, width := range []int{820, 980} {
 				name := fmt.Sprintf("%s-%d-dark-%t", tab, width, dark)
@@ -109,6 +109,18 @@ func TestSettingsPlatformPreferencesPreview(t *testing.T) {
 					tt.SetDark(dark)
 					tt.Frame()
 					writeSettingsPreview(t, tt, filepath.Join(output, name+".png"))
+					if tab == TabOCR {
+						// Exercise both platform layouts regardless of the host running the preview.
+						cfg := config.Default()
+						goos := "darwin"
+						if cfg.OCR.Engine == config.EngineVision {
+							goos, cfg.OCR.Engine = "windows", config.EnginePPOCR
+						}
+						v.ApplyExternalSettings(cfg)
+						other := ui.NewTester(func(c *ui.Context) { v.render(c, goos) }, width, height)
+						other.SetDark(dark)
+						writeSettingsPreview(t, other, filepath.Join(output, name+"-"+goos+".png"))
+					}
 					if tab == TabBehavior {
 						settingsClick(t, tt, "编辑指令")
 						tt.Type("保留产品名称")

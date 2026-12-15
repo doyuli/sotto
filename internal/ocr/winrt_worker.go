@@ -20,7 +20,7 @@ const (
 	askTimeout   = 15 * time.Second
 )
 
-// One fallback request owns its worker and reaps it before releasing OCR admission.
+// Each Windows OCR request owns its worker and reaps it before releasing OCR admission.
 type winrt struct {
 	cmd          *exec.Cmd
 	stdin        io.WriteCloser

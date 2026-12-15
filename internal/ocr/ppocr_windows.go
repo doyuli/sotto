@@ -18,10 +18,7 @@ import (
 	"sotto/internal/ocr/pipeline"
 )
 
-const (
-	workerFlag   = "--ocr-worker"
-	preparedHold = 8 * time.Second
-)
+const workerFlag = "--ocr-worker"
 
 // HandleWorkerCommand handles one screenshot before desktop initialization.
 func HandleWorkerCommand() (bool, error) {
@@ -30,11 +27,6 @@ func HandleWorkerCommand() (bool, error) {
 	}
 	reply, err := runLocalPPOCR(os.Stdin)
 	return true, writeWorkerReply(os.Stdout, reply, err)
-}
-
-func PrepareScreenshot() *PreparedScreenshot {
-	system := winrt{command: newWinRTCommand}
-	return prepareScreenshot(admission, preparedHold, startLocalPPOCR, system.recognize)
 }
 
 func WaitForScreenshotWorkers() {

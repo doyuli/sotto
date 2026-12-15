@@ -32,7 +32,7 @@ The models and dictionary live in `resources/windows/ocr`, shared by both Window
 
 ## Recognition behavior
 
-- The screenshot UI supplies no language hint. It tries PPOCR first without detecting the screenshot's script in advance. Nonempty misrecognitions of unsupported scripts are returned as local results.
+- The screenshot UI supplies no language hint. By default it tries PPOCR first without detecting the screenshot's script in advance. Selecting Windows OCR in **设置 → 文字识别** skips PPOCR for screenshots, including drag preparation. The diagnostic `--ocr` command keeps its default language routing. Nonempty misrecognitions of unsupported scripts are returned as local results.
 - Detection defaults to `min(4, runtime.NumCPU())` inference threads. Recognition uses 2.
 - After detection, ONNX Runtime releases unused CPU arena regions. The recognition session reuses its arena across text lines.
 - Default detection targets a short side of 448, capped at 1 Mi pixels and a 4,096-pixel side. Horizontal strips wider than eight times their height skip enlargement when the original crop is at least 48 pixels tall; padding, stride alignment and resource caps still apply. Narrower or very short crops keep the normal target. Recognition crops use the original screenshot.
@@ -46,7 +46,7 @@ Screenshot capture applies the same source-image budget after DPI conversion and
 
 Each PP-OCR or WinRT attempt runs in a dedicated child process. See [capture and OCR ownership](../../../docs/resource-lifecycle.md#capture-and-ocr) for cleanup and cancellation.
 
-Screenshot selection attempts PP-OCR preparation once when the drag reaches 8 × 8 DIPs. Opening the overlay or pressing the pointer does not start OCR. If OCR is busy, preparation is skipped rather than queued. The eight-second timer starts with preparation. Moving the pointer does not reset it, and releasing the button does not stop it: the preparation task must receive the crop. Canceling the drag or reaching the deadline retires the worker.
+With PP-OCR selected, screenshot selection attempts preparation once when the drag reaches 8 × 8 DIPs. Opening the overlay or pressing the pointer does not start OCR. If OCR is busy, preparation is skipped rather than queued. The eight-second timer starts with preparation. Moving the pointer does not reset it, and releasing the button does not stop it: the preparation task must receive the crop. Canceling the drag or reaching the deadline retires the worker.
 
 For non-uniform images, `--ocr` and screenshots without a prepared worker start OCR on demand. If preparation failed to start the worker or initialize its engine, recognition uses the usual system fallback without retrying the same startup. WinRT never starts speculatively.
 

@@ -386,3 +386,14 @@ func TestTensorBoundsAndUserMessage(t *testing.T) {
 		t.Fatal("limit message missing")
 	}
 }
+
+func TestRunEnginePreservesFormattedText(t *testing.T) {
+	// Rebuilding a document from missing boxes used to erase text-only results.
+	const text = "if ok {\n\treturn value\n}\n"
+	got, err := runEngine(t.Context(), nil, "", func(context.Context, image.Image, string) (Text, error) {
+		return Text{Text: text}, nil
+	})
+	if err != nil || got.Text != text {
+		t.Fatalf("got %q, err=%v", got.Text, err)
+	}
+}

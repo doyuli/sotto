@@ -448,3 +448,17 @@ func TestSelectionKeepsDocumentFormatting(t *testing.T) {
 		t.Fatalf("translation-only selection %q", got)
 	}
 }
+
+func TestScreenshotKeepsEngineAtEntry(t *testing.T) {
+	// A preference change during selection must only affect the next screenshot.
+	a := &application{cfg: config.Default()}
+	defer a.entry.cancel()
+	for _, action := range []string{"ocr", bubble.TriggerOCRText} {
+		a.cfg.OCR.Engine = config.EngineWinRT
+		shot := a.beginEntry(action)
+		a.cfg.OCR.Engine = config.EnginePPOCR
+		if shot.ocrEngine != config.EngineWinRT || a.beginEntry(action).ocrEngine != config.EnginePPOCR {
+			t.Fatalf("%s did not keep its engine for one capture", action)
+		}
+	}
+}

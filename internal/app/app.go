@@ -361,6 +361,7 @@ func (a *application) beginEntry(action string) *entryTask {
 	}
 	task := a.entry.begin(action != "panel" && action != bubble.TriggerOCRText && cfg.Translation.IsMinimal())
 	task.ocrText = action == bubble.TriggerOCRText
+	task.ocrEngine = cfg.OCR.Engine
 	return task
 }
 

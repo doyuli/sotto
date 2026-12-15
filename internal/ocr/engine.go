@@ -36,9 +36,9 @@ func recognizeEngines(ctx context.Context, img image.Image, lang string, local, 
 	if err := ctx.Err(); err != nil {
 		return Text{}, err
 	}
-	// Unsupported explicit languages cannot be recognized by the fixed local
-	// model and dictionary. Skip it rather than trusting a wrong-script result.
-	if !localLanguage(lang) {
+	// An explicit Windows OCR choice omits the local engine. The fixed PP-OCR
+	// dictionary also cannot handle language hints outside its supported set.
+	if local == nil || !localLanguage(lang) {
 		t, err := run("winrt", system)
 		if err != nil {
 			return Text{}, err

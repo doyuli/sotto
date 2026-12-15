@@ -341,6 +341,7 @@ type Settings struct {
 	App           AppSettings         `json:"app"`
 	Appearance    AppearanceSettings  `json:"appearance"`
 	Selection     SelectionSettings   `json:"selection"`
+	OCR           OCRSettings         `json:"ocr"`
 	Translation   TranslationSettings `json:"translation"`
 	Services      ServiceSettings     `json:"services"`
 	Hotkeys       HotkeySettings      `json:"hotkeys"`
@@ -361,6 +362,27 @@ type AppearanceSettings struct {
 type SelectionSettings struct {
 	ShowButton       bool `json:"showButton"`
 	ProtectClipboard bool `json:"protectClipboard"`
+}
+
+type OCRSettings struct {
+	Engine string `json:"engine"`
+}
+
+const (
+	EnginePPOCR  = "ppocr"
+	EngineWinRT  = "winrt"
+	EngineVision = "vision"
+)
+
+// Old settings and backups from the other platform use the native default.
+func ocrEngineFor(goos, engine string) string {
+	if goos == "darwin" {
+		return EngineVision
+	}
+	if engine == EngineWinRT {
+		return EngineWinRT
+	}
+	return EnginePPOCR
 }
 
 type TranslationSettings struct {
@@ -443,6 +465,7 @@ func Default() Settings {
 		SchemaVersion: schemaVersion,
 		App:           AppSettings{TrayClickAction: TrayActionPanel},
 		Appearance:    AppearanceSettings{Theme: ThemeSystem, BodyFontSize: DefaultBodyFontSize},
+		OCR:           OCRSettings{Engine: ocrEngineFor(runtime.GOOS, "")},
 		Translation: TranslationSettings{
 			TargetLanguage: "zh-HANS", DisplayMode: ModeBubble, Input: InputSettings{SplitIdentifiers: true},
 			CopyFormats: slices.Clone(naming.Styles), Bubble: BubbleSettings{AutoHide: true},
@@ -541,6 +564,7 @@ func stageFile(dir, pattern string, data []byte) (string, error) {
 // Normalize fills defaults and appends newly available built-in services.
 func Normalize(s Settings) Settings {
 	s.SchemaVersion = schemaVersion
+	s.OCR.Engine = ocrEngineFor(runtime.GOOS, s.OCR.Engine)
 	s.Appearance.BodyFontSize = NormalizeBodyFontSize(s.Appearance.BodyFontSize)
 	switch s.History.RetentionDays {
 	case 0, 7, 14, 30:

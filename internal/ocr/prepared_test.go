@@ -9,8 +9,15 @@ import (
 	"testing/synctest"
 	"time"
 
+	"sotto/internal/config"
 	"sotto/internal/ocr/pipeline"
 )
+
+func prepareScreenshot(gate chan struct{}, hold time.Duration, start prepareWorker, system recognizeFunc) *Screenshot {
+	shot := windowsScreenshot(config.EnginePPOCR, nil, system, start)
+	shot.prepare(gate, hold)
+	return shot
+}
 
 func TestPreparedScreenshotKeepsAdmissionUntilReaped(t *testing.T) {
 	// Canceling a drag must not let another OCR process overlap its cleanup.
@@ -24,7 +31,7 @@ func TestPreparedScreenshotKeepsAdmissionUntilReaped(t *testing.T) {
 				return nil, exited, nil
 			}
 			prepared := prepareScreenshot(gate, time.Second, start, nil)
-			if retry := prepareScreenshot(gate, time.Second, start, nil); retry != nil {
+			if retry := prepareScreenshot(gate, time.Second, start, nil); retry.done != nil {
 				t.Fatal("overlapping drag started a second worker")
 			}
 			synctest.Wait()
@@ -186,4 +193,61 @@ func TestPreparedStartFailureWaitsForNonblankCrop(t *testing.T) {
 			t.Fatalf("blank=%t, system calls=%d, result=%+v, err=%v", blank, calls, result, err)
 		}
 	}
+}
+
+func TestWindowsScreenshotEngineSelection(t *testing.T) {
+	// A manual WinRT choice must skip both speculative startup and on-demand PP-OCR.
+	img := image.NewRGBA(image.Rect(0, 0, 8, 8))
+	img.Set(0, 0, color.White)
+	for _, tt := range []struct {
+		engine                string
+		drag                  bool
+		wantStarts, wantRetry int
+	}{
+		{config.EngineWinRT, false, 0, 0},
+		{config.EngineWinRT, true, 0, 0},
+		{config.EnginePPOCR, false, 0, 1},
+		{config.EnginePPOCR, true, 1, 1},
+	} {
+		local := func(context.Context, image.Image, string) (Text, error) {
+			return Text{}, errLocalUnavailable
+		}
+		system := func(context.Context, image.Image, string) (Text, error) {
+			return Text{Engine: "winrt", Text: "recognized"}, nil
+		}
+		started := 0
+		shot := windowsScreenshot(tt.engine, local, system, func(context.Context) (recognizeFunc, <-chan struct{}, error) {
+			started++
+			return nil, nil, errors.New("missing worker")
+		})
+		if tt.drag {
+			shot.Prepare()
+			shot.Prepare()
+		}
+		got, err := shot.Recognize(t.Context(), img)
+		shot.Cancel()
+		if err != nil || got.Text != "recognized" || started != tt.wantStarts || got.RetryCount != tt.wantRetry {
+			t.Fatalf("%s drag=%t: started=%d result=%+v err=%v", tt.engine, tt.drag, started, got, err)
+		}
+	}
+}
+
+func TestScreenshotAfterPreparationExpires(t *testing.T) {
+	// Expiry must release the worker and leave the selected on-demand route usable.
+	synctest.Test(t, func(t *testing.T) {
+		img := image.NewRGBA(image.Rect(0, 0, 8, 8))
+		img.Set(0, 0, color.White)
+		local := func(context.Context, image.Image, string) (Text, error) {
+			return Text{Text: "on demand"}, nil
+		}
+		shot := windowsScreenshot(config.EnginePPOCR, local, nil, func(ctx context.Context) (recognizeFunc, <-chan struct{}, error) {
+			return nil, ctx.Done(), nil
+		})
+		shot.Prepare()
+		<-shot.done
+		got, err := shot.Recognize(t.Context(), img)
+		if err != nil || got.Text != "on demand" {
+			t.Fatalf("after expiry: %+v, %v", got, err)
+		}
+	})
 }

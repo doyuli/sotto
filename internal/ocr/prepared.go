@@ -5,14 +5,30 @@ import (
 	"fmt"
 	"image"
 	"time"
+
+	"sotto/internal/config"
 )
 
-type PreparedScreenshot struct {
-	cancel     context.CancelFunc
-	submit     chan *preparedRequest
-	done       chan struct{}
-	earlyLocal recognizeFunc
-	system     recognizeFunc
+const preparedHold = 8 * time.Second
+
+// The engine is fixed before selection. The UI may start one speculative
+// worker, then hands the entire screenshot to the recognition goroutine.
+type Screenshot struct {
+	onDemand recognizeFunc
+	start    prepareWorker
+	system   recognizeFunc
+
+	// Allocated only when preparation acquires admission.
+	cancel context.CancelFunc
+	submit chan *preparedRequest
+	done   chan struct{}
+}
+
+func windowsScreenshot(engine string, local, system recognizeFunc, start prepareWorker) *Screenshot {
+	if engine == config.EngineWinRT {
+		local, start = nil, nil
+	}
+	return &Screenshot{onDemand: screenshotEngines(local, system), start: start, system: system}
 }
 
 type preparedRequest struct {
@@ -24,22 +40,32 @@ type preparedRequest struct {
 
 type prepareWorker func(context.Context) (recognizeFunc, <-chan struct{}, error)
 
-func prepareScreenshot(gate chan struct{}, hold time.Duration, start prepareWorker, system recognizeFunc) *PreparedScreenshot {
+func (s *Screenshot) Prepare() {
+	s.prepare(admission, preparedHold)
+}
+
+func (s *Screenshot) prepare(gate chan struct{}, hold time.Duration) {
+	start := s.start
+	if start == nil {
+		return
+	}
+	// A busy engine skips preparation for this drag, even if the pointer moves again.
+	s.start = nil
 	select {
 	case gate <- struct{}{}:
 	default:
-		return nil
+		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	prepared := &PreparedScreenshot{cancel: cancel, submit: make(chan *preparedRequest), done: make(chan struct{}), system: system}
-	go prepared.run(ctx, gate, hold, start)
-	return prepared
+	s.cancel = cancel
+	s.submit = make(chan *preparedRequest)
+	s.done = make(chan struct{})
+	go s.run(ctx, gate, hold, start)
 }
 
-func (p *PreparedScreenshot) run(ctx context.Context, gate chan struct{}, hold time.Duration, start prepareWorker) {
-	defer close(p.done)
+func (s *Screenshot) run(ctx context.Context, gate chan struct{}, hold time.Duration, start prepareWorker) {
+	defer close(s.done)
 	defer func() { <-gate }()
-	defer p.Cancel()
 	if ctx.Err() != nil {
 		return
 	}
@@ -48,14 +74,15 @@ func (p *PreparedScreenshot) run(ctx context.Context, gate chan struct{}, hold t
 	local, exited, err := start(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
-			p.earlyLocal = func(context.Context, image.Image, string) (Text, error) {
+			s.onDemand = screenshotEngines(func(context.Context, image.Image, string) (Text, error) {
 				return Text{}, fmt.Errorf("%w: %w", errLocalUnavailable, err)
-			}
+			}, s.system)
 		}
+		s.Cancel()
 		return
 	}
 	defer func() {
-		p.Cancel()
+		s.Cancel()
 		<-exited
 	}()
 	select {
@@ -63,16 +90,16 @@ func (p *PreparedScreenshot) run(ctx context.Context, gate chan struct{}, hold t
 	case <-timer.C:
 	case <-exited:
 		if ctx.Err() == nil {
-			p.earlyLocal = local
+			s.onDemand = screenshotEngines(local, s.system)
 		}
-	case request := <-p.submit:
+	case request := <-s.submit:
 		timer.Stop()
 		requestCtx, cancel := context.WithCancel(request.ctx)
 		defer cancel()
 		stopRequest := context.AfterFunc(ctx, cancel)
 		defer stopRequest()
 		// The speculative worker already owns admission, including any fallback.
-		request.result, request.err = recognizeRequest(requestCtx, request.image, "", nil, screenshotEngines(local, p.system))
+		request.result, request.err = recognizeRequest(requestCtx, request.image, "", nil, screenshotEngines(local, s.system))
 	}
 }
 
@@ -82,34 +109,33 @@ func screenshotEngines(local, system recognizeFunc) recognizeFunc {
 	}
 }
 
-func (p *PreparedScreenshot) Cancel() {
-	if p != nil {
-		p.cancel()
+func (s *Screenshot) Cancel() {
+	if s != nil && s.cancel != nil {
+		s.cancel()
 	}
 }
 
-func (p *PreparedScreenshot) Recognize(ctx context.Context, img image.Image) (Text, error) {
-	if p == nil {
-		return Recognize(ctx, img)
+func (s *Screenshot) Recognize(ctx context.Context, img image.Image) (Text, error) {
+	if s.done == nil {
+		return recognizeRequest(ctx, img, "", admission, s.onDemand)
 	}
-	stop := context.AfterFunc(ctx, p.Cancel)
+	stop := context.AfterFunc(ctx, s.Cancel)
 	defer stop()
 	request := &preparedRequest{ctx: ctx, image: img}
 	select {
-	case p.submit <- request:
-		<-p.done
+	case s.submit <- request:
+		<-s.done
 		if err := ctx.Err(); err != nil {
 			return Text{Attempts: request.result.Attempts}, err
 		}
 		return request.result, request.err
-	case <-p.done:
-		if p.earlyLocal != nil {
-			return recognizeRequest(ctx, img, "", admission, screenshotEngines(p.earlyLocal, p.system))
-		}
-		return Recognize(ctx, img)
+	case <-s.done:
+		// Closing done publishes any startup error as the local attempt. An
+		// expired worker leaves the original on-demand route intact.
+		return recognizeRequest(ctx, img, "", admission, s.onDemand)
 	case <-ctx.Done():
-		p.Cancel()
-		<-p.done
+		s.Cancel()
+		<-s.done
 		return Text{}, ctx.Err()
 	}
 }

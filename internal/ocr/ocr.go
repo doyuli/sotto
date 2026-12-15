@@ -1,5 +1,5 @@
 // Package ocr recognizes screenshots locally with PP-OCR/Windows.Media.Ocr on
-// Windows and Vision on macOS. All engines share one layout and text output.
+// Windows and Vision on macOS. Engines can supply raw lines or formatted text.
 package ocr
 
 import (
@@ -124,8 +124,11 @@ func validateImageSize(w, h int) error {
 }
 
 // Raw lines and scores remain available for diagnostics; only the copy passed
-// to layout is cleaned. Text is always regenerated from that same layout.
+// to layout is cleaned. Without geometry, preserve the engine's formatting.
 func finish(t Text) (Text, error) {
+	if len(t.Lines) == 0 && t.Text != "" {
+		return t, nil
+	}
 	t.Risks = pipeline.Assess(pipeline.Result{Lines: t.Lines, Diagnostics: t.Diagnostics}).Risks
 	lines := append([]pipeline.Line(nil), t.Lines...)
 	for i := range lines {

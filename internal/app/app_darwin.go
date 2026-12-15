@@ -70,7 +70,7 @@ func (a *application) startScreenshot(task *entryTask) {
 		}
 		mygo.RunOnMain(func() {
 			if task.Valid() {
-				a.snip.Show(task)
+				a.snip.Show(task, task.ocrEngine)
 			}
 		})
 	}()

@@ -1,6 +1,10 @@
 package settings
 
-import "github.com/egoist/mygo/ui"
+import (
+	"runtime"
+
+	"github.com/egoist/mygo/ui"
+)
 
 type Tab string
 
@@ -8,6 +12,7 @@ const (
 	TabGeneral  Tab = "general"
 	TabBehavior Tab = "behavior"
 	TabServices Tab = "services"
+	TabOCR      Tab = "ocr"
 	TabHotkeys  Tab = "hotkeys"
 	TabText     Tab = "text"
 )
@@ -21,6 +26,7 @@ var settingsNavItems = []settingsNavItem{
 	{id: TabGeneral, label: "通用"},
 	{id: TabBehavior, label: "翻译行为"},
 	{id: TabServices, label: "翻译服务"},
+	{id: TabOCR, label: "文字识别"},
 	{id: TabHotkeys, label: "快捷键"},
 	{id: TabText, label: "文本处理"},
 }
@@ -36,6 +42,10 @@ const (
 )
 
 func (v *View) Render(c *ui.Context) {
+	v.render(c, runtime.GOOS)
+}
+
+func (v *View) render(c *ui.Context, goos string) {
 	p := settingsPaletteForTheme(c.Theme())
 	c.SetTheme(p.theme)
 
@@ -66,6 +76,8 @@ func (v *View) Render(c *ui.Context) {
 							v.renderGeneral(c, p)
 						case TabBehavior:
 							v.renderBehavior(c, p)
+						case TabOCR:
+							v.renderOCR(c, p, goos)
 						case TabHotkeys:
 							v.renderHotkeys(c, p)
 						case TabText:

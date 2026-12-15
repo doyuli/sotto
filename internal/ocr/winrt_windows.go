@@ -16,8 +16,16 @@ import (
 var script string
 
 func recognizeWith(ctx context.Context, img image.Image, lang string) (Text, error) {
+	return recognizeEngines(ctx, img, strings.TrimSpace(lang), recognizePPOCR, recognizeWinRT)
+}
+
+func NewScreenshot(engine string) *Screenshot {
+	return windowsScreenshot(engine, recognizePPOCR, recognizeWinRT, startLocalPPOCR)
+}
+
+func recognizeWinRT(ctx context.Context, img image.Image, lang string) (Text, error) {
 	w := winrt{command: newWinRTCommand}
-	return recognizeEngines(ctx, img, strings.TrimSpace(lang), recognizePPOCR, w.recognize)
+	return w.recognize(ctx, img, lang)
 }
 
 func newWinRTCommand() *exec.Cmd {

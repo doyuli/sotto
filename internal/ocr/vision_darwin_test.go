@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"sotto/internal/config"
 )
 
 func TestVisionNativeSmoke(t *testing.T) {
@@ -26,7 +28,10 @@ func TestVisionNativeSmoke(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	got, err := Recognize(ctx, img)
+	shot := NewScreenshot(config.Default().OCR.Engine)
+	defer shot.Cancel()
+	shot.Prepare()
+	got, err := shot.Recognize(ctx, img)
 	if err != nil {
 		t.Fatal(err)
 	}

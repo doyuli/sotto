@@ -141,13 +141,13 @@ func (t *entryTask) overlaySource(bounds mygo.Rectangle) overlay.Source {
 }
 
 func (a *application) minimalScreenshot(ctx context.Context, shot *snip.Capture, progress func(string)) translate.Result {
-	defer shot.PreparedOCR.Cancel()
+	defer shot.OCR.Cancel()
 	img, err := shot.Crop(ctx)
 	if err != nil {
 		log.Printf("capture: %v", err)
 		return translate.Result{Err: capture.UserMessage(err)}
 	}
-	text, status := recognizeScreenshot(ctx, img, shot.PreparedOCR, true)
+	text, status := recognizeScreenshot(ctx, img, shot.OCR, true)
 	if text == "" {
 		return translate.Result{Err: status.Message}
 	}
