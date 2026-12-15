@@ -92,6 +92,13 @@
 - 气泡窗口：失焦自动收起，点击右上角图钉可钉住常驻；按 `Esc` 关闭。
 - 简约浮窗：按住任意位置拖拽，长文内部滚动，按 `Esc` 或鼠标右键关闭，也可在设置中开启失焦自动隐藏。
 
+### SnipDo / PopClip 划词翻译
+
+1. 从 [发布页](https://github.com/doyuli/sotto/releases/latest) 下载 SnipDo（Windows）的 `Sotto.pbar` 或 PopClip（macOS）的 `Sotto.popclipextz`，双击安装并启用。
+2. 选中文字，点击工具栏中的 **Sotto**。Sotto 会自动启动，按当前设置显示气泡或简约浮窗。扩展不支持替换原文。
+
+若按钮重叠，可在「设置 → 翻译行为」中关闭「划词后显示翻译按钮」。
+
 ## 设置备份与恢复
 
 在「设置 → 通用 → 设置备份」中点击「备份设置」，换机时选择「从备份恢复」，打开保存的 `.sotto-backup` 文件即可。备份包含偏好、快捷键和翻译服务配置，不含翻译历史和本地词典。
@@ -135,10 +142,12 @@ bunx mygo vet .             # 检查 MyGo 原生组件与生命周期规范
 ```bash
 bun run build:win   # 构建 Windows x64 / arm64 可执行文件、OCR 资源与 NSIS 安装包
 bun run build:mac   # 构建 Apple Silicon .app 与 DMG（需在 macOS 下运行）
+bun run build:extensions  # 打包两个划词扩展到 build/extensions（需要 sh 和 zip）
 ```
 
 - 单独构建 Windows 单架构可使用 `bun run build:win:x64` 或 `bun run build:win:arm64`（附加 `-skip-installer` 可跳过安装包生成）；macOS 本地验证可用 `bun run build:mac -skip-dmg -skip-notarize`。
 - 平台原生探针与桌面端到端验收请参阅 [e2e/README.md](e2e/README.md)。
+- 其他工具可用 `--translate-stdin` 调用 Sotto。写入 UTF-8 文本（最多 18,000 个字符）后关闭标准输入，无需等待进程退出。
 
 </details>
 

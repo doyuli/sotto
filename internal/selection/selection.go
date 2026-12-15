@@ -52,7 +52,7 @@ type Selection struct {
 	Text    string
 	Rect    Rect
 	HasRect bool
-	// Via is the path that produced it: "uia", "ax", or "clipboard".
+	// Via is the path that produced it: "uia", "ax", "clipboard", or "stdin".
 	Via string
 	// ClipboardNotRestored records a skipped or incomplete write-back, even for a non-text copy.
 	ClipboardNotRestored  bool

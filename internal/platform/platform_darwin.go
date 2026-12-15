@@ -48,11 +48,3 @@ func SettingsWindow(o mygo.WindowOptions) mygo.WindowOptions {
 	o.Panel, o.Hidden = true, true
 	return o
 }
-
-func ShowBubbleWindow(w *mygo.Window, focus bool) {
-	if focus {
-		w.Show()
-	} else {
-		w.ShowInactive()
-	}
-}

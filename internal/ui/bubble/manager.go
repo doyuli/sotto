@@ -81,7 +81,7 @@ type bubble struct {
 	// Native readiness gates first presentation; the view owns content measurement.
 	ready             bool
 	presentationShown bool
-	focusOnShow       bool
+	showInactive      bool
 	offBlur           func() // unregisters focus hiding; Pin calls it
 	// offWindowLeave belongs to the main thread, like the window it watches.
 	offWindowLeave func()
@@ -205,8 +205,15 @@ const TriggerOCRText = "ocrText"
 type TaskStatus struct {
 	Phase, Message     string
 	Focus              bool // Take the keyboard for an explicit screenshot submission.
+	KeepSourceFocus    bool // An external toolbar returns focus to the source app.
 	Replacement        *selection.Replacement
 	ReplacementContext context.Context
+}
+
+// Windows normally activates the result, while macOS only takes focus
+// for explicit input. Toolbar results leave the source app active on both.
+func (s TaskStatus) showInactive(goos string, focus bool) bool {
+	return !focus && (goos == "darwin" || s.KeepSourceFocus)
 }
 
 // ShowTask starts a fresh session in the shared transient window.
@@ -241,7 +248,7 @@ func (m *Manager) ShowTask(cfg config.Settings, trigger, text string, anchor *An
 		b.canShow = valid
 		b.workspace = platform.WorkspaceGeneration()
 		focus := trigger == "input" || status.Focus
-		b.focusOnShow = focus
+		b.showInactive = status.showInactive(runtime.GOOS, focus)
 		m.mu.Unlock()
 		// Reset geometry and native view state before presenting the reused window.
 		b.stopHeightAnimation()
@@ -453,12 +460,16 @@ func (m *Manager) showWin(b *bubble) {
 	}
 	m.mu.Lock()
 	show := b.claimShow()
-	focus := b.focusOnShow
+	inactive := b.showInactive
 	m.mu.Unlock()
 	if !show {
 		return
 	}
-	platform.ShowBubbleWindow(b.win, focus)
+	if inactive {
+		b.win.ShowInactive()
+	} else {
+		b.win.Show()
+	}
 	log.Printf("bubble: show id=%d show=%d visible=%t focused=%t", b.id, b.showID, b.win.IsVisible(), b.win.IsFocused())
 	m.refreshWindowLeave(b)
 }

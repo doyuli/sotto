@@ -4,7 +4,6 @@ package app
 
 import (
 	"log"
-	"os"
 	"slices"
 
 	"github.com/egoist/mygo"
@@ -48,16 +47,12 @@ func (a *application) readyPlatform() {
 		return
 	}
 	mygo.App.OnQuit(stop)
-	mygo.App.OnSecondInstance(func(args []string, _ string) {
-		if slices.Contains(args, "--settings") {
-			a.showSettings(nil)
-		} else {
-			a.startEntry("panel")
-		}
-	})
-	if slices.Contains(os.Args[1:], "--settings") {
+}
+
+func (a *application) platformLaunch(args []string, second bool) {
+	if slices.Contains(args, "--settings") {
 		a.showSettings(nil)
-	} else if slices.Contains(os.Args[1:], "--panel") {
+	} else if second || slices.Contains(args, "--panel") {
 		a.startEntry("panel")
 	}
 }

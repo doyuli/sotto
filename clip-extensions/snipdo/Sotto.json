@@ -1,0 +1,14 @@
+{
+  "name": "Sotto",
+  "identifier": "app.sotto.snipdo",
+  "icon": "icon.png",
+  "icon_colored": "icon_colored.png",
+  "actions": [
+    {
+      "title": "Sotto",
+      "icon": "icon.png",
+      "icon_colored": "icon_colored.png",
+      "powershellFile": "translate.ps1"
+    }
+  ]
+}

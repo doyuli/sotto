@@ -10,6 +10,15 @@ For subsystem architectures and platform integration details, see [Windows Archi
 
 Tester does not create native windows; symbol loading does not prove actual selection capture or screen capture. Cross-compilation is not platform test execution. Default tests do not synthesize input, modify the general pasteboard, or capture the actual screen.
 
+## SnipDo and PopClip
+
+Build with `bun run build:extensions` on macOS or Linux. Install the matching Sotto build and open `build/extensions/Sotto.pbar` in SnipDo or `build/extensions/Sotto.popclipextz` in PopClip. Also check a custom Windows installation directory.
+
+1. Disable Sotto's selection button, select bubble mode, and quit Sotto. Select a multiline passage with Chinese, emoji, quotes and shell punctuation, then click Sotto in the toolbar. Verify one resident instance starts and shows the selection once, without the input panel or an option to replace the original.
+2. Keep Sotto running and enable bubble auto-hide. Repeat the action a few times. Check the source app keeps focus, the bubble stays visible after the toolbar closes, and a click outside dismisses it. Check that the input hotkey still opens a focused editor.
+3. Switch to minimal mode and select `--settings`. Verify the overlay translates the literal text without opening Settings. Submit another selection while translation is in progress and check that the earlier request cannot overwrite it.
+4. Send 18,001 non-whitespace characters through `--translate-stdin` in each mode. Check for the size warning and no partial translation. Confirm the clipboard is unchanged and an ordinary relaunch does not replay the request.
+
 ## Idle resource acceptance
 
 Repeat on Windows and macOS using the same settings and the [default idle deadlines](../docs/resource-lifecycle.md#idle-release). Sample the same process at startup, after feature use, shortly after the idle deadline, and again a few minutes later without new input. On Windows record private working set and commit size for the main process and any OCR workers; see the [OCR comparison guide](../resources/windows/ocr/README.md#windows-memory-and-latency-comparisons). On macOS record the Activity Monitor memory footprint.

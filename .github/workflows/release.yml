@@ -78,6 +78,12 @@ jobs:
             exit 1
           fi
           bun run build:win -upload
+      - name: Package and upload toolbar extensions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bun run build:extensions
+          gh release upload "$GITHUB_REF_NAME" --clobber build/extensions/Sotto.{popclipextz,pbar}
 
   macos:
     needs: windows

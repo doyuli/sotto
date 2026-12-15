@@ -92,6 +92,13 @@ You can change or clear each global shortcut in **Settings → Shortcuts**. Assi
 - Bubble Window: Automatically hides on blur, or click the pin icon to keep it visible; press `Esc` to close.
 - Minimal Overlay: Drag anywhere to move, scroll smoothly through long results, and press `Esc` or right-click to dismiss—or enable auto-hide on blur in Settings.
 
+### Translate with SnipDo or PopClip
+
+1. Download `Sotto.pbar` for SnipDo (Windows) or `Sotto.popclipextz` for PopClip (macOS) from [Sotto Releases](https://github.com/doyuli/sotto/releases/latest). Double-click to install and enable the extension.
+2. Select text and click **Sotto** in the toolbar. Sotto starts if needed and shows your preferred bubble or minimal overlay. The extension can’t replace the selected text.
+
+If the buttons overlap, turn off Sotto’s selection button in **Settings → Translation Behavior**.
+
 ## Back up and restore settings
 
 Go to **Settings → General → Settings Backup** and click **Back Up Settings**. On your new computer, choose **Restore from Backup** and open the saved `.sotto-backup` file. Backups include preferences, shortcuts, and translation service settings. They exclude translation history and local dictionaries.
@@ -135,10 +142,12 @@ bunx mygo vet .             # Check MyGo UI usage and lifetimes
 ```bash
 bun run build:win   # Build Windows x64/arm64 executables, OCR assets, and NSIS installers
 bun run build:mac   # Build Apple Silicon .app bundle and DMG (run on macOS)
+bun run build:extensions  # Package both toolbar extensions in build/extensions (requires sh and zip)
 ```
 
 - For single-architecture Windows builds, use `bun run build:win:x64` or `bun run build:win:arm64` (add `-skip-installer` to skip NSIS packaging). For local macOS `.app` verification, run `bun run build:mac -skip-dmg -skip-notarize`.
 - See [e2e/README.md](e2e/README.md) for platform probes and desktop acceptance tests.
+- Other tools can run Sotto with `--translate-stdin`. Write up to 18,000 characters as UTF-8, then close stdin without waiting for Sotto to exit.
 
 </details>
 

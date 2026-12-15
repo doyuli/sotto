@@ -2,6 +2,8 @@
 package app
 
 import (
+	"os"
+
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
 	"github.com/egoist/mygo/plugins/updater/native"
@@ -27,21 +29,29 @@ func Run() error {
 	if platform.HandleOCRCommand() {
 		return nil
 	}
-	// The first instance keeps the lock; a second one hands its command
-	// line over and quits.
-	if !mygo.App.RequestSingleInstanceLock() {
+	args, err := launchArgs(os.Args[1:], os.Stdin)
+	if err != nil {
+		return err
+	}
+	// Queue initialization before the lock starts accepting other launches.
+	// MyGo delivers those through WhenReady too.
+	a := newApplication()
+	mygo.App.WhenReady(func() {
+		a.ready()
+		a.handleLaunch(args, false)
+	})
+	mygo.App.OnSecondInstance(func(args []string, _ string) { a.handleLaunch(args, true) })
+	if !claimInstance(args, mygo.App.RequestSingleInstanceLock) {
 		return nil
 	}
-	a := newApplication()
 	defer a.closeHistory()
 	// Apply Sotto's saved preference before the updater's ready callback schedules checks.
-	mygo.App.WhenReady(a.ready)
 	mygo.Use(native.New(updater.Options{
 		Language:               "zh-Hans",
 		Icon:                   resources.UpdaterIcon,
 		DisableAutomaticChecks: true,
 	}))
-	err := mygo.App.Run()
+	err = mygo.App.Run()
 	ocr.WaitForScreenshotWorkers()
 	return err
 }

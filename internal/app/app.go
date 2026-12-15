@@ -314,8 +314,8 @@ func (a *application) startEntry(action string) {
 	a.startEntryWithSelection(action, nil)
 }
 
-// startEntryWithSelection runs on the UI thread. A mouse entry supplies its
-// confirmed selection through the same entry task as the hotkey.
+// The selection button and external tools already have the text. Reuse
+// the hotkey's entry task without reading the foreground app a second time.
 func (a *application) startEntryWithSelection(action string, grab func(context.Context) (selection.Selection, error)) {
 	if a.isQuitting() {
 		return
@@ -433,11 +433,15 @@ func selectionContent(sel selection.Selection, err error, minimal bool, services
 	if err == nil && text == "" {
 		err = selection.ErrNoSelection
 	}
+	if err == nil {
+		err = translate.ValidateInput(text)
+	}
 	if err != nil {
 		status = selectionFeedback(err, minimal)
-	} else if err := translate.ValidateInput(text); err != nil {
-		status = bubble.TaskStatus{Phase: "error", Message: translate.UserMessage(err)}
 	}
+	// SnipDo returns focus to the source app when its action exits. Taking
+	// focus here could immediately dismiss the result on that transition.
+	status.KeepSourceFocus = sel.Via == "stdin"
 	if status.Message != "" {
 		text = ""
 	}
@@ -456,6 +460,8 @@ func selectionFeedback(err error, minimal bool) bubble.TaskStatus {
 		return bubble.TaskStatus{Phase: "error", Message: message}
 	}
 	switch {
+	case errors.Is(err, translate.ErrInputLimit):
+		return bubble.TaskStatus{Phase: "error", Message: translate.UserMessage(err)}
 	case errors.Is(err, selection.ErrClipboardCopySkipped):
 		return bubble.TaskStatus{Phase: bubble.PhaseScreenshotRetry, Message: "为保留剪贴板内容，已跳过本次划词"}
 	case errors.Is(err, selection.ErrSelfWindow):

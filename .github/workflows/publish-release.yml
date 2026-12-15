@@ -58,6 +58,15 @@ jobs:
           version=${RELEASE_TAG#v}
           manifests=$(mktemp -d)
           trap 'rm -rf "$manifests"' EXIT
+          verify_assets() {
+            for asset in "$@"; do
+              if ! jq -e --arg name "$asset" 'any(.assets[]; .name == $name and .state == "uploaded" and .size > 0)' <<< "$release" > /dev/null; then
+                echo "Missing or incomplete asset $asset." >&2
+                exit 1
+              fi
+            done
+          }
+          verify_assets Sotto.popclipextz Sotto.pbar
           changed=()
           targets=(windows-amd64 windows-arm64 darwin-arm64)
           for target in "${targets[@]}"; do
@@ -68,12 +77,7 @@ jobs:
             else
               installer="sotto-$version-arm64.dmg"
             fi
-            for asset in "$installer" "$archive" "$manifest"; do
-              if ! jq -e --arg name "$asset" 'any(.assets[]; .name == $name and .state == "uploaded" and .size > 0)' <<< "$release" > /dev/null; then
-                echo "Missing or incomplete asset $asset." >&2
-                exit 1
-              fi
-            done
+            verify_assets "$installer" "$archive" "$manifest"
 
             gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$manifest" --dir "$manifests"
             archive_size=$(jq --arg name "$archive" '.assets[] | select(.name == $name) | .size' <<< "$release")

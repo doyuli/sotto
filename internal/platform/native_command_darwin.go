@@ -65,7 +65,7 @@ func HandleNativeCommand() bool {
 			report.Accessory = objc.Send[int64](app, macnative.Sel("activationPolicy")) == 1
 			report.Nonactivating = objc.Send[uint64](native, macnative.Sel("styleMask"))&(1<<7) != 0
 			report.FullscreenAuxiliary = objc.Send[uint64](native, macnative.Sel("collectionBehavior"))&(1<<8) != 0
-			ShowBubbleWindow(w, false)
+			w.ShowInactive()
 			waitNativeState(func() bool { return w.IsVisible() }, func() {
 				report.PassiveVisible, report.PassiveUnfocused = w.IsVisible(), !w.IsFocused()
 				report.PassiveKeptApplication = macnative.FrontmostPID() == initial
@@ -93,7 +93,7 @@ func HandleNativeCommand() bool {
 						})
 					})
 				})
-				ShowBubbleWindow(w, true)
+				w.Show()
 			})
 		})
 	})

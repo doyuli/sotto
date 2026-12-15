@@ -1,0 +1,12 @@
+{
+  "name": "Sotto",
+  "identifier": "app.sotto.popclip",
+  "icon": "icon.svg",
+  "actions": [
+    {
+      "title": "Sotto",
+      "shellScriptFile": "translate.sh",
+      "interpreter": "/bin/bash"
+    }
+  ]
+}
