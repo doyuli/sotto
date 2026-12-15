@@ -1,0 +1,11 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "getsotto",
+  "pages_build_output_dir": "dist",
+  "compatibility_date": "2026-12-15",
+  "vars": {
+    "BUN_VERSION": "1.4.4",
+    "NODE_VERSION": "24.22.1",
+    "SKIP_DEPENDENCY_INSTALL": "1"
+  }
+}

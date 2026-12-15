@@ -14,6 +14,7 @@
     "build:win:arm64": "mygo build -platform windows/arm64",
     "website:dev": "bun run --filter sotto-website dev",
     "website:build": "bun run --filter sotto-website build",
+    "website:deploy": "bun run --filter sotto-website deploy",
     "release": "bun scripts/release.ts"
   },
   "devDependencies": {

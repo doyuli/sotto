@@ -6,7 +6,8 @@
     "dev": "vite",
     "check": "tsc --noEmit",
     "build": "vite build && vite build --ssr src/prerender.tsx --outDir .ssr && node .ssr/prerender.js",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "deploy": "bun run build && wrangler pages deploy"
   },
   "dependencies": {
     "@lucide/solid": "^1.91.0",
@@ -17,6 +18,7 @@
     "@solidjs/vite-plugin": "^3.0.1",
     "@types/node": "^24.0.0",
     "typescript": "^5.9.3",
-    "vite": "^8.4.2"
+    "vite": "^8.4.2",
+    "wrangler": "^4.173.1"
   }
 }
