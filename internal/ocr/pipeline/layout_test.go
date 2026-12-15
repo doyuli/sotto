@@ -146,6 +146,70 @@ func TestLayoutReadingOrder(t *testing.T) {
 		{"tight selection", []Line{
 			line("按下快捷键后可以直接", 11, 8, 200, 21), line("输入待查询的词组。", 10, 27, 180, 21),
 		}, "按下快捷键后可以直接输入待查询的词组。"},
+		// A moderately larger title used to join the body and distort its right margin.
+		{"medium heading", []Line{
+			line("Getting started with Sotto", 0, 0, 345, 28),
+			line("Install the app and open it.", 0, 34, 300, 20),
+			line("Then select some text.", 0, 59, 255, 20),
+		}, "Getting started with Sotto\n\nInstall the app and open it. Then select some text."},
+		// A heading's last word used to override its size and position.
+		{"heading ending in a preposition", []Line{
+			line("How to sign in", 0, 0, 200, 28),
+			line("Open the app and select", 0, 34, 220, 20),
+			line("your account.", 0, 53, 125, 19),
+		}, "How to sign in\n\nOpen the app and select your account."},
+		// Uneven detector padding used to turn a line of prose into a heading.
+		{"tall middle row", []Line{
+			line("You can change the default language", 0, 0, 310, 20),
+			line("without closing the document", 0, 24, 280, 28),
+			line("or losing your place.", 0, 56, 200, 20),
+		}, "You can change the default language without closing the document or losing your place."},
+		{"tall first row", []Line{
+			line("You can change the default language", 7, 9, 610, 51),
+			line("without closing the document.", 16, 66, 481, 36),
+		}, "You can change the default language without closing the document."},
+		{"tall link label", []Line{
+			line("导入词库前请先核对文件格式，详见[导入指南]", 12, 7, 548, 43),
+			line("(https://docs.test/import)。", 15, 51, 362, 30),
+		}, "导入词库前请先核对文件格式，详见[导入指南](https://docs.test/import)。"},
+		{"tall instruction", []Line{
+			line("请在设置中打开", 0, 0, 150, 28), line("自动更新功能", 0, 33, 140, 20),
+		}, "请在设置中打开\n自动更新功能"},
+		{"tall row before proper noun", []Line{
+			line("This works on", 0, 0, 150, 28), line("Windows and macOS.", 0, 33, 140, 20),
+		}, "This works on Windows and macOS."},
+		// Two unpunctuated rows alone can be indistinguishable from controls.
+		{"short instruction", []Line{
+			line("请在设置中打开", 0, 0, 150, 20), line("自动更新功能", 0, 25, 140, 20),
+		}, "请在设置中打开\n自动更新功能"},
+		{"short sequence", []Line{
+			line("请先打开设置", 0, 0, 150, 20), line("然后选择语言", 0, 25, 140, 20),
+		}, "请先打开设置\n然后选择语言"},
+		// A previous wrap establishes a paragraph and confirms its right margin.
+		{"short sequence within prose", []Line{
+			line("要更改界面语言，", 0, 0, 152, 20), line("先打开设置面板", 0, 25, 150, 20),
+			line("再选择语言", 0, 50, 100, 20),
+		}, "要更改界面语言，先打开设置面板再选择语言"},
+		{"short row with room left", []Line{
+			line("要更改界面语言，", 0, 0, 170, 20), line("先打开设置面板", 0, 25, 140, 20),
+			line("再选择语言", 0, 50, 100, 20),
+		}, "要更改界面语言，先打开设置面板\n再选择语言"},
+		{"wrapped platform names", []Line{
+			line("This works on", 0, 0, 150, 20), line("Windows and macOS.", 0, 25, 140, 20),
+		}, "This works on Windows and macOS."},
+		{"wide platform names", []Line{
+			line("This works on", 0, 0, 125, 20), line("Windows and macOS.", 0, 25, 190, 20),
+		}, "This works on Windows and macOS."},
+		{"wrapped language", []Line{
+			line("The default is", 0, 0, 150, 20), line("English.", 0, 25, 140, 20),
+		}, "The default is English."},
+		// A punctuated prompt used to get attached to the preceding control.
+		{"action and question", []Line{
+			line("Copy the translation", 0, 0, 210, 20), line("Need help?", 0, 25, 120, 20),
+		}, "Copy the translation\nNeed help?"},
+		{"action and hint", []Line{
+			line("Copy the translation", 0, 0, 210, 20), line("Sign in first.", 0, 25, 140, 20),
+		}, "Copy the translation\nSign in first."},
 		{"indented instructions", []Line{
 			line("清理历史前，请先检查", 44, 8, 210, 21), line("保留期限。", 2, 37, 105, 21),
 			line("删除本地记录以后，", 44, 66, 189, 21), line("需要重新查询。", 2, 95, 147, 21),
@@ -156,6 +220,20 @@ func TestLayoutReadingOrder(t *testing.T) {
 		{"adjacent controls", []Line{
 			line("自动复制原文", 15, 7, 144, 24), line("启动后检查更新", 15, 38, 168, 24),
 		}, "自动复制原文\n启动后检查更新"},
+		// Cropping the same menu to two rows used to merge the controls.
+		{"cropped settings menu", []Line{
+			line("开机时自动启动", 0, 0, 140, 20), line("保存翻译历史", 0, 25, 120, 20),
+		}, "开机时自动启动\n保存翻译历史"},
+		{"equal width controls", []Line{
+			line("保存翻译历史", 0, 25, 120, 20), line("选择目标语言", 0, 50, 120, 20),
+		}, "保存翻译历史\n选择目标语言"},
+		{"parallel prompts", []Line{
+			line("请输入用户名", 0, 0, 120, 20), line("请输入密码", 0, 25, 100, 20),
+		}, "请输入用户名\n请输入密码"},
+		{"compact settings menu", []Line{
+			line("开机时自动启动", 0, 0, 140, 20), line("保存翻译历史", 0, 25, 120, 20),
+			line("选择目标语言", 0, 50, 120, 20),
+		}, "开机时自动启动\n保存翻译历史\n选择目标语言"},
 		// Control labels and wrapped sentences can have the same left margin.
 		{"settings menu", []Line{
 			line("复制译文到剪贴板", 20, 18, 284, 36), line("开机时自动启动", 20, 70, 250, 36),
@@ -209,6 +287,104 @@ func TestLayoutReadingOrder(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestLayoutCroppedHeading(t *testing.T) {
+	// Cropping out the last body row used to merge a title with the first
+	// sentence. With less evidence keep a line break instead of a blank line.
+	for _, tc := range []struct {
+		title, body, tail     string
+		titleWidth, bodyWidth float64
+	}{
+		{"账户与隐私设置", "你可以随时修改。", "也可以稍后再试。", 196, 160},
+		{"Getting started with Sotto", "Install the app and open it.", "Then select some text.", 345, 300},
+	} {
+		for _, scale := range []float64{1, 1.5, 2} {
+			for _, delta := range []float64{-1, 0, 1} {
+				lines := []Line{
+					line(tc.title, 0, 0, (tc.titleWidth+delta)*scale, (28+delta)*scale),
+					line(tc.body, 0, 33*scale, (tc.bodyWidth-delta)*scale, 20*scale),
+					line(tc.tail, 0, 58*scale, (tc.bodyWidth-20)*scale, 20*scale),
+				}
+				for i, sep := range []string{"\n", "\n\n"} {
+					count := i + 2
+					doc, err := Layout(lines[:count], LayoutOptions{})
+					if err != nil || !strings.HasPrefix(doc.Text, tc.title+sep+tc.body) {
+						t.Errorf("%q, %d lines, scale %g, delta %g: got %q, err %v", tc.title, count, scale, delta, doc.Text, err)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestLayoutShortRowBoundaries(t *testing.T) {
+	// Changing a verb used to change the break, or even turn the first row
+	// into a heading. Small box variations should not decide ambiguous pairs.
+	for _, tc := range []struct{ first, second, sep string }{
+		{"请在设置中打开", "自动更新功能", "\n"},
+		{"在设置中打开", "自动更新功能", "\n"},
+		{"点击此处查看", "完整使用说明", "\n"},
+		{"开机时自动启动", "保存翻译历史", "\n"},
+		{"开启消息提醒", "需要帮助？", "\n"},
+		{"请在设置中打开", "自动更新功能。", ""},
+		{"在设置中打开", "自动更新功能。", ""},
+		{"点击此处查看", "完整使用说明。", ""},
+		{"This works on", "Windows and macOS.", " "},
+		{"This app supports", "Windows and macOS.", " "},
+		{"Keep alerts on", "Need help?", "\n"},
+		{"Keep alerts on", "Sign in first.", "\n"},
+		{"設定画面から", "言語を選択。", ""},
+		{"自動更新", "言語設定", "\n"},
+		{"설정 화면에서", "언어를 선택하세요.", " "},
+		{"자동 업데이트", "언어 설정", "\n"},
+	} {
+		for _, h := range []float64{20, 28} {
+			for _, delta := range []float64{-2, 0, 2} {
+				lines := []Line{
+					line(tc.first, 4, 0, 150, h),
+					line(tc.second, 4+delta, h+5+delta, 140+delta, 20),
+				}
+				doc, err := Layout(lines, LayoutOptions{})
+				if err != nil || doc.Text != tc.first+tc.sep+tc.second {
+					t.Errorf("%q / %q (height %g, delta %g): got %q, err %v", tc.first, tc.second, h, delta, doc.Text, err)
+				}
+			}
+		}
+	}
+}
+
+func TestLayoutMissingBulletSpace(t *testing.T) {
+	// OCR sometimes dropped just one marker space, adding a blank line
+	// between two items. Keep the recognized text intact in either order.
+	for _, tc := range []struct {
+		first, second string
+		x, y          float64
+		list          bool
+	}{
+		{"-完整气泡模式：显示原文。", "- 简约翻译模式：只显示译文。", 2, 36, true},
+		{"- 完整气泡模式", "-简约翻译模式", 0, 36, true},
+		{"-完整气泡模式", "-简约翻译模式", 0, 36, true},
+		{"-コピー", "-번역", 0, 36, true},
+		{"-负数", "- 下一项", 24, 36, false},
+		{"-负数", "- 下一项", 0, 43, false},
+		{"-负数", "* 下一项", 0, 36, false},
+		{"-123", "- 下一项", 0, 36, false},
+		{"-1.5°C", "- 下一项", 0, 36, false},
+		{"--verbose", "- 下一项", 0, 36, false},
+		{"-error", "- 下一项", 0, 36, false},
+	} {
+		lines := []Line{line(tc.second, tc.x, tc.y, 280, 22), line(tc.first, 0, 0, 240, 22)}
+		doc, err := Layout(lines, LayoutOptions{})
+		sep := "\n\n"
+		if tc.list {
+			sep = "\n"
+		}
+		if err != nil || doc.Text != tc.first+sep+tc.second || len(doc.Blocks) != 2 ||
+			(doc.Blocks[0].Kind == "list") != tc.list || doc.Blocks[1].Kind != "list" {
+			t.Errorf("%q at (%g, %g): got %+v, err %v", tc.first, tc.x, tc.y, doc, err)
+		}
 	}
 }
 

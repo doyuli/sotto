@@ -18,7 +18,10 @@ const (
 
 type rowMetrics struct {
 	height, left, right float64
+	possibleHeading     bool
 }
+
+const headingRatio = 4.0 / 3
 
 func measureRows(rows []layoutRow, lines []Line, preserve bool) rowMetrics {
 	heights := make([]float64, len(rows))
@@ -35,9 +38,9 @@ func measureRows(rows []layoutRow, lines []Line, preserve bool) rowMetrics {
 		case preserve || literal(r.text) || math.Abs(q[1].Y-q[0].Y) > .3*r.box.height():
 			r.kind = "lines"
 			continue
-		case listItem(r.text):
+		case listItem(r.text) || missingBulletSpace(rows, i):
 			r.kind = "list"
-		case r.box.height() > 1.5*m.height:
+		case isHeading(rows, i, m.height):
 			r.kind = "heading"
 			continue
 		default:
@@ -46,7 +49,63 @@ func measureRows(rows []layoutRow, lines []Line, preserve bool) rowMetrics {
 		m.left = min(m.left, r.box.x0)
 		m.right = max(m.right, r.box.x1)
 	}
+	// A two-row crop has no second body row to confirm a font change.
+	// Keep both rows as prose and check the boundary before joining them.
+	m.possibleHeading = len(rows) == 2 && rows[0].kind == "paragraph" && rows[1].kind == "paragraph" &&
+		rows[0].box.height() >= headingRatio*rows[1].box.height()
 	return m
+}
+
+func isHeading(rows []layoutRow, i int, height float64) bool {
+	row := rows[i]
+	if row.box.height() > 1.5*height {
+		return true
+	}
+	// With only two boxes, detector padding can look like a font change.
+	// Confirm a moderate heading against two similarly sized body rows.
+	if i != 0 || len(rows) < 3 || row.box.height() < headingRatio*height {
+		return false
+	}
+	next, after := rows[1], rows[2]
+	if next.box.y0-row.box.y1 < -.25*height || after.box.y0-next.box.y1 < -.25*height ||
+		math.Abs(next.box.height()-after.box.height()) > .2*height {
+		return false
+	}
+	first, _ := utf8.DecodeRuneInString(next.text)
+	last, _ := utf8.DecodeLastRuneInString(row.text)
+	return !unicode.IsLower(first) && !linkDestination(last, next.text)
+}
+
+// A dash can be a sign or part of a command. Infer a lost space only
+// from a nearby matching marker, without changing the recognized text.
+func missingBulletSpace(rows []layoutRow, i int) bool {
+	compact := func(s string) bool {
+		rest, ok := strings.CutPrefix(strings.TrimSpace(s), "-")
+		if !ok {
+			return false
+		}
+		r, _ := utf8.DecodeRuneInString(rest)
+		return cjk(r) || unicode.Is(unicode.Hangul, r)
+	}
+	if !compact(rows[i].text) {
+		return false
+	}
+	for _, j := range [...]int{i - 1, i + 1} {
+		if j < 0 || j >= len(rows) {
+			continue
+		}
+		a, b := rows[min(i, j)].box, rows[max(i, j)].box
+		h := min(a.height(), b.height())
+		gap := b.y0 - a.y1
+		if math.Abs(a.x0-b.x0) > .6*h || gap < -.25*h || gap > .8*h {
+			continue
+		}
+		s := strings.TrimSpace(rows[j].text)
+		if (strings.HasPrefix(s, "- ") || compact(s)) && !literal(s) {
+			return true
+		}
+	}
+	return false
 }
 
 func (m rowMetrics) breakBefore(block []layoutRow, next layoutRow) rowBreak {
@@ -64,7 +123,7 @@ func (m rowMetrics) breakBefore(block []layoutRow, next layoutRow) rowBreak {
 	if gap < -.25*h || gap > h || b.x0 >= a.x1 || a.x0 >= b.x1 {
 		return paragraphBreak
 	}
-	first, _ := utf8.DecodeRuneInString(next.text)
+	first, firstSize := utf8.DecodeRuneInString(next.text)
 	last, _ := utf8.DecodeLastRuneInString(prev.text)
 	if linkDestination(last, next.text) {
 		return wrap
@@ -116,13 +175,50 @@ func (m rowMetrics) breakBefore(block []layoutRow, next layoutRow) rowBreak {
 	if last == '-' || last == '‐' {
 		return wrap
 	}
-	// Compact labels often form aligned rows without a visible gutter.
-	if n <= 20 {
-		if strings.IndexFunc(prev.text, cjk) >= 0 {
-			if n <= 8 && utf8.RuneCountInString(next.text) <= 8 && !strings.ContainsAny(prev.text+next.text, "，。！？、；：") {
-				return lineBreak
-			}
-		} else if len(strings.Fields(prev.text)) < 3 || unicode.IsUpper(first) && !ended {
+	// Full-width glyphs grow in both dimensions. Extra vertical padding
+	// alone should not split a sentence.
+	if m.possibleHeading && cjk(last) && cjk(first) {
+		advance := a.width() / float64(n)
+		nextAdvance := b.width() / float64(utf8.RuneCountInString(next.text))
+		if advance >= headingRatio*nextAdvance {
+			return lineBreak
+		}
+	}
+	// Even a long title can precede a capitalized sentence. Apply the
+	// same continuation checks as for shorter lines in that case.
+	if n > 20 && !(m.possibleHeading && unicode.IsUpper(first)) {
+		return wrap
+	}
+	end, _ := utf8.DecodeLastRuneInString(next.text)
+	if strings.IndexFunc(prev.text, cjk) >= 0 {
+		if n > 8 || utf8.RuneCountInString(next.text) > 8 {
+			return wrap
+		}
+		if strings.ContainsRune("，、；：", last) || !ended && end == '。' {
+			return wrap
+		}
+		// A cropped pair of controls can set its own right margin. Only use
+		// that margin to join short rows once a paragraph is established.
+		if !list && len(block) > 1 && !ended && gap <= .5*h && remaining < 1 {
+			return wrap
+		}
+		return lineBreak
+	}
+	if len(strings.Fields(prev.text)) < 3 {
+		// A short line in an uncased script may contain few spaces. Keep
+		// word separators (e.g. in Korean) when the next line ends the sentence.
+		if unicode.Is(unicode.Lo, last) && unicode.Is(unicode.Lo, first) && end == '.' && gap <= .5*h {
+			return wrap
+		}
+		return lineBreak
+	}
+	if unicode.IsUpper(first) && !ended {
+		// A single capitalized word or additional capitals can indicate a
+		// wrapped name. A sentence-initial capital alone also fits a prompt.
+		if gap > .5*h || end != '.' {
+			return lineBreak
+		}
+		if strings.Contains(next.text, " ") && strings.IndexFunc(next.text[firstSize:], unicode.IsUpper) < 0 {
 			return lineBreak
 		}
 	}
