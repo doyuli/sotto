@@ -3,6 +3,8 @@ package settings
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/config"
+	"sotto/internal/keys"
 	"sotto/internal/translate"
 )
 
@@ -191,5 +194,167 @@ func TestSettingsCanConfigureMagpieWithLockedKeyring(t *testing.T) {
 	settingsClick(t, tt, "删除Magpie")
 	if !tt.HasText("移除「Magpie」的配置？") {
 		t.Fatal("saved local configuration cannot be removed")
+	}
+}
+
+func openMagpieForm(t *testing.T, tab Tab, actions Actions) (*View, *ui.Tester) {
+	t.Helper()
+	actions.Credentials = func(string) (CredentialStatus, error) { return CredentialStatus{}, nil }
+	v := NewView(tab, config.Default(), actions)
+	t.Cleanup(v.Dispose)
+	waitSettingsIdle(t, v)
+	tt := ui.NewTester(v.Render, 820, 560)
+	if tab == TabOCR {
+		settingsClick(t, tt, "添加在线识别服务")
+		settingsClick(t, tt, "添加 OpenAI 兼容视觉模型")
+	} else {
+		settingsClick(t, tt, "添加服务")
+		settingsClick(t, tt, "添加OpenAI 兼容服务")
+	}
+	waitMagpieDiscovery(t, v, tt)
+	return v, tt
+}
+
+func waitMagpieDiscovery(t *testing.T, v *View, tt *ui.Tester) {
+	t.Helper()
+	waitForCondition(t, time.Second, func() bool {
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		return v.magpie.cancel == nil
+	}, "gateway discovery did not finish")
+	tt.Frame()
+}
+
+func TestMagpieCompatiblePicker(t *testing.T) {
+	// Choosing a gateway model must update the saved draft, including its full route ID.
+	for _, tab := range []Tab{TabOCR, TabServices} {
+		t.Run(string(tab), func(t *testing.T) {
+			var name, url, model, key string
+			v, tt := openMagpieForm(t, tab, Actions{
+				DiscoverMagpie: func(context.Context, int) (translate.MagpieGateway, error) {
+					return translate.MagpieGateway{Port: 4425, Models: []string{"group/text", "group/Vision"}}, nil
+				},
+				SaveOCR: func(e OCREdit) error {
+					name, url, model, key = e.Service.Name, e.Service.BaseURL, e.Service.Model, e.Secret
+					return nil
+				},
+				SaveService: func(id string, changes ServiceChanges) (ServiceSaveResult, error) {
+					name, url, model, key = *changes.Name, *changes.BaseURL, *changes.Model, changes.Credentials[keys.OpenAIKeyFor(id)]
+					return ServiceSaveResult{}, nil
+				},
+			})
+			output := os.Getenv("SOTTO_SETTINGS_PREVIEW")
+			if output != "" {
+				if err := os.MkdirAll(output, 0755); err != nil {
+					t.Fatal(err)
+				}
+				writeSettingsPreview(t, tt, filepath.Join(output, string(tab)+"-magpie-offer.png"))
+			}
+			settingsClick(t, tt, "使用本机 Magpie")
+			tt.Frame()
+			if output != "" {
+				writeSettingsPreview(t, tt, filepath.Join(output, string(tab)+"-magpie.png"))
+			}
+			if !tt.HasText("group/text") {
+				t.Fatalf("picker did not open: %v", tt.Texts())
+			}
+			tt.Type("vis")
+			if tt.HasText("group/text") {
+				t.Fatal("search did not filter models")
+			}
+			if tab == TabServices {
+				tt.Key(0, ui.KeyEnter)
+			} else {
+				settingsClick(t, tt, "group/Vision")
+			}
+			settingsClick(t, tt, "保存配置")
+			waitSettingsIdle(t, v)
+			if name != "Magpie · group/Vision" || url != "http://127.0.0.1:4425/v1" || model != "group/Vision" || key != translate.MagpieClientID {
+				t.Fatalf("unexpected saved name=%q url=%q model=%q", name, url, model)
+			}
+		})
+	}
+}
+
+func TestMagpieCompatibleEndpointChange(t *testing.T) {
+	// Editing the address must not forward the gateway's client ID to another endpoint.
+	for _, tab := range []Tab{TabOCR, TabServices} {
+		t.Run(string(tab), func(t *testing.T) {
+			v, tt := openMagpieForm(t, tab, Actions{
+				DiscoverMagpie: func(context.Context, int) (translate.MagpieGateway, error) {
+					return translate.MagpieGateway{Port: 3425, Models: []string{"group/only"}}, nil
+				},
+			})
+			settingsClick(t, tt, "使用本机 Magpie")
+			label := "编辑模型"
+			if tab == TabOCR {
+				label = "编辑视觉模型"
+			}
+			if input, ok := tt.AccessByRole(ui.RoleComboBox, label); !ok || input.Value != "group/only" {
+				t.Fatal("single model was not selected")
+			}
+			settingsClick(t, tt, "展开模型列表")
+			if !tt.HasText("group/only") {
+				t.Fatal("model list was not reopened")
+			}
+			tt.Key(0, ui.KeyEscape)
+			settingsClick(t, tt, "编辑Base URL")
+			tt.Type("x")
+			v.mu.Lock()
+			defer v.mu.Unlock()
+			if tab == TabOCR {
+				if v.ocrEditor.magpie || v.ocrEditor.edit.Secret != "" {
+					t.Fatal("OCR retained gateway credentials")
+				}
+			} else {
+				d := v.serviceDrafts[v.addingService]
+				if d.magpie || len(d.credentials) != 0 {
+					t.Fatal("translation retained gateway credentials")
+				}
+			}
+		})
+	}
+}
+
+func TestMagpieCompatibleRefresh(t *testing.T) {
+	// A failed catalog request must still allow a manually entered route and a retry.
+	var saved OCREdit
+	var attempts int
+	v, tt := openMagpieForm(t, TabOCR, Actions{
+		DiscoverMagpie: func(context.Context, int) (translate.MagpieGateway, error) {
+			attempts++
+			switch attempts {
+			case 2:
+				return translate.MagpieGateway{Port: 3425, Models: []string{"group/one", "group/two"}}, nil
+			case 4:
+				return translate.MagpieGateway{Port: 4425, Models: []string{"group/new"}}, nil
+			default:
+				return translate.MagpieGateway{Port: 3425}, errors.New("catalog offline")
+			}
+		},
+		SaveOCR: func(e OCREdit) error { saved = e; return nil },
+	})
+	settingsClick(t, tt, "编辑服务名称")
+	tt.Type("Local")
+	settingsClick(t, tt, "使用本机 Magpie")
+	settingsClick(t, tt, "编辑视觉模型")
+	tt.Type("custom")
+	// A second catalog error should leave the last usable suggestions available.
+	for range 2 {
+		settingsClick(t, tt, "刷新模型")
+		waitMagpieDiscovery(t, v, tt)
+		settingsClick(t, tt, "展开模型列表")
+		if !tt.HasText("group/one") {
+			t.Fatal("refresh lost the last successful model list")
+		}
+		tt.Key(0, ui.KeyEscape)
+	}
+	settingsClick(t, tt, "刷新模型")
+	waitMagpieDiscovery(t, v, tt)
+	settingsClick(t, tt, "更新地址")
+	settingsClick(t, tt, "保存配置")
+	waitSettingsIdle(t, v)
+	if saved.Service.BaseURL != "http://127.0.0.1:4425/v1" || saved.Service.Name != "Local" || saved.Service.Model != "custom" {
+		t.Fatalf("unexpected draft after changing ports: %q %q %q", saved.Service.BaseURL, saved.Service.Name, saved.Service.Model)
 	}
 }

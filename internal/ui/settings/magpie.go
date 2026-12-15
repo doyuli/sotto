@@ -11,15 +11,16 @@ import (
 )
 
 type magpieStatus struct {
+	cancel        context.CancelFunc
 	requestedPort int
 	gateway       translate.MagpieGateway
 	err           string
 }
 
 func (v *View) cancelMagpieLocked() {
-	if v.magpieCancel != nil {
-		v.magpieCancel()
-		v.magpieCancel = nil
+	if v.magpie.cancel != nil {
+		v.magpie.cancel()
+		v.magpie.cancel = nil
 	}
 }
 
@@ -31,8 +32,9 @@ func (v *View) RefreshMagpieAsync() {
 
 func (v *View) refreshMagpieLocked() {
 	port := v.settings.Services.MagpieOptions().Port
-	if v.disposed || v.activeTab != TabServices || v.actions.DiscoverMagpie == nil ||
-		(v.magpieCancel != nil && v.magpie.requestedPort == port) {
+	vision := v.activeTab == TabOCR && v.ocrEditor != nil && v.ocrEditor.edit.Service.Provider == config.OCROpenAI
+	if v.disposed || (v.activeTab != TabServices && !vision) || v.actions.DiscoverMagpie == nil ||
+		(v.magpie.cancel != nil && v.magpie.requestedPort == port) {
 		return
 	}
 	v.cancelMagpieLocked()
@@ -40,7 +42,7 @@ func (v *View) refreshMagpieLocked() {
 		v.magpie = magpieStatus{requestedPort: port}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	v.magpieCancel = cancel
+	v.magpie.cancel = cancel
 
 	go func() {
 		defer cancel()
@@ -50,7 +52,11 @@ func (v *View) refreshMagpieLocked() {
 			v.mu.Unlock()
 			return
 		}
-		v.magpieCancel = nil
+		// A transient catalog error on the same verified gateway should not
+		// discard suggestions or interrupt an edit in the compatible form.
+		if err != nil && gateway.Port != 0 && gateway.Port == v.magpie.gateway.Port {
+			gateway = v.magpie.gateway
+		}
 		v.magpie = magpieStatus{requestedPort: port, gateway: gateway, err: translate.UserMessage(err)}
 		v.mu.Unlock()
 		v.invalidate()
@@ -67,7 +73,7 @@ func (v *View) magpieReadinessLocked() (bool, string) {
 	switch {
 	case v.magpie.requestedPort != options.Port:
 		return false, "正在检测本机网关…"
-	case v.magpieCancel != nil && v.magpie.gateway.Port == 0:
+	case v.magpie.cancel != nil && v.magpie.gateway.Port == 0:
 		return false, "正在检测本机网关…"
 	case v.magpie.err != "":
 		return false, v.magpie.err

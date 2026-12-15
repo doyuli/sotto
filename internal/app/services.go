@@ -307,7 +307,11 @@ func (ConfigSvc) OpenKeyPage(service string) error {
 	if config.IsOpenAICompatibleID(service) {
 		service = "openai"
 	}
-	page, ok := serviceKeyPages[service]
+	return openCredentialPage(serviceKeyPages, service)
+}
+
+func openCredentialPage(pages map[string]string, service string) error {
+	page, ok := pages[service]
 	if !ok {
 		return fmt.Errorf("%s 没有需要配置的密钥", service)
 	}

@@ -51,6 +51,7 @@ type Actions struct {
 	TestOCR                func(context.Context, OCREdit) error
 	DiscoverMagpie         func(context.Context, int) (translate.MagpieGateway, error)
 	OpenKeyPage            func(service string) error
+	OpenOCRKeyPage         func(provider string) error
 	DeeplUsage             func(context.Context) (DeeplUsage, error)
 	SaveHotkey             func(action, accel string) error
 	HotkeyErrors           func() map[string]string
@@ -82,12 +83,20 @@ type ServiceSaveResult struct {
 }
 
 type serviceDraft struct {
+	magpie      bool
 	name        *string
 	baseURL     *string
 	port        *string
 	model       *string
 	prompt      *config.PromptSettings
 	credentials map[string]credentialDraft
+}
+
+func draftValue(value *string, fallback string) string {
+	if value == nil {
+		return fallback
+	}
+	return *value
 }
 
 func (d serviceDraft) connectionChanged() bool {
@@ -148,7 +157,6 @@ type View struct {
 	credentialErrors  map[string]string
 	credentialReads   map[string]bool
 	magpie            magpieStatus
-	magpieCancel      context.CancelFunc
 
 	selectedService string
 	addingMode      bool
@@ -628,9 +636,9 @@ func (v *View) applyCredentialStatusLocked(name string, status CredentialStatus,
 	v.credentials = CredentialStatus{Stored: stored, Configured: configured}
 }
 
-func (v *View) openKeyPageAsync(service string) {
+func (v *View) openKeyPageAsync(open func(string) error, service string) {
 	v.mu.Lock()
-	if v.disposed || v.actions.OpenKeyPage == nil {
+	if v.disposed || open == nil {
 		v.mu.Unlock()
 		return
 	}
@@ -639,7 +647,7 @@ func (v *View) openKeyPageAsync(service string) {
 
 	// Shell startup may block; keep it independent of the UI and settings writer.
 	go func() {
-		if err := v.actions.OpenKeyPage(service); err != nil {
+		if err := open(service); err != nil {
 			v.mu.Lock()
 			stale := v.disposed || generation != v.windowGeneration
 			if !stale {
@@ -783,7 +791,7 @@ func (v *View) startAddingService(name string) {
 	v.addingMode = true
 	v.addingService = name
 	v.mu.Unlock()
-	if name == "magpie" {
+	if name == "magpie" || config.IsOpenAICompatibleID(name) {
 		v.RefreshMagpieAsync()
 	}
 }
@@ -880,6 +888,13 @@ func (v *View) editServiceBaseURL(name, value string) {
 		saved = opts.BaseURL
 	}
 	draft := v.serviceDrafts[name]
+	if draft.magpie {
+		draft.magpie = false
+		key := keys.OpenAIKeyFor(name)
+		if draft.credentials[key].value == translate.MagpieClientID {
+			delete(draft.credentials, key)
+		}
+	}
 	draft.baseURL = changedOption(value, saved)
 	v.updateServiceDraftLocked(name, draft)
 }
@@ -897,6 +912,10 @@ func (v *View) editServiceModel(name, value string) {
 		return
 	}
 	draft := v.serviceDrafts[name]
+	if draft.magpie && draft.name != nil && *draft.name == magpieName(draftValue(draft.model, "")) {
+		label := magpieName(value)
+		draft.name = &label
+	}
 	draft.model = changedOption(value, saved)
 	v.updateServiceDraftLocked(name, draft)
 }
@@ -1020,6 +1039,10 @@ func (v *View) saveService(name string) {
 		return
 	}
 	create := v.addingService == name && config.IsOpenAICompatibleID(name) && !v.settings.Services.IsOpenAICompatible(name)
+	if draft.magpie && strings.TrimSpace(draftValue(draft.model, "")) == "" {
+		v.testStatuses[name] = serviceTestStatus{result: "请选择或输入模型", isError: true}
+		return
+	}
 	if create && strings.TrimSpace(draft.credentials[keys.OpenAIKeyFor(name)].value) == "" {
 		v.testStatuses[name] = serviceTestStatus{result: "请输入 API Key", isError: true}
 		return

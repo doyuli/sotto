@@ -12,6 +12,17 @@ import (
 	"sotto/internal/usermessage"
 )
 
+var ocrKeyPages = map[string]string{
+	config.OCRBaidu:      "https://console.bce.baidu.com/ai/#/ai/ocr/app/list",
+	config.OCRTencent:    "https://console.cloud.tencent.com/cam/capi",
+	config.OCRVolcengine: "https://console.volcengine.com/iam/keymanage/",
+	config.OCROpenAI:     "https://platform.openai.com/api-keys",
+}
+
+func (ConfigSvc) OpenOCRKeyPage(provider string) error {
+	return openCredentialPage(ocrKeyPages, provider)
+}
+
 func (a *application) screenshotEngine(cfg config.OCRSettings) *ocr.Screenshot {
 	service, ok := cfg.Find(cfg.Engine)
 	if !ok {

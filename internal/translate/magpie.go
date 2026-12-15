@@ -20,7 +20,8 @@ import (
 
 const (
 	magpieDefaultPort = 3425
-	magpieClientID    = "magpie-sotto"
+	// MagpieClientID identifies Sotto to the local gateway, including compatible services.
+	MagpieClientID = "magpie-sotto"
 )
 
 var magpieHTTPClient = &http.Client{
@@ -54,6 +55,10 @@ func (g MagpieGateway) SelectModel(preferred string) (string, error) {
 
 func magpieBaseURL(port int) string {
 	return "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+}
+
+func (g MagpieGateway) CompatibleURL() string {
+	return magpieBaseURL(g.Port) + "/v1"
 }
 
 func magpieSettingsPort() int {
@@ -138,7 +143,7 @@ func magpieGET(ctx context.Context, url string, out any) error {
 	if err != nil {
 		return fmt.Errorf("create Magpie request: %w", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+magpieClientID)
+	req.Header.Set("Authorization", "Bearer "+MagpieClientID)
 	resp, err := magpieHTTPClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("send Magpie request: %w", err)
@@ -185,7 +190,7 @@ func (m Magpie) Connect(ctx context.Context, opts config.MagpieOptions) (Magpie,
 		return Magpie{}, err
 	}
 	return Magpie{
-		endpoint:         magpieBaseURL(gateway.Port) + "/v1/chat/completions",
+		endpoint:         gateway.CompatibleURL() + "/chat/completions",
 		model:            model,
 		disableReasoning: gateway.supportsNoReasoning[model],
 	}, nil
@@ -214,5 +219,5 @@ func (m Magpie) translate(ctx context.Context, req Request, cfg config.Settings,
 	if m.disableReasoning {
 		payload["reasoning_effort"] = "none"
 	}
-	return chat.complete(ctx, magpieHTTPClient, m.endpoint, magpieClientID, payload, stream, emit)
+	return chat.complete(ctx, magpieHTTPClient, m.endpoint, MagpieClientID, payload, stream, emit)
 }

@@ -888,6 +888,7 @@ func (a *application) settingsController() *settings.View {
 		TestService:            svc.TestService,
 		DiscoverMagpie:         translate.DiscoverMagpie,
 		OpenKeyPage:            svc.OpenKeyPage,
+		OpenOCRKeyPage:         svc.OpenOCRKeyPage,
 		DeeplUsage:             svc.DeeplUsage,
 		SaveHotkey:             a.updateHotkey,
 		HotkeyErrors:           a.shortcutErrors,

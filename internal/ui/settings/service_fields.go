@@ -55,32 +55,24 @@ var serviceNotes = map[string]string{
 	"volcengine":  "需开通「机器翻译」并授权 Access Key",
 }
 
+const consoleCaption = "前往控制台获取凭证"
+
 var defaultServiceSettings = config.Default().Services
 
-// A compatible gateway issues its own keys. Only link to OpenAI for the default endpoint.
-func hasServiceConsole(services config.ServiceSettings, svc string, draft serviceDraft) bool {
-	if !config.IsOpenAICompatibleID(svc) {
-		return true
-	}
-	base := ""
-	if opts := services.OpenAIOptionsFor(svc); opts != nil {
-		base = opts.BaseURL
-	}
-	if draft.baseURL != nil {
-		base = strings.TrimSpace(*draft.baseURL)
-	}
-	return base == "" || strings.TrimRight(base, "/") == defaultServiceSettings.Find("openai").BaseURL
+// A compatible gateway issues its own keys.
+func officialOpenAIEndpoint(base string) bool {
+	return strings.TrimRight(strings.TrimSpace(base), "/") == defaultServiceSettings.Find("openai").BaseURL
 }
 
 func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc string, saved config.ServiceSettings, draft serviceDraft, stored []string, magpie magpieStatus, locked bool) {
+	console := svc
 	if config.IsOpenAICompatibleID(svc) {
 		nameValue, baseValue := "", ""
-		if opts := saved.OpenAIOptionsFor(svc); opts != nil {
+		opts := saved.OpenAIOptionsFor(svc)
+		if opts != nil {
 			nameValue, baseValue = opts.Name, opts.BaseURL
 		}
-		if draft.name != nil {
-			nameValue = *draft.name
-		}
+		nameValue = draftValue(draft.name, nameValue)
 		namePlaceholder := "OpenAI 兼容"
 		if svc == "openai" {
 			namePlaceholder = "OpenAI"
@@ -90,13 +82,19 @@ func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc stri
 			placeholder: namePlaceholder, value: nameValue,
 		}, locked, func(value string) { v.editServiceName(svc, value) })
 
-		if draft.baseURL != nil {
-			baseValue = *draft.baseURL
+		baseValue = draftValue(draft.baseURL, baseValue)
+		console = ""
+		if strings.TrimSpace(baseValue) == "" || officialOpenAIEndpoint(baseValue) {
+			console = "openai"
 		}
-		v.renderServiceField(c.Key("baseURL"), p, svc, serviceEditorField{
+		base := serviceEditorField{
 			label: "Base URL", help: "OpenAI 兼容接口地址，如 https://api.openai.com/v1",
 			placeholder: defaultServiceSettings.Find("openai").BaseURL, value: baseValue,
-		}, locked, func(value string) { v.editServiceBaseURL(svc, value) })
+		}
+		if opts == nil && (draft.magpie || len(draft.credentials) == 0) {
+			v.magpieLink(&base, magpie, draft.magpie, func() { v.fillMagpieService(svc, magpie.gateway) })
+		}
+		v.renderServiceField(c.Key("baseURL"), p, svc, base, locked, func(value string) { v.editServiceBaseURL(svc, value) })
 	}
 
 	if svc == "magpie" {
@@ -106,17 +104,17 @@ func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc stri
 		if model != nil {
 			value = *model
 		}
-		if draft.model != nil {
-			value = *draft.model
-		}
+		value = draftValue(draft.model, value)
 		placeholder := defaultServiceSettings.Find("openai").Model
 		if def := defaultServiceSettings.Model(svc); def != nil {
 			placeholder = *def
 		}
-		v.renderServiceField(c.Key("model"), p, svc, serviceEditorField{
-			label: "模型", help: "留空恢复默认模型",
-			placeholder: placeholder, value: value,
-		}, locked, func(value string) { v.editServiceModel(svc, value) })
+		field := serviceEditorField{label: "模型", help: "留空恢复默认模型", placeholder: placeholder, value: value}
+		if draft.magpie {
+			field.help, field.placeholder = "", "请输入模型 ID"
+			field.models = magpie.modelsFor(draftValue(draft.baseURL, ""))
+		}
+		v.renderServiceField(c.Key("model"), p, svc, field, locked, func(value string) { v.editServiceModel(svc, value) })
 	}
 
 	for i, field := range credentialFieldsFor(svc) {
@@ -137,9 +135,13 @@ func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc stri
 			placeholder = "保存后清除"
 			value = ""
 		}
+		var onConsole func()
+		if i == 0 && console != "" {
+			onConsole = func() { v.openKeyPageAsync(v.actions.OpenKeyPage, console) }
+		}
 		v.renderServiceField(c.Key(field.name), p, svc, serviceEditorField{
 			credential: field.name, label: field.label, help: help, placeholder: placeholder, value: value,
-			stored: isStored, remove: edit.remove, console: i == 0 && hasServiceConsole(saved, svc, draft),
+			stored: isStored, remove: edit.remove, link: consoleCaption, onLink: onConsole,
 		}, locked, func(value string) { v.editServiceCredential(svc, field.name, value) })
 	}
 
@@ -149,25 +151,29 @@ func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc stri
 }
 
 type serviceEditorField struct {
+	inlineHint                                  string
+	models                                      []string
 	credential, label, help, placeholder, value string
-	stored, remove, console                     bool
+	link                                        string
+	onLink                                      func()
+	stored, remove                              bool
 }
 
 func (v *View) renderServiceField(c *ui.Context, p settingsPalette, svc string, field serviceEditorField, locked bool, onChange func(string)) {
 	ui.Column(c).FillWidth().Gap(4).Children(func() {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Children(func() {
 			ui.Text(c, field.label).FontSize(13).FontWeight(500).TextColor(p.fg)
-			if field.console {
+			if field.inlineHint != "" || field.onLink != nil {
 				ui.Spacer(c)
-				target := svc
-				if config.IsOpenAICompatibleID(svc) {
-					target = "openai"
-				}
-				const caption = "前往控制台获取凭证"
-				link := ui.ButtonBase(c.Key("console")).Label(caption).Cursor(ui.CursorPointer).
-					OnClick(func() { v.openKeyPageAsync(target) })
+			}
+			if field.inlineHint != "" {
+				ui.Text(c, field.inlineHint).FontSize(11.5).TextColor(p.muted).Margin(0, 8, 0, 0)
+			}
+			if field.onLink != nil {
+				link := ui.ButtonBase(c.Key(field.link)).Label(field.link).Cursor(ui.CursorPointer).
+					Disabled(locked).OnClick(field.onLink)
 				link.Children(func() {
-					text := ui.Text(c, caption).FontSize(12).FontWeight(500).TextColor(p.accentText).SingleLine()
+					text := ui.Text(c, field.link).FontSize(12).FontWeight(500).TextColor(p.accentText).SingleLine()
 					if link.Hovered() {
 						text.Underline()
 					}
@@ -175,6 +181,10 @@ func (v *View) renderServiceField(c *ui.Context, p settingsPalette, svc string, 
 			}
 		})
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			if len(field.models) > 0 {
+				renderModelInput(c.Key("model-input"), p, field, locked, onChange)
+				return
+			}
 			input := settingsTextInput(c.Key("input"), &field.value).
 				Label("编辑" + field.label).
 				Placeholder(field.placeholder).

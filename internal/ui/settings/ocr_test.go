@@ -68,6 +68,33 @@ func TestOCREngineSaveFailure(t *testing.T) {
 	}
 }
 
+func TestOCRCredentialConsole(t *testing.T) {
+	// OCR used to omit the console link, and Baidu translation keys cannot be used for OCR.
+	for _, provider := range []string{config.OCRBaidu, config.OCRTencent, config.OCRVolcengine, config.OCROpenAI} {
+		t.Run(provider, func(t *testing.T) {
+			opened := make(chan string, 1)
+			v := NewView(TabOCR, config.Default(), Actions{
+				OpenOCRKeyPage: func(target string) error { opened <- target; return nil },
+			})
+			defer v.Dispose()
+			tt := ui.NewTester(v.Render, 820, 700)
+			settingsClick(t, tt, "添加在线识别服务")
+			settingsClick(t, tt, "添加 "+config.NewOCRService(provider).DisplayName())
+			settingsClick(t, tt, "前往控制台获取凭证")
+			if got := <-opened; got != provider {
+				t.Fatalf("opened %q, want %q", got, provider)
+			}
+			if provider == config.OCROpenAI {
+				settingsClick(t, tt, "编辑Base URL")
+				tt.Type("relay")
+				if _, ok := tt.Find("前往控制台获取凭证"); ok {
+					t.Fatal("custom OCR endpoint offered OpenAI credentials")
+				}
+			}
+		})
+	}
+}
+
 func TestOnlineOCRSettings(t *testing.T) {
 	// Adding or testing a service must never start uploading screenshot crops.
 	cfg := config.Default()

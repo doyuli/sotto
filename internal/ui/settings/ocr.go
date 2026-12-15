@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/config"
+	"sotto/internal/translate"
 	"sotto/internal/ui/shared"
 	"sotto/internal/usermessage"
 )
@@ -20,6 +21,7 @@ type OCREdit struct {
 }
 
 type ocrEditor struct {
+	magpie   bool
 	edit     OCREdit
 	saving   bool
 	deleting bool
@@ -39,6 +41,9 @@ func (e *ocrEditor) stopProbe() {
 func (v *View) closeOCREditorLocked() {
 	if v.ocrEditor != nil {
 		v.ocrEditor.stopProbe()
+		if v.ocrEditor.edit.Service.Provider == config.OCROpenAI {
+			v.cancelMagpieLocked()
+		}
 	}
 	v.ocrEditor = nil
 }
@@ -48,6 +53,9 @@ func (v *View) editOCR(s config.OCRService) {
 	defer v.mu.Unlock()
 	v.closeOCREditorLocked()
 	v.ocrEditor = &ocrEditor{edit: OCREdit{Service: s}}
+	if _, exists := v.settings.OCR.Find(s.ID); !exists && s.Provider == config.OCROpenAI {
+		v.refreshMagpieLocked()
+	}
 }
 
 func (v *View) renderOCR(c *ui.Context, p settingsPalette, goos string) {
@@ -157,7 +165,7 @@ func ocrServiceHint(s config.OCRService) (summary, action string) {
 
 func (v *View) renderOCRDialog(c *ui.Context, p settingsPalette) {
 	v.mu.Lock()
-	editor, cfg := v.ocrEditor, v.settings.OCR
+	editor, cfg, magpie := v.ocrEditor, v.settings.OCR, v.magpie
 	var draft ocrEditor
 	if editor != nil {
 		draft = *editor
@@ -183,7 +191,7 @@ func (v *View) renderOCRDialog(c *ui.Context, p settingsPalette) {
 	if exists {
 		title = "编辑 " + old.DisplayName()
 	} else if s.ID != "" {
-		title = "添加 " + s.DisplayName()
+		title = "添加 " + (config.OCRService{Provider: s.Provider}).DisplayName()
 	}
 	renderServiceDialog(c.Key("ocr-dialog"), p, title, s.ID == "", closeDialog, func(panelW, maxH float32) {
 		if s.ID == "" {
@@ -200,7 +208,7 @@ func (v *View) renderOCRDialog(c *ui.Context, p settingsPalette) {
 		scrollH := maxH - 178
 		ui.Scroll(c.Key("ocr-fields:" + s.ID)).FillWidth().MaxHeight(max(float32(100), scrollH)).Children(func() {
 			ui.Column(c).FillWidth().Padding(2, 12, 2, 2).Gap(10).Children(func() {
-				v.renderOCRFields(c, p, old, editor, draft)
+				v.renderOCRFields(c, p, old, editor, draft, magpie)
 			})
 		})
 		ui.Box(c).FillWidth().Height(1).Background(p.divider)
@@ -273,7 +281,17 @@ func ocrCredentialLabels(provider string) (string, string) {
 	}
 }
 
-func (v *View) renderOCRFields(c *ui.Context, p settingsPalette, old config.OCRService, editor *ocrEditor, draft ocrEditor) {
+func (e *ocrEditor) useMagpie(gateway translate.MagpieGateway) {
+	s := &e.edit.Service
+	s.BaseURL = gateway.CompatibleURL()
+	if !e.magpie {
+		e.magpie = true
+		e.edit.Secret = translate.MagpieClientID
+		s.Name, s.Model = magpieDefaults(gateway, s.Name, s.Model)
+	}
+}
+
+func (v *View) renderOCRFields(c *ui.Context, p settingsPalette, old config.OCRService, editor *ocrEditor, draft ocrEditor, magpie magpieStatus) {
 	s, busy, exists := draft.edit.Service, draft.saving, old.ID != ""
 	update := func(change func(*OCREdit)) {
 		v.mu.Lock()
@@ -285,35 +303,64 @@ func (v *View) renderOCRFields(c *ui.Context, p settingsPalette, old config.OCRS
 		editor.result = ""
 		change(&editor.edit)
 	}
-	endpointChanged := exists && !old.SameEndpoint(draft.edit.normalized().Service)
-	field := func(label, placeholder, value string, secret bool, set func(*OCREdit, string)) {
-		f := serviceEditorField{label: label, placeholder: placeholder, value: value}
-		if secret {
-			f.credential = label
-			if exists && !endpointChanged {
-				f.placeholder = "已保存凭证时可留空沿用"
-			}
-		}
-		v.renderServiceField(c.Key(label), p, s.ID, f, busy, func(value string) { update(func(e *OCREdit) { set(e, value) }) })
-	}
 	access, secret := ocrCredentialLabels(s.Provider)
+	showConsole := s.Provider != config.OCROpenAI || officialOpenAIEndpoint(s.BaseURL)
+	endpointChanged := exists && !old.SameEndpoint(draft.edit.normalized().Service)
+	field := func(f serviceEditorField, set func(*OCREdit, string)) {
+		v.renderServiceField(c.Key(f.label), p, s.ID, f, busy, func(value string) {
+			update(func(e *OCREdit) { set(e, value) })
+		})
+	}
+	credential := func(label, placeholder, value string, set func(*OCREdit, string)) {
+		f := serviceEditorField{label: label, credential: label, placeholder: placeholder, value: value}
+		if showConsole && (access == "" || label == access) {
+			f.link = consoleCaption
+			f.onLink = func() { v.openKeyPageAsync(v.actions.OpenOCRKeyPage, s.Provider) }
+		}
+		if exists && !endpointChanged {
+			f.placeholder = "已保存凭证时可留空沿用"
+		}
+		field(f, set)
+	}
 	if s.Provider == config.OCROpenAI {
-		field("服务名称", "例如「我的视觉模型」", s.Name, false, func(e *OCREdit, x string) { e.Service.Name = x })
-		field("Base URL", "https://api.openai.com/v1", s.BaseURL, false, func(e *OCREdit, x string) { e.Service.BaseURL = x })
-		field("视觉模型", "支持图片输入的模型 ID", s.Model, false, func(e *OCREdit, x string) { e.Service.Model = x })
+		field(serviceEditorField{label: "服务名称", placeholder: "例如「我的视觉模型」", value: s.Name}, func(e *OCREdit, x string) { e.Service.Name = x })
+		base := serviceEditorField{label: "Base URL", placeholder: "https://api.openai.com/v1", value: s.BaseURL}
+		if !exists && (draft.magpie || draft.edit.Secret == "") {
+			v.magpieLink(&base, magpie, draft.magpie, func() {
+				update(func(*OCREdit) { editor.useMagpie(magpie.gateway) })
+			})
+		}
+		field(base, func(e *OCREdit, value string) {
+			if editor.magpie && e.Secret == translate.MagpieClientID {
+				e.Secret = ""
+			}
+			editor.magpie = false
+			e.Service.BaseURL = value
+		})
+		modelField := serviceEditorField{label: "视觉模型", placeholder: "支持图片输入的模型 ID", value: s.Model}
+		if draft.magpie {
+			modelField.models = magpie.modelsFor(s.BaseURL)
+			modelField.inlineHint = "请选择支持图片输入的模型"
+		}
+		field(modelField, func(e *OCREdit, value string) {
+			if editor.magpie && e.Service.Name == magpieName(e.Service.Model) {
+				e.Service.Name = magpieName(value)
+			}
+			e.Service.Model = value
+		})
 	} else {
 		hint, action := ocrServiceHint(s)
 		if action != "" {
 			hint += " · " + action
 		}
 		settingsDescription(c, hint, p.muted)
-		field(access, "请输入 "+access, draft.edit.Access, true, func(e *OCREdit, x string) { e.Access = x })
+		credential(access, "请输入 "+access, draft.edit.Access, func(e *OCREdit, x string) { e.Access = x })
 	}
 	hint := "请输入 " + secret
 	if s.LocalEndpoint() {
 		hint = "本机服务可留空"
 	}
-	field(secret, hint, draft.edit.Secret, true, func(e *OCREdit, x string) { e.Secret = x })
+	credential(secret, hint, draft.edit.Secret, func(e *OCREdit, x string) { e.Secret = x })
 	if s.Provider == config.OCROpenAI {
 		ui.Column(c).FillWidth().Gap(4).Children(func() {
 			ui.Text(c, "识别提示词（可选）").FontSize(13).FontWeight(500).TextColor(p.fg)

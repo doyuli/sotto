@@ -846,7 +846,7 @@ func TestSettingsConsolePageResultsRespectWindowLifetime(t *testing.T) {
 					Invalidate: func() { invalidations++ },
 				})
 				defer v.Dispose()
-				v.openKeyPageAsync("openai")
+				v.openKeyPageAsync(v.actions.OpenKeyPage, "openai")
 				synctest.Wait()
 				switch outcome {
 				case "detach":
