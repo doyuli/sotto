@@ -88,12 +88,13 @@ type bubble struct {
 	idleTimer      *time.Timer // UI thread only
 
 	// Placement, observed geometry and its reentrancy guard belong to the main thread.
-	placement       *bubblePlacement
-	positionState   bubblePosition
-	adjustingLayout bool
-	keepTop         bool
-	heightAnimation *bubbleHeightAnimation
-	maxHeight       float64 // native logical units; guarded by the manager mutex
+	placement         *bubblePlacement
+	positionState     bubblePosition
+	adjustingLayout   bool
+	keepTop           bool
+	revealAfterLayout bool
+	heightAnimation   *bubbleHeightAnimation
+	maxHeight         float64 // native logical units; guarded by the manager mutex
 }
 
 // Anchor is a DIP screen point to open a bubble beside — a selection's
@@ -245,6 +246,12 @@ func (m *Manager) ShowTask(cfg config.Settings, trigger, text string, anchor *An
 		// Reset geometry and native view state before presenting the reused window.
 		b.stopHeightAnimation()
 		b.win.Hide()
+		// AppKit can show the last drawable scaled to the opening size.
+		// A reused window needs to be on screen to draw its new content.
+		if runtime.GOOS == "darwin" && b.ready {
+			b.win.SetOpacity(0)
+			b.revealAfterLayout = true
+		}
 		b.keepTop = false
 		b.setContentSize(bubbleWidth, bubbleOpeningHeight(trigger, text, status))
 		m.position(b, trigger, anchor)
@@ -598,6 +605,11 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 				m.mu.Unlock()
 				if current {
 					m.resizeToContent(b, measurement)
+					// Only the new session's measured frame can reveal the panel.
+					if b.revealAfterLayout {
+						b.revealAfterLayout = false
+						b.win.SetOpacity(1)
+					}
 				}
 			})
 		},
