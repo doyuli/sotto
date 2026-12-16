@@ -672,6 +672,24 @@ html:has(dialog[open]) {
 .platform-download:active {
   transform: none;
 }
+.extension-download {
+  display: inline-block;
+  margin-top: 8px;
+  padding: 6px;
+  font-size: 13px;
+}
+.extension-download,
+.explain a {
+  color: var(--accent-text);
+  text-underline-offset: 3px;
+}
+.extension-download:hover,
+.explain a {
+  text-decoration: underline;
+}
+.explain a {
+  white-space: nowrap;
+}
 @media (max-width: 550px) {
   .platform-download {
     width: min(44vw, 194px);
@@ -740,6 +758,10 @@ html:has(dialog[open]) {
   color: var(--sub);
   font-size: 15px;
   line-height: 1.95;
+}
+.intro p + p {
+  margin-top: 12px;
+  text-wrap: balance;
 }
 .intro small {
   color: var(--eyebrow);
@@ -936,6 +958,9 @@ header .icon {
 }
 .explain .caption {
   display: inline;
+}
+.explain p {
+  margin: 6px 0 0;
 }
 .note summary {
   padding: 12px 0;

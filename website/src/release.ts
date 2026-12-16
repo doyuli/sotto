@@ -9,6 +9,7 @@ export const platforms = [
     id: "mac",
     label: "macOS",
     requirements: "14+ · Apple 芯片",
+    extension: { name: "PopClip", url: base + "Sotto.popclipextz" },
     files: [
       {
         id: "mac-arm64",
@@ -21,6 +22,7 @@ export const platforms = [
     id: "win",
     label: "Windows",
     requirements: "10 / 11",
+    extension: { name: "SnipDo", url: base + "Sotto.pbar" },
     files: [
       {
         id: "win-x64",

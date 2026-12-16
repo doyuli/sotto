@@ -130,6 +130,12 @@ export default function Translation() {
         <button id="repeat" hidden={!picked()} onClick={() => reset(mode())}>
           再试一次
         </button>
+        <Show when={mode().id === "selection"}>
+          <p>
+            用 SnipDo 或 PopClip 划词？<a href="#download-area">安装 Sotto 扩展</a>
+            ，直接从工具栏翻译。
+          </p>
+        </Show>
       </div>
     </>
   );

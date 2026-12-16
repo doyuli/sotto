@@ -32,4 +32,4 @@ bun run preview
 
 构建时需要用到仓库根目录下的 `resources/icons/app/` 和 `package.json`。
 
-`src/release.ts` 根据桌面应用的版本号生成下载链接，发布官网前请确认对应版本的 GitHub Release 已包含安装包。
+`src/release.ts` 根据桌面应用的版本号生成下载链接，发布官网前请确认对应版本的 GitHub Release 已包含安装包和划词扩展（`Sotto.popclipextz`、`Sotto.pbar`）。

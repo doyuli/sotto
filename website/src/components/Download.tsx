@@ -10,7 +10,7 @@ export default function Download(props: { hero?: boolean }) {
   });
   return (
     <div class="downloads">
-      {platforms.map(({ id, label, requirements, files }) => {
+      {platforms.map(({ id, label, requirements, files, extension }) => {
         const details = id === "win"
           ? requirements + " · " + files.map((file) => file.label).join("、")
           : requirements;
@@ -49,10 +49,14 @@ export default function Download(props: { hero?: boolean }) {
                 <DownloadIcon class="download-arrow" aria-hidden="true" />
               )}
             </a>
-            {props.hero && (
+            {props.hero ? (
               <small>
                 {label} {details}
               </small>
+            ) : (
+              <a class="extension-download" href={extension.url}>
+                下载 {extension.name} 扩展
+              </a>
             )}
           </div>
         );

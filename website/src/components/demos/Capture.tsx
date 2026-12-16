@@ -9,6 +9,7 @@ export default function Capture() {
         <p>
           图片里的外文、视频里的字幕，框选后就能翻译。只想提取原文时，用「截图识字」，按回车即可复制。
         </p>
+        <p>也可以接入云端 OCR 或自己的 AI 视觉模型。</p>
       </div>
       <div class="scan">
         <div class="poster">

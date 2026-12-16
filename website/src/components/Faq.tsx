@@ -1,8 +1,13 @@
 const faqs = [
   {
-    question: "截图里的文字在哪里识别？",
+    question: "截图会上传吗？",
     answer:
-      "默认在本机识别，Windows 使用 PP-OCR，macOS 使用 Apple Vision。在「设置 → 文字识别」中启用在线识别后，截图识字和截图翻译会把确认框选的图片发送给所选服务。",
+      "默认在本机识别，截图不会上传。选用在线识别后，截图识字和截图翻译都会将你确认框选的图片发送给所选服务，可能产生费用。",
+  },
+  {
+    question: "支持哪些文字识别引擎？",
+    answer:
+      "Windows 默认使用 PP-OCR，可切换到 Windows OCR。macOS 默认使用 Apple Vision。在「设置 → 文字识别」中，你还可以接入兼容 OpenAI 接口的视觉模型，或使用百度、腾讯云和火山引擎的 OCR 服务。",
   },
   {
     question: "从 PDF 复制的文字总是断行，怎么办？",
