@@ -41,6 +41,7 @@ func prepare(_ string, _ bool, protectClipboard bool) (func(context.Context) (Se
 		}
 		var source winEdit
 		var capture chan Selection
+		var standardEdit bool
 		switch class {
 		case "ConsoleWindowClass", "mintty", "CASCADIA_HOSTING_WINDOW_CLASS":
 			// Terminal selections are for copying, not editing.
@@ -50,8 +51,11 @@ func prepare(_ string, _ bool, protectClipboard bool) (func(context.Context) (Se
 			if wantsReplacement(ctx) {
 				capture = make(chan Selection, 1)
 			}
-			if style, _, known := source.editStyle(); known && style&editStylePassword != 0 {
-				return Selection{}, ErrProtectedSelection
+			if style, enabled, known := source.editStyle(); known {
+				if style&editStylePassword != 0 {
+					return Selection{}, ErrProtectedSelection
+				}
+				standardEdit = enabled
 			}
 		}
 		sel, err := grabUIAFrom(ctx, pid, capture)
@@ -59,23 +63,22 @@ func prepare(_ string, _ bool, protectClipboard bool) (func(context.Context) (Se
 			return Selection{}, fmt.Errorf("foreground after UIA: %w", sourceErr)
 		}
 		var native editSelection
-		if sel.Text == "" && !errors.Is(err, ErrProtectedSelection) {
-			var editErr error
-			native, editErr = source.selectedEditText()
-			if editErr != nil {
-				return Selection{}, editErr
+		if standardEdit && sel.Text == "" && !errors.Is(err, ErrProtectedSelection) {
+			native, err = source.readEditFallback(ctx)
+			if err != nil {
+				return Selection{}, err
 			}
 			if native.text != "" {
 				if sourceErr := check(ctx); sourceErr != nil {
 					return Selection{}, sourceErr
 				}
-				sel.Text, sel.Via, err = native.text, "edit", nil
+				sel.Text, sel.Via = native.text, "edit"
 				logSelection(ctx, "edit hit=range")
 			}
 		}
 		if err == nil && sel.Text != "" {
 			if capture != nil {
-				sel.Replacement = source.replacement(sel, native)
+				sel.Replacement = source.replacement(ctx, sel, native)
 			}
 			return sel, nil
 		}
@@ -87,7 +90,7 @@ func prepare(_ string, _ bool, protectClipboard bool) (func(context.Context) (Se
 		if err == nil && capture != nil {
 			copied.uiaLocation, copied.uiaOrigin = sel.uiaLocation, sel.uiaOrigin
 			copied.uiaReplacementBlocked = sel.uiaReplacementBlocked
-			copied.Replacement = source.replacement(copied, editSelection{})
+			copied.Replacement = source.replacement(ctx, copied, editSelection{})
 			logSelection(ctx, "clipboard replacement pending=%t", copied.Replacement != nil)
 		}
 		return copied, err

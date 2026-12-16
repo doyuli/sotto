@@ -225,7 +225,11 @@ func readAX(ctx context.Context, s macSource, target *macReplacementTarget) (sel
 			if node == focus && target != nil {
 				selected = &target.span
 			}
-			return readAXElementSelection(ctx, node, &outcome, selected)
+			sel, err := readAXElementSelection(ctx, node, &outcome, selected)
+			if err == nil && outcome == "range" {
+				hit = "range"
+			}
+			return sel, err
 		}
 		sel, err = read(ctx, focus)
 		if err != errTrySelectionParent {
@@ -328,19 +332,29 @@ type axTextRange struct {
 	location, length int64
 }
 
-func axSelectedRange(node uintptr) (span axTextRange, ok bool) {
+// The caller owns the returned AXValue. A valid zero-length range is a
+// caret, which replacement must distinguish from an unavailable attribute.
+func copyAXSelectedRange(node uintptr) (uintptr, axTextRange) {
 	var value uintptr
-	if axAttribute(node, macnative.String("AXSelectedTextRange"), &value) != 0 || value == 0 {
-		return span, false
+	code := axAttribute(node, macnative.String("AXSelectedTextRange"), &value)
+	if value == 0 {
+		return 0, axTextRange{}
 	}
-	defer cfRelease(value)
-	return decodeAXRange(value)
+	var span axTextRange
+	if code == 0 && cfTypeID(value) == axValueID() && axValueType(value) == axRangeValueType &&
+		axValue(value, axRangeValueType, unsafe.Pointer(&span)) && span.location >= 0 && span.length >= 0 {
+		return value, span
+	}
+	cfRelease(value)
+	return 0, axTextRange{}
 }
 
-func decodeAXRange(value uintptr) (span axTextRange, ok bool) {
-	ok = cfTypeID(value) == axValueID() && axValueType(value) == axRangeValueType &&
-		axValue(value, axRangeValueType, unsafe.Pointer(&span)) && span.location >= 0 && span.length >= 0
-	return span, ok
+func axSelectedRange(node uintptr) (axTextRange, bool) {
+	value, span := copyAXSelectedRange(node)
+	if value != 0 {
+		cfRelease(value)
+	}
+	return span, value != 0
 }
 
 func readAXElementSelection(ctx context.Context, node uintptr, outcome *string, span *axTextRange) (Selection, error) {
@@ -357,73 +371,73 @@ func readAXElementSelection(ctx context.Context, node uintptr, outcome *string, 
 	if err := ctx.Err(); err != nil {
 		return Selection{}, err
 	}
-	if code == 0 || code == axAttributeUnsupported || code == axNoValue {
-		sel, err := axSelectionWithRange(ctx, node, text, span)
-		if err != nil || sel.Text != "" {
-			return sel, err
+	if code != 0 && code != axAttributeUnsupported && code != axNoValue {
+		*outcome = "miss"
+		return Selection{}, ErrNoSelection
+	}
+	value, r := copyAXSelectedRange(node)
+	if value != 0 {
+		defer cfRelease(value)
+	}
+	if text == "" && r.length > 0 {
+		var err error
+		text, err = axTextForSelection(ctx, node, value, r)
+		if err != nil {
+			return Selection{}, err
+		}
+		if text != "" {
+			*outcome = "range"
 		}
 	}
-	switch code {
-	case axAttributeUnsupported, axNoValue:
+	if text != "" {
+		sel := Selection{Text: text, Via: "ax"}
+		if r.length > 0 {
+			if span != nil {
+				*span = r
+			}
+			sel.Rect, sel.HasRect = axSelectionBounds(node, value)
+		}
+		return sel, nil
+	}
+	if code != 0 {
 		*outcome = "attribute_missing"
 		return Selection{}, errTrySelectionParent
-	case 0:
-		// An explicit empty selection can be an insertion point. Keep the
-		// existing copy fallback instead of taking an unrelated parent range.
-		*outcome = "empty"
-	default:
-		*outcome = "miss"
 	}
+	// An explicit empty selection can be an insertion point. Keep the
+	// existing copy fallback instead of taking an unrelated parent range.
+	*outcome = "empty"
 	return Selection{}, ErrNoSelection
 }
 
-// Some editors expose only the selected range. Reuse the same AXValue for
-// text and bounds so a later selection cannot supply a different rectangle.
-func axSelectionWithRange(ctx context.Context, node uintptr, text string, selected *axTextRange) (Selection, error) {
-	sel := Selection{Text: text, Via: "ax"}
-	var span uintptr
-	if axAttribute(node, macnative.String("AXSelectedTextRange"), &span) != 0 || span == 0 {
-		return sel, nil
+// AXStringForRange reads the requested offsets even if they are no longer
+// selected. Check for a changed range before accepting text or trying copy.
+func axTextForSelection(ctx context.Context, node, span uintptr, expected axTextRange) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
-	defer cfRelease(span)
-	r, ok := decodeAXRange(span)
-	if !ok || r.length == 0 {
-		return sel, nil
+	var value uintptr
+	code := axParameter(node, macnative.String("AXStringForRange"), span, &value)
+	if value != 0 {
+		defer cfRelease(value)
 	}
-	if text == "" {
-		if err := ctx.Err(); err != nil {
-			return Selection{}, err
-		}
-		var value uintptr
-		code := axParameter(node, macnative.String("AXStringForRange"), span, &value)
-		if value != 0 {
-			defer cfRelease(value)
-		}
-		if code != 0 || value == 0 || cfTypeID(value) != cfStringID() {
-			return Selection{}, nil
-		}
-		text = macnative.GoString(objc.ID(value))
-		if int64(utf16Length(text)) != r.length {
-			return Selection{}, nil
-		}
-		if err := ctx.Err(); err != nil {
-			return Selection{}, err
-		}
-		current, ok := axSelectedRange(node)
-		if !ok {
-			return Selection{}, nil
-		}
-		if current != r {
-			return Selection{}, ErrSourceChanged
-		}
-		sel.Text = text
-		logSelection(ctx, "ax hit=range")
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
-	if selected != nil {
-		*selected = r
+	current, ok := axSelectedRange(node)
+	if !ok {
+		return "", nil
 	}
-	sel.Rect, sel.HasRect = axSelectionBounds(node, span)
-	return sel, nil
+	if current != expected {
+		return "", ErrSourceChanged
+	}
+	if code != 0 || value == 0 || cfTypeID(value) != cfStringID() {
+		return "", nil
+	}
+	text := macnative.GoString(objc.ID(value))
+	if int64(utf16Length(text)) != expected.length {
+		return "", nil
+	}
+	return text, nil
 }
 
 func axSelectionBounds(node, span uintptr) (Rect, bool) {

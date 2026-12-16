@@ -25,22 +25,30 @@ func TestMacRangeFallback(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
 		length       int64
-		text         string
+		text, direct string
 		move, secure bool
 		want         string
 		wantErr      error
 	}{
+		{name: "direct text wins", length: 3, direct: "abc", want: "abc"},
 		{name: "range", length: 3, text: "🙂字", want: "🙂字"},
 		{name: "caret", want: "copy"},
 		{name: "unsupported", length: 3, want: "copy"},
 		{name: "partial", length: 3, text: "🙂", want: "copy"},
 		{name: "moved", length: 3, text: "🙂字", move: true, wantErr: ErrSourceChanged},
+		{name: "moved and partial", length: 3, text: "🙂", move: true, wantErr: ErrSourceChanged},
+		{name: "moved and unreadable", length: 3, move: true, wantErr: ErrSourceChanged},
 		{name: "secure", length: 3, secure: true, wantErr: ErrProtectedSelection},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := axTextRange{location: 5, length: tc.length}
 			axAttribute = func(_ uintptr, key objc.ID, value *uintptr) int32 {
 				switch macnative.GoString(key) {
+				case "AXSelectedText":
+					if tc.direct != "" {
+						*value = cfRetainAX(uintptr(macnative.String(tc.direct)))
+						return 0
+					}
 				case "AXSubrole":
 					if tc.secure {
 						*value = cfRetainAX(uintptr(macnative.String("AXSecureTextField")))
@@ -54,8 +62,8 @@ func TestMacRangeFallback(t *testing.T) {
 			}
 			axParameter = func(_ uintptr, key objc.ID, _ uintptr, value *uintptr) int32 {
 				if macnative.GoString(key) == "AXStringForRange" {
-					if tc.secure || tc.length == 0 {
-						t.Fatal("requested text from a protected or empty range")
+					if tc.secure || tc.length == 0 || tc.direct != "" {
+						t.Fatal("unnecessary AXStringForRange query")
 					}
 					if tc.move {
 						r.location++

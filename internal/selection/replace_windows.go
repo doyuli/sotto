@@ -4,6 +4,7 @@ package selection
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"runtime"
 	"strings"
@@ -145,10 +146,10 @@ func (e winEdit) selectionOffsets() (start, end uint32, ok bool) {
 
 // Read-only Edit controls can still supply text. Never send WM_GETTEXT to
 // a password field, an unrelated control, or a custom editor.
-func (e winEdit) selectedEditText() (editSelection, error) {
+func (e winEdit) readEditFallback(ctx context.Context) (editSelection, error) {
 	style, enabled, known := e.editStyle()
 	if !known {
-		return editSelection{}, nil
+		return editSelection{}, ErrSourceChanged
 	}
 	if style&editStylePassword != 0 {
 		return editSelection{}, ErrProtectedSelection
@@ -160,22 +161,35 @@ func (e winEdit) selectedEditText() (editSelection, error) {
 	if !e.focusedControl() {
 		return editSelection{}, ErrSourceChanged
 	}
-	sel, _, err := readEditRange(e.selectionOffsets, e.readText)
+	sel, content, err := readEditRange(ctx, e.selectionOffsets, e.readText)
 	if !e.focusedControl() {
 		return editSelection{}, ErrSourceChanged
+	}
+	if wantsReplacement(ctx) && style&editStyleReadOnly == 0 {
+		sel.fingerprint(content)
 	}
 	return sel, err
 }
 
-func (e winEdit) readSelection() (editSelection, []uint16) {
-	if _, ok := e.style(); !ok {
-		return editSelection{}, nil
+// Only replacement needs a digest of the entire field. The button never
+// retains the unselected text.
+func (sel *editSelection) fingerprint(content []uint16) {
+	if len(content) != 0 {
+		bytes := unsafe.Slice((*byte)(unsafe.Pointer(unsafe.SliceData(content))), 2*len(content))
+		sel.digest = sha256.Sum256(bytes)
 	}
-	sel, content, _ := readEditRange(e.selectionOffsets, e.readText)
-	return sel, content
 }
 
-func (e winEdit) replacement(original Selection, native editSelection) *Replacement {
+func (e winEdit) readReplacementRange(ctx context.Context) (editSelection, []uint16, error) {
+	if _, ok := e.style(); !ok {
+		return editSelection{}, nil, nil
+	}
+	sel, content, err := readEditRange(ctx, e.selectionOffsets, e.readText)
+	sel.fingerprint(content)
+	return sel, content, err
+}
+
+func (e winEdit) replacement(ctx context.Context, original Selection, native editSelection) *Replacement {
 	if e.thread == 0 || original.Text == "" || original.uiaReplacementBlocked {
 		return nil
 	}
@@ -184,7 +198,12 @@ func (e winEdit) replacement(original Selection, native editSelection) *Replacem
 	}
 	if native.text == "" {
 		if e.focusedControl() && sameForeground(e.window, e.pid) {
-			native, _ = e.readSelection()
+			var err error
+			native, _, err = e.readReplacementRange(ctx)
+			if err != nil {
+				// Never turn a moved range into an unverified paste target.
+				return nil
+			}
 		}
 	} else if _, writable := e.style(); !writable {
 		// A readable Edit may still require the existing paste path.
@@ -276,7 +295,10 @@ func (e winEdit) replace(ctx context.Context, sel editSelection, text string) er
 	if err != nil {
 		return err
 	}
-	current, content := e.readSelection()
+	current, content, err := e.readReplacementRange(ctx)
+	if err != nil {
+		return err
+	}
 	if current != sel || threadFocus(e.thread) != e.control || !sameForeground(e.window, e.pid) {
 		return ErrSourceChanged
 	}
