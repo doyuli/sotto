@@ -308,22 +308,25 @@ func (v *View) renderOCRFields(c *ui.Context, p settingsPalette, old config.OCRS
 	showConsole := s.Provider != config.OCROpenAI || officialOpenAIEndpoint(s.BaseURL)
 	normalized := draft.edit.normalized().Service
 	endpointChanged := exists && !old.SameEndpoint(normalized)
+	local := s.Provider == config.OCROpenAI && normalized.LocalEndpoint()
 	field := func(f serviceEditorField, set func(*OCREdit, string)) {
 		v.renderServiceField(c.Key(f.label), p, s.ID, f, busy, func(value string) {
 			update(func(e *OCREdit) { set(e, value) })
 		})
 	}
-	credential := func(label, value string, optional bool, set func(*OCREdit, string)) {
-		f := serviceEditorField{label: label, credential: label, optional: optional, placeholder: "请输入 " + label, value: value}
-		if optional {
+	credential := func(label, value string, set func(*OCREdit, string)) {
+		f := serviceEditorField{label: label, credential: label, optional: local, value: value}
+		switch {
+		case exists && !endpointChanged:
+			f.placeholder = "已保存凭证时可留空沿用"
+		case local:
 			f.placeholder = "仅在本机服务需要认证时填写"
+		default:
+			f.placeholder = "请输入 " + label
 		}
 		if showConsole && (access == "" || label == access) {
 			f.link = consoleCaption
 			f.onLink = func() { v.openKeyPageAsync(v.actions.OpenOCRKeyPage, s.Provider) }
-		}
-		if exists && !endpointChanged {
-			f.placeholder = "已保存凭证时可留空沿用"
 		}
 		field(f, set)
 	}
@@ -359,9 +362,9 @@ func (v *View) renderOCRFields(c *ui.Context, p settingsPalette, old config.OCRS
 			hint += " · " + action
 		}
 		settingsDescription(c, hint, p.muted)
-		credential(access, draft.edit.Access, false, func(e *OCREdit, x string) { e.Access = x })
+		credential(access, draft.edit.Access, func(e *OCREdit, x string) { e.Access = x })
 	}
-	credential(secret, draft.edit.Secret, normalized.LocalEndpoint(), func(e *OCREdit, x string) { e.Secret = x })
+	credential(secret, draft.edit.Secret, func(e *OCREdit, x string) { e.Secret = x })
 	if s.Provider == config.OCROpenAI {
 		ui.Column(c).FillWidth().Gap(4).Children(func() {
 			hint := renderServiceFieldLabel(c, p, "识别提示词", true)

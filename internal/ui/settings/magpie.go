@@ -100,7 +100,8 @@ func (v *View) renderMagpieOptions(c *ui.Context, p settingsPalette, saved confi
 
 	model := draftValue(draft.model, saved.Model)
 	models := status.gateway.Models
-	if status.requestedPort != saved.Port {
+	// A pending port edit has no catalog until the new gateway is discovered.
+	if draft.port != nil || status.requestedPort != saved.Port {
 		models = nil
 	}
 	autoModel := len(models) == 1
@@ -115,13 +116,16 @@ func (v *View) renderMagpieOptions(c *ui.Context, p settingsPalette, saved confi
 					if id != "" {
 						return id
 					}
+					if draft.port != nil {
+						return "保存端口后刷新模型"
+					}
 					if autoModel {
 						return "自动 · " + models[1]
 					}
 					return "选择模型"
 				}, selectOptions{
 					label: "选择 Magpie 模型", popup: "Magpie 模型选项", width: 176,
-					disabled: locked || draft.port != nil || len(models) == 0,
+					disabled: locked || len(models) == 0,
 				}, func(id string) {
 					v.editServiceModel("magpie", id)
 				}).DescribedBy(hint)

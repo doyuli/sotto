@@ -1,9 +1,9 @@
 package settings
 
 import (
-	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 
@@ -365,21 +365,23 @@ func addServiceHint(svc string, stored []string) string {
 	if svc == "magpie" {
 		return "本地网关服务"
 	}
-	fields := serviceCredentialFields[svc]
-	for _, field := range fields {
+	var required []string
+	for _, field := range credentialFieldsFor(svc) {
+		if field.optional {
+			continue
+		}
 		if slices.Contains(stored, field.name) {
 			return "凭证待补全"
 		}
+		required = append(required, field.label)
 	}
 	switch {
-	case len(fields) == 0:
+	case len(required) == 0:
 		return ""
 	case svc == "volcengine":
 		return "需 Access Key 与密钥"
-	case len(fields) == 1:
-		return "需 " + fields[0].label
 	default:
-		return fmt.Sprintf("需 %s 与 %s", fields[0].label, fields[1].label)
+		return "需 " + strings.Join(required, " 与 ")
 	}
 }
 

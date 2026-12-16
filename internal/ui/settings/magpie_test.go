@@ -122,6 +122,35 @@ func TestSettingsMagpieFirstKeepsLayoutDuringDiscovery(t *testing.T) {
 	assertServiceColumnsStayInPlace(t, tt, before, "after Magpie discovery")
 }
 
+func TestMagpieAutoModelFollowsPort(t *testing.T) {
+	// A new port used to inherit the old gateway's automatic model and optional hint.
+	v := NewView(TabServices, config.Default(), Actions{
+		DiscoverMagpie: func(context.Context, int) (translate.MagpieGateway, error) {
+			return translate.MagpieGateway{Port: 3425, Models: []string{"group/only"}}, nil
+		},
+	})
+	defer v.Dispose()
+	v.AttachWindow()
+	tt := ui.NewTester(v.Render, 980, 700)
+	waitMagpieDiscovery(t, v, tt)
+	settingsClick(t, tt, "Magpie")
+	settingsClick(t, tt, "编辑连接")
+	checkAuto := func(want bool) {
+		t.Helper()
+		picker, ok := tt.AccessByRole(ui.RolePopUpButton, "选择 Magpie 模型")
+		if !ok || slices.Contains(picker.DescribedBy, "选填") != want || tt.HasText("自动 · group/only") != want {
+			t.Fatalf("automatic model should follow the current port, want auto=%v, hints=%v", want, picker.DescribedBy)
+		}
+	}
+	checkAuto(true)
+	settingsClick(t, tt, "编辑端口")
+	tt.Type("4425")
+	checkAuto(false)
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Key(0, ui.KeyBackspace)
+	checkAuto(true)
+}
+
 func TestSettingsMagpieRefreshKeepsDraft(t *testing.T) {
 	// Losing an auto-discovered gateway used to hide its unsaved edits and the retry button.
 	results := make(chan error, 1)
