@@ -2907,6 +2907,14 @@ func TestSettingsAddCatalogShowsCredentialStatusAndRetry(t *testing.T) {
 	}
 }
 
+func assertServiceFieldOptional(t *testing.T, tt *ui.Tester, label string, want bool) {
+	t.Helper()
+	field, ok := tt.AccessByRole(ui.RoleTextField, label)
+	if !ok || slices.Contains(field.DescribedBy, "选填") != want {
+		t.Fatalf("%s found=%v, hints=%v, want optional=%v", label, ok, field.DescribedBy, want)
+	}
+}
+
 func TestServiceSaveRequiresValidPrompt(t *testing.T) {
 	// The form used to offer Save even when the active mode could not be persisted.
 	for _, adding := range []bool{false, true} {
@@ -2938,6 +2946,7 @@ func TestServiceSaveRequiresValidPrompt(t *testing.T) {
 				}
 			}
 			settingsClick(t, tt, "自定义模式")
+			assertServiceFieldOptional(t, tt, "编辑自定义提示词", false)
 			checkSave(false)
 			settingsClick(t, tt, "编辑自定义提示词")
 			tt.Type("   ")
@@ -2948,6 +2957,7 @@ func TestServiceSaveRequiresValidPrompt(t *testing.T) {
 			tt.Key(0, ui.KeyBackspace)
 			checkSave(false)
 			settingsClick(t, tt, "总结模式")
+			assertServiceFieldOptional(t, tt, "编辑总结补充指令", true)
 			checkSave(true)
 		})
 	}

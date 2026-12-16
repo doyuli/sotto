@@ -95,6 +95,25 @@ func TestOCRCredentialConsole(t *testing.T) {
 	}
 }
 
+func TestOCRKeyRequirementFollowsAddress(t *testing.T) {
+	// A placeholder alone hid the local key exemption once the user typed a key.
+	v := NewView(TabOCR, config.Default(), Actions{})
+	defer v.Dispose()
+	tt := ui.NewTester(v.Render, 820, 700)
+	settingsClick(t, tt, "添加在线识别服务")
+	settingsClick(t, tt, "添加 OpenAI 兼容视觉模型")
+	settingsClick(t, tt, "编辑API Key")
+	tt.Type("example")
+	assertServiceFieldOptional(t, tt, "编辑API Key", false)
+	settingsClick(t, tt, "编辑Base URL")
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type(" http://127.0.0.1:3425/v1/ ")
+	assertServiceFieldOptional(t, tt, "编辑API Key", true)
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("https://example.com/v1")
+	assertServiceFieldOptional(t, tt, "编辑API Key", false)
+}
+
 func TestOnlineOCRSettings(t *testing.T) {
 	// Adding or testing a service must never start uploading screenshot crops.
 	cfg := config.Default()

@@ -95,7 +95,7 @@ func (v *View) renderMagpieOptions(c *ui.Context, p settingsPalette, saved confi
 		placeholder += " · " + strconv.Itoa(status.gateway.Port)
 	}
 	v.renderServiceField(c.Key("port"), p, "magpie", serviceEditorField{
-		label: "端口", placeholder: placeholder, value: port,
+		label: "端口", optional: true, placeholder: placeholder, value: port,
 	}, locked, v.editMagpiePort)
 
 	model := draftValue(draft.model, saved.Model)
@@ -103,18 +103,19 @@ func (v *View) renderMagpieOptions(c *ui.Context, p settingsPalette, saved confi
 	if status.requestedPort != saved.Port {
 		models = nil
 	}
-	if len(models) == 1 {
+	autoModel := len(models) == 1
+	if autoModel {
 		models = append([]string{""}, models...)
 	}
 	ui.Column(c.Key("model")).FillWidth().Gap(5).Children(func() {
-		ui.Text(c, "模型").FontSize(13).FontWeight(500).TextColor(p.fg)
+		hint := renderServiceFieldLabel(c, p, "模型", autoModel)
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
 				renderSelect(c.Key("picker"), p, model, models, func(id string) string {
 					if id != "" {
 						return id
 					}
-					if len(models) == 2 && models[0] == "" {
+					if autoModel {
 						return "自动 · " + models[1]
 					}
 					return "选择模型"
@@ -123,7 +124,7 @@ func (v *View) renderMagpieOptions(c *ui.Context, p settingsPalette, saved confi
 					disabled: locked || draft.port != nil || len(models) == 0,
 				}, func(id string) {
 					v.editServiceModel("magpie", id)
-				})
+				}).DescribedBy(hint)
 			})
 			p.button(c.Key("refresh"), "刷新", locked || draft.port != nil || status.cancel != nil, v.refreshMagpieAsync).Label("刷新 Magpie 模型")
 		})

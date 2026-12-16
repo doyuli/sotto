@@ -78,7 +78,7 @@ func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc stri
 			namePlaceholder = "OpenAI"
 		}
 		v.renderServiceField(c.Key("name"), p, svc, serviceEditorField{
-			label: "服务名称", help: "显示在左侧列表、译文卡片与历史记录中",
+			label: "服务名称", optional: true, help: "显示在左侧列表、译文卡片与历史记录中",
 			placeholder: namePlaceholder, value: nameValue,
 		}, locked, func(value string) { v.editServiceName(svc, value) })
 
@@ -88,7 +88,7 @@ func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc stri
 			console = "openai"
 		}
 		base := serviceEditorField{
-			label: "Base URL", help: "OpenAI 兼容接口地址，如 " + config.DefaultOpenAIBaseURL,
+			label: "Base URL", optional: svc == "openai", help: "留空使用 " + config.DefaultOpenAIBaseURL,
 			placeholder: config.DefaultOpenAIBaseURL, value: baseValue,
 		}
 		if svc != "openai" {
@@ -112,7 +112,7 @@ func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc stri
 		if def := defaultServiceSettings.Model(svc); def != nil {
 			placeholder = *def
 		}
-		field := serviceEditorField{label: "模型", help: "留空恢复默认模型", placeholder: placeholder, value: value}
+		field := serviceEditorField{label: "模型", optional: !draft.magpie, help: "留空恢复默认模型", placeholder: placeholder, value: value}
 		if draft.magpie {
 			field.help, field.placeholder = "", "请输入模型 ID"
 			field.models = magpie.modelsFor(draftValue(draft.baseURL, ""))
@@ -125,8 +125,9 @@ func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc stri
 		edit := draft.credentials[field.name]
 		value := edit.value
 		help := ""
-		if field.name == keys.AzureRegion {
-			help = "可选，全局资源留空"
+		optional := field.name == keys.AzureRegion
+		if optional {
+			help = "全局资源请留空"
 		} else if isStored {
 			help = "凭证已加密保存在系统密钥环中"
 		}
@@ -143,7 +144,7 @@ func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc stri
 			onConsole = func() { v.openKeyPageAsync(v.actions.OpenKeyPage, console) }
 		}
 		v.renderServiceField(c.Key(field.name), p, svc, serviceEditorField{
-			credential: field.name, label: field.label, help: help, placeholder: placeholder, value: value,
+			credential: field.name, label: field.label, optional: optional, help: help, placeholder: placeholder, value: value,
 			stored: isStored, remove: edit.remove, link: consoleCaption, onLink: onConsole,
 		}, locked, func(value string) { v.editServiceCredential(svc, field.name, value) })
 	}
@@ -159,13 +160,25 @@ type serviceEditorField struct {
 	credential, label, help, placeholder, value string
 	link                                        string
 	onLink                                      func()
-	stored, remove                              bool
+	optional, stored, remove                    bool
+}
+
+func renderServiceFieldLabel(c *ui.Context, p settingsPalette, label string, optional bool) ui.Element {
+	var hint ui.Element
+	ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+		ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(p.fg).SingleLine().Ellipsis("…")
+		if optional {
+			hint = ui.Text(c, "选填").FontSize(12).TextColor(p.muted).SingleLine()
+		}
+	})
+	return hint
 }
 
 func (v *View) renderServiceField(c *ui.Context, p settingsPalette, svc string, field serviceEditorField, locked bool, onChange func(string)) {
 	ui.Column(c).FillWidth().Gap(4).Children(func() {
+		var hint ui.Element
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Children(func() {
-			ui.Text(c, field.label).FontSize(13).FontWeight(500).TextColor(p.fg)
+			hint = renderServiceFieldLabel(c, p, field.label, field.optional)
 			if field.inlineHint != "" || field.onLink != nil {
 				ui.Spacer(c)
 			}
@@ -189,7 +202,7 @@ func (v *View) renderServiceField(c *ui.Context, p settingsPalette, svc string, 
 				return
 			}
 			input := settingsTextInput(c.Key("input"), &field.value).
-				Label("编辑" + field.label).
+				Label("编辑" + field.label).DescribedBy(hint).
 				Placeholder(field.placeholder).
 				PlaceholderColor(p.placeholder).
 				Disabled(locked).

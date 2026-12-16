@@ -89,16 +89,18 @@ func (v *View) renderPrompt(c *ui.Context, p settingsPalette, id string, saved c
 		}
 		// Reserve the same header and editing area for every mode, including long templates.
 		var template string
+		var hint ui.Element
 		header := ui.Row(c.Key("title:" + string(prompt.Mode))).FillWidth().Height(22).AlignItems(ui.Center)
 		header.Children(func() {
-			ui.Text(c, title).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").FontSize(13).FontWeight(500).TextColor(p.fg)
+			hint = renderServiceFieldLabel(c, p, title, prompt.Mode != config.Custom)
 			if prompt.Mode == config.Custom {
+				ui.Spacer(c)
 				open := ui.Local(header, "templates", func() bool { return false })
 				template = promptTemplateMenu(c.Key("templates"), p, open, locked)
 			}
 		})
 		value := prompt.ActiveText()
-		input := promptTextArea(c.Key("editor:"+string(prompt.Mode)), p, title, value, prompt.Mode, locked)
+		input := promptTextArea(c.Key("editor:"+string(prompt.Mode)), p, title, value, prompt.Mode, locked).DescribedBy(hint)
 		if template != "" && !locked {
 			// Replacing a draft from the menu should be undoable in one step.
 			input.ReplaceText(0, math.MaxInt, template).Focus()

@@ -16,7 +16,7 @@ type selectOptions struct {
 	disabled                    bool
 }
 
-func renderSelect[T comparable](c *ui.Context, p settingsPalette, current T, options []T, labelOf func(T) string, opts selectOptions, onChange func(T)) {
+func renderSelect[T comparable](c *ui.Context, p settingsPalette, current T, options []T, labelOf func(T) string, opts selectOptions, onChange func(T)) ui.Element {
 	selected := current
 	parts := ui.SelectBase(c, &selected)
 	trigger := parts.Trigger.Label(opts.label).Disabled(opts.disabled).MinWidth(opts.width)
@@ -58,6 +58,7 @@ func renderSelect[T comparable](c *ui.Context, p settingsPalette, current T, opt
 			}
 		})
 	})
+	return trigger
 }
 
 func (p settingsPalette) buttonStyle() shared.ButtonStyle {
