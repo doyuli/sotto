@@ -16,10 +16,9 @@ import (
 // simulated copy for the rest: Excel's grid, PDF readers, and the
 // Chromium-based apps whose UIA answers empty even with a selection
 // made. An empty UIA answer is not trusted: several of those apps expose
-// a TextPattern that reports no selection while one exists. The copy is a
-// no-op when there really is nothing selected; Windows Terminal is the
-// exception, where even its copy chord interrupts an empty selection, so
-// the copy is skipped there (see copyChordFor).
+// a TextPattern that reports no selection while one exists. Known remote
+// clients can forward copy to the host, so only explicit grabs may send
+// it there. Terminal-specific restrictions still apply (see copyChordFor).
 func prepare(_ string, trigger selectionTrigger, protectClipboard bool) (func(context.Context) (Selection, error), func(context.Context) error) {
 	hwnd, pid, class := foregroundWindow()
 	self := pid != 0 && pid == windows.GetCurrentProcessId()
@@ -66,11 +65,12 @@ func prepare(_ string, trigger selectionTrigger, protectClipboard bool) (func(co
 		if errors.Is(err, ErrProtectedSelection) {
 			return Selection{}, err
 		}
-		copied, err := trigger.copyFallback(ctx, func() bool {
+		if err := trigger.checkCopyFallback(ctx, func() bool {
 			return windowsRemoteClient(processExecutable(pid))
-		}, func() (Selection, error) {
-			return grabClipboardFrom(ctx, hwnd, pid, class, protectClipboard)
-		})
+		}); err != nil {
+			return Selection{}, err
+		}
+		copied, err := grabClipboardFrom(ctx, hwnd, pid, class, protectClipboard)
 		if err == nil && capture != nil {
 			copied.uiaLocation, copied.uiaOrigin = sel.uiaLocation, sel.uiaOrigin
 			copied.uiaReplacementBlocked = sel.uiaReplacementBlocked

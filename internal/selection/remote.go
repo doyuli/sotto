@@ -15,16 +15,21 @@ const (
 // The viewer may forward simulated keystrokes to the remote computer,
 // dismissing its selection button. Only inspect the client after a native
 // miss, and leave explicit shortcuts and unidentified apps alone.
-func (trigger selectionTrigger) copyFallback(ctx context.Context, remote func() bool, copy func() (Selection, error)) (Selection, error) {
-	if trigger == passiveSelection && remote() {
-		logSelection(ctx, "fallback=skipped reason=remote_client")
-		return Selection{}, ErrNoSelection
-	}
+func (trigger selectionTrigger) checkCopyFallback(ctx context.Context, remote func() bool) error {
 	if err := ctx.Err(); err != nil {
-		return Selection{}, err
+		return err
+	}
+	skip := trigger == passiveSelection && remote()
+	// The process lookup may have waited for a turn on the main thread.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if skip {
+		logSelection(ctx, "fallback=skipped reason=remote_client")
+		return ErrNoSelection
 	}
 	logSelection(ctx, "fallback=clipboard")
-	return copy()
+	return nil
 }
 
 // Match only foreground client identities. A background host service must

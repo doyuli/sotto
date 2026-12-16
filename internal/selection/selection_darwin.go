@@ -109,13 +109,15 @@ func prepare(shortcut string, trigger selectionTrigger, protectClipboard bool) (
 		if wantsReplacement(ctx) {
 			target = &macReplacementTarget{}
 		}
-		sel, err := readMacSelection(ctx, s.check, func() error { return macnative.RequireAccessibility(trigger == explicitSelection) }, func(ctx context.Context) (Selection, error) {
-			return readAX(ctx, s, target)
-		}, func(ctx context.Context) (Selection, error) {
-			return trigger.copyFallback(ctx, s.remoteClient, func() (Selection, error) {
-				return copyMacSelection(ctx, s, mainKey, protectClipboard)
-			})
-		})
+		permission := func() error { return macnative.RequireAccessibility(trigger == explicitSelection) }
+		native := func(ctx context.Context) (Selection, error) { return readAX(ctx, s, target) }
+		fallback := func(ctx context.Context) (Selection, error) {
+			if err := trigger.checkCopyFallback(ctx, s.remoteClient); err != nil {
+				return Selection{}, err
+			}
+			return copyMacSelection(ctx, s, mainKey, protectClipboard)
+		}
+		sel, err := readMacSelection(ctx, s.check, permission, native, fallback)
 		if target != nil {
 			if err == nil && sel.Text != "" && !target.disabled {
 				sel.Replacement = target.replacement(s, sel.Text)

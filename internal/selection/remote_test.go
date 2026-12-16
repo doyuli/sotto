@@ -1,6 +1,7 @@
 package selection
 
 import (
+	"context"
 	"errors"
 	"testing"
 )
@@ -9,34 +10,46 @@ func TestRemoteClientCopyFallback(t *testing.T) {
 	// A local automatic Ctrl+C could dismiss the remote selection button.
 	// A failed client lookup must still let custom editors copy their text.
 	for _, tc := range []struct {
-		name     string
-		trigger  selectionTrigger
-		remote   bool
-		wantCopy bool
+		name    string
+		trigger selectionTrigger
+		remote  bool
+		wantErr error
 	}{
-		{"automatic remote", passiveSelection, true, false},
-		{"explicit remote", explicitSelection, true, true},
-		{"automatic local or unknown", passiveSelection, false, true},
+		{"automatic remote", passiveSelection, true, ErrNoSelection},
+		{"explicit remote", explicitSelection, true, nil},
+		{"automatic local or unknown", passiveSelection, false, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			copies := 0
-			sel, err := tc.trigger.copyFallback(t.Context(), func() bool {
+			err := tc.trigger.checkCopyFallback(t.Context(), func() bool {
 				if tc.trigger == explicitSelection {
 					t.Fatal("explicit shortcut queried the remote client policy")
 				}
 				return tc.remote
-			}, func() (Selection, error) {
-				copies++
-				return Selection{Text: "selected"}, nil
 			})
-			if tc.wantCopy {
-				if copies != 1 || err != nil || sel.Text != "selected" {
-					t.Fatalf("copies=%d selection=%+v err=%v", copies, sel, err)
-				}
-			} else if copies != 0 || !errors.Is(err, ErrNoSelection) || sel.Text != "" {
-				t.Fatalf("copies=%d selection=%+v err=%v", copies, sel, err)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("fallback error = %v, want %v", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestRemoteClientLookupCancellation(t *testing.T) {
+	// A new gesture can cancel the old one while AppKit resolves the client.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	err := passiveSelection.checkCopyFallback(ctx, func() bool {
+		cancel()
+		return true
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled lookup returned %v", err)
+	}
+	err = passiveSelection.checkCopyFallback(ctx, func() bool {
+		t.Fatal("resolved client for a canceled gesture")
+		return false
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled gesture returned %v", err)
 	}
 }
 
