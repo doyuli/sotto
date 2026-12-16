@@ -41,9 +41,6 @@ func (e *ocrEditor) stopProbe() {
 func (v *View) closeOCREditorLocked() {
 	if v.ocrEditor != nil {
 		v.ocrEditor.stopProbe()
-		if v.ocrEditor.edit.Service.Provider == config.OCROpenAI {
-			v.cancelMagpieLocked()
-		}
 	}
 	v.ocrEditor = nil
 }
@@ -54,7 +51,7 @@ func (v *View) editOCR(s config.OCRService) {
 	v.closeOCREditorLocked()
 	v.ocrEditor = &ocrEditor{edit: OCREdit{Service: s}}
 	if _, exists := v.settings.OCR.Find(s.ID); !exists && s.Provider == config.OCROpenAI {
-		v.refreshMagpieLocked()
+		v.ensureMagpieLocked()
 	}
 }
 

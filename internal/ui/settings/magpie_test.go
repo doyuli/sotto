@@ -19,6 +19,157 @@ import (
 	"sotto/internal/translate"
 )
 
+func TestSettingsMagpieDiscoveryPerWindow(t *testing.T) {
+	// Switching tabs used to cancel an in-flight probe and refetch the catalog for each form.
+	synctest.Test(t, func(t *testing.T) {
+		var probes []context.Context
+		release := make(chan struct{})
+		cfg := config.Default()
+		cfg.Services = cfg.Services.WithEnabled("magpie")
+		v := NewView(TabGeneral, cfg, Actions{
+			DiscoverMagpie: func(ctx context.Context, port int) (translate.MagpieGateway, error) {
+				probes = append(probes, ctx)
+				select {
+				case <-release:
+					return translate.MagpieGateway{Port: port, Models: []string{"group/only"}}, nil
+				case <-ctx.Done():
+					return translate.MagpieGateway{}, ctx.Err()
+				}
+			},
+		})
+		defer v.Dispose()
+		cfg.Services.Find("magpie").Port = 3425
+		v.ApplyExternalSettings(cfg)
+		synctest.Wait()
+		if len(probes) != 0 {
+			t.Fatal("controller probed the gateway without a window")
+		}
+		v.AttachWindow()
+		synctest.Wait()
+		if len(probes) != 1 {
+			t.Fatal("opening general settings did not start one probe")
+		}
+		v.SetActiveTab(TabServices)
+		v.SetActiveTab(TabOCR)
+		v.editOCR(config.NewOCRService(config.OCROpenAI))
+		v.editOCR(config.OCRService{})
+		synctest.Wait()
+		if len(probes) != 1 || probes[0].Err() != nil {
+			t.Fatal("navigation interrupted gateway discovery")
+		}
+		close(release)
+		synctest.Wait()
+		v.SetActiveTab(TabServices)
+		v.selectService("magpie")
+		v.startAddingService("openai")
+		v.closeAddService()
+		v.SetActiveTab(TabOCR)
+		v.editOCR(config.NewOCRService(config.OCROpenAI))
+		synctest.Wait()
+		v.mu.Lock()
+		ready := v.serviceReadinessLocked("magpie").ready
+		v.mu.Unlock()
+		if len(probes) != 1 || !ready {
+			t.Fatalf("translation and OCR did not share the catalog, probes = %d", len(probes))
+		}
+		v.DetachWindow()
+		v.AttachWindow()
+		synctest.Wait()
+		if len(probes) != 2 {
+			t.Fatal("reopening settings did not make a fresh probe")
+		}
+	})
+}
+
+func TestSettingsMagpieFirstKeepsLayoutDuringDiscovery(t *testing.T) {
+	// Discovery used to insert a second line in the list and briefly expand the connection form.
+	cfg := config.Default()
+	cfg.Services = cfg.Services.Reorder("magpie", "index-translate").WithEnabled("magpie", "index-translate")
+	release := make(chan struct{})
+	v := NewView(TabServices, cfg, Actions{
+		DiscoverMagpie: func(ctx context.Context, _ int) (translate.MagpieGateway, error) {
+			select {
+			case <-release:
+				return translate.MagpieGateway{Port: 3425, Models: []string{"group/translation"}}, nil
+			case <-ctx.Done():
+				return translate.MagpieGateway{}, ctx.Err()
+			}
+		},
+	})
+	defer v.Dispose()
+	v.AttachWindow()
+	tt := ui.NewTester(v.Render, 820, 560)
+	tt.Frame()
+	before := serviceColumnPositions(t, tt)
+	if button, ok := tt.AccessByRole(ui.RoleButton, "测试连接"); !ok || !button.Disabled {
+		t.Fatal("connection test should wait for gateway discovery")
+	}
+	preview := func(name string) {
+		if dir := os.Getenv("SOTTO_SETTINGS_PREVIEW"); dir != "" {
+			if err := os.MkdirAll(dir, 0755); err != nil {
+				t.Fatal(err)
+			}
+			writeSettingsPreview(t, tt, filepath.Join(dir, name))
+		}
+	}
+	preview("magpie-checking.png")
+	close(release)
+	waitMagpieDiscovery(t, v, tt)
+	preview("magpie-ready.png")
+	if button, ok := tt.AccessByRole(ui.RoleButton, "测试连接"); !ok || button.Disabled || !tt.HasText("group/translation") {
+		t.Fatal("discovery did not enable testing with the resolved model")
+	}
+	assertServiceColumnsStayInPlace(t, tt, before, "after Magpie discovery")
+}
+
+func TestSettingsMagpieRefreshKeepsDraft(t *testing.T) {
+	// Losing an auto-discovered gateway used to hide its unsaved edits and the retry button.
+	results := make(chan error, 1)
+	results <- nil
+	v := NewView(TabServices, config.Default(), Actions{
+		Credentials: func(string) (CredentialStatus, error) { return CredentialStatus{}, nil },
+		DiscoverMagpie: func(ctx context.Context, _ int) (translate.MagpieGateway, error) {
+			select {
+			case err := <-results:
+				if err != nil {
+					return translate.MagpieGateway{}, err
+				}
+				return translate.MagpieGateway{Port: 3425, Models: []string{"group/only"}}, nil
+			case <-ctx.Done():
+				return translate.MagpieGateway{}, ctx.Err()
+			}
+		},
+	})
+	defer v.Dispose()
+	v.AttachWindow()
+	waitSettingsIdle(t, v)
+	tt := ui.NewTester(v.Render, 980, 700)
+	waitMagpieDiscovery(t, v, tt)
+	settingsClick(t, tt, "Magpie")
+	settingsClick(t, tt, "编辑连接")
+	settingsClick(t, tt, "刷新 Magpie 模型")
+	results <- errors.New("gateway offline")
+	waitMagpieDiscovery(t, v, tt)
+	if _, ok := tt.Find("刷新 Magpie 模型"); !ok {
+		t.Fatal("gateway failure closed the current editor")
+	}
+	settingsClick(t, tt, serviceInstructionsEditor)
+	tt.Type("brief")
+	settingsClick(t, tt, "Bilibili")
+	settingsClick(t, tt, "Magpie")
+	if button, ok := tt.AccessByRole(ui.RoleButton, "刷新 Magpie 模型"); !ok || !button.Disabled {
+		t.Fatal("retry should keep the editor open without accepting another refresh")
+	}
+	results <- nil
+	waitMagpieDiscovery(t, v, tt)
+	if field, ok := tt.AccessByRole(ui.RoleTextField, serviceInstructionsEditor); !ok || field.Value != "brief" {
+		t.Fatal("retry lost the current draft")
+	}
+	if _, ok := tt.Find("启用Magpie"); !ok {
+		t.Fatal("retry did not restore the service")
+	}
+}
+
 func TestSettingsMagpieSelectsAndEnablesModel(t *testing.T) {
 	// A locked keyring must not hide a keyless service. Several models still require a choice.
 	cfg := config.Default()
@@ -60,6 +211,7 @@ func TestSettingsMagpieSelectsAndEnablesModel(t *testing.T) {
 		},
 	})
 	defer v.Dispose()
+	v.AttachWindow()
 	deadline, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	await := func(ready func() bool) {
@@ -141,6 +293,7 @@ func TestSettingsMagpieRefreshesPortAfterQueuedWrite(t *testing.T) {
 			},
 		})
 		defer v.Dispose()
+		v.AttachWindow()
 		synctest.Wait()
 		if len(ports) != 1 || <-ports != 0 {
 			t.Fatal("expected an initial probe of the automatic port")
@@ -161,7 +314,7 @@ func TestSettingsMagpieRefreshesPortAfterQueuedWrite(t *testing.T) {
 		}
 		v.mu.Lock()
 		defer v.mu.Unlock()
-		if !v.magpieReadyLocked() || v.settings.Translation.TargetLanguage != "ja" {
+		if !v.serviceReadinessLocked("magpie").ready || v.settings.Translation.TargetLanguage != "ja" {
 			t.Fatalf("queued saves were not applied: port=%d, target=%s", v.magpie.gateway.Port, v.settings.Translation.TargetLanguage)
 		}
 	})
@@ -202,8 +355,10 @@ func openMagpieForm(t *testing.T, tab Tab, actions Actions) (*View, *ui.Tester) 
 	actions.Credentials = func(string) (CredentialStatus, error) { return CredentialStatus{}, nil }
 	v := NewView(tab, config.Default(), actions)
 	t.Cleanup(v.Dispose)
+	v.AttachWindow()
 	waitSettingsIdle(t, v)
 	tt := ui.NewTester(v.Render, 820, 560)
+	waitMagpieDiscovery(t, v, tt)
 	if tab == TabOCR {
 		settingsClick(t, tt, "添加在线识别服务")
 		settingsClick(t, tt, "添加 OpenAI 兼容视觉模型")
@@ -223,6 +378,28 @@ func waitMagpieDiscovery(t *testing.T, v *View, tt *ui.Tester) {
 		return v.magpie.cancel == nil
 	}, "gateway discovery did not finish")
 	tt.Frame()
+}
+
+func TestMagpieCompatibleRetriesAfterStartup(t *testing.T) {
+	// Starting Magpie after opening settings used to leave both forms without a gateway link.
+	for _, tab := range []Tab{TabOCR, TabServices} {
+		t.Run(string(tab), func(t *testing.T) {
+			var attempts int
+			_, tt := openMagpieForm(t, tab, Actions{
+				DiscoverMagpie: func(context.Context, int) (translate.MagpieGateway, error) {
+					attempts++
+					if attempts == 1 {
+						return translate.MagpieGateway{}, errors.New("gateway offline")
+					}
+					return translate.MagpieGateway{Port: 3425, Models: []string{"group/only"}}, nil
+				},
+			})
+			settingsClick(t, tt, "使用本机 Magpie")
+			if field, ok := tt.AccessByRole(ui.RoleTextField, "编辑Base URL"); !ok || field.Value != "http://127.0.0.1:3425/v1" {
+				t.Fatal("the newly started gateway was not applied")
+			}
+		})
+	}
 }
 
 func TestMagpieCompatiblePicker(t *testing.T) {
@@ -319,18 +496,13 @@ func TestMagpieCompatibleEndpointChange(t *testing.T) {
 func TestMagpieCompatibleRefresh(t *testing.T) {
 	// A failed catalog request must still allow a manually entered route and a retry.
 	var saved OCREdit
-	var attempts int
+	gateway := translate.MagpieGateway{Port: 3425}
 	v, tt := openMagpieForm(t, TabOCR, Actions{
 		DiscoverMagpie: func(context.Context, int) (translate.MagpieGateway, error) {
-			attempts++
-			switch attempts {
-			case 2:
-				return translate.MagpieGateway{Port: 3425, Models: []string{"group/one", "group/two"}}, nil
-			case 4:
-				return translate.MagpieGateway{Port: 4425, Models: []string{"group/new"}}, nil
-			default:
-				return translate.MagpieGateway{Port: 3425}, errors.New("catalog offline")
+			if gateway.Models == nil {
+				return gateway, errors.New("catalog offline")
 			}
+			return gateway, nil
 		},
 		SaveOCR: func(e OCREdit) error { saved = e; return nil },
 	})
@@ -340,7 +512,8 @@ func TestMagpieCompatibleRefresh(t *testing.T) {
 	settingsClick(t, tt, "编辑视觉模型")
 	tt.Type("custom")
 	// A second catalog error should leave the last usable suggestions available.
-	for range 2 {
+	for _, models := range [][]string{{"group/one", "group/two"}, nil} {
+		gateway.Models = models
 		settingsClick(t, tt, "刷新模型")
 		waitMagpieDiscovery(t, v, tt)
 		settingsClick(t, tt, "展开模型列表")
@@ -349,6 +522,7 @@ func TestMagpieCompatibleRefresh(t *testing.T) {
 		}
 		tt.Key(0, ui.KeyEscape)
 	}
+	gateway = translate.MagpieGateway{Port: 4425, Models: []string{"group/new"}}
 	settingsClick(t, tt, "刷新模型")
 	waitMagpieDiscovery(t, v, tt)
 	settingsClick(t, tt, "更新地址")

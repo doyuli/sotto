@@ -70,7 +70,7 @@ func (v *View) magpieLink(field *serviceEditorField, status magpieStatus, active
 		field.inlineHint = "正在刷新 Magpie 模型…"
 		return
 	}
-	field.link, field.onLink = "刷新模型", v.RefreshMagpieAsync
+	field.link, field.onLink = "刷新模型", v.refreshMagpieAsync
 	switch {
 	case g.Port != 0 && g.CompatibleURL() != field.value:
 		field.inlineHint = "Magpie 端口已变更"

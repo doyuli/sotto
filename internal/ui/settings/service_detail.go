@@ -41,13 +41,7 @@ func (v *View) renderServicesDetailColumn(c *ui.Context, p settingsPalette, cfg 
 func (v *View) renderDetailBoxAndActions(c *ui.Context, p settingsPalette, cfg config.Settings, svc string) {
 	title := shared.ServiceDisplayName(cfg.Services, svc)
 	v.mu.Lock()
-	fields := credentialFieldsFor(svc)
-	keyless := len(fields) == 0
-	isConfigured := keyless || slices.Contains(v.credentials.Configured, svc)
-	magpieHint := ""
-	if svc == "magpie" {
-		isConfigured, magpieHint = v.magpieReadinessLocked()
-	}
+	readiness := v.serviceReadinessLocked(svc)
 	busy := v.serviceSaving[svc]
 	status := v.testStatuses[svc]
 	credErr := v.credentialErrors[svc]
@@ -61,7 +55,7 @@ func (v *View) renderDetailBoxAndActions(c *ui.Context, p settingsPalette, cfg c
 	magpie := v.magpie
 	v.mu.Unlock()
 
-	willDisable := cfg.Services.IsEnabled(svc) && isConfigured && slices.ContainsFunc(fields, func(field serviceCredentialField) bool {
+	willDisable := cfg.Services.IsEnabled(svc) && readiness.ready && slices.ContainsFunc(credentialFieldsFor(svc), func(field serviceCredentialField) bool {
 		return draft.credentials[field.name].remove && translate.RequiresCredential(cfg, svc, field.name)
 	})
 
@@ -78,7 +72,9 @@ func (v *View) renderDetailBoxAndActions(c *ui.Context, p settingsPalette, cfg c
 	if pinned {
 		*expanded = true
 	}
-	showFields := !collapsible || !isConfigured || credErr != "" || *expanded
+	// Keep the summary in place while the gateway is being discovered.
+	showSummary := collapsible && (readiness.ready || readiness.checking) && credErr == ""
+	showFields := !showSummary || *expanded
 	promptValid := true
 	detail.Children(func() {
 		ui.Column(c).FillWidth().Padding(16, 18).Gap(12).Children(func() {
@@ -119,14 +115,14 @@ func (v *View) renderDetailBoxAndActions(c *ui.Context, p settingsPalette, cfg c
 				})
 			}
 
-			if svc == "magpie" && !isConfigured {
-				ui.Text(c, magpieHint).FontSize(12).TextColor(p.muted)
+			if readiness.problem != "" {
+				ui.Text(c, readiness.problem).FontSize(12).TextColor(p.muted)
 			}
 
-			if collapsible && isConfigured && credErr == "" {
-				model, description := connectionSummary(cfg.Services, svc, magpie)
-				if showFields {
-					model, description = "连接配置", "修改后请保存配置"
+			if showSummary {
+				model, description := "连接配置", "修改后请保存配置"
+				if !showFields {
+					model, description = connectionSummary(cfg.Services, svc, readiness)
 				}
 				ui.Row(c.Key("connection")).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 					ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
@@ -179,7 +175,7 @@ func (v *View) renderDetailBoxAndActions(c *ui.Context, p settingsPalette, cfg c
 	}
 
 	ui.Row(c.Key("actions")).FillWidth().MinHeight(28).Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
-		p.button(c.Key("test"), "测试连接", !isConfigured || locked || dirty || credErr != "", func() {
+		p.button(c.Key("test"), "测试连接", !readiness.ready || locked || dirty || credErr != "", func() {
 			v.testConnection(svc)
 		})
 		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
@@ -219,11 +215,16 @@ func (v *View) renderExecutionSwitch(c *ui.Context, p settingsPalette, svc strin
 }
 
 // Keep URL credentials, paths and query parameters out of the summary.
-func connectionSummary(services config.ServiceSettings, id string, magpie magpieStatus) (string, string) {
+func connectionSummary(services config.ServiceSettings, id string, readiness serviceReadiness) (string, string) {
+	if id == "magpie" && readiness.ready {
+		return readiness.model, fmt.Sprintf("本机网关 · 端口 %d", readiness.port)
+	}
 	model := services.ModelName(id)
-	if id == "magpie" {
-		resolved, _ := magpie.gateway.SelectModel(model)
-		return resolved, fmt.Sprintf("本机网关 · 端口 %d", magpie.gateway.Port)
+	if readiness.checking {
+		if model == "" {
+			model = "自动选择模型"
+		}
+		return model, "正在检测本机网关…"
 	}
 	if model == "" {
 		model = "默认模型"

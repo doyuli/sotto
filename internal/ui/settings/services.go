@@ -53,7 +53,7 @@ func (v *View) renderServices(c *ui.Context, p settingsPalette) {
 		v.drag.clear()
 	}
 
-	var loadUsage, refreshMDict, refreshMagpie bool
+	var loadUsage, refreshMDict bool
 	selected := v.selectedService
 	inLeftList := slices.Contains(enabledNames, selected) || slices.Contains(disabledNames, selected)
 	waitingForCredentials := !loaded && (loading || len(credentialFieldsFor(selected)) != 0)
@@ -70,7 +70,6 @@ func (v *View) renderServices(c *ui.Context, p settingsPalette) {
 		v.selectedService = selected
 		loadUsage = selected == "deepl" && slices.Contains(v.credentials.Stored, keys.DeeplKey)
 		refreshMDict = selected == "dictionary"
-		refreshMagpie = selected == "magpie"
 	}
 
 	canDelete := v.canDeleteServiceLocked(selected)
@@ -81,9 +80,6 @@ func (v *View) renderServices(c *ui.Context, p settingsPalette) {
 	}
 	if refreshMDict {
 		v.RefreshMDictBooks()
-	}
-	if refreshMagpie {
-		v.RefreshMagpieAsync()
 	}
 
 	ui.Column(c).Grow(1).FillHeight().Padding(settingsContentPadding).Gap(settingsPageGap).Children(func() {
@@ -238,16 +234,10 @@ func (v *View) renderLeftEnabledGroup(c *ui.Context, p settingsPalette, cfg conf
 
 func (v *View) renderLeftServiceRow(c *ui.Context, p settingsPalette, cfg config.Settings, svc string, enabled bool, position int, displayEnabled []string, isSelected bool) (bool, string) {
 	title := shared.ServiceDisplayName(cfg.Services, svc)
-	fields := credentialFieldsFor(svc)
-	keyless := len(fields) == 0
 
 	v.mu.Lock()
 	credentialError := v.credentialErrors[svc] != ""
-	isConfigured := keyless || slices.Contains(v.credentials.Configured, svc)
-	magpieHint := ""
-	if svc == "magpie" {
-		isConfigured, magpieHint = v.magpieReadinessLocked()
-	}
+	readiness := v.serviceReadinessLocked(svc)
 	_, dirty := v.serviceDrafts[svc]
 	busy := v.serviceSaving[svc]
 	missingBook := svc == "dictionary" && slices.ContainsFunc(v.mdictBooks, func(book mdict.Book) bool { return book.Unavailable })
@@ -268,9 +258,9 @@ func (v *View) renderLeftServiceRow(c *ui.Context, p settingsPalette, cfg config
 		subHint, subColor = "有未保存的更改", p.accentText
 	case credentialError:
 		subHint, subColor = "凭证待确认", p.warning
-	case svc == "magpie" && !isConfigured:
-		subHint = magpieHint
-	case !isConfigured:
+	case readiness.problem != "":
+		subHint = readiness.problem
+	case !readiness.ready && !readiness.checking:
 		subHint, subColor = "需补全凭证", p.warning
 	case missingBook:
 		subHint, subColor = "词典需定位", p.warning
@@ -373,7 +363,7 @@ func (v *View) renderLeftServiceRow(c *ui.Context, p settingsPalette, cfg config
 			}
 		})
 
-		showSwitch := enabled || (isConfigured && !credentialError)
+		showSwitch := enabled || (readiness.ready && !credentialError)
 		if !showSwitch {
 			return
 		}
@@ -393,7 +383,7 @@ func (v *View) renderLeftServiceRow(c *ui.Context, p settingsPalette, cfg config
 			Disabled(busy)
 		if sw.Changed() {
 			v.mu.Lock()
-			if on && (v.credentialErrors[svc] != "" || svc == "magpie" && !v.magpieReadyLocked()) {
+			if on && (v.credentialErrors[svc] != "" || !v.serviceReadinessLocked(svc).ready) {
 				v.mu.Unlock()
 				return
 			}

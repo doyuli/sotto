@@ -133,6 +133,7 @@ type View struct {
 	usageCancel      context.CancelFunc
 	usageLoaded      bool
 	windowGeneration uint64
+	windowAttached   bool
 	probeCancels     map[string]context.CancelFunc
 	serviceToggles   map[string]*ui.Handle
 	focusService     string
@@ -206,7 +207,6 @@ func NewView(initialTab Tab, cfg config.Settings, actions Actions) *View {
 	if initialTab == TabServices {
 		v.RefreshMDictBooks()
 		v.RefreshCredentialsAsync()
-		v.RefreshMagpieAsync()
 	}
 	return v
 }
@@ -265,7 +265,6 @@ func (v *View) SetActiveTab(tab Tab) {
 		v.addingMode = false
 		v.addingService = ""
 		v.deletingService = ""
-		v.cancelMagpieLocked()
 	}
 	if tab != TabOCR {
 		v.closeOCREditorLocked()
@@ -280,7 +279,6 @@ func (v *View) SetActiveTab(tab Tab) {
 		}
 		if tab == TabServices {
 			v.RefreshMDictBooks()
-			v.RefreshMagpieAsync()
 		}
 		v.invalidate()
 	}
@@ -527,11 +525,24 @@ func (v *View) runTaskLoop() {
 	}
 }
 
+// AttachWindow starts discovery once per window. Font shortcuts can create
+// the controller without opening settings.
+func (v *View) AttachWindow() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.disposed || v.windowAttached {
+		return
+	}
+	v.windowAttached = true
+	v.refreshMagpieLocked()
+}
+
 // DetachWindow preserves the application's optimistic settings and writer while
 // releasing transient UI state. A new native window reuses this controller.
 func (v *View) DetachWindow() {
 	v.mu.Lock()
 	v.windowGeneration++
+	v.windowAttached = false
 	v.editingGlobal = false
 	v.cancelBackupLocked()
 	v.closeOCREditorLocked()
@@ -731,7 +742,12 @@ func credentialFieldsFor(name string) []serviceCredentialField {
 func (v *View) needsServiceSetupLocked(name string) bool {
 	services := v.settings.Services
 	if name == "magpie" {
-		return v.magpie.gateway.Port == 0 && services.MagpieOptions() == (config.MagpieOptions{}) && services.PromptFor(name) == (config.PromptSettings{}) && !services.IsEnabled(name)
+		// A failed refresh must leave the current editor and unsaved drafts reachable.
+		if _, dirty := v.serviceDrafts[name]; dirty || v.selectedService == name {
+			return false
+		}
+		return v.magpie.gateway.Port == 0 && !services.IsEnabled(name) &&
+			services.MagpieOptions() == (config.MagpieOptions{}) && services.PromptFor(name) == (config.PromptSettings{})
 	}
 	if config.IsOpenAICompatibleID(name) {
 		configured := services.HasCustomOpenAIOptions() || services.PromptFor("openai") != (config.PromptSettings{}) || services.IsEnabled("openai")
@@ -739,14 +755,32 @@ func (v *View) needsServiceSetupLocked(name string) bool {
 			return false
 		}
 	}
-	return len(credentialFieldsFor(name)) != 0 && v.credentialErrors[name] == "" && !slices.Contains(v.credentials.Configured, name)
+	return v.credentialErrors[name] == "" && !v.hasServiceCredentialsLocked(name)
 }
 
+func (v *View) hasServiceCredentialsLocked(name string) bool {
+	return len(credentialFieldsFor(name)) == 0 || slices.Contains(v.credentials.Configured, name)
+}
+
+// Enabled services stay in the list even when a local gateway is temporarily unavailable.
 func (v *View) serviceOnLocked(name string) bool {
-	fields := credentialFieldsFor(name)
-	keyless := len(fields) == 0
-	return v.settings.Services.IsEnabled(name) &&
-		(keyless || slices.Contains(v.credentials.Configured, name))
+	return v.settings.Services.IsEnabled(name) && v.hasServiceCredentialsLocked(name)
+}
+
+type serviceReadiness struct {
+	ready    bool
+	checking bool
+	problem  string
+	// The discovered endpoint can differ from the saved automatic settings.
+	model string
+	port  int
+}
+
+func (v *View) serviceReadinessLocked(name string) serviceReadiness {
+	if name == "magpie" {
+		return v.magpie.readiness(v.settings.Services.MagpieOptions())
+	}
+	return serviceReadiness{ready: v.hasServiceCredentialsLocked(name)}
 }
 
 func (v *View) selectService(name string) {
@@ -758,6 +792,9 @@ func (v *View) selectService(name string) {
 	v.addingMode = false
 	v.addingService = ""
 	v.selectedService = name
+	if name == "magpie" {
+		v.ensureMagpieLocked()
+	}
 	loadUsage := name == "deepl" && slices.Contains(v.credentials.Stored, keys.DeeplKey)
 	v.mu.Unlock()
 	if loadUsage {
@@ -765,9 +802,6 @@ func (v *View) selectService(name string) {
 	}
 	if name == "dictionary" {
 		v.RefreshMDictBooks()
-	}
-	if name == "magpie" {
-		v.RefreshMagpieAsync()
 	}
 }
 
@@ -790,10 +824,10 @@ func (v *View) startAddingService(name string) {
 	}
 	v.addingMode = true
 	v.addingService = name
-	v.mu.Unlock()
 	if name == "magpie" || config.IsOpenAICompatibleID(name) {
-		v.RefreshMagpieAsync()
+		v.ensureMagpieLocked()
 	}
+	v.mu.Unlock()
 }
 
 func (v *View) backFromAddService() { v.leaveAddService(true) }
@@ -1202,7 +1236,7 @@ func (v *View) testConnection(name string) {
 	v.mu.Lock()
 	_, dirty := v.serviceDrafts[name]
 	if !v.canEditServiceLocked(name) || dirty || v.credentialErrors[name] != "" ||
-		name == "magpie" && !v.magpieReadyLocked() {
+		name == "magpie" && !v.serviceReadinessLocked(name).ready {
 		v.mu.Unlock()
 		return
 	}

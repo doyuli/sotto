@@ -731,9 +731,7 @@ func (a *application) showSettingsWindow(source *mygo.Window, tab settings.Tab) 
 	if tab == "" && win == nil {
 		tab = settings.TabGeneral
 	}
-	if tab == "" {
-		sv.RefreshMagpieAsync()
-	} else {
+	if tab != "" {
 		sv.SetActiveTab(tab)
 	}
 	sv.RefreshOpenAtLogin()
@@ -742,6 +740,7 @@ func (a *application) showSettingsWindow(source *mygo.Window, tab settings.Tab) 
 		presentSettingsWindow(win, work)
 		return
 	}
+	sv.AttachWindow()
 	w := mygo.NewWindow(platform.SettingsWindow(mygo.WindowOptions{
 		Title:           "Sotto 设置",
 		Content:         ui.View(sv.Render),

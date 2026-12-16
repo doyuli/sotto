@@ -24,16 +24,22 @@ func (v *View) cancelMagpieLocked() {
 	}
 }
 
-func (v *View) RefreshMagpieAsync() {
+func (v *View) refreshMagpieAsync() {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.refreshMagpieLocked()
 }
 
+// Magpie may have started since the settings window opened.
+func (v *View) ensureMagpieLocked() {
+	if v.magpie.gateway.Port == 0 || v.magpie.err != "" {
+		v.refreshMagpieLocked()
+	}
+}
+
 func (v *View) refreshMagpieLocked() {
 	port := v.settings.Services.MagpieOptions().Port
-	vision := v.activeTab == TabOCR && v.ocrEditor != nil && v.ocrEditor.edit.Service.Provider == config.OCROpenAI
-	if v.disposed || (v.activeTab != TabServices && !vision) || v.actions.DiscoverMagpie == nil ||
+	if v.disposed || !v.windowAttached || v.actions.DiscoverMagpie == nil ||
 		(v.magpie.cancel != nil && v.magpie.requestedPort == port) {
 		return
 	}
@@ -63,36 +69,27 @@ func (v *View) refreshMagpieLocked() {
 	}()
 }
 
-func (v *View) magpieReadyLocked() bool {
-	ready, _ := v.magpieReadinessLocked()
-	return ready
-}
-
-func (v *View) magpieReadinessLocked() (bool, string) {
-	options := v.settings.Services.MagpieOptions()
+func (s magpieStatus) readiness(options config.MagpieOptions) serviceReadiness {
 	switch {
-	case v.magpie.requestedPort != options.Port:
-		return false, "正在检测本机网关…"
-	case v.magpie.cancel != nil && v.magpie.gateway.Port == 0:
-		return false, "正在检测本机网关…"
-	case v.magpie.err != "":
-		return false, v.magpie.err
-	case v.magpie.gateway.Port == 0:
-		return false, "请先启动 Magpie"
-	default:
-		_, err := v.magpie.gateway.SelectModel(options.Model)
-		if err != nil {
-			return false, err.Error()
-		}
-		return true, "已检测到网关"
+	case s.requestedPort != options.Port:
+		return serviceReadiness{checking: true}
+	case s.err != "":
+		// Keep the repair form open during a retry.
+		return serviceReadiness{problem: s.err}
+	case s.cancel != nil && s.gateway.Port == 0:
+		return serviceReadiness{checking: true}
+	case s.gateway.Port == 0:
+		return serviceReadiness{problem: "请先启动 Magpie"}
 	}
+	model, err := s.gateway.SelectModel(options.Model)
+	if err != nil {
+		return serviceReadiness{problem: err.Error()}
+	}
+	return serviceReadiness{ready: true, model: model, port: s.gateway.Port}
 }
 
 func (v *View) renderMagpieOptions(c *ui.Context, p settingsPalette, saved config.MagpieOptions, draft serviceDraft, status magpieStatus, locked bool) {
-	port := magpiePortText(saved.Port)
-	if draft.port != nil {
-		port = *draft.port
-	}
+	port := draftValue(draft.port, magpiePortText(saved.Port))
 	placeholder := "自动发现"
 	if status.gateway.Port != 0 && status.requestedPort == saved.Port {
 		placeholder += " · " + strconv.Itoa(status.gateway.Port)
@@ -101,10 +98,7 @@ func (v *View) renderMagpieOptions(c *ui.Context, p settingsPalette, saved confi
 		label: "端口", placeholder: placeholder, value: port,
 	}, locked, v.editMagpiePort)
 
-	model := saved.Model
-	if draft.model != nil {
-		model = *draft.model
-	}
+	model := draftValue(draft.model, saved.Model)
 	models := status.gateway.Models
 	if status.requestedPort != saved.Port {
 		models = nil
@@ -131,7 +125,7 @@ func (v *View) renderMagpieOptions(c *ui.Context, p settingsPalette, saved confi
 					v.editServiceModel("magpie", id)
 				})
 			})
-			p.button(c.Key("refresh"), "刷新", locked || draft.port != nil, v.RefreshMagpieAsync).Label("刷新 Magpie 模型")
+			p.button(c.Key("refresh"), "刷新", locked || draft.port != nil || status.cancel != nil, v.refreshMagpieAsync).Label("刷新 Magpie 模型")
 		})
 	})
 }
