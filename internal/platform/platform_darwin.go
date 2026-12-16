@@ -4,6 +4,8 @@ package platform
 
 import (
 	"errors"
+	"log"
+	"os"
 
 	"github.com/egoist/mygo"
 
@@ -23,6 +25,9 @@ func PermissionMessage(err error) string {
 }
 
 func Init() {
+	if err := ensureTempDir(); err != nil {
+		log.Printf("restore macOS temporary directory: %v", err)
+	}
 	// Set before Run: the first NSApplication initialization must be accessory.
 	mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
 	// AppKit handles menu equivalents before native views see keyDown. The
@@ -42,6 +47,26 @@ func Init() {
 		}},
 		{Role: mygo.RoleWindowMenu},
 	}))
+}
+
+// PopClip can omit TMPDIR. Supply the user's directory before MyGo chooses
+// its socket and lock, leaving explicit overrides alone.
+func ensureTempDir() error {
+	if os.Getenv("TMPDIR") != "" {
+		return nil
+	}
+	if _, err := macnative.Framework("Foundation"); err != nil {
+		return err
+	}
+	var dir string
+	macnative.Pool(func() {
+		manager := macnative.Class("NSFileManager").Send(macnative.Sel("defaultManager"))
+		dir = macnative.GoString(manager.Send(macnative.Sel("temporaryDirectory")).Send(macnative.Sel("path")))
+	})
+	if dir == "" {
+		return errors.New("missing user temporary directory")
+	}
+	return os.Setenv("TMPDIR", dir)
 }
 
 func SettingsWindow(o mygo.WindowOptions) mygo.WindowOptions {

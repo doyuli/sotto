@@ -17,12 +17,13 @@ package e2e
 
 import (
 	"bufio"
+	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"slices"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -33,59 +34,52 @@ const appPath = "../build/windows-amd64/Sotto.exe"
 
 // start launches the app and waits for its ready log line, which also
 // proves the hotkeys registered.
-func start(t *testing.T) (pid uint32, cancel func()) {
+func start(t *testing.T, cmd *exec.Cmd) uint32 {
 	t.Helper()
-	cmd := exec.Command(appPath)
-	pr, pw, err := os.Pipe()
+	out, err := cmd.StderrPipe()
 	if err != nil {
-		t.Fatalf("pipe: %v", err)
+		t.Fatal(err)
 	}
-	cmd.Stdout = pw
-	cmd.Stderr = pw
-	out := pr
-	// A GUI app started from a test would otherwise inherit and hold
-	// the test's console.
+	cmd.Stdout = cmd.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start %s: %v", appPath, err)
 	}
-	pid = uint32(cmd.Process.Pid)
 
-	var wg sync.WaitGroup
-	wg.Add(1)
+	// Reap only the process we started, even if startup fails or times out.
 	ready := make(chan string, 1)
+	done := make(chan struct{})
 	go func() {
-		defer wg.Done()
+		defer close(done)
+		defer close(ready)
 		s := bufio.NewScanner(out)
 		for s.Scan() {
-			line := s.Text()
-			if strings.Contains(line, "hotkeys in force") {
+			if line := s.Text(); strings.Contains(line, "hotkeys in force") {
 				ready <- line
+				_, _ = io.Copy(io.Discard, out)
 				return
 			}
 		}
-		close(ready)
 	}()
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = out.Close()
+		<-done
+		_ = cmd.Wait()
+	})
 	select {
-	case line := <-ready:
-		if !strings.Contains(line, "panel:") || !strings.Contains(line, "ocr:") || !strings.Contains(line, "selection:") {
-			t.Fatalf("hotkeys incomplete in ready line: %s", line)
+	case line, ok := <-ready:
+		if !ok {
+			t.Fatal("app exited before reporting ready")
 		}
 		hotkeys = hotkeysInForce(line)
 		if hotkeys["panel"] == "" || hotkeys["ocr"] == "" || hotkeys["selection"] == "" {
-			t.Fatalf("hotkeys unparsable in ready line: %s", line)
+			t.Fatalf("hotkeys missing or unparsable in ready line: %s", line)
 		}
 	case <-time.After(15 * time.Second):
 		t.Fatal("app never reported ready")
 	}
-	// The synthetic keystrokes below only entitle the app to the
-	// foreground if we hand the right over.
-	allowForeground(pid)
-	return pid, func() {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-		wg.Wait()
-	}
+	return uint32(cmd.Process.Pid)
 }
 
 // hotkeys are the accelerators the app under test registered, taken from
@@ -111,28 +105,60 @@ func hotkeysInForce(line string) map[string]string {
 	return out
 }
 
+func waitVisible(t *testing.T, pid uint32, want, requireFocus bool) []uintptr {
+	t.Helper()
+	deadline := time.NewTimer(8 * time.Second)
+	defer deadline.Stop()
+	poll := time.NewTicker(50 * time.Millisecond)
+	defer poll.Stop()
+	for {
+		current := visibleHandles(pid)
+		if (len(current) != 0) == want && (!requireFocus || foregroundPID() == pid) {
+			return current
+		}
+		select {
+		case <-deadline.C:
+			t.Fatalf("windows = %v, foreground pid = %d, want visible=%t focused=%t", current, foregroundPID(), want, requireFocus)
+		case <-poll.C:
+		}
+	}
+}
+
+func TestReopenAfterSnipDo(t *testing.T) {
+	// An ordinary launch after SnipDo used to exit without showing a panel.
+	// Start from a foreground window so the second process can pass focus on.
+	closeDummy, err := activateOwnWindow()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeDummy()
+	cmd := exec.Command(appPath, "--translate-stdin")
+	// Exercise the passive result path without sending text to a provider.
+	cmd.Stdin = strings.NewReader(strings.Repeat("x", 1<<20))
+	pid := start(t, cmd)
+	waitVisible(t, pid, true, false)
+	if got := foregroundPID(); got != uint32(os.Getpid()) {
+		t.Fatalf("toolbar result did not preserve source focus: foreground pid = %d", got)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := exec.CommandContext(ctx, appPath).Run(); err != nil {
+		t.Fatalf("second launch did not hand off and exit: %v (deadline: %v)", err, ctx.Err())
+	}
+	waitVisible(t, pid, true, true)
+	tapAccel(hotkeys["panel"])
+	waitVisible(t, pid, false, false)
+}
+
 // TestPanelAndSelectionShareBubble covers focus and blur, then checks that a
 // different entry brings back the very same window.
 func TestPanelAndSelectionShareBubble(t *testing.T) {
-	pid, stop := start(t)
-	defer stop()
+	pid := start(t, exec.Command(appPath))
+	allowForeground(pid)
 
 	tapAccel(hotkeys["panel"])
-	waitVisible := func(want, requireFocus bool) []uintptr {
-		t.Helper()
-		deadline := time.Now().Add(8 * time.Second)
-		for {
-			current := visibleHandles(pid)
-			if (len(current) != 0) == want && (!requireFocus || foregroundPID() == pid) {
-				return current
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("windows = %v, foreground pid = %d, want visible=%t focused=%t", current, foregroundPID(), want, requireFocus)
-			}
-			time.Sleep(50 * time.Millisecond)
-		}
-	}
-	handles := waitVisible(true, true)
+	handles := waitVisible(t, pid, true, true)
 	// Check the composition path before any MDict preview can switch it.
 	for _, hwnd := range handles {
 		style, _, _ := procGetWindowLongW.Call(hwnd, gwlExStyle)
@@ -144,10 +170,10 @@ func TestPanelAndSelectionShareBubble(t *testing.T) {
 	// The panel shortcut toggles a visible input session. Reopening an
 	// empty session should still reuse the same native window.
 	tapAccel(hotkeys["panel"])
-	waitVisible(false, false)
+	waitVisible(t, pid, false, false)
 	allowForeground(pid)
 	tapAccel(hotkeys["panel"])
-	if current := waitVisible(true, true); !slices.Equal(current, handles) {
+	if current := waitVisible(t, pid, true, true); !slices.Equal(current, handles) {
 		t.Fatalf("reopening input did not focus the original window: %v", current)
 	}
 
@@ -156,12 +182,12 @@ func TestPanelAndSelectionShareBubble(t *testing.T) {
 		t.Fatalf("dummy window: %v", err)
 	}
 	defer closeDummy()
-	waitVisible(false, false)
+	waitVisible(t, pid, false, false)
 
 	// An empty selection opens the editable fallback in the hidden panel's HWND.
 	allowForeground(pid)
 	tapAccel(hotkeys["selection"])
-	if current := waitVisible(true, false); !slices.Equal(current, handles) {
+	if current := waitVisible(t, pid, true, false); !slices.Equal(current, handles) {
 		t.Fatalf("selection did not reuse the input bubble: got %v, want %v", current, handles)
 	}
 }
@@ -169,8 +195,8 @@ func TestPanelAndSelectionShareBubble(t *testing.T) {
 // TestSnipOverlay verifies the transparent composition window, native content,
 // keyboard/mouse cancellation and window cleanup over the live desktop.
 func TestSnipOverlay(t *testing.T) {
-	pid, stop := start(t)
-	defer stop()
+	pid := start(t, exec.Command(appPath))
+	allowForeground(pid)
 	open := func() []uintptr {
 		t.Helper()
 		start := time.Now()

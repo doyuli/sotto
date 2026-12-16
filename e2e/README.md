@@ -19,6 +19,7 @@ Build with `bun run build:extensions` on macOS or Linux. Install the matching So
 3. Switch to minimal mode and select `--settings`. Verify the overlay translates the literal text without opening Settings. Submit another selection while translation is in progress and check that the earlier request cannot overwrite it.
 4. Send 18,001 non-whitespace characters through `--translate-stdin` in each mode. Check for the size warning and no partial translation. Confirm the clipboard is unchanged and an ordinary relaunch does not replay the request.
 5. Quit Sotto, then pipe 1 MiB of ASCII text to `Sotto --translate-stdin`. Verify that the writer finishes without a broken pipe, Sotto shows the size warning, and the app stays running. Wait for the writer only.
+6. Start Sotto from SnipDo or PopClip, dismiss the result, then open Sotto from Start or Launchpad. Verify the same process opens a focused input panel and the tray and hotkeys work. Type a draft and launch again. The draft must remain visible. Repeat in reverse order, starting from the desktop shortcut or Finder and selecting text with the extension. Check that the original process handles the selection and only one tray or menu bar icon remains.
 
 ## Idle resource acceptance
 

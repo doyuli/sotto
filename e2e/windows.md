@@ -6,7 +6,7 @@ Drive the **built production executable** as a user would: synthesize global hot
 
 ## Running
 
-Run from the repository root in an interactive Windows desktop session. The smoke harness launches the x64 `build/windows-amd64/Sotto.exe` with the OCR assets beside it.
+Run from the repository root in an interactive Windows desktop session. Select bubble mode and quit Sotto before the tests. The smoke harness launches the x64 `build/windows-amd64/Sotto.exe` with the OCR assets beside it.
 
 ```powershell
 $env:CGO_ENABLED = "0"
@@ -19,6 +19,7 @@ go test -tags e2e ./e2e/ -v
 | Test | Verification |
 |---|---|
 | `TestDPIAwarenessAlreadyInitialized` | The test process uses the same per-monitor DPI V2 mode as the app. Repeated initialization confirms the existing mode rather than treating "already set" as failure. Requires no desktop session and can run separately in CI. |
+| `TestReopenAfterSnipDo` | Start via `--translate-stdin` with oversized text to show a passive result without calling a provider. An ordinary second launch must exit, leaving the original process with a focused input panel that the panel shortcut can dismiss. |
 | `TestPanelAndSelectionShareBubble` | The panel hotkey opens and focuses the input bubble on a DirectComposition surface. Pressing it again closes the session. A third press opens a fresh input session in the same window. After blur hides it, the selection hotkey with no selected text opens an editable fallback page, reusing the same HWND. |
 | `TestSnipOverlay` | The OCR hotkey opens a native screenshot overlay using a transparent DirectComposition window without whole-window fading. Confirms DWM has uncloaked it, `MyGoSurface` exists, and there is no WebView child window; it remains present after 700 ms. Twenty open/cancel cycles alternate Esc and right-click and verify that each round destroys all its HWNDs. Canceling during a drag also destroys each overlay and a new capture can open. |
 

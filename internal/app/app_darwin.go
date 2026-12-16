@@ -4,7 +4,6 @@ package app
 
 import (
 	"log"
-	"slices"
 
 	"github.com/egoist/mygo"
 
@@ -34,6 +33,10 @@ func (a *application) platformMenuItems() []*mygo.MenuItem {
 }
 
 func (a *application) readyPlatform() {
+	// Finder and Launchpad can reopen the resident app without starting a
+	// second process. Offer the input panel even if a result is still visible.
+	mygo.App.OnActivate(func(bool) { a.handleLaunch(nil, true) })
+
 	stop, err := macnative.WatchWorkspace(func() {
 		a.selectionButton.dismiss()
 		a.entry.cancelStaleWorkspace()
@@ -47,14 +50,6 @@ func (a *application) readyPlatform() {
 		return
 	}
 	mygo.App.OnQuit(stop)
-}
-
-func (a *application) platformLaunch(args []string, second bool) {
-	if slices.Contains(args, "--settings") {
-		a.showSettings(nil)
-	} else if second || slices.Contains(args, "--panel") {
-		a.startEntry("panel")
-	}
 }
 
 func (a *application) startScreenshot(task *entryTask) {

@@ -38,12 +38,11 @@ func TestTranslationLaunch(t *testing.T) {
 			if first || !slices.Equal(os.Args, []string{"Sotto"}) {
 				t.Fatal("second instance stayed open or left input for a relaunch")
 			}
-			for _, launch := range [][]string{args, forwarded} {
-				grab := launchSelection(launch)
-				if grab == nil {
-					t.Fatal("lost selection")
+			for i, launch := range [][]string{args, forwarded} {
+				if action := launchAction(launch, i == 1); action != "selection" {
+					t.Fatalf("toolbar text triggered %q", action)
 				}
-				sel, err := grab(t.Context())
+				sel, err := stdinSelection(launch)(t.Context())
 				text, status := selectionContent(sel, err, false, nil)
 				if text != tc.want || status.Message != "" || !status.KeepSourceFocus || sel.Replacement != nil {
 					t.Fatalf("unexpected toolbar result: length=%d, status=%+v", len(text), status)
@@ -70,7 +69,7 @@ func TestOversizedTranslationLaunch(t *testing.T) {
 		if reader.Len() != 0 {
 			t.Fatalf("left %d oversized input bytes unread", reader.Len())
 		}
-		sel, err := launchSelection(args)(t.Context())
+		sel, err := stdinSelection(args)(t.Context())
 		for _, minimal := range []bool{true, false} {
 			text, status := selectionContent(sel, err, minimal, nil)
 			if text != "" || status.Message != translate.UserMessage(translate.ErrInputLimit) {
@@ -80,10 +79,32 @@ func TestOversizedTranslationLaunch(t *testing.T) {
 	}
 }
 
+func TestLaunchAction(t *testing.T) {
+	// Windows used to discard ordinary launches forwarded to a resident
+	// instance, including one started by SnipDo.
+	for _, tc := range []struct {
+		args   []string
+		second bool
+		want   string
+	}{
+		{nil, false, ""},
+		{nil, true, "panel"},
+		{[]string{"--panel"}, false, "panel"},
+		{[]string{"--settings"}, false, "settings"},
+		{[]string{"--settings"}, true, "settings"},
+		{[]string{stdinFlag, "--panel"}, true, "selection"},
+		{[]string{stdinFlag}, true, "selection"},
+	} {
+		if got := launchAction(tc.args, tc.second); got != tc.want {
+			t.Errorf("args=%q second=%t: got %q, want %q", tc.args, tc.second, got, tc.want)
+		}
+	}
+}
+
 func TestOtherLaunchesIgnoreStdin(t *testing.T) {
 	for _, args := range [][]string{nil, {"--settings"}, {"--panel"}, {"--ocr", "image.png"}, {"--translate-stdin=literal"}} {
 		got, err := launchArgs(args, iotest.ErrReader(io.ErrUnexpectedEOF))
-		if err != nil || !slices.Equal(got, args) || launchSelection(got) != nil {
+		if err != nil || !slices.Equal(got, args) || launchAction(got, false) == "selection" {
 			t.Fatalf("changed launch %v: %v", args, err)
 		}
 	}

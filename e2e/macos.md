@@ -13,6 +13,7 @@ CGO_ENABLED=0 SOTTO_MACOS_NATIVE=1 go test ./internal/ocr -run '^TestVisionNativ
 CGO_ENABLED=0 SOTTO_MACOS_NATIVE=1 go test ./internal/selection -run '^TestMac(IsolatedPasteboardItems|CompatibilityPasteboardOwnership)$' -count=1 -v
 bun run build:mac -skip-dmg -skip-notarize
 CGO_ENABLED=0 SOTTO_DESKTOP=1 go test -tags e2e ./e2e -run '^TestMacPanelFocus$' -count=1 -v
+CGO_ENABLED=0 SOTTO_DESKTOP=1 go test ./internal/app -run '^TestMacReopenAfterPopClip$' -count=5 -v
 ```
 
 The isolated pasteboard tests exercise snapshot, temporary writes, and restoration on a private pasteboard. Grant Screen Recording permission to the ScreenCaptureKit probe process before running this command.
@@ -22,6 +23,8 @@ CGO_ENABLED=0 SOTTO_MACOS_NATIVE=1 go test ./internal/capture -run '^TestMacCapt
 ```
 
 `TestMacPanelFocus` builds and launches a temporary probe. Its JSON reports unfocused passive presentation, input-mode focus acquisition, main-queue dispatch, and screenshot overlay coverage. It also checks that Settings moves to the floating level when focused and returns to the normal level when the screenshot panel takes focus. Record missing permissions, missing desktop sessions, and assertion failures separately.
+
+`TestMacReopenAfterPopClip` starts an isolated app bundle with stdin and no TMPDIR, dismisses the selection result, and uses Launch Services to reopen it. It checks that the same process presents a focused input panel. Check the installed extension separately with the [toolbar checklist](README.md#snipdo-and-popclip).
 
 ## Manual Checklist
 
