@@ -90,7 +90,17 @@ func (s macSource) check(ctx context.Context) error {
 	return nil
 }
 
-func prepare(shortcut string, prompt, protectClipboard bool) (func(context.Context) (Selection, error), func(context.Context) error) {
+func (s macSource) remoteClient() (remote bool) {
+	mygo.RunOnMain(func() {
+		macnative.Pool(func() {
+			app := macnative.Class("NSRunningApplication").Send(macnative.Sel("runningApplicationWithProcessIdentifier:"), s.pid)
+			remote = macRemoteClient(macnative.GoString(app.Send(macnative.Sel("bundleIdentifier"))))
+		})
+	})
+	return remote
+}
+
+func prepare(shortcut string, trigger selectionTrigger, protectClipboard bool) (func(context.Context) (Selection, error), func(context.Context) error) {
 	s := prepareMacSource()
 	mainKey := hotkey.MacMainKeyCode(shortcut)
 	read := func(ctx context.Context) (Selection, error) {
@@ -99,10 +109,12 @@ func prepare(shortcut string, prompt, protectClipboard bool) (func(context.Conte
 		if wantsReplacement(ctx) {
 			target = &macReplacementTarget{}
 		}
-		sel, err := readMacSelection(ctx, s.check, func() error { return macnative.RequireAccessibility(prompt) }, func(ctx context.Context) (Selection, error) {
+		sel, err := readMacSelection(ctx, s.check, func() error { return macnative.RequireAccessibility(trigger == explicitSelection) }, func(ctx context.Context) (Selection, error) {
 			return readAX(ctx, s, target)
 		}, func(ctx context.Context) (Selection, error) {
-			return copyMacSelection(ctx, s, mainKey, protectClipboard)
+			return trigger.copyFallback(ctx, s.remoteClient, func() (Selection, error) {
+				return copyMacSelection(ctx, s, mainKey, protectClipboard)
+			})
 		})
 		if target != nil {
 			if err == nil && sel.Text != "" && !target.disabled {
@@ -137,7 +149,6 @@ func readMacSelection(ctx context.Context, check func(context.Context) error, pe
 	if err := check(ctx); err != nil {
 		return Selection{}, err
 	}
-	logSelection(ctx, "fallback=clipboard")
 	return copy(ctx)
 }
 

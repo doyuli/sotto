@@ -10,6 +10,12 @@ For subsystem architectures and platform integration details, see [Windows Archi
 
 Tester does not create native windows; symbol loading does not prove actual selection capture or screen capture. Cross-compilation is not platform test execution. Default tests do not synthesize input, modify the general pasteboard, or capture the actual screen.
 
+## Remote desktop selection
+
+- Enable the selection button on both computers. Connect with Windows Remote Desktop or Windows App on macOS. Drag and double-click in a remote editor. Verify the remote button stays visible and translates the selection. On a native miss the viewer should log `fallback=skipped reason=remote_client` without sending copy. Repeat with UU Remote and Sunlogin.
+- Use the explicit translation shortcut in the viewer. Check the usual copy fallback remains available when the shortcut is handled locally. Keep the viewer open in the background and repeat automatic selection in local Sublime Text. Verify the local button appears and clipboard protection still applies.
+- The [client policy](../internal/selection/remote.go) matches the foreground executable or bundle ID. Check the process owning the session window when testing another client version. Browser tabs and renamed executables may be unidentified.
+
 ## SnipDo and PopClip
 
 Build with `bun run build:extensions` on macOS or Linux. Install the matching Sotto build and open `build/extensions/Sotto.pbar` in SnipDo or `build/extensions/Sotto.popclipextz` in PopClip. Also check a custom Windows installation directory.

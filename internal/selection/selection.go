@@ -159,12 +159,12 @@ func GrabClipboard(ctx context.Context) (Selection, error) {
 
 // Prepare captures the source on the UI thread for a shortcut-triggered read.
 func Prepare(shortcut string, protectClipboard bool) func(context.Context) (Selection, error) {
-	read, _ := prepare(shortcut, true, protectClipboard)
+	read, _ := prepare(shortcut, explicitSelection, protectClipboard)
 	return read
 }
 
-// PreparePassive uses the same read as the shortcut, without prompting for
-// permission.
+// PreparePassive never prompts for permission or simulates copy in known
+// remote desktop clients. Native selection remains available.
 func PreparePassive(protectClipboard bool) (read func(context.Context) (Selection, error), check func(context.Context) error) {
-	return prepare("", false, protectClipboard)
+	return prepare("", passiveSelection, protectClipboard)
 }

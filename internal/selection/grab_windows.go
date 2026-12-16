@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 
 	"golang.org/x/sys/windows"
 )
@@ -19,7 +20,7 @@ import (
 // no-op when there really is nothing selected; Windows Terminal is the
 // exception, where even its copy chord interrupts an empty selection, so
 // the copy is skipped there (see copyChordFor).
-func prepare(_ string, _ bool, protectClipboard bool) (func(context.Context) (Selection, error), func(context.Context) error) {
+func prepare(_ string, trigger selectionTrigger, protectClipboard bool) (func(context.Context) (Selection, error), func(context.Context) error) {
 	hwnd, pid, class := foregroundWindow()
 	self := pid != 0 && pid == windows.GetCurrentProcessId()
 	check := func(ctx context.Context) error {
@@ -65,8 +66,11 @@ func prepare(_ string, _ bool, protectClipboard bool) (func(context.Context) (Se
 		if errors.Is(err, ErrProtectedSelection) {
 			return Selection{}, err
 		}
-		logSelection(ctx, "fallback=clipboard")
-		copied, err := grabClipboardFrom(ctx, hwnd, pid, class, protectClipboard)
+		copied, err := trigger.copyFallback(ctx, func() bool {
+			return windowsRemoteClient(processExecutable(pid))
+		}, func() (Selection, error) {
+			return grabClipboardFrom(ctx, hwnd, pid, class, protectClipboard)
+		})
 		if err == nil && capture != nil {
 			copied.uiaLocation, copied.uiaOrigin = sel.uiaLocation, sel.uiaOrigin
 			copied.uiaReplacementBlocked = sel.uiaReplacementBlocked
@@ -83,4 +87,25 @@ func grab(ctx context.Context) (Selection, error) { return Prepare("", false)(ct
 func sameForeground(hwnd uintptr, pid uint32) bool {
 	current, process, _ := foregroundWindow()
 	return hwnd != 0 && current == hwnd && process == pid
+}
+
+// Query the captured PID on the read worker, never in the input hook.
+func processExecutable(pid uint32) string {
+	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return ""
+	}
+	defer windows.CloseHandle(process)
+	for n := uint32(512); n <= 32768; n *= 2 {
+		path := make([]uint16, n)
+		size := n
+		err := windows.QueryFullProcessImageName(process, 0, &path[0], &size)
+		if err == nil {
+			return filepath.Base(windows.UTF16ToString(path[:size]))
+		}
+		if !errors.Is(err, windows.ERROR_INSUFFICIENT_BUFFER) {
+			break
+		}
+	}
+	return ""
 }
