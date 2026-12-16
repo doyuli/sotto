@@ -447,3 +447,16 @@ func TestMinimalSkipsNonTranslationTasks(t *testing.T) {
 		t.Fatalf("no translation: %+v %v", res, keyring.read)
 	}
 }
+
+func TestMinimalSkipsIncompleteRelay(t *testing.T) {
+	// An unusable first relay used to block the next provider in minimal mode.
+	const id = "openai-work"
+	cfg := config.Default()
+	cfg.Services = append(cfg.Services, config.NewOpenAICompatibleService(id))
+	cfg.Services = cfg.Services.WithEnabled(id, "google").Reorder(id, "google")
+	a := &application{cfg: cfg, keys: &unusedKeyring{t}}
+	got, err := a.prepareMinimalRequest(t.Context(), "Test input")
+	if err != nil || got.provider == nil || got.provider.Name() != "google" {
+		t.Fatalf("provider=%v err=%v", got.provider, err)
+	}
+}

@@ -17,6 +17,7 @@ const (
 )
 
 type OCRSettings struct {
+	// Engine identifies a built-in engine or a configured service.
 	Engine   string       `json:"engine"`
 	Services []OCRService `json:"services,omitempty"`
 }
@@ -41,14 +42,8 @@ type OCRPromptSettings struct {
 	Recognize string `json:"recognize,omitempty"`
 }
 
-// Future providers may use different option and prompt types. Keep their
-// identity visible without copying opaque fields into settings-only backups.
 func (s *OCRService) UnmarshalJSON(data []byte) error {
-	var identity struct {
-		ID       string `json:"id"`
-		Provider string `json:"provider"`
-		Name     string `json:"name"`
-	}
+	var identity serviceIdentity
 	if err := jsonv2.Unmarshal(data, &identity); err != nil {
 		return err
 	}
@@ -67,7 +62,7 @@ func NewOCRService(provider string) OCRService {
 	s := OCRService{ID: "ocr-" + provider, Provider: provider}
 	if provider == OCROpenAI {
 		s.ID = "ocr-" + NewOpenAICompatibleID()
-		s.BaseURL = defaultService("openai").BaseURL
+		s.BaseURL = DefaultOpenAIBaseURL
 	}
 	return s
 }
@@ -94,8 +89,8 @@ func (s OCRService) Supported() bool {
 }
 
 func (s OCRService) DisplayName() string {
-	if s.Name != "" {
-		return s.Name
+	if name := strings.TrimSpace(s.Name); name != "" {
+		return name
 	}
 	if name := ocrProviders[s.Provider]; name != "" {
 		return name
@@ -105,7 +100,11 @@ func (s OCRService) DisplayName() string {
 
 func (s OCRService) LocalEndpoint() bool {
 	u, err := url.Parse(s.BaseURL)
-	return err == nil && (strings.EqualFold(u.Hostname(), "localhost") || net.ParseIP(u.Hostname()).IsLoopback())
+	return err == nil && localOCRHost(u.Hostname())
+}
+
+func localOCRHost(host string) bool {
+	return strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback()
 }
 
 // The chat request appends its path after removing any trailing slashes.
@@ -114,42 +113,54 @@ func (s OCRService) SameEndpoint(other OCRService) bool {
 }
 
 func (s OCRService) Validate() error {
-	invalid := usermessage.New("文字识别服务配置无效")
-	switch s.Provider {
-	case OCRBaidu, OCRTencent, OCRVolcengine:
-		if s.ID != "ocr-"+s.Provider || s.Name != "" || s.OCRServiceOptions != (OCRServiceOptions{}) || s.Prompt != (OCRPromptSettings{}) {
-			return invalid
+	if !s.Supported() {
+		return usermessage.New("当前版本不支持此识别服务")
+	}
+	if err := s.validateStored(); err != nil {
+		return err
+	}
+	return s.validateOptions()
+}
+
+// Backups can retain unsupported providers without allowing them to run.
+func (s OCRService) validateOptions() error {
+	if s.Provider == OCROpenAI {
+		if strings.TrimSpace(s.Model) == "" {
+			return usermessage.New("请填写视觉模型")
 		}
-	case OCROpenAI:
-		suffix, ok := strings.CutPrefix(s.ID, "ocr-"+openAICompatiblePrefix)
-		if !ok || len(suffix) < 16 || len(suffix) > 64 || strings.Trim(suffix, "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567") != "" {
-			return invalid
+		if strings.TrimSpace(s.BaseURL) == "" {
+			return usermessage.New("请填写文字识别服务地址")
 		}
-		if strings.TrimSpace(s.Name) == "" || strings.TrimSpace(s.Model) == "" {
-			return usermessage.New("请填写服务名称和视觉模型")
-		}
-		u, err := url.Parse(s.BaseURL)
-		if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Scheme != "https" && !(u.Scheme == "http" && s.LocalEndpoint())) {
-			return usermessage.New("请填写不带凭证和查询参数的 HTTPS 地址，本机服务可用 HTTP")
-		}
-	default:
-		return invalid
 	}
 	return nil
 }
 
-func (o OCRSettings) validate() error {
-	seen := map[string]bool{}
-	for _, s := range o.Services {
-		id, ok := strings.CutPrefix(s.ID, "ocr-")
-		if !ok || id == "" || strings.TrimSpace(id) != id || strings.TrimSpace(s.Provider) == "" || seen[s.ID] {
-			return usermessage.New("设置包含无效或重复的文字识别服务")
+func (s OCRService) validateStored() error {
+	invalid := usermessage.New("文字识别服务配置无效")
+	id, ok := strings.CutPrefix(s.ID, "ocr-")
+	if !ok || id == "" || strings.TrimSpace(id) != id || strings.TrimSpace(s.Provider) == "" {
+		return invalid
+	}
+	switch s.Provider {
+	case OCRBaidu, OCRTencent, OCRVolcengine:
+		if id != s.Provider || s.Name != "" || s.OCRServiceOptions != (OCRServiceOptions{}) || s.Prompt != (OCRPromptSettings{}) {
+			return invalid
 		}
-		seen[s.ID] = true
-		if s.Supported() {
-			if err := s.Validate(); err != nil {
-				return err
-			}
+	case OCROpenAI:
+		suffix, ok := strings.CutPrefix(id, openAICompatiblePrefix)
+		if !ok || len(suffix) < 16 || len(suffix) > 64 || strings.Trim(suffix, "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567") != "" {
+			return invalid
+		}
+		if strings.TrimSpace(s.BaseURL) == "" {
+			return nil
+		}
+		u, err := url.Parse(s.BaseURL)
+		if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Scheme != "https" && !(u.Scheme == "http" && localOCRHost(u.Hostname()))) {
+			return usermessage.New("请填写不带凭证和查询参数的 HTTPS 地址，本机服务可用 HTTP")
+		}
+	default:
+		if _, reserved := ocrProviders[id]; reserved || strings.HasPrefix(id, openAICompatiblePrefix) {
+			return invalid
 		}
 	}
 	return nil

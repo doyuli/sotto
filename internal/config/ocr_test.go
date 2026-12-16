@@ -120,3 +120,24 @@ func TestUnavailableOCRProvider(t *testing.T) {
 		t.Fatal("service identities changed on save")
 	}
 }
+
+func TestUnnamedVisionService(t *testing.T) {
+	// An optional display name used to decide whether a saved vision service
+	// stayed selected on startup, even though importing the same backup worked.
+	cfg := Default()
+	service := NewOCRService(OCROpenAI)
+	service.Model = "vision"
+	cfg.OCR = OCRSettings{Engine: service.ID, Services: []OCRService{service}}
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := Save(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, ok := saved.OCR.Find(saved.OCR.Engine)
+	if !ok || item.ID != service.ID || item.DisplayName() == "" || item.Validate() != nil {
+		t.Fatalf("lost unnamed model: %+v", saved.OCR)
+	}
+}

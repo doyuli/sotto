@@ -183,3 +183,20 @@ func TestChatErrorBodyLimit(t *testing.T) {
 		t.Errorf("oversized JSON/SSE message = %q", got)
 	}
 }
+
+func TestCustomOpenAIMissingEndpoint(t *testing.T) {
+	// A missing relay URL must never route a custom service to the built-in host.
+	const id = "openai-work"
+	cfg := config.Default()
+	cfg.Services = append(cfg.Services, config.NewOpenAICompatibleService(id))
+	client := &http.Client{Transport: chatRoundTripFunc(func(*http.Request) (*http.Response, error) {
+		t.Fatal("sent request without a configured destination")
+		return nil, nil
+	})}
+	for _, settings := range []config.Settings{cfg, config.Normalize(cfg)} {
+		_, err := (OpenAI{ID: id, Client: client}).Translate(t.Context(), Request{Text: "hello", TargetLang: "ja"}, fakeKeys{keys.OpenAIKeyFor(id): "fixture"}, settings)
+		if err == nil || !strings.Contains(UserMessage(err), "Base URL") {
+			t.Fatalf("missing endpoint: %v", err)
+		}
+	}
+}

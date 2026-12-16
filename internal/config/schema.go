@@ -15,7 +15,7 @@ import (
 const schemaVersion = 2
 const compatibleProvider = "openai-compatible"
 
-// Frozen service list shared by v0.3.11 and the first public backup format.
+// Frozen service list for migrating v0.3.11 settings.
 var initialServiceOrder = []string{"index-translate", "google", "siliconflow", "zhipu", "baidu", "volcengine", "deepl", "openai", "tencent", "youdao", "youdaoweb", "azure", "dictionary", "magpie"}
 
 var errSettingsVersion = usermessage.New("设置版本无效或当前版本不支持，请检查文件或升级 Sotto")
@@ -23,11 +23,32 @@ var errSettingsVersion = usermessage.New("设置版本无效或当前版本不�
 // settingsDocument uses the v2 field tags without recursing into Settings' JSON methods.
 type settingsDocument Settings
 
-func (s Settings) MarshalJSON() ([]byte, error) {
-	if err := s.OCR.validate(); err != nil {
-		return nil, err
+func (s Settings) validateStored() error {
+	seen := make(map[string]bool)
+	for _, item := range s.Services {
+		if err := item.validateStored(); err != nil {
+			return err
+		}
+		if seen[item.ID] {
+			return usermessage.New("设置包含重复的服务")
+		}
+		seen[item.ID] = true
 	}
-	if err := s.Services.validate(); err != nil {
+	clear(seen)
+	for _, item := range s.OCR.Services {
+		if err := item.validateStored(); err != nil {
+			return err
+		}
+		if seen[item.ID] {
+			return usermessage.New("设置包含重复的文字识别服务")
+		}
+		seen[item.ID] = true
+	}
+	return nil
+}
+
+func (s Settings) MarshalJSON() ([]byte, error) {
+	if err := s.validateStored(); err != nil {
 		return nil, err
 	}
 	return jsonv2.Marshal(settingsDocument(Normalize(s)))
@@ -76,29 +97,105 @@ func decodeV2(data []byte) (Settings, error) {
 	if err := jsonv2.Unmarshal(data, (*settingsDocument)(&cfg)); err != nil {
 		return Settings{}, fmt.Errorf("decode settings: %w", err)
 	}
-	if err := cfg.OCR.validate(); err != nil {
-		return Settings{}, err
-	}
-	if err := cfg.Services.validate(); err != nil {
+	if err := cfg.validateStored(); err != nil {
 		return Settings{}, err
 	}
 	return Normalize(cfg), nil
 }
 
-func (services ServiceSettings) validate() error {
-	seen := make(map[string]bool, len(services))
-	for _, item := range services {
-		id := item.ID
-		if id == "" || strings.TrimSpace(id) != id || seen[id] || item.Provider == "" {
-			return usermessage.New("设置包含无效或重复的服务")
-		}
-		seen[id] = true
-		if IsOpenAICompatibleID(id) != (item.Provider == compatibleProvider) ||
-			(slices.Contains(builtinServiceOrder, id) && item.Provider != defaultService(id).Provider) {
-			return usermessage.New("服务标识与提供方不匹配")
+// New providers may use different option and prompt types. Keep their
+// identity without copying opaque fields into settings-only backups.
+type serviceIdentity struct {
+	ID       string `json:"id"`
+	Provider string `json:"provider"`
+	Name     string `json:"name"`
+}
+
+func (s *Service) UnmarshalJSON(data []byte) error {
+	var ref serviceIdentity
+	if err := jsonv2.Unmarshal(data, &ref); err != nil {
+		return err
+	}
+	item := Service{ID: ref.ID, Provider: ref.Provider, Name: ref.Name}
+	if item.known() {
+		type document Service
+		if err := jsonv2.Unmarshal(data, (*document)(&item)); err != nil {
+			return err
 		}
 	}
+	*s = item
 	return nil
+}
+
+// Storage checks protect identity and the on-disk format. Missing options
+// can be repaired in the editor and must not block unrelated preference saves.
+func (s Service) validateStored() error {
+	if s.ID == "" || strings.TrimSpace(s.ID) != s.ID || strings.TrimSpace(s.Provider) == "" {
+		return usermessage.New("设置包含无效的服务")
+	}
+	if IsOpenAICompatibleID(s.ID) != (s.Provider == compatibleProvider) ||
+		(slices.Contains(builtinServiceOrder, s.ID) && s.Provider != defaultService(s.ID).Provider) {
+		return usermessage.New("服务标识与提供方不匹配")
+	}
+	return nil
+}
+
+// Decode the rest of the document normally, deferring just the two lists.
+// A failure outside those lists still needs the usual damaged-file recovery.
+func recoverServices(data []byte) (Settings, error) {
+	var doc struct {
+		settingsDocument
+		Services json.RawMessage `json:"services"`
+		OCR      struct {
+			OCRSettings
+			Services json.RawMessage `json:"services"`
+		} `json:"ocr"`
+	}
+	doc.settingsDocument = settingsDocument(Default())
+	if err := jsonv2.Unmarshal(data, &doc); err != nil {
+		return Settings{}, fmt.Errorf("recover settings: %w", err)
+	}
+	cfg := Settings(doc.settingsDocument)
+	if doc.Services != nil {
+		cfg.Services = nil
+		for _, row := range uniqueServiceRows(doc.Services) {
+			var item Service
+			if jsonv2.Unmarshal(row, &item) == nil && item.validateStored() == nil {
+				cfg.Services = append(cfg.Services, item)
+			}
+		}
+	}
+	cfg.OCR = doc.OCR.OCRSettings
+	for _, row := range uniqueServiceRows(doc.OCR.Services) {
+		var item OCRService
+		if jsonv2.Unmarshal(row, &item) == nil && item.validateStored() == nil {
+			cfg.OCR.Services = append(cfg.OCR.Services, item)
+		}
+	}
+	return Normalize(cfg), nil
+}
+
+// Count IDs before decoding options so even a malformed duplicate cannot
+// decide which endpoint inherits a saved credential.
+func uniqueServiceRows(data []byte) []json.RawMessage {
+	var rows []json.RawMessage
+	if jsonv2.Unmarshal(data, &rows) != nil {
+		return nil
+	}
+	first := make(map[string]int)
+	for i, row := range rows {
+		var ref struct {
+			ID string `json:"id"`
+		}
+		if jsonv2.Unmarshal(row, &ref) != nil || ref.ID == "" {
+			rows[i] = nil
+		} else if prev, found := first[ref.ID]; found {
+			rows[prev], rows[i] = nil, nil
+		} else {
+			first[ref.ID] = i
+		}
+	}
+	return slices.DeleteFunc(rows, func(row json.RawMessage) bool { return row == nil })
 }
 
 type hotkeySettingsJSON struct {

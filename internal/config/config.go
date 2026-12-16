@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -211,7 +212,10 @@ func (s ServiceSettings) KnowsService(id string) bool {
 }
 
 func (s ServiceSettings) Model(id string) *string {
-	item := s.Find(id)
+	return s.Find(id).modelField()
+}
+
+func (item *Service) modelField() *string {
 	if item == nil {
 		return nil
 	}
@@ -245,6 +249,8 @@ func (s Settings) TranslationInstructionsFor(id string) string {
 }
 
 const (
+	DefaultOpenAIBaseURL    = "https://api.openai.com/v1"
+	DefaultOpenAIModel      = "gpt-4o-mini"
 	DefaultSiliconFlowModel = "tencent/Hunyuan-MT-7B"
 	DefaultZhipuModel       = "glm-4.7-flash"
 )
@@ -433,7 +439,7 @@ func NormalizeBodyFontSize(size int) int {
 	return max(MinBodyFontSize, min(MaxBodyFontSize, size))
 }
 
-// Extend the current catalog here without changing the frozen import baseline.
+// Extend the current catalog here without changing the legacy migration defaults.
 var builtinServiceOrder = slices.Clone(initialServiceOrder)
 
 func defaultService(id string) Service {
@@ -441,7 +447,7 @@ func defaultService(id string) Service {
 	switch id {
 	case "openai":
 		item.Provider = compatibleProvider
-		item.BaseURL, item.Model = "https://api.openai.com/v1", "gpt-4o-mini"
+		item.BaseURL, item.Model = DefaultOpenAIBaseURL, DefaultOpenAIModel
 	case "siliconflow":
 		item.Model = DefaultSiliconFlowModel
 	case "zhipu":
@@ -501,13 +507,20 @@ func LoadWithStatus(path string) (cfg Settings, reset bool, err error) {
 		return s, false, err
 	}
 	if err != nil {
+		// Only local v2 settings may discard broken service rows. If the
+		// history policy is unreadable, disable recording and expiry.
+		reset = true
+		s.History = HistorySettings{}
+		if version == schemaVersion {
+			if recovered, recoverErr := recoverServices(data); recoverErr == nil {
+				s, reset = recovered, false
+			}
+		}
 		if err := writeSettingsFile(path+".bak", data); err != nil {
 			return s, false, fmt.Errorf("preserve damaged settings: %w", err)
 		}
-		// An unreadable policy cannot authorize recording or pruning existing history.
-		s.History = HistorySettings{}
 		err = Save(path, s)
-		return s, err == nil, err
+		return s, reset && err == nil, err
 	}
 	if version != schemaVersion {
 		// Keep the exact source for downgrades, including fields unknown to this build.
@@ -561,7 +574,7 @@ func stageFile(dir, pattern string, data []byte) (string, error) {
 // Normalize fills defaults and appends newly available built-in services.
 func Normalize(s Settings) Settings {
 	s.SchemaVersion = schemaVersion
-	if item, ok := s.OCR.Find(s.OCR.Engine); !ok || !item.Supported() {
+	if item, ok := s.OCR.Find(s.OCR.Engine); !ok || item.Validate() != nil {
 		s.OCR.Engine = ocrEngineFor(runtime.GOOS, s.OCR.Engine)
 	}
 	s.Appearance.BodyFontSize = NormalizeBodyFontSize(s.Appearance.BodyFontSize)
@@ -574,11 +587,10 @@ func Normalize(s Settings) Settings {
 	for i := range s.Services {
 		item := &s.Services[i]
 		if item.Provider == compatibleProvider {
-			d := defaultService("openai")
 			item.Name = strings.TrimSpace(item.Name)
-			item.BaseURL = cmp.Or(strings.TrimSpace(item.BaseURL), d.BaseURL)
-			item.Model = cmp.Or(strings.TrimSpace(item.Model), d.Model)
-		} else if model := s.Services.Model(item.ID); model != nil {
+			item.BaseURL = item.openAIBaseURL()
+			item.Model = cmp.Or(strings.TrimSpace(item.Model), DefaultOpenAIModel)
+		} else if model := item.modelField(); model != nil {
 			*model = cmp.Or(strings.TrimSpace(*model), defaultService(item.ID).Model)
 		}
 		if item.Provider == "magpie" && (item.Port < 0 || item.Port > 65535) {
@@ -631,6 +643,29 @@ func validFormats(formats []string) []string {
 		}
 	}
 	return out
+}
+
+// Only the built-in service has an implicit destination.
+func (s Service) openAIBaseURL() string {
+	base := strings.TrimSpace(s.BaseURL)
+	if base == "" && s.ID == "openai" {
+		return DefaultOpenAIBaseURL
+	}
+	return base
+}
+
+// OpenAIEndpoint resolves the same destination for the editor, provider
+// selection and requests. Callers can append the API path to their own URL.
+func (s Service) OpenAIEndpoint() (*url.URL, error) {
+	base := s.openAIBaseURL()
+	if base == "" {
+		return nil, usermessage.New("请填写自定义服务的 Base URL")
+	}
+	u, err := url.Parse(base)
+	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return nil, usermessage.New("服务地址格式有误，请检查服务设置")
+	}
+	return u, nil
 }
 
 func NewOpenAICompatibleService(id string) Service {

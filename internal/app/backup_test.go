@@ -366,3 +366,27 @@ func TestRestoreRequiresUsableRecoveryPoint(t *testing.T) {
 		t.Fatalf("failed recovery snapshot changed settings or keys, err=%v", err)
 	}
 }
+
+func TestRestoreLocalEndpointRespectsExecutionPolicy(t *testing.T) {
+	// Keeping the local endpoint must not turn a disabled or manual import into an automatic request.
+	for _, policy := range []struct{ enabled, manual, localManual bool }{
+		{enabled: false},
+		{enabled: true, manual: true},
+		{enabled: true, localManual: true},
+	} {
+		local, imported := config.Default(), config.Default()
+		before, next := local.Services.Find("openai"), imported.Services.Find("openai")
+		before.BaseURL, before.Enabled = "https://relay.example/v1", true
+		before.Manual = policy.localManual
+		next.Enabled, next.Manual = policy.enabled, policy.manual
+		store := &serviceTestKeyring{values: map[string]string{keys.OpenAIKey: "local"}}
+		a := &application{cfg: local, cfgPath: filepath.Join(t.TempDir(), "settings.json"), keys: store, bubbles: bubble.NewManager(nil, bubble.Actions{})}
+		if _, err := a.commitSettingsBackup(t.Context(), imported, nil, backupChoices{}); err != nil {
+			t.Fatal(err)
+		}
+		got := a.settings().Services.Find("openai")
+		if got.BaseURL != before.BaseURL || got.Enabled != next.Enabled || got.RunsFor("") || len(store.writes) != 0 {
+			t.Fatalf("restored endpoint or execution policy changed: %+v", got)
+		}
+	}
+}

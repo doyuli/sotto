@@ -592,3 +592,24 @@ func TestManualServiceSettingsAndCredentials(t *testing.T) {
 		t.Fatalf("automatic credentials=%v", got)
 	}
 }
+
+func TestCustomTranslationRequiresEndpoint(t *testing.T) {
+	// A blank custom address used to silently select the built-in destination.
+	const id = "openai-work"
+	cfg := config.Default()
+	a := &application{cfg: cfg, cfgPath: filepath.Join(t.TempDir(), "settings.json"), keys: &unusedKeyring{t: t}}
+	svc := ConfigSvc{a}
+	changes := settings.ServiceChanges{Create: true, Credentials: map[string]string{keys.OpenAIKeyFor(id): "fixture"}}
+	if _, err := svc.SaveService(id, changes); err == nil {
+		t.Fatal("created a relay without a destination")
+	}
+	item := config.NewOpenAICompatibleService(id)
+	item.BaseURL = "https://example.org/v1"
+	a.cfg.Services = append(a.cfg.Services, item)
+	empty := "   "
+	changes.Create = false
+	changes.BaseURL = &empty
+	if _, err := svc.SaveService(id, changes); err == nil || a.settings().Services.Find(id).BaseURL != item.BaseURL {
+		t.Fatal("cleared the relay destination")
+	}
+}

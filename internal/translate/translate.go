@@ -123,7 +123,17 @@ func Configured(cfg config.Settings, k KeyStore) []string {
 // EnabledProviders lists translation candidates for the minimal overlay in card order.
 func EnabledProviders(settings config.ServiceSettings) []Translator {
 	return slices.DeleteFunc(runTranslators(translatorsFor(settings, nil), settings, ""), func(service Translator) bool {
-		return service.Name() == "dictionary" || settings.PromptFor(service.Name()).Mode != config.Translate
+		id := service.Name()
+		if id == "dictionary" || settings.PromptFor(id).Mode != config.Translate {
+			return true
+		}
+		// A broken relay can show its own error in a bubble. Minimal mode
+		// has only one result, so skip it before reading credentials.
+		if opts := settings.OpenAIOptionsFor(id); opts != nil {
+			_, err := opts.OpenAIEndpoint()
+			return err != nil
+		}
+		return false
 	})
 }
 

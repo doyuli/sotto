@@ -24,7 +24,7 @@ func TestBackupRoundTrip(t *testing.T) {
 	cfg.Translation.CopyFormats = []string{"kebab", "snake"}
 	cfg.Hotkeys.History = ""
 	cfg.Hotkeys.OcrText = "Ctrl+Shift+K"
-	cfg.Services = append(cfg.Services, Service{ID: "openai-relay", Provider: "openai-compatible", Name: "Relay", ServiceOptions: ServiceOptions{Model: "custom"}})
+	cfg.Services = append(cfg.Services, Service{ID: "openai-relay", Provider: "openai-compatible", Name: "Relay", ServiceOptions: ServiceOptions{BaseURL: "https://relay.example/v1", Model: "custom"}})
 	cfg.Services = cfg.Services.WithEnabled("openai-relay")
 	cfg.Services.Find("openai-relay").Manual = true
 	cfg.Services.Find("openai-relay").Prompt = PromptSettings{Mode: Custom, Translate: "Keep code unchanged", Polish: "Formal", Summarize: "Brief", Custom: "Explain {{text}} in {{target}}"}
@@ -140,8 +140,8 @@ func TestBackupRejectsInvalidFile(t *testing.T) {
 		`{"targetLanguage":"ja"}`,
 		`{"format":"sotto-settings","version":1,"platform":"windows","settings":{}}`,
 		`{"format":"sotto-settings","version":1,"platform":"windows","settings":{"schemaVersion":2}}`,
-		`{"format":"sotto-settings","version":1,"platform":"windows","settings":{"schemaVersion":2,"services":[],"hotkeys":{},"History":{}}}`,
-		`{"format":"sotto-settings","version":1,"platform":"windows","settings":{"schemaVersion":2,"services":[],"hotkeys":null,"history":{}}}`,
+		`{"format":"sotto-settings","version":1,"platform":"windows","settings":{"schemaVersion":2,"services":null}}`,
+		`{"format":"sotto-settings","version":1,"platform":"windows","settings":{"schemaVersion":2,"services":[],"hotkeys":42}}`,
 		`{"format":"sotto-settings","version":1,"platform":"windows","settings":{},"ciphertext":"YQ=="}`,
 	} {
 		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
@@ -231,12 +231,22 @@ func TestBackupRejectsUnsupportedVersions(t *testing.T) {
 		`{"services":{},"hotkeys":{},"history":{}}`,
 		`{"schemaVersion":1}`,
 		`{"schemaVersion":3}`,
-		`{"schemaVersion":2,"services":[],"hotkeys":{},"history":{}}`,
+		`{"schemaVersion":2,"services":[{"id":"google"}]}`,
 	} {
 		file.Ciphertext = aead.Seal(nil, nil, []byte(`{"settings":`+settings+`}`), file.associatedData())
 		if _, _, err := file.Decode(password); err == nil || errors.Is(err, ErrBackupUnlock) {
 			t.Fatalf("invalid settings after decryption: %s, %v", settings, err)
 		}
+	}
+	// Encrypted backups use the same automatic execution default.
+	file.Ciphertext = aead.Seal(nil, nil, []byte(`{"settings":{"schemaVersion":2,
+		"services":[{"id":"google","provider":"google","enabled":true}]}}`), file.associatedData())
+	cfg, _, err := file.Decode(password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if auto, _ := cfg.Services.RunIDs(""); !slices.Equal(auto, []string{"google"}) {
+		t.Fatalf("automatic services after decryption: %v", auto)
 	}
 	file.Version++
 	if _, _, err := file.Decode(password); !errors.Is(err, ErrBackupUnlock) {
@@ -244,57 +254,79 @@ func TestBackupRejectsUnsupportedVersions(t *testing.T) {
 	}
 }
 
-func TestBackupRejectsPartialSettings(t *testing.T) {
-	// Incomplete backups used to reactivate recording and reset cleared shortcuts.
-	cfg := Default()
-	cfg.Hotkeys.Panel = ""
-	cfg.History = HistorySettings{}
-	cfg.Services = cfg.Services.WithEnabled()
-	cfg.Translation.CopyFormats = []string{}
-	file, err := newBackup(cfg, "test")
+func TestBackupMissingPreferences(t *testing.T) {
+	// An empty list disables even the services enabled on a fresh install.
+	cfg, err := decodeBackupSettings([]byte(`{"schemaVersion":2,"services":[]}`))
+	want := Default()
+	want.Services = want.Services.WithEnabled()
+	if err != nil || !reflect.DeepEqual(cfg, want) {
+		t.Fatalf("minimal backup: %+v, %v", cfg, err)
+	}
+
+	// A missing shortcut inherits its platform default. An explicit null
+	// or empty list must still preserve the user's choice to clear it.
+	cfg, err = decodeBackupSettings([]byte(`{"schemaVersion":2,"services":[],
+		"hotkeys":{"panel":null},"translation":{"copyFormats":[]},
+		"history":{"enabled":false,"retentionDays":0}}`))
+	want.Hotkeys.Panel = ""
+	want.Translation.CopyFormats = []string{}
+	want.History = HistorySettings{}
+	if err != nil || !reflect.DeepEqual(cfg, want) {
+		t.Fatalf("explicitly cleared preferences lost: %+v, %v", cfg, err)
+	}
+}
+
+func TestBackupServiceDefaults(t *testing.T) {
+	// Missing manual means automatic execution, but only for enabled services.
+	const raw = `{"schemaVersion":2,"services":[
+		{"id":"google","provider":"google","enabled":true},
+		{"id":"dictionary","provider":"dictionary","enabled":true,"manual":true},
+		{"id":"index-translate","provider":"index-translate"},
+		{"id":"openai-work","provider":"openai-compatible","options":{"baseURL":"https://example.org/v1"}}
+	],"ocr":{"engine":"ocr-openai-JBSWY3DPEHPK3PXP","services":[
+		{"id":"ocr-openai-JBSWY3DPEHPK3PXP","provider":"openai-compatible",
+		 "options":{"baseURL":"https://example.org/v1","model":"vision"}}
+	]}}`
+	cfg, err := decodeBackupSettings([]byte(raw))
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := decodeBackupSettings(file.Settings)
-	if err != nil || !reflect.DeepEqual(got, cfg) {
-		t.Fatalf("explicitly cleared preferences lost: %v", err)
+	auto, manual := cfg.Services.RunIDs("")
+	if !slices.Equal(auto, []string{"google"}) || !slices.Equal(manual, []string{"dictionary"}) {
+		t.Fatalf("automatic=%v manual=%v", auto, manual)
 	}
-	for name, mutate := range map[string]func(map[string]any){
-		"missing version": func(doc map[string]any) { delete(doc, "schemaVersion") },
-		"future version":  func(doc map[string]any) { doc["schemaVersion"] = 3 },
-		"app":             func(doc map[string]any) { delete(doc, "app") },
-		"appearance":      func(doc map[string]any) { doc["appearance"] = nil },
-		"selection":       func(doc map[string]any) { doc["selection"] = map[string]any{} },
-		"input":           func(doc map[string]any) { delete(doc["translation"].(map[string]any), "input") },
-		"services":        func(doc map[string]any) { doc["services"] = []any{} },
-		"execution": func(doc map[string]any) {
-			delete(doc["services"].([]any)[0].(map[string]any), "manual")
-		},
-		"endpoint": func(doc map[string]any) {
-			for _, raw := range doc["services"].([]any) {
-				service := raw.(map[string]any)
-				if service["id"] == "openai" {
-					service["options"].(map[string]any)["baseURL"] = " "
-				}
-			}
-		},
-		"binding":           func(doc map[string]any) { delete(doc["hotkeys"].(map[string]any), "panel") },
-		"recording":         func(doc map[string]any) { delete(doc["history"].(map[string]any), "enabled") },
-		"retention":         func(doc map[string]any) { doc["history"].(map[string]any)["retentionDays"] = nil },
-		"invalid retention": func(doc map[string]any) { doc["history"].(map[string]any)["retentionDays"] = -1 },
+	if item := cfg.Services.Find("youdaoweb"); item == nil || item.Enabled {
+		t.Fatal("missing built-in service was not restored disabled")
+	}
+	if item := cfg.Services.Find("openai-work"); item == nil || item.Model == "" || item.BaseURL != "https://example.org/v1" {
+		t.Fatal("lost relay endpoint or default model")
+	}
+	if item, ok := cfg.OCR.Find(cfg.OCR.Engine); !ok || item.Validate() != nil || item.DisplayName() == "" {
+		t.Fatal("unnamed vision model was not usable")
+	}
+}
+
+func TestBackupRejectsInvalidSettings(t *testing.T) {
+	// Missing preferences are safe to default. Broken identities or destinations
+	// must not reach the credential restore step.
+	for name, raw := range map[string]string{
+		"missing version":        `{"services":[]}`,
+		"future version":         `{"schemaVersion":3,"services":[]}`,
+		"missing services":       `{"schemaVersion":2}`,
+		"null services":          `{"schemaVersion":2,"services":null}`,
+		"missing id":             `{"schemaVersion":2,"services":[{"provider":"google"}]}`,
+		"wrong provider":         `{"schemaVersion":2,"services":[{"id":"google","provider":"baidu"}]}`,
+		"duplicate translation":  `{"schemaVersion":2,"services":[{"id":"google","provider":"google"},{"id":"google","provider":"google"}]}`,
+		"duplicate OCR":          `{"schemaVersion":2,"services":[],"ocr":{"services":[{"id":"ocr-baidu","provider":"baidu"},{"id":"ocr-baidu","provider":"baidu"}]}}`,
+		"blank endpoint":         `{"schemaVersion":2,"services":[{"id":"openai","provider":"openai-compatible","options":{"baseURL":" "}}]}`,
+		"invalid relay endpoint": `{"schemaVersion":2,"services":[{"id":"openai-work","provider":"openai-compatible","options":{"baseURL":"not-a-host"}}]}`,
+		"missing relay endpoint": `{"schemaVersion":2,"services":[{"id":"openai-work","provider":"openai-compatible"}]}`,
+		"missing OCR endpoint":   `{"schemaVersion":2,"services":[],"ocr":{"services":[{"id":"ocr-openai-JBSWY3DPEHPK3PXP","provider":"openai-compatible","options":{"model":"vision"}}]}}`,
+		"invalid retention":      `{"schemaVersion":2,"services":[],"history":{"retentionDays":-1}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			var doc map[string]any
-			if err := json.Unmarshal(file.Settings, &doc); err != nil {
-				t.Fatal(err)
-			}
-			mutate(doc)
-			data, err := json.Marshal(doc)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := decodeBackupSettings(data); err == nil {
-				t.Fatal("accepted incomplete backup")
+			if _, err := decodeBackupSettings([]byte(raw)); err == nil {
+				t.Fatal("accepted invalid backup")
 			}
 		})
 	}
@@ -374,6 +406,7 @@ func TestBackupSurvivesNewDefaults(t *testing.T) {
 	if err := json.Unmarshal(file.Settings, &doc); err != nil {
 		t.Fatal(err)
 	}
+	delete(doc, "ocr") // v0.4.0 backups predate OCR settings.
 	delete(doc["appearance"].(map[string]any), "bodyFontSize")
 	raw, err := json.Marshal(doc)
 	if err != nil {
@@ -383,7 +416,7 @@ func TestBackupSurvivesNewDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if svc := cfg.Services.Find("future-service"); svc == nil || svc.Enabled || cfg.Appearance.BodyFontSize != DefaultBodyFontSize {
+	if svc := cfg.Services.Find("future-service"); svc == nil || svc.Enabled || cfg.OCR.Engine != Default().OCR.Engine || cfg.Appearance.BodyFontSize != DefaultBodyFontSize {
 		t.Fatal("new service or preference was not safely defaulted")
 	}
 }

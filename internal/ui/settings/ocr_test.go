@@ -394,3 +394,26 @@ func TestOnlineOCRSwitchRollback(t *testing.T) {
 		t.Fatalf("unexpected engine changes: %v", saved)
 	}
 }
+
+func TestRepairIncompleteOCR(t *testing.T) {
+	// An incomplete service must remain editable without being selectable.
+	cfg := config.Default()
+	item := config.NewOCRService(config.OCROpenAI)
+	item.Name = "Work"
+	cfg.OCR.Services = []config.OCRService{item}
+	var saved OCREdit
+	v := NewView(TabOCR, cfg, Actions{SaveOCR: func(edit OCREdit) error { saved = edit; return nil }})
+	defer v.Dispose()
+	tt := ui.NewTester(v.Render, 820, 640)
+	if _, ok := tt.Find("使用 Work"); ok {
+		t.Fatal("incomplete model could be selected")
+	}
+	settingsClick(t, tt, "编辑 Work")
+	settingsClick(t, tt, "编辑视觉模型")
+	tt.Type("vision-model")
+	settingsClick(t, tt, "保存配置")
+	drainSettingsTasks(v)
+	if saved.Service.ID != item.ID || saved.Service.Model != "vision-model" || saved.Service.Validate() != nil {
+		t.Fatalf("repair lost service: %+v", saved.Service)
+	}
+}

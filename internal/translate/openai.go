@@ -10,7 +10,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -53,6 +52,10 @@ func (o OpenAI) translate(ctx context.Context, req Request, k KeyStore, cfg conf
 		return Result{}, ErrNotConfigured
 	}
 	label := cfg.Services.OpenAIName(serviceID)
+	endpoint, err := opts.OpenAIEndpoint()
+	if err != nil {
+		return Result{}, usermessage.Explain(err, usermessage.Format(label, err))
+	}
 	key := k.Get(keys.OpenAIKeyFor(serviceID))
 	if key == "" {
 		return Result{}, ErrNotConfigured
@@ -60,14 +63,6 @@ func (o OpenAI) translate(ctx context.Context, req Request, k KeyStore, cfg conf
 	chat, err := prepareChat(req, cfg, serviceID, label)
 	if err != nil {
 		return Result{}, err
-	}
-	base := opts.BaseURL
-	if base == "" {
-		base = "https://api.openai.com/v1"
-	}
-	endpoint, err := url.Parse(base)
-	if err != nil {
-		return Result{}, usermessage.Explain(err, label+"："+invalidChatAddress)
 	}
 	// Keep custom proxy paths verbatim, including escaped and repeated slashes.
 	const completionsPath = "/chat/completions"
@@ -79,7 +74,7 @@ func (o OpenAI) translate(ctx context.Context, req Request, k KeyStore, cfg conf
 	endpoint.RawPath = escapedPath + completionsPath
 	model := opts.Model
 	if model == "" {
-		model = "gpt-4o-mini"
+		model = config.DefaultOpenAIModel
 	}
 	payload := map[string]any{
 		"model":       model,

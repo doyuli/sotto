@@ -61,7 +61,7 @@ var defaultServiceSettings = config.Default().Services
 
 // A compatible gateway issues its own keys.
 func officialOpenAIEndpoint(base string) bool {
-	return strings.TrimRight(strings.TrimSpace(base), "/") == defaultServiceSettings.Find("openai").BaseURL
+	return strings.TrimRight(strings.TrimSpace(base), "/") == config.DefaultOpenAIBaseURL
 }
 
 func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc string, saved config.ServiceSettings, draft serviceDraft, stored []string, magpie magpieStatus, locked bool) {
@@ -88,8 +88,11 @@ func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc stri
 			console = "openai"
 		}
 		base := serviceEditorField{
-			label: "Base URL", help: "OpenAI 兼容接口地址，如 https://api.openai.com/v1",
-			placeholder: defaultServiceSettings.Find("openai").BaseURL, value: baseValue,
+			label: "Base URL", help: "OpenAI 兼容接口地址，如 " + config.DefaultOpenAIBaseURL,
+			placeholder: config.DefaultOpenAIBaseURL, value: baseValue,
+		}
+		if svc != "openai" {
+			base.help = "请填写服务商提供的 OpenAI 兼容接口地址"
 		}
 		if opts == nil && (draft.magpie || len(draft.credentials) == 0) {
 			v.magpieLink(&base, magpie, draft.magpie, func() { v.fillMagpieService(svc, magpie.gateway) })
@@ -105,7 +108,7 @@ func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc stri
 			value = *model
 		}
 		value = draftValue(draft.model, value)
-		placeholder := defaultServiceSettings.Find("openai").Model
+		placeholder := config.DefaultOpenAIModel
 		if def := defaultServiceSettings.Model(svc); def != nil {
 			placeholder = *def
 		}

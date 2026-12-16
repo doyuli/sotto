@@ -15,7 +15,6 @@ import (
 	"github.com/egoist/mygo"
 
 	"sotto/internal/config"
-
 	"sotto/internal/hotkey"
 	"sotto/internal/keys"
 	"sotto/internal/ui/shared"
@@ -241,7 +240,12 @@ func (a *application) commitSettingsBackup(ctx context.Context, cfg config.Setti
 					// The key outlived its custom service. Its endpoint is unknown.
 					continue
 				}
-				next = *old
+				// Keeping a local endpoint must not enable requests that
+				// either the local settings or the backup would suppress.
+				retained := *old
+				retained.Enabled = old.Enabled && next.Enabled
+				retained.Manual = old.Manual || next.Manual
+				next = retained
 			} else if next.Enabled {
 				next.Enabled = false
 				disabled = append(disabled, name)

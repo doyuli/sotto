@@ -141,7 +141,11 @@ func (v *View) renderOCR(c *ui.Context, p settingsPalette, goos string) {
 					continue
 				}
 				summary, _ := ocrServiceHint(s)
-				option(s.ID, s.DisplayName(), summary, true, func() { v.editOCR(s) })
+				err := s.Validate()
+				if err != nil {
+					summary = usermessage.Format("配置不完整", err)
+				}
+				option(s.ID, s.DisplayName(), summary, err == nil, func() { v.editOCR(s) })
 			}
 		})
 	})
@@ -323,8 +327,8 @@ func (v *View) renderOCRFields(c *ui.Context, p settingsPalette, old config.OCRS
 		field(f, set)
 	}
 	if s.Provider == config.OCROpenAI {
-		field(serviceEditorField{label: "服务名称", placeholder: "例如「我的视觉模型」", value: s.Name}, func(e *OCREdit, x string) { e.Service.Name = x })
-		base := serviceEditorField{label: "Base URL", placeholder: "https://api.openai.com/v1", value: s.BaseURL}
+		field(serviceEditorField{label: "服务名称", placeholder: "选填，默认显示服务类型", value: s.Name}, func(e *OCREdit, x string) { e.Service.Name = x })
+		base := serviceEditorField{label: "Base URL", placeholder: config.DefaultOpenAIBaseURL, value: s.BaseURL}
 		if !exists && (draft.magpie || draft.edit.Secret == "") {
 			v.magpieLink(&base, magpie, draft.magpie, func() {
 				update(func(*OCREdit) { editor.useMagpie(magpie.gateway) })

@@ -3,7 +3,6 @@ package settings
 import (
 	"fmt"
 	"maps"
-	"net/url"
 	"slices"
 
 	"github.com/egoist/mygo/ui"
@@ -13,6 +12,7 @@ import (
 	"sotto/internal/keys"
 	"sotto/internal/translate"
 	"sotto/internal/ui/shared"
+	"sotto/internal/usermessage"
 )
 
 func (v *View) renderServicesDetailColumn(c *ui.Context, p settingsPalette, cfg config.Settings, selected string, loading bool) {
@@ -229,9 +229,11 @@ func connectionSummary(services config.ServiceSettings, id string, magpie magpie
 		model = "默认模型"
 	}
 	if service := services.OpenAIOptionsFor(id); service != nil {
-		if u, err := url.Parse(service.BaseURL); err == nil && u.Host != "" {
-			return model, u.Host + " · 已保存密钥"
+		u, err := service.OpenAIEndpoint()
+		if err != nil {
+			return model, usermessage.Text(err)
 		}
+		return model, u.Host + " · 已保存密钥"
 	}
 	return model, "已保存密钥"
 }

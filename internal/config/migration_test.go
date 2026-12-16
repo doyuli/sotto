@@ -81,3 +81,26 @@ func TestMigrationKeepsNewShortcutDefault(t *testing.T) {
 		}
 	}
 }
+
+func TestReleasedV040Settings(t *testing.T) {
+	// v0.4.0 already used v2 but had no OCR section.
+	const raw = `{"schemaVersion":2,"hotkeys":{"panel":null},"translation":{"targetLanguage":"ja"},
+	"services":[{"id":"openai-work","provider":"openai-compatible","enabled":true,"manual":false,
+	"options":{"baseURL":"https://example.org/v1","model":"work-model"}}]}`
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := cfg.Services.Find("openai-work")
+	if cfg.OCR.Engine != Default().OCR.Engine || cfg.Hotkeys.Panel != "" || cfg.Translation.TargetLanguage != "ja" ||
+		work == nil || !work.Enabled || work.BaseURL != "https://example.org/v1" || work.Model != "work-model" {
+		t.Fatalf("lost released settings: %+v", cfg)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != raw {
+		t.Fatal("rewrote released v2 file")
+	}
+}

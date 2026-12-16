@@ -203,83 +203,51 @@ func (f *BackupFile) Decode(password string) (Settings, map[string]string, error
 }
 
 func decodeBackupSettings(data []byte) (Settings, error) {
-	// Check presence only where defaults could hide missing sections or change
-	// sensitive behavior. decodeV2 handles types and ordinary preference defaults.
-	var doc struct {
-		Version     int                        `json:"schemaVersion"`
-		App         map[string]json.RawMessage `json:"app"`
-		Appearance  map[string]json.RawMessage `json:"appearance"`
-		Selection   map[string]json.RawMessage `json:"selection"`
-		Translation struct {
-			Input       map[string]json.RawMessage `json:"input"`
-			Bubble      map[string]json.RawMessage `json:"bubble"`
-			Minimal     map[string]json.RawMessage `json:"minimal"`
-			CopyFormats []string                   `json:"copyFormats"`
-		} `json:"translation"`
-		Hotkeys  map[string]json.RawMessage `json:"hotkeys"`
-		Services []struct {
-			ID      string         `json:"id"`
-			Enabled *bool          `json:"enabled"`
-			Manual  *bool          `json:"manual"`
-			Options ServiceOptions `json:"options"`
-		} `json:"services"`
-		History struct {
-			Enabled *bool `json:"enabled"`
-			Days    *int  `json:"retentionDays"`
-		} `json:"history"`
-	}
-	if err := jsonv2.Unmarshal(data, &doc); err != nil {
+	// Inherit missing preferences, but never infer a version or enable the
+	// fresh-install services when a backup omits its service list.
+	cfg := Default()
+	cfg.SchemaVersion = 0
+	cfg.Services = nil
+	if err := jsonv2.Unmarshal(data, (*settingsDocument)(&cfg)); err != nil {
 		return Settings{}, usermessage.Explain(err, "备份中的设置格式无效，请选择其他备份")
 	}
-	if doc.Version != schemaVersion {
+	if cfg.SchemaVersion != schemaVersion {
 		return Settings{}, usermessage.New("不支持此设置版本，请检查备份或升级 Sotto")
 	}
-	t := doc.Translation
-	if len(doc.App) == 0 || len(doc.Appearance) == 0 || len(doc.Selection) == 0 ||
-		len(t.Input) == 0 || len(t.Bubble) == 0 || len(t.Minimal) == 0 || t.CopyFormats == nil {
-		return Settings{}, usermessage.New("偏好设置不完整")
+	if cfg.Services == nil {
+		return Settings{}, usermessage.New("备份缺少翻译服务列表")
 	}
-	// Null is a saved unbound shortcut. A missing action would restore a default.
-	for _, action := range []string{"panel", "ocr", "ocrText", "selection", "minimalTranslation", "history"} {
-		if _, ok := doc.Hotkeys[action]; !ok {
-			return Settings{}, usermessage.New("快捷键设置不完整")
-		}
+	if err := cfg.validateStored(); err != nil {
+		return Settings{}, err
 	}
-	ids := make(map[string]bool, len(doc.Services))
-	for _, service := range doc.Services {
-		id := service.ID
-		if service.Enabled == nil || service.Manual == nil {
-			return Settings{}, usermessage.New("服务配置不完整")
+	// Check editable destinations before normalization can fill in the
+	// official endpoint. An imported key must stay paired with its service.
+	for _, service := range cfg.Services {
+		if service.Provider != compatibleProvider {
+			continue
 		}
-		// Never pair an imported key with a normalized fallback endpoint.
-		if IsOpenAICompatibleID(id) && strings.TrimSpace(service.Options.BaseURL) == "" {
+		if strings.TrimSpace(service.BaseURL) == "" {
 			return Settings{}, usermessage.New("缺少服务地址")
 		}
-		if (IsOpenAICompatibleID(id) || id == "siliconflow" || id == "zhipu") && strings.TrimSpace(service.Options.Model) == "" {
-			return Settings{}, usermessage.New("缺少服务模型")
-		}
-		ids[id] = true
-	}
-	// Only the built-ins shipped with the first backup format are mandatory.
-	for _, id := range initialServiceOrder {
-		if !ids[id] {
-			return Settings{}, usermessage.New("服务配置不完整")
+		if _, err := service.OpenAIEndpoint(); err != nil {
+			return Settings{}, err
 		}
 	}
-	if doc.History.Enabled == nil || doc.History.Days == nil {
-		return Settings{}, usermessage.New("历史记录设置不完整")
+	for _, service := range cfg.OCR.Services {
+		if err := service.validateOptions(); err != nil {
+			return Settings{}, err
+		}
 	}
-	cfg, err := decodeV2(data)
-	if err != nil {
-		return Settings{}, err
+	// Prompt support depends on the effective translation model.
+	days := cfg.History.RetentionDays
+	cfg = Normalize(cfg)
+	if days != cfg.History.RetentionDays {
+		return Settings{}, usermessage.New("历史保留期限无效")
 	}
 	for _, service := range cfg.Services {
 		if err := service.ValidatePrompt(); err != nil {
 			return Settings{}, err
 		}
-	}
-	if *doc.History.Days != cfg.History.RetentionDays {
-		return Settings{}, usermessage.New("历史保留期限无效")
 	}
 	return cfg, nil
 }

@@ -83,6 +83,11 @@ func (s ConfigSvc) SaveService(name string, changes settings.ServiceChanges) (se
 			item.BaseURL = *changes.BaseURL
 		}
 	}
+	if changes.Create || changes.BaseURL != nil {
+		if _, err := item.OpenAIEndpoint(); err != nil {
+			return settings.ServiceSaveResult{}, err
+		}
+	}
 	if changes.Port != nil {
 		if name != "magpie" {
 			return settings.ServiceSaveResult{}, errors.New("该服务不支持修改端口")
