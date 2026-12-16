@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths-ignore: &ignored-paths
+    paths-ignore:
       - README.md
       - README_EN.md
       - AGENTS.md
@@ -18,8 +18,7 @@ on:
       - '.vscode/**'
       - '.github/pull_request_template.md'
   push:
-    branches: [main]
-    paths-ignore: *ignored-paths
+    tags: ["v*"]
 
 permissions:
   contents: read
