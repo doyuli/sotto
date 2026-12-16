@@ -41,25 +41,42 @@ func prepare(_ string, _ bool, protectClipboard bool) (func(context.Context) (Se
 		}
 		var source winEdit
 		var capture chan Selection
-		if wantsReplacement(ctx) {
-			switch class {
-			case "ConsoleWindowClass", "mintty", "CASCADIA_HOSTING_WINDOW_CLASS":
-				// Terminal selections are for copying, not editing.
-			default:
-				thread, _ := windowThread(hwnd)
-				source = winEdit{window: hwnd, control: threadFocus(thread), pid: pid, thread: thread}
+		switch class {
+		case "ConsoleWindowClass", "mintty", "CASCADIA_HOSTING_WINDOW_CLASS":
+			// Terminal selections are for copying, not editing.
+		default:
+			thread, _ := windowThread(hwnd)
+			source = winEdit{window: hwnd, control: threadFocus(thread), pid: pid, thread: thread}
+			if wantsReplacement(ctx) {
 				capture = make(chan Selection, 1)
-				if style, _, known := source.editStyle(); known && style&editStylePassword != 0 {
-					return Selection{}, ErrProtectedSelection
-				}
+			}
+			if style, _, known := source.editStyle(); known && style&editStylePassword != 0 {
+				return Selection{}, ErrProtectedSelection
 			}
 		}
 		sel, err := grabUIAFrom(ctx, pid, capture)
 		if sourceErr := check(ctx); sourceErr != nil {
 			return Selection{}, fmt.Errorf("foreground after UIA: %w", sourceErr)
 		}
+		var native editSelection
+		if sel.Text == "" && !errors.Is(err, ErrProtectedSelection) {
+			var editErr error
+			native, editErr = source.selectedEditText()
+			if editErr != nil {
+				return Selection{}, editErr
+			}
+			if native.text != "" {
+				if sourceErr := check(ctx); sourceErr != nil {
+					return Selection{}, sourceErr
+				}
+				sel.Text, sel.Via, err = native.text, "edit", nil
+				logSelection(ctx, "edit hit=range")
+			}
+		}
 		if err == nil && sel.Text != "" {
-			sel.Replacement = source.replacement(sel)
+			if capture != nil {
+				sel.Replacement = source.replacement(sel, native)
+			}
 			return sel, nil
 		}
 		if errors.Is(err, ErrProtectedSelection) {
@@ -70,7 +87,7 @@ func prepare(_ string, _ bool, protectClipboard bool) (func(context.Context) (Se
 		if err == nil && capture != nil {
 			copied.uiaLocation, copied.uiaOrigin = sel.uiaLocation, sel.uiaOrigin
 			copied.uiaReplacementBlocked = sel.uiaReplacementBlocked
-			copied.Replacement = source.replacement(copied)
+			copied.Replacement = source.replacement(copied, editSelection{})
 			logSelection(ctx, "clipboard replacement pending=%t", copied.Replacement != nil)
 		}
 		return copied, err

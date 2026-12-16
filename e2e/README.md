@@ -21,6 +21,11 @@ Build with `bun run build:extensions` on macOS or Linux. Install the matching So
 5. Quit Sotto, then pipe 1 MiB of ASCII text to `Sotto --translate-stdin`. Verify that the writer finishes without a broken pipe, Sotto shows the size warning, and the app stays running. Wait for the writer only.
 6. Start Sotto from SnipDo or PopClip, dismiss the result, then open Sotto from Start or Launchpad. Verify the same process opens a focused input panel and the tray and hotkeys work. Type a draft and launch again. The draft must remain visible. Repeat in reverse order, starting from the desktop shortcut or Finder and selecting text with the extension. Check that the original process handles the selection and only one tray or menu bar icon remains.
 
+## Native selection fallback
+
+- With clipboard protection enabled and disabled, try text containing emoji and CJK in a standard Windows Edit control and in a macOS editor. Check the translation and clipboard. On a native fallback hit, logs show `edit hit=range` or `ax hit=range` and no clipboard transaction. Check read-only fields and verify password fields expose no text.
+- In Sublime Text, drag and double-click to select text. Confirm the button still appears when only simulated copy works. Repeat in minimal mode and with the explicit shortcut. Confirm a changed selection cannot replace unrelated text.
+
 ## Idle resource acceptance
 
 Repeat on Windows and macOS using the same settings and the [default idle deadlines](../docs/resource-lifecycle.md#idle-release). Sample the same process at startup, after feature use, shortly after the idle deadline, and again a few minutes later without new input. On Windows record private working set and commit size for the main process and any OCR workers; see the [OCR comparison guide](../resources/windows/ocr/README.md#windows-memory-and-latency-comparisons). On macOS record the Activity Monitor memory footprint.

@@ -4,7 +4,6 @@ package selection
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"runtime"
 	"strings"
@@ -36,12 +35,6 @@ const (
 type winEdit struct {
 	window, control uintptr
 	pid, thread     uint32
-}
-
-type editSelection struct {
-	start, end uint32
-	text       string
-	digest     [sha256.Size]byte
 }
 
 func threadFocus(thread uint32) uintptr {
@@ -145,36 +138,57 @@ func (e winEdit) readText() []uint16 {
 	return buffer[:got]
 }
 
-func (e winEdit) readSelection() (sel editSelection, content []uint16) {
+func (e winEdit) selectionOffsets() (start, end uint32, ok bool) {
+	_, err := editMessage(e.control, editMessageGetSel, uintptr(unsafe.Pointer(&start)), uintptr(unsafe.Pointer(&end)))
+	return start, end, err == nil
+}
+
+// Read-only Edit controls can still supply text. Never send WM_GETTEXT to
+// a password field, an unrelated control, or a custom editor.
+func (e winEdit) selectedEditText() (editSelection, error) {
+	style, enabled, known := e.editStyle()
+	if !known {
+		return editSelection{}, nil
+	}
+	if style&editStylePassword != 0 {
+		return editSelection{}, ErrProtectedSelection
+	}
+	unicode, _, _ := procEditWindowUnicode.Call(e.control)
+	if !enabled || unicode == 0 {
+		return editSelection{}, nil
+	}
+	if !e.focusedControl() {
+		return editSelection{}, ErrSourceChanged
+	}
+	sel, _, err := readEditRange(e.selectionOffsets, e.readText)
+	if !e.focusedControl() {
+		return editSelection{}, ErrSourceChanged
+	}
+	return sel, err
+}
+
+func (e winEdit) readSelection() (editSelection, []uint16) {
 	if _, ok := e.style(); !ok {
 		return editSelection{}, nil
 	}
-	_, err := editMessage(e.control, editMessageGetSel, uintptr(unsafe.Pointer(&sel.start)), uintptr(unsafe.Pointer(&sel.end)))
-	if err != nil || sel.start >= sel.end {
-		return editSelection{}, nil
-	}
-	content = e.readText()
-	if sel.end > uint32(len(content)) {
-		return editSelection{}, nil
-	}
-	sel.text = windows.UTF16ToString(content[sel.start:sel.end])
-	// Keep the selection and a fingerprint while the card is open. The
-	// remainder of the field's text is needed only during the native calls.
-	bytes := unsafe.Slice((*byte)(unsafe.Pointer(unsafe.SliceData(content))), 2*len(content))
-	sel.digest = sha256.Sum256(bytes)
+	sel, content, _ := readEditRange(e.selectionOffsets, e.readText)
 	return sel, content
 }
 
-func (e winEdit) replacement(original Selection) *Replacement {
+func (e winEdit) replacement(original Selection, native editSelection) *Replacement {
 	if e.thread == 0 || original.Text == "" || original.uiaReplacementBlocked {
 		return nil
 	}
 	if style, enabled, known := e.editStyle(); known && (!enabled || style&(editStyleReadOnly|editStylePassword) != 0) {
 		return nil
 	}
-	var native editSelection
-	if e.focusedControl() && sameForeground(e.window, e.pid) {
-		native, _ = e.readSelection()
+	if native.text == "" {
+		if e.focusedControl() && sameForeground(e.window, e.pid) {
+			native, _ = e.readSelection()
+		}
+	} else if _, writable := e.style(); !writable {
+		// A readable Edit may still require the existing paste path.
+		native = editSelection{}
 	}
 	return &Replacement{
 		focus: e.requestReplacementFocus,

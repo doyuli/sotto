@@ -41,21 +41,6 @@ var loadAXReplacement = sync.OnceValue(func() error {
 		macnative.Symbol{Target: &axSetAttribute, Name: "AXUIElementSetAttributeValue"})
 })
 
-type axTextRange struct {
-	location, length int64
-}
-
-func axReplacementRange(node uintptr) (span axTextRange, ok bool) {
-	var value uintptr
-	if axAttribute(node, macnative.String("AXSelectedTextRange"), &value) != 0 || value == 0 {
-		return span, false
-	}
-	defer cfRelease(value)
-	ok = cfTypeID(value) == axValueID() && axValueType(value) == axRangeValueType &&
-		axValue(value, axRangeValueType, unsafe.Pointer(&span)) && span.location >= 0 && span.length >= 0
-	return span, ok
-}
-
 type macReplacementTarget struct {
 	window, focus uintptr
 	span          axTextRange
@@ -180,7 +165,7 @@ func (target *macReplacementTarget) replaceSelection(ctx context.Context, source
 		if code != 0 {
 			selected = ""
 		}
-		span, hasSpan := axReplacementRange(node)
+		span, hasSpan := axSelectedRange(node)
 		return macAXSelection{text: selected, span: span, hasSpan: hasSpan}, node, ctx.Err()
 	}
 	current, focus, err := readSelection()
@@ -303,7 +288,7 @@ func applyMacAXReplacement(ctx context.Context, write func() int32, verify func(
 
 // A false result with no error explicitly confirms the original selection.
 func verifyMacAXReplacement(node uintptr, original axTextRange, text string, inserted axTextRange, replacement string, value objc.ID) (bool, error) {
-	current, ok := axReplacementRange(node)
+	current, ok := axSelectedRange(node)
 	if ok && (current == original || current == inserted) {
 		selected, code := axStringAttribute(node, "AXSelectedText")
 		if code == 0 {

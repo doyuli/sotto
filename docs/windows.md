@@ -98,7 +98,9 @@ Selection capture in `internal/selection` strictly enforces a non-intrusive cont
 
 ### Fallback Path: Guarded Simulated Copy
 
-When UIA returns empty or unsupported, Sotto falls back to simulating `Ctrl+C`:
+After a UIA miss, Sotto can read a focused Unicode `Edit` control directly. It checks the selection offsets around a bounded text read, including in read-only fields. Password fields are excluded. A changed range cancels the grab. A caret, unavailable range, or custom editor leaves the guarded copy path available.
+
+When native reads cannot supply text, Sotto can simulate `Ctrl+C`:
 
 1. **Safety Checks**: Confirms mouse buttons and keys are released (`waitCopyRelease`) and the target foreground window has not changed.
 2. **Low-Level Hook Protection**: Sotto temporarily installs `WH_KEYBOARD_LL` and `WH_MOUSE_LL` hooks. The keyboard hook recognizes Sotto's simulated copy keystrokes by their injection flag and the current transaction's unique `ExtraInfo` marker. Any other keyboard input or mouse button event cancels the transaction.
