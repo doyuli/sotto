@@ -8,8 +8,10 @@ import (
 	"errors"
 	"log"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
+	"time"
 	"unsafe"
 )
 
@@ -167,6 +169,102 @@ func TestUIAGrabReturnsBeforeReadingReplacementLocation(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestUIASlotReturnsAfterWorkerFinishes(t *testing.T) {
+	// An in-flight provider must keep the slot until its worker returns, then
+	// make UIA available again without requiring a process restart.
+	synctest.Test(t, func(t *testing.T) {
+		entered := make(chan struct{})
+		unblock := make(chan struct{})
+		var unblockOnce sync.Once
+		releaseWorker := func() { unblockOnce.Do(func() { close(unblock) }) }
+		defer releaseWorker()
+
+		firstDone := make(chan struct{})
+		go func() {
+			_, _ = grabUIAWith(t.Context(), nil, func(func(string, string)) (Selection, error) {
+				close(entered)
+				<-unblock
+				return Selection{}, nil
+			})
+			close(firstDone)
+		}()
+		<-entered
+
+		secondDone := make(chan error, 1)
+		go func() {
+			_, err := grabUIAWith(t.Context(), nil, func(func(string, string)) (Selection, error) {
+				return Selection{}, nil
+			})
+			secondDone <- err
+		}()
+		time.Sleep(uiaBusyWait)
+		synctest.Wait()
+		if err := <-secondDone; !errors.Is(err, errUIASkipped) {
+			t.Fatalf("busy UIA slot returned %v, want %v", err, errUIASkipped)
+		}
+
+		releaseWorker()
+		<-firstDone
+		got, err := grabUIAWith(t.Context(), nil, func(func(string, string)) (Selection, error) {
+			return Selection{Text: "available", Via: "uia"}, nil
+		})
+		if err != nil || got.Text != "available" {
+			t.Fatalf("UIA slot was not restored: selection=%+v err=%v", got, err)
+		}
+	})
+}
+
+func TestUIASlotReleaseIsIdempotent(t *testing.T) {
+	// The worker releases before publishing late metadata. The guard must make
+	// that early release safe even when the deferred cleanup also runs.
+	slot := make(chan struct{}, 1)
+	release := makeUIASlotRelease(slot)
+	release()
+	release()
+	select {
+	case <-slot:
+	default:
+		t.Fatal("slot was not released")
+	}
+	select {
+	case <-slot:
+		t.Fatal("slot was released more than once")
+	default:
+	}
+}
+
+func TestUIABreakerRegistryScopesByPID(t *testing.T) {
+	// A slow foreground app must not suppress UIA for a different source.
+	var registry uiaBreakerRegistry
+	first := registry.forPID(101)
+	if same := registry.forPID(101); same != first {
+		t.Fatal("same PID did not reuse its UIA breaker")
+	}
+	other := registry.forPID(202)
+	for range uiaBreakerAfter {
+		first.noteTimeout(101)
+	}
+	if first.allow() {
+		t.Fatal("timed-out source did not open its breaker")
+	}
+	if !other.allow() {
+		t.Fatal("one source opened another PID's breaker")
+	}
+}
+
+func TestUIACapturedTextDoesNotRequireDiagnosticCallback(t *testing.T) {
+	// A captured result is valid even when the provider did not publish a
+	// separate hit diagnostic. Logging must not turn that result into a panic.
+	capture := make(chan Selection, 1)
+	got, err := grabUIAWith(t.Context(), capture, func(func(string, string)) (Selection, error) {
+		capture <- Selection{Text: "captured", Via: "uia"}
+		return Selection{Text: "captured", Via: "uia"}, nil
+	})
+	if err != nil || got.Text != "captured" {
+		t.Fatalf("captured selection = %+v err=%v", got, err)
 	}
 }
 

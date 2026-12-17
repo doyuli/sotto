@@ -87,6 +87,7 @@ Selection translation follows a two-tier strategy in `internal/selection`:
    - Obtains the focused UI element using `AXUIElementCreateApplication` and `kAXFocusedUIElementAttribute`.
    - Reads `kAXSelectedTextAttribute`. If text is present, it returns directly without touching the system clipboard.
    - When selected text is missing or empty, Sotto can request `AXStringForRange` for a nonempty `AXSelectedTextRange`. Only a complete UTF-16 result for a stable range is accepted. A caret or unavailable range leaves the existing fallback available.
+   - AX reads share one admission slot. A selection read waits up to 150 ms for a concurrent AX call, then reports `ErrNoSelection` so the guarded copy path can proceed. Replacement writes continue waiting for their context deadline because they cannot safely issue a second write without the AX check.
 2. **Fallback Path (Guarded Simulated Copy)**:
    - When AX yields no selected text (`ErrNoSelection` or an empty successful result), Sotto may simulate `⌘C` via `CGEventPost`. Other AX errors are returned. If `IsSecureEventInputEnabled` is active at the start of the copy fallback, Sotto returns `ErrProtectedSelection`.
    - **Pasteboard Preservation**: Sotto attempts to snapshot every representation of every item before simulating copy. If a representation is unreadable or exceeds the budget, clipboard protection skips simulated copy. With the default setting, a stable copy can still supply the selection and remains on the pasteboard.

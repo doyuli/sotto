@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
+	"time"
 	"unsafe"
 
 	"github.com/ebitengine/purego/objc"
@@ -98,5 +100,32 @@ func TestMacRangeFallback(t *testing.T) {
 				t.Fatalf("replacement range = %+v, want %+v", selected, r)
 			}
 		})
+	}
+}
+
+func TestMacAXAdmissionSkipsBusySlot(t *testing.T) {
+	// A stalled AX request must let selection fall back to copy promptly.
+	synctest.Test(t, func(t *testing.T) {
+		admission := make(chan struct{}, 1)
+		admission <- struct{}{}
+		got := make(chan error, 1)
+		go func() {
+			got <- acquireAXAdmission(t.Context(), admission, axAdmissionWait)
+		}()
+		time.Sleep(axAdmissionWait)
+		synctest.Wait()
+		if err := <-got; !errors.Is(err, errAXAdmissionBusy) || !errors.Is(err, ErrNoSelection) {
+			t.Fatalf("busy AX admission returned %v", err)
+		}
+	})
+}
+
+func TestMacAXAdmissionHonorsCancellation(t *testing.T) {
+	admission := make(chan struct{}, 1)
+	admission <- struct{}{}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := acquireAXAdmission(ctx, admission, 0); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled AX admission returned %v", err)
 	}
 }

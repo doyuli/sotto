@@ -94,7 +94,7 @@ Selection capture in `internal/selection` strictly enforces a non-intrusive cont
 - **Concurrency & Circuit Breaker**:
   - Request timeout: 800 ms (allowing slow accessibility trees like Chromium to warm up).
   - Slot queue timeout: 150 ms (if another COM query is in-flight).
-  - Circuit breaker: After 3 consecutive request timeouts, UIA opens a 60-second cooldown breaker. Waiting 150 ms for an occupied slot also skips UIA, but does not increment the timeout count. The actual COM worker holds the slot until it returns, so a permanently blocked provider prevents further UIA calls for that process; guarded clipboard fallback remains available.
+  - Circuit breaker: After 3 consecutive request timeouts from one source PID, UIA opens a 60-second cooldown breaker for that source. Waiting 150 ms for an occupied slot also skips UIA, but does not increment the timeout count. The admission slot remains global because providers can interfere with one another across processes. The actual COM worker holds the slot until it returns, so a permanently blocked provider prevents further UIA calls while guarded clipboard fallback remains available.
 
 ### Fallback Path: Guarded Simulated Copy
 

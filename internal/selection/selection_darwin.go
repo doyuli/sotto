@@ -173,11 +173,35 @@ func grabClipboard(ctx context.Context) (Selection, error) {
 
 const (
 	axSelectionTimeout     = 250 * time.Millisecond
+	axAdmissionWait        = 150 * time.Millisecond
 	axAttributeUnsupported = -25205
 	axNoValue              = -25212
 )
 
 var axAdmission = make(chan struct{}, 1)
+
+var errAXAdmissionBusy = fmt.Errorf("ax: admission slot busy: %w", ErrNoSelection)
+
+func acquireAXAdmission(ctx context.Context, admission chan<- struct{}, wait time.Duration) error {
+	if wait <= 0 {
+		select {
+		case admission <- struct{}{}:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case admission <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return errAXAdmissionBusy
+	}
+}
 
 func readAX(ctx context.Context, s macSource, target *macReplacementTarget) (sel Selection, err error) {
 	started, outcome, hit := time.Now(), "miss", "focus"
@@ -197,10 +221,11 @@ func readAX(ctx context.Context, s macSource, target *macReplacementTarget) (sel
 	if err := s.check(ctx); err != nil {
 		return sel, err
 	}
-	select {
-	case axAdmission <- struct{}{}:
-	case <-ctx.Done():
-		return sel, ctx.Err()
+	if err := acquireAXAdmission(ctx, axAdmission, axAdmissionWait); err != nil {
+		if errors.Is(err, errAXAdmissionBusy) {
+			outcome = "slot_busy"
+		}
+		return sel, err
 	}
 	defer func() { <-axAdmission }()
 	if err := s.check(ctx); err != nil {

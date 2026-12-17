@@ -91,14 +91,22 @@ var (
 	iidITextPattern    = ole.NewGUID("{32eba289-3583-42c9-9c59-3b6d9a1e9b6a}")
 )
 
-// uiaBreaker skips UIA for a while after consecutive timeouts.
+// uiaBreaker skips UIA for one source for a while after consecutive timeouts.
 type uiaBreaker struct {
 	mu        sync.Mutex
 	timeouts  int
 	openUntil time.Time
 }
 
-var breaker uiaBreaker
+// uiaBreakerRegistry keeps a slow source from opening the UIA breaker for
+// unrelated foreground processes. The admission slot remains global because
+// providers can still interfere with one another even when their PIDs differ.
+type uiaBreakerRegistry struct {
+	mu    sync.Mutex
+	byPID map[uint32]*uiaBreaker
+}
+
+var breakerRegistry uiaBreakerRegistry
 
 // uiaMu admits one UIA call at a time; acquiring is a receive, like
 // clipboardMu. The worker holds the slot until its COM call returns —
@@ -107,6 +115,17 @@ var breaker uiaBreaker
 // onto the same provider. A call that never returns therefore disables
 // UIA for the rest of the process; the clipboard path carries on.
 var uiaMu = make(chan struct{}, 1)
+
+// makeUIASlotRelease returns an idempotent release function for a slot that
+// may need to be returned before the worker finishes publishing its result.
+// Keeping the release separate from the read makes every worker path safe to
+// extend without risking a permanently occupied UIA slot.
+func makeUIASlotRelease(slot chan struct{}) func() {
+	var once sync.Once
+	return func() {
+		once.Do(func() { slot <- struct{}{} })
+	}
+}
 
 // Correlate a late worker return with its timed-out caller without logging
 // element names, selection text, or other provider content.
@@ -120,14 +139,14 @@ func (b *uiaBreaker) allow() bool {
 	return time.Now().After(b.openUntil)
 }
 
-func (b *uiaBreaker) noteTimeout() {
+func (b *uiaBreaker) noteTimeout(pid uint32) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.timeouts++
 	if b.timeouts >= uiaBreakerAfter {
 		b.openUntil = time.Now().Add(uiaBreakerCooldown)
 		b.timeouts = 0
-		log.Printf("selection: uia breaker=open cooldown=%s", uiaBreakerCooldown)
+		log.Printf("selection: uia breaker=open pid=%d cooldown=%s", pid, uiaBreakerCooldown)
 	}
 }
 
@@ -135,6 +154,20 @@ func (b *uiaBreaker) noteAnswer() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.timeouts = 0
+}
+
+func (r *uiaBreakerRegistry) forPID(pid uint32) *uiaBreaker {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.byPID == nil {
+		r.byPID = make(map[uint32]*uiaBreaker)
+	}
+	if b := r.byPID[pid]; b != nil {
+		return b
+	}
+	b := new(uiaBreaker)
+	r.byPID[pid] = b
+	return b
 }
 
 func grabUIA(ctx context.Context) (Selection, error) {
@@ -149,7 +182,7 @@ func grabUIA(ctx context.Context) (Selection, error) {
 func grabUIAFrom(ctx context.Context, pid uint32, capture chan Selection) (Selection, error) {
 	workerCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	return grabUIAWith(ctx, capture, func(selected func(string, string)) (Selection, error) {
+	return grabUIAWithPID(ctx, pid, capture, func(selected func(string, string)) (Selection, error) {
 		return uiaGrabThread(workerCtx, pid, selected, nil, capture)
 	})
 }
@@ -179,8 +212,10 @@ func readUIAReplacement(ctx context.Context, pid uint32, read uiaReplacementRead
 	go func() {
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
+		release := makeUIASlotRelease(uiaMu)
+		defer release()
 		sel, err := uiaGrabThread(ctx, pid, func(string, string) {}, &read, nil)
-		uiaMu <- struct{}{}
+		release()
 		result <- answer{sel, err}
 	}()
 	select {
@@ -192,8 +227,13 @@ func readUIAReplacement(ctx context.Context, pid uint32, read uiaReplacementRead
 }
 
 func grabUIAWith(ctx context.Context, capture <-chan Selection, read func(func(string, string)) (Selection, error)) (sel Selection, err error) {
+	return grabUIAWithPID(ctx, 0, capture, read)
+}
+
+func grabUIAWithPID(ctx context.Context, pid uint32, capture <-chan Selection, read func(func(string, string)) (Selection, error)) (sel Selection, err error) {
 	started, outcome, hit := time.Now(), "canceled", "none"
 	callID := uiaCallID.Add(1)
+	breaker := breakerRegistry.forPID(pid)
 	defer func() {
 		elapsed := time.Since(started).Round(time.Millisecond)
 		switch {
@@ -238,9 +278,11 @@ func grabUIAWith(ctx context.Context, capture <-chan Selection, read func(func(s
 	go func() {
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
+		release := makeUIASlotRelease(uiaMu)
+		defer release()
 		started := time.Now()
 		sel, err := read(func(text, hit string) { selected.Store(&nativeText{text, hit}) })
-		uiaMu <- struct{}{}
+		release()
 		if sel.uiaOrigin != nil {
 			// A ready origin also means the validation can acquire the MTA slot.
 			sel.uiaOrigin <- sel.uiaLocation
@@ -258,7 +300,10 @@ func grabUIAWith(ctx context.Context, capture <-chan Selection, read func(func(s
 		breaker.noteAnswer()
 		outcome = "no_text"
 		if sel.Text != "" {
-			outcome, hit = "selected", selected.Load().hit
+			outcome = "selected"
+			if result := selected.Load(); result != nil {
+				hit = result.hit
+			}
 		}
 		return sel, nil
 	case a := <-ch:
@@ -292,7 +337,7 @@ func grabUIAWith(ctx context.Context, capture <-chan Selection, read func(func(s
 			hit = text.hit
 			return Selection{Text: text.text, Via: "uia"}, nil
 		}
-		breaker.noteTimeout()
+		breaker.noteTimeout(pid)
 		outcome = "timeout"
 		return Selection{}, errUIATimeout
 	case <-ctx.Done():
