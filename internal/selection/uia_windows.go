@@ -6,52 +6,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"syscall"
-	"time"
 	"unicode/utf16"
 	"unsafe"
 
 	"github.com/go-ole/go-ole"
-)
-
-// The UI Automation path: read the focused element or a containing
-// element that exposes its TextPattern selection. Zero side effects — nothing touches the clipboard — and it
-// names the selection's rectangle, which the clipboard path cannot.
-//
-// A frozen target app blocks the COM call, so every grab runs on a fresh
-// MTA thread with a timeout that abandons it: a stuck call then costs
-// one goroutine, not the app. The calls also go one at a time — two
-// concurrent calls into the same provider, a timed-out grab's abandoned
-// call and the next grab's fresh one, can hang each other — and
-// consecutive timeouts open a circuit breaker that skips UIA for a
-// while, so a bad neighbor does not add 800ms to every grab.
-
-const (
-	// Chromium UIA answers slowly on its first call, when the accessibility
-	// tree is still warming up; 600ms timed out on grabs that would land.
-	uiaTimeout         = 800 * time.Millisecond
-	uiaBreakerAfter    = 3
-	uiaBreakerCooldown = 60 * time.Second
-	// How long a grab queues for the UIA slot before giving up on it. A
-	// short wait rides out the normal overlap — the previous call just
-	// finishing — but a call stuck inside the provider holds the slot
-	// for good, and the clipboard beats queueing behind it.
-	uiaBusyWait = 150 * time.Millisecond
-)
-
-// The internal outcomes grabUIA reports to Grab.
-var (
-	errUIAMiss           = errors.New("uia: no text pattern or selection")
-	errUIASkipped        = errors.New("uia: skipped (breaker open or a call in flight)")
-	errUIATimeout        = errors.New("uia: timeout")
-	errUIAPatternMissing = fmt.Errorf("uia: text pattern unavailable: %w", errUIAMiss)
-	errUIAEmpty          = fmt.Errorf("uia: no selection ranges: %w", errUIAMiss)
+	"golang.org/x/sys/windows"
 )
 
 // Vtable slots, counted from UIAutomationClient.h's interface orders
@@ -91,83 +54,22 @@ var (
 	iidITextPattern    = ole.NewGUID("{32eba289-3583-42c9-9c59-3b6d9a1e9b6a}")
 )
 
-// uiaBreaker skips UIA for one source for a while after consecutive timeouts.
-type uiaBreaker struct {
-	mu        sync.Mutex
-	timeouts  int
-	openUntil time.Time
-}
+// UIA providers share a single worker slot even across source processes.
+var uia = newUIAReader(uiaProcessStart)
 
-// uiaBreakerRegistry keeps a slow source from opening the UIA breaker for
-// unrelated foreground processes. The admission slot remains global because
-// providers can still interfere with one another even when their PIDs differ.
-type uiaBreakerRegistry struct {
-	mu    sync.Mutex
-	byPID map[uint32]*uiaBreaker
-}
-
-var breakerRegistry uiaBreakerRegistry
-
-// uiaMu admits one UIA call at a time; acquiring is a receive, like
-// clipboardMu. The worker holds the slot until its COM call returns —
-// even one the grab has already timed out on — so a stuck call keeps
-// the slot and the next grab skips UIA instead of piling a second call
-// onto the same provider. A call that never returns therefore disables
-// UIA for the rest of the process; the clipboard path carries on.
-var uiaMu = make(chan struct{}, 1)
-
-// makeUIASlotRelease returns an idempotent release function for a slot that
-// may need to be returned before the worker finishes publishing its result.
-// Keeping the release separate from the read makes every worker path safe to
-// extend without risking a permanently occupied UIA slot.
-func makeUIASlotRelease(slot chan struct{}) func() {
-	var once sync.Once
-	return func() {
-		once.Do(func() { slot <- struct{}{} })
+// Query creation time only for timeouts and open breakers. A process may
+// have exited or denied access, in which case the PID record still expires.
+func uiaProcessStart(pid uint32) int64 {
+	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return 0
 	}
-}
-
-// Correlate a late worker return with its timed-out caller without logging
-// element names, selection text, or other provider content.
-var uiaCallID atomic.Uint64
-
-func init() { uiaMu <- struct{}{} }
-
-func (b *uiaBreaker) allow() bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return time.Now().After(b.openUntil)
-}
-
-func (b *uiaBreaker) noteTimeout(pid uint32) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.timeouts++
-	if b.timeouts >= uiaBreakerAfter {
-		b.openUntil = time.Now().Add(uiaBreakerCooldown)
-		b.timeouts = 0
-		log.Printf("selection: uia breaker=open pid=%d cooldown=%s", pid, uiaBreakerCooldown)
+	defer windows.CloseHandle(process)
+	var created, exited, kernel, user windows.Filetime
+	if windows.GetProcessTimes(process, &created, &exited, &kernel, &user) != nil {
+		return 0
 	}
-}
-
-func (b *uiaBreaker) noteAnswer() {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.timeouts = 0
-}
-
-func (r *uiaBreakerRegistry) forPID(pid uint32) *uiaBreaker {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.byPID == nil {
-		r.byPID = make(map[uint32]*uiaBreaker)
-	}
-	if b := r.byPID[pid]; b != nil {
-		return b
-	}
-	b := new(uiaBreaker)
-	r.byPID[pid] = b
-	return b
+	return created.Nanoseconds()
 }
 
 func grabUIA(ctx context.Context) (Selection, error) {
@@ -182,7 +84,7 @@ func grabUIA(ctx context.Context) (Selection, error) {
 func grabUIAFrom(ctx context.Context, pid uint32, capture chan Selection) (Selection, error) {
 	workerCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	return grabUIAWithPID(ctx, pid, capture, func(selected func(string, string)) (Selection, error) {
+	return uia.grab(ctx, pid, capture, func(selected func(string, string)) (Selection, error) {
 		return uiaGrabThread(workerCtx, pid, selected, nil, capture)
 	})
 }
@@ -199,24 +101,14 @@ func readUIAReplacement(ctx context.Context, pid uint32, read uiaReplacementRead
 	if err := ctx.Err(); err != nil {
 		return Selection{}, err
 	}
-	select {
-	case <-uiaMu:
-	default:
+	if !uia.slot.tryAcquire() {
 		return Selection{}, errUIASkipped
 	}
-	type answer struct {
-		sel Selection
-		err error
-	}
-	result := make(chan answer, 1)
+	result := make(chan uiaAnswer, 1)
 	go func() {
-		runtime.LockOSThread()
-		defer runtime.UnlockOSThread()
-		release := makeUIASlotRelease(uiaMu)
-		defer release()
-		sel, err := uiaGrabThread(ctx, pid, func(string, string) {}, &read, nil)
-		release()
-		result <- answer{sel, err}
+		result <- uia.run(func() (Selection, error) {
+			return uiaGrabThread(ctx, pid, func(string, string) {}, &read, nil)
+		})
 	}()
 	select {
 	case a := <-result:
@@ -226,128 +118,13 @@ func readUIAReplacement(ctx context.Context, pid uint32, read uiaReplacementRead
 	}
 }
 
-func grabUIAWith(ctx context.Context, capture <-chan Selection, read func(func(string, string)) (Selection, error)) (sel Selection, err error) {
-	return grabUIAWithPID(ctx, 0, capture, read)
-}
-
-func grabUIAWithPID(ctx context.Context, pid uint32, capture <-chan Selection, read func(func(string, string)) (Selection, error)) (sel Selection, err error) {
-	started, outcome, hit := time.Now(), "canceled", "none"
-	callID := uiaCallID.Add(1)
-	breaker := breakerRegistry.forPID(pid)
-	defer func() {
-		elapsed := time.Since(started).Round(time.Millisecond)
-		switch {
-		case outcome == "selected":
-			logSelection(ctx, "uia hit=%s elapsed=%s", hit, elapsed)
-		case outcome == "selected_without_bounds" || outcome == "timeout":
-			logSelection(ctx, "uia call=%d outcome=%s hit=%s elapsed=%s", callID, outcome, hit, elapsed)
-		case outcome == "error":
-			logSelection(ctx, "uia err=%v elapsed=%s", err, elapsed)
-		default:
-			logSelection(ctx, "uia outcome=%s elapsed=%s", outcome, elapsed)
-		}
-	}()
-	if err := ctx.Err(); err != nil {
-		return Selection{}, err
-	}
-	if !breaker.allow() {
-		outcome = "breaker_open"
-		return Selection{}, errUIASkipped
-	}
-	select {
-	case <-ctx.Done():
-		return Selection{}, ctx.Err()
-	case <-uiaMu:
-	case <-time.After(uiaBusyWait):
-		// The slot is taken by a call still inside the provider —
-		// exactly the call a timeout has already abandoned once.
-		outcome = "slot_busy"
-		return Selection{}, errUIASkipped
-	}
-	if err := ctx.Err(); err != nil {
-		uiaMu <- struct{}{}
-		return Selection{}, err
-	}
-	type answer struct {
-		sel Selection
-		err error
-	}
-	ch := make(chan answer, 1)
-	type nativeText struct{ text, hit string }
-	var selected atomic.Pointer[nativeText]
-	go func() {
-		runtime.LockOSThread()
-		defer runtime.UnlockOSThread()
-		release := makeUIASlotRelease(uiaMu)
-		defer release()
-		started := time.Now()
-		sel, err := read(func(text, hit string) { selected.Store(&nativeText{text, hit}) })
-		release()
-		if sel.uiaOrigin != nil {
-			// A ready origin also means the validation can acquire the MTA slot.
-			sel.uiaOrigin <- sel.uiaLocation
-		}
-		// Keep a separate worker line only for calls that outlast the UIA budget.
-		if elapsed := time.Since(started); elapsed >= uiaTimeout {
-			logSelection(ctx, "event=native_worker backend=uia call=%d outcome=returned elapsed=%s err=%v", callID, elapsed.Round(time.Millisecond), err)
-		}
-		ch <- answer{sel, err}
-	}()
-	timer := time.NewTimer(uiaTimeout)
-	defer timer.Stop()
-	select {
-	case sel := <-capture:
-		breaker.noteAnswer()
-		outcome = "no_text"
-		if sel.Text != "" {
-			outcome = "selected"
-			if result := selected.Load(); result != nil {
-				hit = result.hit
-			}
-		}
-		return sel, nil
-	case a := <-ch:
-		breaker.noteAnswer()
-		switch {
-		case errors.Is(a.err, errUIAPatternMissing):
-			outcome = "pattern_missing"
-		case errors.Is(a.err, errUIAEmpty):
-			outcome = "empty"
-		case errors.Is(a.err, ErrProtectedSelection):
-			outcome = "protected"
-		case errors.Is(a.err, errUIAMiss):
-			outcome = "miss"
-		case a.err != nil:
-			outcome = "error"
-		case a.sel.Text == "":
-			outcome = "no_text"
-		default:
-			outcome = "selected"
-			if result := selected.Load(); result != nil {
-				hit = result.hit
-			}
-		}
-		return a.sel, a.err
-	case <-timer.C:
-		// Bounds and COM cleanup can stall after GetText already succeeded.
-		// Keep the text while the worker retains its slot until it returns.
-		if text := selected.Load(); text != nil {
-			breaker.noteAnswer()
-			outcome = "selected_without_bounds"
-			hit = text.hit
-			return Selection{Text: text.text, Via: "uia"}, nil
-		}
-		breaker.noteTimeout(pid)
-		outcome = "timeout"
-		return Selection{}, errUIATimeout
-	case <-ctx.Done():
-		return Selection{}, ctx.Err()
-	}
-}
-
-// uiaGrabThread runs on its own thread: a UIA client must join the MTA,
-// and a fresh thread per grab keeps a hung call from blocking the next.
+// Each worker must stay on its MTA thread through COM cleanup.
 func uiaGrabThread(ctx context.Context, pid uint32, selected func(string, string), replacement *uiaReplacementRead, capture chan<- Selection) (Selection, error) {
+	if err := ctx.Err(); err != nil {
+		return Selection{}, err
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	// COINIT_MULTITHREADED = 0: the apartment UIA clients want, which
 	// needs no message pump.
 	if err := ole.CoInitializeEx(0, 0); err != nil {
@@ -553,11 +330,6 @@ func uiaElementSelection(elem unsafe.Pointer, selected func(string), replacement
 		return Selection{}, nil
 	}
 	return sel, nil
-}
-
-func (s *Selection) publishUIARange(capture chan<- Selection) {
-	s.uiaOrigin = make(chan uiaLocation, 1)
-	capture <- *s
 }
 
 // Only an explicit disabled or read-only result blocks a paste. Custom
