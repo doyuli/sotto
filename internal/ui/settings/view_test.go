@@ -2368,6 +2368,26 @@ func TestSettingsQuitWaitsForQueuedWrites(t *testing.T) {
 	})
 }
 
+func TestSettingsIdleQuitPreservesRelaunch(t *testing.T) {
+	// Opening Settings starts an idle worker, which used to cancel Relaunch.
+	synctest.Test(t, func(t *testing.T) {
+		v := NewView(TabGeneral, testSettingsConfig(), Actions{})
+		defer v.Dispose()
+		v.AttachWindow()
+		v.DetachWindow()
+		synctest.Wait()
+
+		retried := false
+		if !v.PrepareQuit(func() { retried = true }) {
+			t.Fatal("idle settings worker blocked quit")
+		}
+		synctest.Wait()
+		if retried {
+			t.Fatal("idle quit retried after being allowed")
+		}
+	})
+}
+
 func TestSettingsTargetLanguageSelectAlignmentAndToggle(t *testing.T) {
 	for _, width := range []int{660, 780} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {

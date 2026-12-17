@@ -123,6 +123,7 @@ type View struct {
 	pendingWrites    int
 	fontSaveQueued   bool
 	tasks            []func()
+	taskActive       bool
 	taskWake         chan struct{}
 	taskStop         chan struct{}
 	taskDone         chan struct{}
@@ -520,8 +521,12 @@ func (v *View) runTaskLoop() {
 		task := v.tasks[0]
 		v.tasks[0] = nil
 		v.tasks = v.tasks[1:]
+		v.taskActive = true
 		v.mu.Unlock()
 		task()
+		v.mu.Lock()
+		v.taskActive = false
+		v.mu.Unlock()
 	}
 }
 
@@ -1346,6 +1351,11 @@ func (v *View) PrepareQuit(retry func()) bool {
 	v.Dispose()
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	// An idle task loop has no work to drain. Let Relaunch continue through
+	// MyGo so an update does not become a plain quit after Settings was opened.
+	if !v.taskActive && len(v.tasks) == 0 {
+		return true
+	}
 	select {
 	case <-v.taskDone:
 		return true
