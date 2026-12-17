@@ -123,7 +123,6 @@ type View struct {
 	pendingWrites    int
 	fontSaveQueued   bool
 	tasks            []func()
-	taskActive       bool
 	taskWake         chan struct{}
 	taskStop         chan struct{}
 	taskDone         chan struct{}
@@ -506,27 +505,25 @@ func (v *View) runTaskLoop() {
 	defer close(v.taskDone)
 	for {
 		v.mu.Lock()
-		if len(v.tasks) == 0 {
-			disposed := v.disposed
+		for len(v.tasks) > 0 {
+			// Leave the running task at the head until it finishes so
+			// PrepareQuit sees all unfinished work, including the last task.
+			task := v.tasks[0]
 			v.mu.Unlock()
-			if disposed {
-				return
-			}
-			select {
-			case <-v.taskWake:
-			case <-v.taskStop:
-			}
-			continue
+			task()
+			v.mu.Lock()
+			v.tasks[0] = nil
+			v.tasks = v.tasks[1:]
 		}
-		task := v.tasks[0]
-		v.tasks[0] = nil
-		v.tasks = v.tasks[1:]
-		v.taskActive = true
+		disposed := v.disposed
 		v.mu.Unlock()
-		task()
-		v.mu.Lock()
-		v.taskActive = false
-		v.mu.Unlock()
+		if disposed {
+			return
+		}
+		select {
+		case <-v.taskWake:
+		case <-v.taskStop:
+		}
 	}
 }
 
@@ -1351,15 +1348,9 @@ func (v *View) PrepareQuit(retry func()) bool {
 	v.Dispose()
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	// An idle task loop has no work to drain. Let Relaunch continue through
-	// MyGo so an update does not become a plain quit after Settings was opened.
-	if !v.taskActive && len(v.tasks) == 0 {
+	// Canceling an idle quit would discard MyGo's pending Relaunch.
+	if len(v.tasks) == 0 {
 		return true
-	}
-	select {
-	case <-v.taskDone:
-		return true
-	default:
 	}
 	if !v.quitWaiting {
 		v.quitWaiting = true
