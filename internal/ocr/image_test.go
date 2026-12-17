@@ -1,12 +1,51 @@
 package ocr
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"image"
 	"image/color"
 	"testing"
 )
+
+func TestResizeBilinearRGBA(t *testing.T) {
+	// Reading screenshot pixels directly must still unpremultiply translucent
+	// samples before interpolation and respect the stride of a subimage.
+	parent := image.NewRGBA(image.Rect(0, 0, 12, 8))
+	src := parent.SubImage(image.Rect(2, 1, 9, 6)).(*image.RGBA)
+	for y := src.Rect.Min.Y; y < src.Rect.Max.Y; y++ {
+		for x := src.Rect.Min.X; x < src.Rect.Max.X; x++ {
+			alpha := [...]uint8{255, 128, 0, 255}[(x+y)%4]
+			src.Set(x, y, color.NRGBA{R: uint8(x * 25), G: uint8(y * 40), B: 93, A: alpha})
+		}
+	}
+	got, err := resizeBilinear(t.Context(), src, 5, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Hide the concrete type to exercise the original color conversion.
+	want, err := resizeBilinear(t.Context(), struct{ image.Image }{src}, 5, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got.Pix, want.Pix) {
+		t.Fatalf("RGBA resize changed pixels: got %v, want %v", got.Pix, want.Pix)
+	}
+}
+
+func BenchmarkFitSystemImageRGBA4K(b *testing.B) {
+	src := image.NewRGBA(image.Rect(0, 0, 3840, 2160))
+	for i := 3; i < len(src.Pix); i += 4 {
+		src.Pix[i] = 255
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := fitSystemImage(b.Context(), src, maxOCRDimension); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
 
 func TestSystemResizeMapsActualDimensions(t *testing.T) {
 	src := image.NewNRGBA(image.Rect(50, 70, 1050, 571))

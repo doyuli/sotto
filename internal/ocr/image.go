@@ -66,11 +66,19 @@ func resizeBilinear(ctx context.Context, img image.Image, w, h int) (*image.NRGB
 	if sw == 0 || sh == 0 {
 		return dst, nil
 	}
-	// Screen captures arrive as *image.NRGBA; reading its pixels directly
-	// keeps a 3× upscale in the low milliseconds instead of hundreds.
-	nrgba, direct := img.(*image.NRGBA)
+	// Snip crops are opaque RGBA, so their channels already match NRGBA.
+	// Only translucent RGBA samples need unpremultiplication.
+	rgba, _ := img.(*image.RGBA)
+	nrgba, _ := img.(*image.NRGBA)
 	at := func(x, y int) color.NRGBA {
-		if direct {
+		if rgba != nil {
+			c := rgba.RGBAAt(x, y)
+			if c.A == 255 {
+				return color.NRGBA(c)
+			}
+			return color.NRGBAModel.Convert(c).(color.NRGBA)
+		}
+		if nrgba != nil {
 			i := nrgba.PixOffset(x, y)
 			return color.NRGBA{nrgba.Pix[i], nrgba.Pix[i+1], nrgba.Pix[i+2], nrgba.Pix[i+3]}
 		}
