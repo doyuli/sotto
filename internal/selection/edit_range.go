@@ -47,6 +47,19 @@ func readEditRange(ctx context.Context, offsets func() (uint32, uint32, bool), r
 	return editSelection{start: start, end: end, text: string(utf16.Decode(content[start:end]))}, content, nil
 }
 
+// A root used when accFocus is unavailable need not have focus itself.
+// Only a node named by accFocus can contradict that earlier observation.
+func msaaFocusState(flags int32, fromFocus bool) (bool, error) {
+	const focused, protected = 0x4, 0x20000000
+	if flags&protected != 0 {
+		return false, ErrProtectedSelection
+	}
+	if fromFocus && flags&focused == 0 {
+		return false, ErrSourceChanged
+	}
+	return flags&focused != 0, nil
+}
+
 // Several accessible nodes may share one HWND. A miss can trigger copy,
 // so it needs the same focus check as a successful text read.
 func readAccessibleSelection(ctx context.Context, state func() (bool, error), readText func() (string, error), hasObjects func() bool) (Selection, error) {

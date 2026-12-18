@@ -184,6 +184,33 @@ func TestAccessibleRangeCancellation(t *testing.T) {
 	}
 }
 
+func TestMSAAInitialFocus(t *testing.T) {
+	// Focus can leave the node between accFocus and the first accState.
+	// An unsupported focus query only gives us the root, not a prior focus.
+	for _, tc := range []struct {
+		name      string
+		fromFocus bool
+		flags     int32
+		wantErr   error
+	}{
+		{"already lost", true, 0, ErrSourceChanged},
+		{"protected", true, 0x20000000, ErrProtectedSelection},
+		{"unfocused root", false, 0, nil},
+		{"still focused", true, 0x4, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sel, err := readAccessibleSelection(t.Context(), func() (bool, error) {
+				return msaaFocusState(tc.flags, tc.fromFocus)
+			}, func() (string, error) {
+				return "selected", nil
+			}, func() bool { return false })
+			if !errors.Is(err, tc.wantErr) || (sel.Text != "") != (tc.flags == 0x4) {
+				t.Fatalf("selection=%+v err=%v, want %v", sel, err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestAccessibleSelectionRechecksFocus(t *testing.T) {
 	// A different editor in the same HWND could receive copy when IA2
 	// returned no text, including after an MSAA object lookup.

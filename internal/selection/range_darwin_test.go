@@ -174,6 +174,41 @@ func TestMacPassiveObjectSelection(t *testing.T) {
 	}
 }
 
+func TestMacPassiveObjectProbeFailure(t *testing.T) {
+	// A slow table used to look just like an editor with no object attributes.
+	if err := loadAX(); err != nil {
+		t.Fatal(err)
+	}
+	attribute, count, timeout := axAttribute, axCount, axTimeout
+	t.Cleanup(func() { axAttribute, axCount, axTimeout = attribute, count, timeout })
+	axTimeout = func(uintptr, float32) int32 { return 0 }
+	for _, failAt := range []string{"AXRole", "AXSelected", "AXSelectedRows", "AXSelectedChildren", "deadline", "unsupported"} {
+		t.Run(failAt, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				status := func(key objc.ID) int32 {
+					name := macnative.GoString(key)
+					if name == failAt {
+						return axCannotComplete
+					}
+					if failAt == "deadline" && name == "AXSelectedChildren" {
+						<-time.After(axSelectionTimeout + time.Millisecond)
+					}
+					return axAttributeUnsupported
+				}
+				axAttribute = func(_ uintptr, key objc.ID, _ *uintptr) int32 { return status(key) }
+				axCount = func(_ uintptr, key objc.ID, _ *int64) int32 { return status(key) }
+				macnative.Pool(func() {
+					surface := macFocusedSurface(t.Context(), 1, axTextRange{})
+					blocked := normalSelection.copyReason(surface, cursorUnknown, cursorUnknown) != ""
+					if blocked != (failAt != "unsupported") || explicitSelection.copyReason(surface, cursorUnknown, cursorUnknown) != "" {
+						t.Fatalf("unexpected copy policy for surface %d", surface)
+					}
+				})
+			})
+		})
+	}
+}
+
 func TestMacPointerHitTestBudget(t *testing.T) {
 	// A slow overlay could occupy the AX slot for the system default
 	// timeout. A failed hit test must not authorize copy behind the overlay.

@@ -372,19 +372,23 @@ func copyAXElementAttribute(node uintptr, attribute string) uintptr {
 }
 
 func macAXEnabled(node uintptr) (enabled, known bool) {
-	return macAXBoolean(node, "AXEnabled")
+	enabled, code := macAXBoolean(node, "AXEnabled")
+	return enabled, code == 0
 }
 
-func macAXBoolean(node uintptr, attribute string) (bool, bool) {
+func macAXBoolean(node uintptr, attribute string) (bool, int32) {
 	var value uintptr
 	code := axAttribute(node, macnative.String(attribute), &value)
 	if value != 0 {
 		defer cfRelease(value)
 		if code == 0 && cfTypeID(value) == cfBooleanAXID() {
-			return objc.Send[bool](objc.ID(value), macnative.Sel("boolValue")), true
+			return objc.Send[bool](objc.ID(value), macnative.Sel("boolValue")), 0
 		}
 	}
-	return false, false
+	if code == 0 {
+		code = axNoValue
+	}
+	return false, code
 }
 
 // A custom container can report selected rows without exposing text.
@@ -395,23 +399,36 @@ func macFocusedSurface(ctx context.Context, node uintptr, span axTextRange) sele
 	}
 	probe, cancel := context.WithTimeout(ctx, axSelectionTimeout)
 	defer cancel()
-	role, _ := axStringAttribute(node, "AXRole")
+	// Unsupported attributes are common in editors. A timeout can instead
+	// hide selected objects, so it must not authorize automatic copy.
+	role, code := axStringAttribute(node, "AXRole")
+	if code == axCannotComplete || probe.Err() != nil {
+		return surfaceProbeFailed
+	}
 	if surface := macControlSurface(role); surface != surfaceUnknown {
 		return surface
 	}
 	if setAXSelectionTimeout(probe, node) != nil {
-		return surfaceUnknown
+		return surfaceProbeFailed
 	}
-	if selected, _ := macAXBoolean(node, "AXSelected"); selected {
+	selected, code := macAXBoolean(node, "AXSelected")
+	if code == axCannotComplete || probe.Err() != nil {
+		return surfaceProbeFailed
+	}
+	if selected {
 		logSelection(ctx, "ax object=selected")
 		return surfaceObject
 	}
 	for _, name := range []string{"AXSelectedRows", "AXSelectedChildren"} {
 		if setAXSelectionTimeout(probe, node) != nil {
-			break
+			return surfaceProbeFailed
 		}
 		var count int64
-		if axCount(node, macnative.String(name), &count) == 0 && count > 0 {
+		code := axCount(node, macnative.String(name), &count)
+		if code == axCannotComplete || probe.Err() != nil {
+			return surfaceProbeFailed
+		}
+		if code == 0 && count > 0 {
 			logSelection(ctx, "ax object=%s", name)
 			return surfaceObject
 		}

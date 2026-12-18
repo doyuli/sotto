@@ -29,6 +29,7 @@ const (
 	surfaceUnknown selectionSurface = iota
 	surfaceText
 	surfaceObject
+	surfaceProbeFailed
 )
 
 // Resolve a foreground executable or bundle once. Only a capture overlay
@@ -125,6 +126,9 @@ func (policy selectionPolicy) copyReason(surface selectionSurface, down, up curs
 	}
 	if surface == surfaceObject {
 		return "object_selection"
+	}
+	if surface == surfaceProbeFailed {
+		return "surface_probe_failed"
 	}
 	// Document viewers can use a custom text selection cursor.
 	if policy == documentViewer || down == cursorText || up == cursorText {
