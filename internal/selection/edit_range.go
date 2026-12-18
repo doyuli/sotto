@@ -47,15 +47,12 @@ func readEditRange(ctx context.Context, offsets func() (uint32, uint32, bool), r
 	return editSelection{start: start, end: end, text: string(utf16.Decode(content[start:end]))}, content, nil
 }
 
-// A root used when accFocus is unavailable need not have focus itself.
-// Only a node named by accFocus can contradict that earlier observation.
-func msaaFocusState(flags int32, fromFocus bool) (bool, error) {
+// Some providers omit the focused flag even on the node returned by accFocus.
+// Only a change from a previously confirmed focus establishes focus loss.
+func msaaFocusState(flags int32) (bool, error) {
 	const focused, protected = 0x4, 0x20000000
 	if flags&protected != 0 {
 		return false, ErrProtectedSelection
-	}
-	if fromFocus && flags&focused == 0 {
-		return false, ErrSourceChanged
 	}
 	return flags&focused != 0, nil
 }

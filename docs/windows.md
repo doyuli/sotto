@@ -105,7 +105,7 @@ After a UIA miss, Sotto can read a focused Unicode `Edit` control directly. It c
 
 After UIA and Edit miss, the focused control can supply an MSAA object through `AccessibleObjectFromWindow`. The reader checks for a protected state and requests text only from a focused IAccessible2 text provider with a single, stable UTF-16 range. MSAA child identifiers (including `CHILDID_SELF`), object references and enumerators count as object selections. The reader never translates a control name or its entire value.
 
-If `accFocus` identifies a node but its first valid state reports no focus, the reader cancels the grab before copy. An unfocused root alone cannot establish a focus change when `accFocus` is unavailable. The reader rechecks a previously focused node even when the text read misses. Losing that focus or timing out after identifying the node cancels the grab. This supplemental call shares the MTA slot, waits at most 250 ms and tracks its own per-process timeout streak. A stalled or busy UIA read does not start another probe.
+Some providers omit `STATE_SYSTEM_FOCUSED` even on the node returned by `accFocus`. If the first state lacks that flag, the reader skips IA2 text, still checks for selected objects and leaves guarded copy available. Once the reader confirms focus, it rechecks the node even when the text read misses. Losing that focus or timing out after confirming it cancels the grab before copy. This supplemental call shares the MTA slot, waits at most 250 ms and tracks its own per-process timeout streak. A stalled or busy UIA read does not start another probe.
 
 ### Automatic selection and guarded copy
 

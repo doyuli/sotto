@@ -185,27 +185,34 @@ func TestAccessibleRangeCancellation(t *testing.T) {
 }
 
 func TestMSAAInitialFocus(t *testing.T) {
-	// Focus can leave the node between accFocus and the first accState.
-	// An unsupported focus query only gives us the root, not a prior focus.
+	// VS Code can return a node from accFocus without the focused flag.
+	// Treating that first sample as focus loss blocked guarded copy.
 	for _, tc := range []struct {
-		name      string
-		fromFocus bool
-		flags     int32
-		wantErr   error
+		name     string
+		flags    int32
+		object   bool
+		wantText string
+		wantErr  error
 	}{
-		{"already lost", true, 0, ErrSourceChanged},
-		{"protected", true, 0x20000000, ErrProtectedSelection},
-		{"unfocused root", false, 0, nil},
-		{"still focused", true, 0x4, nil},
+		{name: "missing focus flag allows guarded copy"},
+		{name: "object still blocks copy", object: true, wantErr: ErrNoSelection},
+		{name: "protected", flags: 0x20000000, wantErr: ErrProtectedSelection},
+		{name: "focused", flags: 0x4, wantText: "selected"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			sel, err := readAccessibleSelection(t.Context(), func() (bool, error) {
-				return msaaFocusState(tc.flags, tc.fromFocus)
-			}, func() (string, error) {
-				return "selected", nil
-			}, func() bool { return false })
-			if !errors.Is(err, tc.wantErr) || (sel.Text != "") != (tc.flags == 0x4) {
-				t.Fatalf("selection=%+v err=%v, want %v", sel, err, tc.wantErr)
+			readMSAA := func(ctx context.Context) (Selection, error) {
+				return readAccessibleSelection(ctx, func() (bool, error) {
+					return msaaFocusState(tc.flags)
+				}, func() (string, error) {
+					return "selected", nil
+				}, func() bool { return tc.object })
+			}
+			sel, _, err := finishWindowsNative(t.Context(), Selection{}, errUIAPatternMissing, nil, readMSAA)
+			if err == nil && sel.Text == "" {
+				err = normalSelection.checkCopy(t.Context(), sel.surface, cursorText, cursorText)
+			}
+			if !errors.Is(err, tc.wantErr) || sel.Text != tc.wantText {
+				t.Fatalf("text=%q err=%v, want %q, %v", sel.Text, err, tc.wantText, tc.wantErr)
 			}
 		})
 	}

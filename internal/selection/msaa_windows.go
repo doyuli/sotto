@@ -104,7 +104,6 @@ func msaaFocusedSelection(ctx context.Context, hwnd uintptr, identified *atomic.
 	var focus ole.VARIANT
 	defer focus.Clear()
 	node := root
-	fromFocus := false
 	child := ole.NewVariant(ole.VT_I4, 0) // CHILDID_SELF
 	if comCall(root, accFocus, uintptr(unsafe.Pointer(&focus))) == nil {
 		switch focus.VT {
@@ -114,17 +113,15 @@ func msaaFocusedSelection(ctx context.Context, hwnd uintptr, identified *atomic.
 				return Selection{}, nil
 			}
 			defer comCall(node, vtblRelease)
-			fromFocus = true
 		case ole.VT_I4:
 			child.Val = int64(int32(focus.Val))
-			fromFocus = true
 		}
 	}
 	if ctx.Err() != nil {
 		return Selection{}, ctx.Err()
 	}
 	state := func() (bool, error) {
-		focused, err := accessibleFocusState(node, child, fromFocus)
+		focused, err := accessibleFocusState(node, child)
 		if focused || err != nil {
 			identified.Store(true)
 		}
@@ -139,14 +136,14 @@ func msaaFocusedSelection(ctx context.Context, hwnd uintptr, identified *atomic.
 	})
 }
 
-func accessibleFocusState(node unsafe.Pointer, child ole.VARIANT, fromFocus bool) (bool, error) {
+func accessibleFocusState(node unsafe.Pointer, child ole.VARIANT) (bool, error) {
 	// Both supported Windows ABIs pass a by-value 24-byte VARIANT indirectly.
 	var state ole.VARIANT
 	defer state.Clear()
 	if comCall(node, accState, uintptr(unsafe.Pointer(&child)), uintptr(unsafe.Pointer(&state))) != nil || state.VT != ole.VT_I4 {
 		return false, nil
 	}
-	return msaaFocusState(int32(state.Val), fromFocus)
+	return msaaFocusState(int32(state.Val))
 }
 
 func hasSelectedObjects(node unsafe.Pointer) bool {
