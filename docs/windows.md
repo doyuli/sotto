@@ -90,6 +90,7 @@ Selection capture in `internal/selection` strictly enforces a non-intrusive cont
 ### Primary Path: UI Automation (UIA)
 
 - Queries the active element's `TextPattern` interface without touching the system clipboard.
+- If the focused element returns no text and an ancestor reports multiple ranges, translation can still use guarded copy. Sotto disables replacement for that selection. Multiple ranges during a paste recheck cancel the write.
 - **Dedicated MTA Thread**: COM calls run on a dedicated Multi-Threaded Apartment (MTA) thread initialized with `CoInitializeEx(0, COINIT_MULTITHREADED)`.
 - **Concurrency & Circuit Breaker**:
   - Request timeout: 800 ms (allowing slow accessibility trees like Chromium to warm up).
@@ -98,13 +99,21 @@ Selection capture in `internal/selection` strictly enforces a non-intrusive cont
   - Only timed-out sources occupy the table. The next timeout removes expired entries and evicts the earliest expiry if adding a source would exceed 128 entries. When available, process creation times distinguish reused PIDs.
   - Waiting 150 ms for an occupied slot also skips UIA, but does not increment the timeout count. The admission slot remains global because providers can interfere with one another across processes. The actual COM worker holds the slot until it returns, so a permanently blocked provider prevents further UIA calls while guarded clipboard fallback remains available.
 
-### Fallback Path: Guarded Simulated Copy
+### Additional native readers
 
 After a UIA miss, Sotto can read a focused Unicode `Edit` control directly. It checks the selection offsets around a bounded text read, including in read-only fields. Password fields are excluded. A changed range cancels the grab. A caret, unavailable range, or custom editor leaves the guarded copy path available.
 
+After UIA and Edit miss, the focused control can supply an MSAA object through `AccessibleObjectFromWindow`. The reader checks for a protected state and requests text only from a focused IAccessible2 text provider with a single, stable UTF-16 range. MSAA child identifiers (including `CHILDID_SELF`), object references and enumerators count as object selections. The reader never translates a control name or its entire value.
+
+The reader rechecks a previously focused MSAA node even when the text read misses. Losing that focus or timing out after identifying the node cancels the grab before copy. This supplemental call shares the MTA slot, waits at most 250 ms and tracks its own per-process timeout streak. A stalled or busy UIA read does not start another probe.
+
+### Automatic selection and guarded copy
+
+Automatic selection checks the foreground process and the window under the physical release point for known screenshot tools before reading UIA. On a native miss, focused object controls, selected UIA items, remote clients and known design tools suppress simulated copy. A text cursor at either edge allows a normal copy attempt. Arrow and hand cursors require a text control, and custom cursors require a viewer exception. An unavailable cursor alone does not block copying. Explicit shortcuts bypass these gesture filters.
+
 When native reads cannot supply text, Sotto can simulate `Ctrl+C`:
 
-1. **Safety Checks**: Confirms mouse buttons and keys are released (`waitCopyRelease`) and the target foreground window has not changed.
+1. **Safety Checks**: Confirms mouse buttons and keys are released (`waitCopyRelease`) and the foreground window still matches. When the original focus HWND is available, Sotto also checks that control before injecting copy, while reading and before restoring the clipboard.
 2. **Low-Level Hook Protection**: Sotto temporarily installs `WH_KEYBOARD_LL` and `WH_MOUSE_LL` hooks. The keyboard hook recognizes Sotto's simulated copy keystrokes by their injection flag and the current transaction's unique `ExtraInfo` marker. Any other keyboard input or mouse button event cancels the transaction.
 3. **Clipboard Restoration with Exclusion Markers**:
    Before sending `Ctrl+C`, Sotto snapshots the current clipboard. When restoring the original content, Sotto writes three Windows clipboard exclusion formats to request exclusion from history, cloud synchronization, and monitor processing:

@@ -11,12 +11,18 @@ import (
 
 func grabClipboard(ctx context.Context) (Selection, error) {
 	hwnd, pid, class := foregroundWindow()
-	return grabClipboardFrom(ctx, hwnd, pid, class, false)
+	return (winEdit{window: hwnd, pid: pid}).grabClipboard(ctx, class, false)
+}
+
+// Focus can move between controls while a clipboard provider is rendering.
+// Terminal and diagnostic reads have only a top-level window identity.
+func (e winEdit) current() bool {
+	return sameForeground(e.window, e.pid) && (e.control == 0 || threadFocus(e.thread) == e.control)
 }
 
 // A copy is a bounded transaction. Never undo a late write in the background:
 // a later deliberate copy from the same process cannot be distinguished by PID.
-func grabClipboardFrom(ctx context.Context, hwnd uintptr, pid uint32, class string, protectClipboard bool) (sel Selection, err error) {
+func (e winEdit) grabClipboard(ctx context.Context, class string, protectClipboard bool) (sel Selection, err error) {
 	stage := "wait_slot"
 	defer func() { logCopyResult(ctx, stage, err) }()
 	select {
@@ -34,7 +40,7 @@ func grabClipboardFrom(ctx context.Context, hwnd uintptr, pid uint32, class stri
 	if err := waitCopyRelease(ctx, func() bool { return copyControlsDown(keyDown) }); err != nil {
 		return Selection{}, err
 	}
-	if !sameForeground(hwnd, pid) {
+	if !e.current() {
 		return Selection{}, fmt.Errorf("foreground before clipboard snapshot: %w", ErrSourceChanged)
 	}
 	if err := ctx.Err(); err != nil {
@@ -63,7 +69,7 @@ func grabClipboardFrom(ctx context.Context, hwnd uintptr, pid uint32, class stri
 	if copyControlsDown(keyDown) {
 		return Selection{}, fmt.Errorf("key or button held before copy injection: %w", ErrSourceChanged)
 	}
-	if clipboardSeq() != before || !sameForeground(hwnd, pid) {
+	if clipboardSeq() != before || !e.current() {
 		return Selection{}, fmt.Errorf("clipboard or foreground before copy injection: %w", ErrSourceChanged)
 	}
 	if err := watch.check("preparing to send copy"); err != nil {
@@ -72,8 +78,7 @@ func grabClipboardFrom(ctx context.Context, hwnd uintptr, pid uint32, class stri
 	if err := checkClipboardBackup(ctx, protectClipboard, stage, err); err != nil {
 		return Selection{}, err
 	}
-	foreground := func() bool { return sameForeground(hwnd, pid) }
-	text, seq, owned, err := readWindowsCopy(ctx, pid, chord, before, watch, foreground, &stage)
+	text, seq, owned, err := readWindowsCopy(ctx, e.pid, chord, before, watch, e.current, &stage)
 	if err != nil {
 		return Selection{}, err
 	}
@@ -83,9 +88,9 @@ func grabClipboardFrom(ctx context.Context, hwnd uintptr, pid uint32, class stri
 	}
 	stage = "restore"
 	err = prepared.restore(func() bool {
-		return sameForeground(hwnd, pid) && watch.unchanged() && checkCopiedClipboard(pid, seq, true) == nil
+		return e.current() && watch.unchanged() && checkCopiedClipboard(e.pid, seq, true) == nil
 	})
-	return watch.finishAfterRestore(ctx, text, err, sameForeground(hwnd, pid))
+	return watch.finishAfterRestore(ctx, text, err, e.current())
 }
 
 // The caller holds the clipboard slot and the input watch until any

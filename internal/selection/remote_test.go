@@ -6,47 +6,48 @@ import (
 	"testing"
 )
 
-func TestRemoteClientCopyFallback(t *testing.T) {
-	// A local automatic Ctrl+C could dismiss the remote selection button.
-	// A failed client lookup must still let custom editors copy their text.
+func TestSelectionSourcePolicy(t *testing.T) {
+	// A shortcut must not look up a capture overlay or inherit restrictions
+	// from an earlier automatic selection.
+	var shortcut *pointerGesture
+	policy, err := shortcut.sourcePolicy(t.Context(), func() string {
+		t.Fatal("application lookup on explicit shortcut")
+		return ""
+	})
+	if err != nil || policy.checkCopy(t.Context(), surfaceObject, cursorOther, cursorOther) != nil {
+		t.Fatal("shortcut blocked")
+	}
 	for _, tc := range []struct {
-		name    string
-		trigger selectionTrigger
-		remote  bool
-		wantErr error
+		app        string
+		read, copy bool
 	}{
-		{"automatic remote", passiveSelection, true, ErrNoSelection},
-		{"explicit remote", explicitSelection, true, nil},
-		{"automatic local or unknown", passiveSelection, false, nil},
+		{"Snow-Shot.exe", false, false},
+		{"com.apple.screencaptureui", false, false},
+		{"mstsc.exe", true, false},
+		{"com.adobe.Photoshop", true, false},
+		{"", true, true},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			err := tc.trigger.checkCopyFallback(t.Context(), func() bool {
-				if tc.trigger == explicitSelection {
-					t.Fatal("explicit shortcut queried the remote client policy")
-				}
-				return tc.remote
-			})
-			if !errors.Is(err, tc.wantErr) {
-				t.Fatalf("fallback error = %v, want %v", err, tc.wantErr)
-			}
-		})
+		policy, err := (&pointerGesture{}).sourcePolicy(t.Context(), func() string { return tc.app })
+		if (err == nil) != tc.read || (policy.checkCopy(t.Context(), surfaceUnknown, cursorText, cursorText) == nil) != tc.copy {
+			t.Errorf("unexpected read/copy behavior for %q: policy=%v err=%v", tc.app, policy, err)
+		}
 	}
 }
 
 func TestRemoteClientLookupCancellation(t *testing.T) {
-	// A new gesture can cancel the old one while AppKit resolves the client.
+	// A new gesture can cancel the old one while evaluating the fallback.
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	err := passiveSelection.checkCopyFallback(ctx, func() bool {
+	_, err := (&pointerGesture{}).sourcePolicy(ctx, func() string {
 		cancel()
-		return true
+		return "mstsc.exe"
 	})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled lookup returned %v", err)
 	}
-	err = passiveSelection.checkCopyFallback(ctx, func() bool {
+	_, err = (&pointerGesture{}).sourcePolicy(ctx, func() string {
 		t.Fatal("resolved client for a canceled gesture")
-		return false
+		return ""
 	})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled gesture returned %v", err)
@@ -57,24 +58,23 @@ func TestRemoteClientIdentity(t *testing.T) {
 	// Matching window titles or partial process names would suppress local
 	// browsers and editors just because they mention a remote client.
 	for _, tc := range []struct {
-		match func(string) bool
-		id    string
-		want  bool
+		id   string
+		want bool
 	}{
-		{windowsRemoteClient, "MSTSC.EXE", true},
-		{windowsRemoteClient, "GameViewer.exe", true},
-		{windowsRemoteClient, "SunloginClient.exe", true},
-		{windowsRemoteClient, "sublime_text.exe", false},
-		{windowsRemoteClient, "other-mstsc.exe", false},
-		{windowsRemoteClient, "", false},
-		{macRemoteClient, "com.microsoft.rdc.macos", true},
-		{macRemoteClient, "com.apple.ScreenSharing", true},
-		{macRemoteClient, "com.netease.uuremote", true},
-		{macRemoteClient, "com.sublimetext.4", false},
-		{macRemoteClient, "com.netease.uuremote.updater", false},
-		{macRemoteClient, "", false},
+		{"MSTSC.EXE", true},
+		{"GameViewer.exe", true},
+		{"SunloginClient.exe", true},
+		{"sublime_text.exe", false},
+		{"other-mstsc.exe", false},
+		{"", false},
+		{"com.microsoft.rdc.macos", true},
+		{"com.apple.ScreenSharing", true},
+		{"com.netease.uuremote", true},
+		{"com.sublimetext.4", false},
+		{"com.netease.uuremote.updater", false},
+		{"", false},
 	} {
-		if got := tc.match(tc.id); got != tc.want {
+		if got := policyForApp(tc.id) == remoteNativeOnly; got != tc.want {
 			t.Errorf("remote(%q) = %t, want %t", tc.id, got, tc.want)
 		}
 	}

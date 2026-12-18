@@ -37,6 +37,21 @@ type uiaAnswer struct {
 	err error
 }
 
+// An ancestor with multiple ranges cannot supply a unique paste target.
+// Only a recheck of an existing target must reject the whole operation.
+func checkUIARangeCount(count int32, requireSingle, capturing bool) (Selection, error) {
+	if count == 0 {
+		return Selection{}, errUIAEmpty
+	}
+	if requireSingle && count != 1 {
+		if capturing {
+			return Selection{uiaReplacementBlocked: true}, ErrNoSelection
+		}
+		return Selection{}, ErrSourceChanged
+	}
+	return Selection{}, nil
+}
+
 // Only the worker releases the slot, even if its caller has timed out.
 // Release before publishing the range so replacement can immediately recheck it.
 func (u *uiaReader) run(read func() (Selection, error)) uiaAnswer {
@@ -144,4 +159,33 @@ func (u *uiaReader) grab(ctx context.Context, pid uint32, capture <-chan Selecti
 		}
 	}
 	return sel, err
+}
+
+// Supplemental probes share the UIA slot and never queue. A timed-out COM
+// call retains the slot until the worker has released all native objects.
+func (u *uiaReader) tryRead(ctx context.Context, read func() (Selection, error)) (Selection, error) {
+	if err := ctx.Err(); err != nil {
+		return Selection{}, err
+	}
+	if !u.slot.tryAcquire() {
+		return Selection{}, errUIASkipped
+	}
+	result := make(chan uiaAnswer, 1)
+	go func() {
+		result <- u.run(func() (Selection, error) {
+			if err := ctx.Err(); err != nil {
+				return Selection{}, err
+			}
+			return read()
+		})
+	}()
+	select {
+	case a := <-result:
+		if err := ctx.Err(); err != nil {
+			return Selection{}, err
+		}
+		return a.sel, a.err
+	case <-ctx.Done():
+		return Selection{}, ctx.Err()
+	}
 }

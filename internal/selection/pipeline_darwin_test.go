@@ -28,14 +28,14 @@ func TestMacSelectionFallbackAndPermission(t *testing.T) {
 		{readErr: ErrProtectedSelection, wantErr: ErrProtectedSelection},
 	} {
 		copied := false
-		_, err := readMacSelection(context.Background(), func(ctx context.Context) error { return ctx.Err() }, func() error { return tc.permissionErr }, func(context.Context) (Selection, error) { return Selection{Text: tc.text}, tc.readErr }, func(context.Context) (Selection, error) { copied = true; return Selection{Text: "copy"}, nil })
+		_, err := readMacSelection(context.Background(), explicitSelection, func(ctx context.Context) error { return ctx.Err() }, func() error { return tc.permissionErr }, func(context.Context) (Selection, error) { return Selection{Text: tc.text}, tc.readErr }, func(context.Context) (Selection, error) { copied = true; return Selection{Text: "copy"}, nil })
 		if copied != tc.copied || !errors.Is(err, tc.wantErr) {
 			t.Fatalf("%+v: copied=%t err=%v", tc, copied, err)
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := readMacSelection(ctx, func(ctx context.Context) error { return ctx.Err() }, nil, nil, nil)
+	_, err := readMacSelection(ctx, explicitSelection, func(ctx context.Context) error { return ctx.Err() }, nil, nil, nil)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestMacSelectionFallbackAndPermission(t *testing.T) {
 func TestMacSelectionDropsTextWhenSourceChangesAfterAX(t *testing.T) {
 	// Stale text could reach the error bubble alongside the source-change error.
 	var sourceErr error
-	sel, err := readMacSelection(t.Context(), func(context.Context) error { return sourceErr },
+	sel, err := readMacSelection(t.Context(), explicitSelection, func(context.Context) error { return sourceErr },
 		func() error { return nil },
 		func(context.Context) (Selection, error) {
 			sourceErr = ErrSourceChanged
@@ -94,5 +94,43 @@ func TestMacCopyMonitorAllowsScrollAndWatchesButtons(t *testing.T) {
 		if macCopyInputMask&(1<<event) == 0 {
 			t.Fatalf("missing mouse button event %d", event)
 		}
+	}
+}
+
+func TestMacSelectionCopyPolicy(t *testing.T) {
+	// A native miss used to discard object metadata before the copy decision.
+	for _, tc := range []struct {
+		name    string
+		policy  selectionPolicy
+		text    string
+		surface selectionSurface
+		copy    bool
+	}{
+		{"automatic object", normalSelection, "", surfaceObject, false},
+		{"shortcut object", explicitSelection, "", surfaceObject, true},
+		{"custom editor", normalSelection, "", surfaceText, true},
+		{"native text in design app", designNativeOnly, "selected", surfaceObject, false},
+		{"remote miss", remoteNativeOnly, "", surfaceUnknown, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			copied := false
+			got, err := readMacSelection(t.Context(), tc.policy, func(ctx context.Context) error { return ctx.Err() }, func() error { return nil },
+				func(context.Context) (Selection, error) {
+					if tc.text == "" {
+						return Selection{surface: tc.surface}, ErrNoSelection
+					}
+					return Selection{Text: tc.text, surface: tc.surface}, nil
+				}, func(context.Context) (Selection, error) {
+					copied = true
+					return Selection{Text: "copied"}, nil
+				})
+			want := tc.text
+			if tc.copy {
+				want = "copied"
+			}
+			if copied != tc.copy || got.Text != want || (want == "" && !errors.Is(err, ErrNoSelection)) || (want != "" && err != nil) {
+				t.Fatalf("copied=%t text=%q err=%v", copied, got.Text, err)
+			}
+		})
 	}
 }

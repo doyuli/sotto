@@ -71,6 +71,8 @@ var (
 	procGetWindow               = modUser32.NewProc("GetWindow")
 	procSetWinEventHook         = modUser32.NewProc("SetWinEventHook")
 	procUnhookWinEvent          = modUser32.NewProc("UnhookWinEvent")
+	procGetCursorInfo           = modUser32.NewProc("GetCursorInfo")
+	procLoadCursor              = modUser32.NewProc("LoadCursorW")
 	procGetPhysicalCursorPos    = modUser32.NewProc("GetPhysicalCursorPos")
 	procGetSystemMetrics        = modUser32.NewProc("GetSystemMetrics")
 )
@@ -137,6 +139,10 @@ func WatchWindowLeave(hwnd uintptr, changed func(PrimaryPress)) (stop func(), er
 }
 
 func WatchSelectionPointer(pointer func(SelectionPointer)) (func(), error) {
+	// Resolve the cursor API before dispatching time-sensitive hook events.
+	if err := procGetCursorInfo.Find(); err != nil {
+		return nil, fmt.Errorf("resolve GetCursorInfo: %w", err)
+	}
 	stop, err := watchWindowEvents(&windowLeaveWatch{pointer: pointer})
 	if err != nil {
 		return nil, err
@@ -339,6 +345,17 @@ func dispatchSelectionPointer(message uintptr, mouse *msllHookStruct) {
 		case wmLButtonUp:
 			event.Kind = SelectionPointerUp
 		}
+		if message == wmLButtonDown || message == wmLButtonUp {
+			var info struct {
+				size, flags uint32
+				cursor      uintptr
+				x, y        int32
+			}
+			info.size = uint32(unsafe.Sizeof(info))
+			if ok, _, _ := procGetCursorInfo.Call(uintptr(unsafe.Pointer(&info))); ok != 0 && info.flags == 1 {
+				event.cursor = info.cursor
+			}
+		}
 		w.pointer(event)
 	}
 }
@@ -348,11 +365,40 @@ func SelectionPointerScreenPoint(point mygo.Point) mygo.Point {
 	return mygo.Point{X: r.X, Y: r.Y}
 }
 
+// Resolve system handles once per gesture off the hook thread. A cursor
+// scheme change between gestures must not leave cached handles behind.
+func windowsCursors(down, up uintptr) (cursorShape, cursorShape) {
+	if down == 0 && up == 0 {
+		return cursorUnknown, cursorUnknown
+	}
+	beam, _, _ := procLoadCursor.Call(0, 32513)  // IDC_IBEAM
+	arrow, _, _ := procLoadCursor.Call(0, 32512) // IDC_ARROW
+	hand, _, _ := procLoadCursor.Call(0, 32649)  // IDC_HAND
+	shape := func(handle uintptr) cursorShape {
+		switch handle {
+		case 0:
+			return cursorUnknown
+		case beam:
+			return cursorText
+		case arrow, hand:
+			return cursorArrow
+		default:
+			return cursorOther
+		}
+	}
+	return shape(down), shape(up)
+}
+
+func windowAtPhysicalPoint(x, y int32) uintptr {
+	point := uint64(uint32(x)) | uint64(uint32(y))<<32
+	hit, _, _ := procWindowFromPhysicalPoint.Call(uintptr(point))
+	return hit
+}
+
 func notifyOutside(watches []*windowLeaveWatch, x, y int32, press PrimaryPress) {
 	// The hook reports physical screen pixels. Resolve the child surface
 	// to its top-level window before deciding whether the click is outside.
-	point := uint64(uint32(x)) | uint64(uint32(y))<<32
-	hit, _, _ := procWindowFromPhysicalPoint.Call(uintptr(point))
+	hit := windowAtPhysicalPoint(x, y)
 	for _, w := range watches {
 		if w.changed != nil && !windowContains(w.hwnd, hit) {
 			w.changed(press)

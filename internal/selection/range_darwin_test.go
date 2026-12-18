@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
+	"time"
 	"unsafe"
 
 	"github.com/ebitengine/purego/objc"
+	"github.com/egoist/mygo"
 
 	"sotto/internal/macnative"
 )
@@ -23,12 +26,12 @@ func TestMacRangeFallback(t *testing.T) {
 	attribute, parameter := axAttribute, axParameter
 	t.Cleanup(func() { axAttribute, axParameter = attribute, parameter })
 	for _, tc := range []struct {
-		name         string
-		length       int64
-		text, direct string
-		move, secure bool
-		want         string
-		wantErr      error
+		name                    string
+		length                  int64
+		text, direct            string
+		move, disappear, secure bool
+		want                    string
+		wantErr                 error
 	}{
 		{name: "direct text wins", length: 3, direct: "abc", want: "abc"},
 		{name: "range", length: 3, text: "🙂字", want: "🙂字"},
@@ -38,10 +41,12 @@ func TestMacRangeFallback(t *testing.T) {
 		{name: "moved", length: 3, text: "🙂字", move: true, wantErr: ErrSourceChanged},
 		{name: "moved and partial", length: 3, text: "🙂", move: true, wantErr: ErrSourceChanged},
 		{name: "moved and unreadable", length: 3, move: true, wantErr: ErrSourceChanged},
+		{name: "range disappeared", length: 3, text: "abc", disappear: true, wantErr: ErrSourceChanged},
 		{name: "secure", length: 3, secure: true, wantErr: ErrProtectedSelection},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := axTextRange{location: 5, length: tc.length}
+			disappeared := false
 			axAttribute = func(_ uintptr, key objc.ID, value *uintptr) int32 {
 				switch macnative.GoString(key) {
 				case "AXSelectedText":
@@ -55,6 +60,9 @@ func TestMacRangeFallback(t *testing.T) {
 						return 0
 					}
 				case "AXSelectedTextRange":
+					if disappeared {
+						return axNoValue
+					}
 					*value = axCreateValue(axRangeValueType, unsafe.Pointer(&r))
 					return 0
 				}
@@ -65,6 +73,7 @@ func TestMacRangeFallback(t *testing.T) {
 					if tc.secure || tc.length == 0 || tc.direct != "" {
 						t.Fatal("unnecessary AXStringForRange query")
 					}
+					disappeared = tc.disappear
 					if tc.move {
 						r.location++
 					}
@@ -88,7 +97,7 @@ func TestMacRangeFallback(t *testing.T) {
 				}
 				return sel, err
 			}
-			sel, err := readMacSelection(t.Context(), func(ctx context.Context) error { return ctx.Err() }, func() error { return nil }, read, func(context.Context) (Selection, error) {
+			sel, err := readMacSelection(t.Context(), explicitSelection, func(ctx context.Context) error { return ctx.Err() }, func() error { return nil }, read, func(context.Context) (Selection, error) {
 				return Selection{Text: "copy"}, nil
 			})
 			if sel.Text != tc.want || !errors.Is(err, tc.wantErr) {
@@ -99,4 +108,164 @@ func TestMacRangeFallback(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMacPassiveObjectSelection(t *testing.T) {
+	// Custom tables can expose only AXGroup at focus. Copying rows as
+	// text can replace the user's pasteboard with files or other objects.
+	if err := loadAX(); err != nil {
+		t.Fatal(err)
+	}
+	if err := loadAXReplacement(); err != nil {
+		t.Fatal(err)
+	}
+	attribute, count, timeout, parameter := axAttribute, axCount, axTimeout, axParameter
+	t.Cleanup(func() { axAttribute, axCount, axTimeout, axParameter = attribute, count, timeout, parameter })
+	axParameter = func(uintptr, objc.ID, uintptr, *uintptr) int32 { return axAttributeUnsupported }
+	axTimeout = func(uintptr, float32) int32 { return 0 }
+	for _, tc := range []struct {
+		name, attr string
+		length     int64
+		want       selectionSurface
+	}{
+		{"selected item", "AXSelected", 0, surfaceObject},
+		{"rows", "AXSelectedRows", 0, surfaceObject},
+		{"children", "AXSelectedChildren", 0, surfaceObject},
+		{"empty container", "", 0, surfaceUnknown},
+		{"editing text in a row", "AXSelectedRows", 3, surfaceText},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			axAttribute = func(_ uintptr, key objc.ID, value *uintptr) int32 {
+				switch macnative.GoString(key) {
+				case "AXRole":
+					*value = cfRetainAX(uintptr(macnative.String("AXGroup")))
+				case "AXSelectedTextRange":
+					r := axTextRange{location: 1, length: tc.length}
+					*value = axCreateValue(axRangeValueType, unsafe.Pointer(&r))
+				case "AXSelected":
+					*value = cfRetainAX(uintptr(macnative.Class("NSNumber").Send(macnative.Sel("numberWithBool:"), tc.attr == "AXSelected")))
+				default:
+					return axAttributeUnsupported
+				}
+				return 0
+			}
+			axCount = func(_ uintptr, key objc.ID, n *int64) int32 {
+				if macnative.GoString(key) == tc.attr {
+					*n = 2
+				}
+				return 0
+			}
+			macnative.Pool(func() {
+				var span axTextRange
+				var outcome string
+				_, err := readAXElementSelection(t.Context(), 1, &outcome, &span)
+				if err != errTrySelectionParent {
+					t.Fatalf("unexpected text result: %v", err)
+				}
+				got := macFocusedSurface(t.Context(), 1, span)
+				if got != tc.want {
+					t.Errorf("surface = %v, want %v", got, tc.want)
+				}
+				if blocked := normalSelection.copyReason(got, cursorUnknown, cursorUnknown) != ""; blocked != (tc.want == surfaceObject) {
+					t.Errorf("copy blocked = %t", blocked)
+				}
+			})
+		})
+	}
+}
+
+func TestMacPointerHitTestBudget(t *testing.T) {
+	// A slow overlay could occupy the AX slot for the system default
+	// timeout. A failed hit test must not authorize copy behind the overlay.
+	if err := loadAX(); err != nil {
+		t.Fatal(err)
+	}
+	system, hit, timeout, release := axSystemWide, axElementAtPosition, axTimeout, cfRelease
+	pid, attribute := axPID, axAttribute
+	t.Cleanup(func() {
+		axSystemWide, axElementAtPosition, axTimeout, cfRelease = system, hit, timeout, release
+		axPID, axAttribute = pid, attribute
+	})
+	axSystemWide = func() uintptr { return 1 }
+	for _, tc := range []struct {
+		name    string
+		code    int32
+		cancel  bool
+		wantErr bool
+	}{
+		{"no element", axNoValue, false, false},
+		{"messaging failed", axCannotComplete, false, true},
+		{"canceled during hit", axNoValue, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var budget float32
+			var called, released bool
+			axTimeout = func(_ uintptr, seconds float32) int32 {
+				budget = seconds
+				return 0
+			}
+			axElementAtPosition = func(_ uintptr, _, _ float32, _ *uintptr) int32 {
+				called = true
+				if budget <= 0 || budget > float32(axSelectionTimeout.Seconds()) {
+					t.Fatalf("unbounded hit test: %f", budget)
+				}
+				if tc.cancel {
+					cancel()
+				}
+				return tc.code
+			}
+			cfRelease = func(uintptr) {
+				released = true
+				if budget != 0 {
+					t.Error("system-wide timeout left active")
+				}
+			}
+			_, _, err := macPointerSurface(ctx, mygo.Point{})
+			if !called || !released || (err != nil) != tc.wantErr || errors.Is(err, ErrNoSelection) {
+				t.Fatalf("called=%t released=%t err=%v", called, released, err)
+			}
+		})
+	}
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		var global, element float32
+		axTimeout = func(node uintptr, seconds float32) int32 {
+			if node == 1 {
+				global = seconds
+			} else {
+				element = seconds
+			}
+			return 0
+		}
+		axElementAtPosition = func(_ uintptr, _, _ float32, node *uintptr) int32 {
+			if global != 0.05 {
+				t.Fatalf("hit test ignored the caller's deadline: %f", global)
+			}
+			<-time.After(20 * time.Millisecond)
+			*node = 2
+			return 0
+		}
+		axPID = func(_ uintptr, out *int32) int32 { *out = 42; return 0 }
+		axAttribute = func(_ uintptr, _ objc.ID, out *uintptr) int32 {
+			if global != 0 || element != 0.03 {
+				t.Fatalf("role lookup timeouts: global=%f, element=%f", global, element)
+			}
+			*out = cfRetainAX(uintptr(macnative.String("AXRow")))
+			return 0
+		}
+		cfRelease = func(node uintptr) {
+			if node > 2 {
+				release(node)
+			}
+		}
+		macnative.Pool(func() {
+			got, surface, err := macPointerSurface(ctx, mygo.Point{})
+			if err != nil || got != 42 || surface != surfaceObject {
+				t.Fatalf("pointer target: pid=%d surface=%d err=%v", got, surface, err)
+			}
+		})
+	})
 }

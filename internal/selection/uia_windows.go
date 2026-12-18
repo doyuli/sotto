@@ -21,6 +21,7 @@ import (
 // (IUnknown's three first).
 const (
 	vtblRelease                    = 2
+	vtblSelectionItemIsSelected    = 6
 	vtblUiaGetFocusedElement       = 8
 	vtblUiaGetRawViewWalker        = 16
 	vtblWalkerGetParentElement     = 3
@@ -43,15 +44,17 @@ const (
 )
 
 const (
-	uiaTextPatternID         = 10014
-	uiaWindowControlTypeID   = 50032
-	uiaIsReadOnlyAttributeID = 40015
+	uiaTextPatternID          = 10014
+	uiaSelectionItemPatternID = 10010
+	uiaWindowControlTypeID    = 50032
+	uiaIsReadOnlyAttributeID  = 40015
 )
 
 var (
-	clsidCUIAutomation = ole.NewGUID("{ff48dba4-60ef-4201-aa87-54103eef594e}")
-	iidIUIAutomation   = ole.NewGUID("{30cbe57d-d9d0-452a-ab13-7ac5ac4825ee}")
-	iidITextPattern    = ole.NewGUID("{32eba289-3583-42c9-9c59-3b6d9a1e9b6a}")
+	clsidCUIAutomation       = ole.NewGUID("{ff48dba4-60ef-4201-aa87-54103eef594e}")
+	iidIUIAutomation         = ole.NewGUID("{30cbe57d-d9d0-452a-ab13-7ac5ac4825ee}")
+	iidISelectionItemPattern = ole.NewGUID("{a8efa66a-0fda-421a-9194-38021f3578ea}")
+	iidITextPattern          = ole.NewGUID("{32eba289-3583-42c9-9c59-3b6d9a1e9b6a}")
 )
 
 // UIA providers share a single worker slot even across source processes.
@@ -74,18 +77,18 @@ func uiaProcessStart(pid uint32) int64 {
 
 func grabUIA(ctx context.Context) (Selection, error) {
 	hwnd, pid, _ := foregroundWindow()
-	sel, err := grabUIAFrom(ctx, pid, nil)
+	sel, err := grabUIAFrom(ctx, pid, nil, explicitSelection)
 	if !sameForeground(hwnd, pid) {
 		return Selection{}, fmt.Errorf("foreground after UIA: %w", ErrSourceChanged)
 	}
 	return sel, err
 }
 
-func grabUIAFrom(ctx context.Context, pid uint32, capture chan Selection) (Selection, error) {
+func grabUIAFrom(ctx context.Context, pid uint32, capture chan Selection, policy selectionPolicy) (Selection, error) {
 	workerCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	return uia.grab(ctx, pid, capture, func(selected func(string, string)) (Selection, error) {
-		return uiaGrabThread(workerCtx, pid, selected, nil, capture)
+		return onSelectionMTA(func() (Selection, error) { return readUIAFocus(workerCtx, pid, selected, nil, capture, policy) })
 	})
 }
 
@@ -98,40 +101,30 @@ type uiaReplacementRead struct {
 // A replacement probe uses the same MTA admission slot but never queues or
 // opens the normal grab's circuit breaker.
 func readUIAReplacement(ctx context.Context, pid uint32, read uiaReplacementRead) (Selection, error) {
-	if err := ctx.Err(); err != nil {
-		return Selection{}, err
-	}
-	if !uia.slot.tryAcquire() {
-		return Selection{}, errUIASkipped
-	}
-	result := make(chan uiaAnswer, 1)
-	go func() {
-		result <- uia.run(func() (Selection, error) {
-			return uiaGrabThread(ctx, pid, func(string, string) {}, &read, nil)
+	return uia.tryRead(ctx, func() (Selection, error) {
+		return onSelectionMTA(func() (Selection, error) {
+			return readUIAFocus(ctx, pid, func(string, string) {}, &read, nil, explicitSelection)
 		})
-	}()
-	select {
-	case a := <-result:
-		return a.sel, a.err
-	case <-ctx.Done():
-		return Selection{}, ctx.Err()
-	}
+	})
 }
 
-// Each worker must stay on its MTA thread through COM cleanup.
-func uiaGrabThread(ctx context.Context, pid uint32, selected func(string, string), replacement *uiaReplacementRead, capture chan<- Selection) (Selection, error) {
-	if err := ctx.Err(); err != nil {
-		return Selection{}, err
-	}
+func onSelectionMTA(read func() (Selection, error)) (Selection, error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	// COINIT_MULTITHREADED = 0: the apartment UIA clients want, which
 	// needs no message pump.
 	if err := ole.CoInitializeEx(0, 0); err != nil {
-		return Selection{}, fmt.Errorf("uia: CoInitializeEx: %w", err)
+		return Selection{}, fmt.Errorf("selection: CoInitializeEx: %w", err)
 	}
 	defer ole.CoUninitialize()
 
+	return read()
+}
+
+func readUIAFocus(ctx context.Context, pid uint32, selected func(string, string), replacement *uiaReplacementRead, capture chan<- Selection, policy selectionPolicy) (result Selection, readErr error) {
+	if err := ctx.Err(); err != nil {
+		return Selection{}, err
+	}
 	unk, err := ole.CreateInstance(clsidCUIAutomation, iidIUIAutomation)
 	if err != nil {
 		return Selection{}, fmt.Errorf("uia: CoCreateInstance(CUIAutomation): %w", err)
@@ -147,6 +140,15 @@ func uiaGrabThread(ctx context.Context, pid uint32, selected func(string, string
 		return Selection{}, errUIAMiss
 	}
 	defer comCall(elem, vtblRelease)
+	if policy.needsSurface() {
+		// Keep the provider on the MTA thread. An ancestor may supply real
+		// text even when focus is on an image or a list item.
+		defer func() {
+			if result.Text == "" && result.uiaOrigin == nil && ctx.Err() == nil && !errors.Is(readErr, ErrProtectedSelection) {
+				result.surface = uiaFocusedSurface(elem)
+			}
+		}()
+	}
 	if replacement != nil && !uiaOwnedBy(elem, pid) {
 		return Selection{}, ErrSourceChanged
 	}
@@ -194,6 +196,27 @@ func uiaGrabThread(ctx context.Context, pid uint32, selected func(string, string
 		sel.Text = ""
 	}
 	return sel, err
+}
+
+func uiaFocusedSurface(elem unsafe.Pointer) selectionSurface {
+	var role int32
+	if comCall(elem, vtblElementGetControlType, uintptr(unsafe.Pointer(&role))) != nil {
+		return surfaceUnknown
+	}
+	if surface := windowsControlSurface(role); surface != surfaceUnknown {
+		return surface
+	}
+	// Custom controls can expose an object selection without a text pattern.
+	var item unsafe.Pointer
+	if comCall(elem, vtblElementGetCurrentPatternAs, uiaSelectionItemPatternID,
+		uintptr(unsafe.Pointer(iidISelectionItemPattern)), uintptr(unsafe.Pointer(&item))) == nil && item != nil {
+		defer comCall(item, vtblRelease)
+		var selected int32
+		if comCall(item, vtblSelectionItemIsSelected, uintptr(unsafe.Pointer(&selected))) == nil && selected != 0 {
+			return surfaceObject
+		}
+	}
+	return surfaceUnknown
 }
 
 // A published range belongs to the selected provider even if its position
@@ -248,11 +271,8 @@ func uiaElementSelection(elem unsafe.Pointer, selected func(string), replacement
 	if err := comCall(ranges, vtblRangeArrayGetLength, uintptr(unsafe.Pointer(&length))); err != nil {
 		return Selection{}, errUIAMiss
 	}
-	if length == 0 {
-		return Selection{}, errUIAEmpty
-	}
-	if replacement != nil && length != 1 {
-		return Selection{}, ErrSourceChanged
+	if sel, err := checkUIARangeCount(length, replacement != nil, capture != nil); err != nil {
+		return sel, err
 	}
 
 	sel := Selection{Via: "uia"}
@@ -290,6 +310,7 @@ func uiaElementSelection(elem unsafe.Pointer, selected func(string), replacement
 				if capture != nil {
 					// A single writable range commits the grab to this provider.
 					// Copy may now overlap reading its endpoints and text digest.
+					sel.surface = surfaceText
 					sel.publishUIARange(capture)
 				}
 				sel.uiaLocation = uiaRangeLocation(elem, pattern, r, true)

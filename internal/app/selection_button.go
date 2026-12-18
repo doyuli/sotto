@@ -188,6 +188,9 @@ func (a *application) handleSelectionPointer(watch *selectionButtonWatch, event 
 		b.gesture.update(event.SelectionPointer)
 		return
 	}
+	// Gesture matching uses DIPs and consumes the press. Preserve the
+	// original release point for native hit testing on mixed-DPI displays.
+	down, release := b.gesture.down, event.SelectionPointer
 	event.Point = selection.SelectionPointerScreenPoint(event.Point)
 	if b.win != nil && b.win.IsVisible() && selectionButtonContains(b.win.Bounds(), event.Point) {
 		return
@@ -204,7 +207,7 @@ func (a *application) handleSelectionPointer(watch *selectionButtonWatch, event 
 	ctx, cancel := context.WithDeadline(context.Background(), event.At.Add(selectionReadTimeout))
 	b.cancel = cancel
 	cfg := a.settings()
-	read, checkSource := selection.PreparePassive(cfg.Selection.ProtectClipboard)
+	read, checkSource := selection.PreparePassive(cfg.Selection.ProtectClipboard, down, release)
 	if !cfg.Translation.IsMinimal() {
 		ctx = selection.WithReplacement(ctx)
 	}

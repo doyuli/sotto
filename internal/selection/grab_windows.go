@@ -11,15 +11,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// grab reads the foreground app's selection: UI Automation where the app
-// answers with text — browsers, Office, Windows Terminal — and a
-// simulated copy for the rest: Excel's grid, PDF readers, and the
-// Chromium-based apps whose UIA answers empty even with a selection
-// made. An empty UIA answer is not trusted: several of those apps expose
-// a TextPattern that reports no selection while one exists. Known remote
-// clients can forward copy to the host, so only explicit grabs may send
-// it there. Terminal-specific restrictions still apply (see copyChordFor).
-func prepare(_ string, trigger selectionTrigger, protectClipboard bool) (func(context.Context) (Selection, error), func(context.Context) error) {
+// Capture the foreground identity on the UI thread. All process lookups,
+// native reads and guarded copy operations run on the read worker.
+func prepare(_ string, protectClipboard bool, gesture *pointerGesture) (func(context.Context) (Selection, error), func(context.Context) error) {
 	hwnd, pid, class := foregroundWindow()
 	self := pid != 0 && pid == windows.GetCurrentProcessId()
 	check := func(ctx context.Context) error {
@@ -39,15 +33,30 @@ func prepare(_ string, trigger selectionTrigger, protectClipboard bool) (func(co
 		if err := check(ctx); err != nil {
 			return Selection{}, fmt.Errorf("foreground before UIA: %w", err)
 		}
-		var source winEdit
+		policy, err := gesture.sourcePolicy(ctx, func() string { return processExecutable(pid) })
+		if err != nil {
+			return Selection{}, err
+		}
+		if gesture != nil {
+			point := gesture.release
+			_, hitPID := windowThread(windowAtPhysicalPoint(int32(point.X), int32(point.Y)))
+			if hitPID != 0 && hitPID != pid && policyForApp(processExecutable(hitPID)) == skipScreenshots {
+				logSelection(ctx, "passive=skipped reason=screenshot_app")
+				return Selection{}, ErrNoSelection
+			}
+			if err := check(ctx); err != nil {
+				return Selection{}, err
+			}
+		}
+		source := winEdit{window: hwnd, pid: pid}
 		var capture chan Selection
-		var standardEdit bool
+		var edit func(context.Context) (editSelection, error)
 		switch class {
 		case "ConsoleWindowClass", "mintty", "CASCADIA_HOSTING_WINDOW_CLASS":
 			// Terminal selections are for copying, not editing.
 		default:
 			thread, _ := windowThread(hwnd)
-			source = winEdit{window: hwnd, control: threadFocus(thread), pid: pid, thread: thread}
+			source.thread, source.control = thread, threadFocus(thread)
 			if wantsReplacement(ctx) {
 				capture = make(chan Selection, 1)
 			}
@@ -55,42 +64,36 @@ func prepare(_ string, trigger selectionTrigger, protectClipboard bool) (func(co
 				if style&editStylePassword != 0 {
 					return Selection{}, ErrProtectedSelection
 				}
-				standardEdit = enabled
+				if enabled {
+					edit = source.readEditFallback
+				}
 			}
 		}
-		sel, err := grabUIAFrom(ctx, pid, capture)
+		sel, err := grabUIAFrom(ctx, pid, capture, policy)
 		if sourceErr := check(ctx); sourceErr != nil {
 			return Selection{}, fmt.Errorf("foreground after UIA: %w", sourceErr)
 		}
-		var native editSelection
-		if standardEdit && sel.Text == "" && !errors.Is(err, ErrProtectedSelection) {
-			native, err = source.readEditFallback(ctx)
-			if err != nil {
-				return Selection{}, err
-			}
-			if native.text != "" {
-				if sourceErr := check(ctx); sourceErr != nil {
-					return Selection{}, sourceErr
-				}
-				sel.Text, sel.Via = native.text, "edit"
-				logSelection(ctx, "edit hit=range")
-			}
+		sel, native, err := finishWindowsNative(ctx, sel, err, edit, source.readMSAA)
+		if err != nil {
+			return Selection{}, err
 		}
-		if err == nil && sel.Text != "" {
+		if !source.current() {
+			return Selection{}, ErrSourceChanged
+		}
+		if sel.Text != "" {
 			if capture != nil {
 				sel.Replacement = source.replacement(ctx, sel, native)
 			}
 			return sel, nil
 		}
-		if errors.Is(err, ErrProtectedSelection) {
+		var down, up cursorShape
+		if gesture != nil && policy == normalSelection && sel.surface != surfaceObject {
+			down, up = windowsCursors(gesture.downCursor, gesture.upCursor)
+		}
+		if err := policy.checkCopy(ctx, sel.surface, down, up); err != nil {
 			return Selection{}, err
 		}
-		if err := trigger.checkCopyFallback(ctx, func() bool {
-			return windowsRemoteClient(processExecutable(pid))
-		}); err != nil {
-			return Selection{}, err
-		}
-		copied, err := grabClipboardFrom(ctx, hwnd, pid, class, protectClipboard)
+		copied, err := source.grabClipboard(ctx, class, protectClipboard)
 		if err == nil && capture != nil {
 			copied.uiaLocation, copied.uiaOrigin = sel.uiaLocation, sel.uiaOrigin
 			copied.uiaReplacementBlocked = sel.uiaReplacementBlocked

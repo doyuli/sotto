@@ -61,3 +61,167 @@ func TestEditRangeCanceledDuringLookup(t *testing.T) {
 		t.Fatalf("got %v, want cancellation", err)
 	}
 }
+
+func TestAccessibleTextRange(t *testing.T) {
+	// IA2 uses special negative offsets for whole-document operations.
+	// Only the same positive-length selection may produce translation input.
+	for _, tc := range []struct {
+		name          string
+		start, end    int32
+		text          string
+		moved, cancel bool
+		want          string
+		err           error
+	}{
+		{"UTF16", 4, 7, "🙂中", false, false, "🙂中", nil},
+		{"partial", 4, 7, "🙂", false, false, "", nil},
+		{"caret", 2, 2, "", false, false, "", nil},
+		{"special offset", -2, 3, "", false, false, "", nil},
+		{"reversed", 8, 3, "", false, false, "", nil},
+		{"changed", 4, 7, "abc", true, false, "", ErrSourceChanged},
+		{"canceled", 4, 7, "abc", false, true, "", context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			start := tc.start
+			got, err := readAccessibleRange(ctx, func() (int32, int32, bool) {
+				return start, tc.end, true
+			}, func(a, b int32) string {
+				if a != tc.start || b != tc.end || a < 0 || a >= b {
+					t.Fatalf("read invalid range [%d,%d)", a, b)
+				}
+				if tc.moved {
+					start++
+				}
+				if tc.cancel {
+					cancel()
+				}
+				return tc.text
+			})
+			if !errors.Is(err, tc.err) || got != tc.want {
+				t.Fatalf("text=%q err=%v", got, err)
+			}
+		})
+	}
+}
+
+func TestWindowsNativeSelectionFallback(t *testing.T) {
+	// A stale or protected UIA read must never turn into another native
+	// read or a simulated copy. Only a miss can try the next provider.
+	for _, tc := range []struct {
+		name     string
+		uia      Selection
+		uiaErr   error
+		editText string
+		wantVia  string
+		wantErr  error
+	}{
+		{name: "stale focus", uiaErr: ErrSourceChanged, wantErr: ErrSourceChanged},
+		{name: "password", uiaErr: ErrProtectedSelection, wantErr: ErrProtectedSelection},
+		{name: "uia text", uia: Selection{Text: "selected", Via: "uia"}, wantVia: "uia"},
+		{name: "edit before msaa", uiaErr: errUIAPatternMissing, editText: "selected", wantVia: "edit"},
+		{name: "uia timeout", uiaErr: errUIATimeout},
+		{name: "uia busy", uiaErr: errUIASkipped},
+		{name: "captured range", uia: Selection{uiaOrigin: make(chan uiaLocation, 1)}},
+		{name: "legacy editor", uia: Selection{uiaReplacementBlocked: true}, uiaErr: ErrNoSelection, wantVia: "msaa"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			edited, queried := false, false
+			got, _, err := finishWindowsNative(t.Context(), tc.uia, tc.uiaErr, func(context.Context) (editSelection, error) {
+				edited = true
+				return editSelection{text: tc.editText}, nil
+			}, func(context.Context) (Selection, error) {
+				queried = true
+				return Selection{Text: "selected", Via: "msaa"}, nil
+			})
+			if !errors.Is(err, tc.wantErr) || got.Via != tc.wantVia || queried != (tc.wantVia == "msaa") {
+				t.Fatalf("via %q, msaa=%t err=%v", got.Via, queried, err)
+			}
+			if (tc.wantErr != nil || tc.wantVia == "uia") && edited {
+				t.Fatal("unexpected Edit read")
+			}
+			if got.uiaOrigin != tc.uia.uiaOrigin || got.uiaReplacementBlocked != tc.uia.uiaReplacementBlocked {
+				t.Fatal("lost UIA replacement restrictions")
+			}
+		})
+	}
+}
+
+func TestWindowsNativeObjectVeto(t *testing.T) {
+	// A custom editor may report a document in UIA but selected child
+	// objects in MSAA. The more specific object result must veto copy.
+	sel, _, err := finishWindowsNative(t.Context(), Selection{surface: surfaceText}, errUIAEmpty, nil,
+		func(context.Context) (Selection, error) { return Selection{surface: surfaceObject}, nil })
+	if err != nil || !errors.Is(normalSelection.checkCopy(t.Context(), sel.surface, cursorText, cursorText), ErrNoSelection) {
+		t.Fatalf("legacy object allowed automatic copy: %+v, %v", sel, err)
+	}
+}
+
+func TestAccessibleRangeCancellation(t *testing.T) {
+	// A canceled provider call can report an unavailable range. That miss
+	// cannot authorize a retry or a copy on behalf of the old gesture.
+	for _, cancelAt := range []int{1, 2} {
+		ctx, cancel := context.WithCancel(t.Context())
+		calls := 0
+		text, err := readAccessibleRange(ctx, func() (int32, int32, bool) {
+			calls++
+			if calls == cancelAt {
+				cancel()
+				return 0, 0, false
+			}
+			return 0, 3, true
+		}, func(int32, int32) string {
+			if ctx.Err() != nil {
+				t.Fatal("read canceled selection")
+			}
+			return "abc"
+		})
+		cancel()
+		if !errors.Is(err, context.Canceled) || text != "" {
+			t.Fatalf("cancellation at %d: text=%q err=%v", cancelAt, text, err)
+		}
+	}
+}
+
+func TestAccessibleSelectionRechecksFocus(t *testing.T) {
+	// A different editor in the same HWND could receive copy when IA2
+	// returned no text, including after an MSAA object lookup.
+	for _, tc := range []struct {
+		name                     string
+		text                     string
+		moved, protected, object bool
+		wantErr                  error
+	}{
+		{name: "stable miss"},
+		{name: "stable text", text: "selected"},
+		{name: "stable object", object: true},
+		{name: "focus lost on miss", moved: true, wantErr: ErrSourceChanged},
+		{name: "focus lost on hit", text: "old", moved: true, wantErr: ErrSourceChanged},
+		{name: "focus lost on object", object: true, moved: true, wantErr: ErrSourceChanged},
+		{name: "protected on miss", protected: true, wantErr: ErrProtectedSelection},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			done := false
+			state := func() (bool, error) {
+				if done && tc.protected {
+					return false, ErrProtectedSelection
+				}
+				return !(done && tc.moved), nil
+			}
+			sel, err := readAccessibleSelection(t.Context(), state, func() (string, error) {
+				done = tc.text != ""
+				return tc.text, nil
+			}, func() bool {
+				done = true
+				return tc.object
+			})
+			if !errors.Is(err, tc.wantErr) || err != nil && sel != (Selection{}) {
+				t.Fatalf("got %+v, %v, want %v", sel, err, tc.wantErr)
+			}
+			if err == nil && (sel.Text != tc.text || (sel.surface == surfaceObject) != tc.object) {
+				t.Fatalf("unexpected selection %+v", sel)
+			}
+		})
+	}
+}

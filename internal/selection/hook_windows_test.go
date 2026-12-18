@@ -229,3 +229,23 @@ func TestWatchWindowLeaveForegroundNotifications(t *testing.T) {
 		t.Fatal("last watcher did not stop the hook thread")
 	}
 }
+
+func TestPassiveCopyWithSystemCursors(t *testing.T) {
+	// A crosshair drag in a capture tool must not inject a copy shortcut.
+	cursor := func(id uintptr) uintptr {
+		t.Helper()
+		h, _, err := procLoadCursor.Call(0, id)
+		if h == 0 {
+			t.Fatalf("load cursor %d: %v", id, err)
+		}
+		return h
+	}
+	cross, _ := windowsCursors(cursor(32515), 0)
+	beam, hand := windowsCursors(cursor(32513), cursor(32649))
+	if normalSelection.copyReason(surfaceUnknown, cross, cross) == "" {
+		t.Fatal("allowed copy on a crosshair drag")
+	}
+	if normalSelection.copyReason(surfaceUnknown, beam, hand) != "" || normalSelection.copyReason(surfaceText, hand, hand) != "" {
+		t.Fatal("blocked text across a link")
+	}
+}

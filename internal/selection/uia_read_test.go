@@ -168,3 +168,48 @@ func TestUIALogsMissingRangesSeparatelyFromEmptyText(t *testing.T) {
 		})
 	}
 }
+
+func TestSupplementalProbeSharesUIASlot(t *testing.T) {
+	// A slow MSAA call must not race UIA, replacement, or another MSAA read.
+	synctest.Test(t, func(t *testing.T) {
+		reader := newUIAReader(testProcessStart)
+		ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+		defer cancel()
+		release := make(chan struct{})
+		sel, err := reader.tryRead(ctx, func() (Selection, error) {
+			<-release
+			return Selection{Text: "late"}, nil
+		})
+		if !errors.Is(err, context.DeadlineExceeded) || sel.Text != "" {
+			t.Errorf("timeout returned %+v, %v", sel, err)
+		}
+		_, err = reader.tryRead(t.Context(), func() (Selection, error) { return Selection{Text: "overlap"}, nil })
+		if !errors.Is(err, errUIASkipped) {
+			t.Errorf("overlapping probe: %v", err)
+		}
+		close(release)
+		synctest.Wait()
+		sel, err = reader.tryRead(t.Context(), func() (Selection, error) { return Selection{Text: "new"}, nil })
+		if err != nil || sel.Text != "new" {
+			t.Fatalf("fresh probe returned %+v, %v", sel, err)
+		}
+	})
+}
+
+func TestUIAMultipleAncestorRangesAllowTranslationOnly(t *testing.T) {
+	// An empty focused child can lead to an ancestor with several ranges.
+	// A shortcut used to abort before it could copy the selected text.
+	sel, err := checkUIARangeCount(2, true, true)
+	sel, _, err = finishWindowsNative(t.Context(), sel, err, nil, func(context.Context) (Selection, error) {
+		return Selection{}, nil
+	})
+	if err != nil || sel.Text != "" || !sel.uiaReplacementBlocked {
+		t.Fatalf("expected a copy fallback without replacement, got %+v, %v", sel, err)
+	}
+	if _, err := checkUIARangeCount(2, true, false); !errors.Is(err, ErrSourceChanged) {
+		t.Fatalf("multiple ranges allowed replacing an existing target: %v", err)
+	}
+	if _, err := checkUIARangeCount(2, false, true); err != nil {
+		t.Fatalf("blocked direct text read: %v", err)
+	}
+}

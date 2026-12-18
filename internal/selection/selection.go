@@ -35,9 +35,10 @@ const (
 // SelectionPointer reports an input edge without consuming the original event.
 // Point uses the same platform coordinates as PrimaryPress.
 type SelectionPointer struct {
-	Kind  SelectionPointerKind
-	At    time.Time
-	Point mygo.Point
+	cursor uintptr // Windows HCURSOR sampled at the input edge.
+	Kind   SelectionPointerKind
+	At     time.Time
+	Point  mygo.Point
 }
 
 // WindowHasFocus includes owned popups that can hold focus after the window
@@ -52,11 +53,12 @@ type Selection struct {
 	Text    string
 	Rect    Rect
 	HasRect bool
-	// Via is the path that produced it: "uia", "edit", "ax", "clipboard", or "stdin".
+	// Via is the path that produced it: "uia", "edit", "msaa", "ax", "clipboard", or "stdin".
 	Via string
 	// ClipboardNotRestored records a skipped or incomplete write-back, even for a non-text copy.
 	ClipboardNotRestored  bool
 	Replacement           *Replacement
+	surface               selectionSurface
 	uiaReplacementBlocked bool
 	uiaOrigin             chan uiaLocation
 	uiaLocation           uiaLocation
@@ -159,12 +161,12 @@ func GrabClipboard(ctx context.Context) (Selection, error) {
 
 // Prepare captures the source on the UI thread for a shortcut-triggered read.
 func Prepare(shortcut string, protectClipboard bool) func(context.Context) (Selection, error) {
-	read, _ := prepare(shortcut, explicitSelection, protectClipboard)
+	read, _ := prepare(shortcut, protectClipboard, nil)
 	return read
 }
 
 // PreparePassive never prompts for permission or simulates copy in known
-// remote desktop clients. Native selection remains available.
-func PreparePassive(protectClipboard bool) (read func(context.Context) (Selection, error), check func(context.Context) error) {
-	return prepare("", passiveSelection, protectClipboard)
+// remote desktop clients. Keep the release point in native screen coordinates.
+func PreparePassive(protectClipboard bool, down, up SelectionPointer) (read func(context.Context) (Selection, error), check func(context.Context) error) {
+	return prepare("", protectClipboard, &pointerGesture{downCursor: down.cursor, upCursor: up.cursor, release: up.Point})
 }
