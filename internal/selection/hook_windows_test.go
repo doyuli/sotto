@@ -13,30 +13,50 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func TestDispatchSelectionPointerAcceptsInjectedGesture(t *testing.T) {
-	// The hook used to drop both edges of a remote-control selection gesture.
-	const llmhfInjected = 0x00000001
+func TestDispatchSelectionPointer(t *testing.T) {
+	// Remote-control clicks may be injected. Only a finger's signature
+	// turns a right click into a hold, even when the low bits vary.
+	const injected = 0x00000001
 	previous, _ := watch.outside.Load().([]*windowLeaveWatch)
 	t.Cleanup(func() { watch.outside.Store(previous) })
 	var events []SelectionPointer
 	watch.outside.Store([]*windowLeaveWatch{{pointer: func(event SelectionPointer) {
 		events = append(events, event)
 	}}})
-
-	dispatchSelectionPointer(wmLButtonDown, &msllHookStruct{X: 100, Y: 200, Flags: llmhfInjected})
-	dispatchSelectionPointer(wmLButtonUp, &msllHookStruct{X: 140, Y: 200, Flags: llmhfInjected})
-
-	want := []SelectionPointer{
-		{Kind: SelectionPointerDown, Point: mygo.Point{X: 100, Y: 200}},
-		{Kind: SelectionPointerUp, Point: mygo.Point{X: 140, Y: 200}},
-	}
-	if len(events) != len(want) {
-		t.Fatalf("forwarded %d pointer events, want %d", len(events), len(want))
-	}
-	for i, event := range events {
-		if event.Kind != want[i].Kind || event.Point != want[i].Point {
-			t.Errorf("pointer event %d = %+v, want kind %v at %+v", i, event, want[i].Kind, want[i].Point)
-		}
+	for _, tc := range []struct {
+		name                string
+		down, up, extra     uintptr
+		touch, hold, cancel bool
+	}{
+		{"remote drag", wmLButtonDown, wmLButtonUp, 0, false, false, false},
+		{"finger drag", wmLButtonDown, wmLButtonUp, 0xff515780, true, false, false},
+		{"finger hold", wmRButtonDown, wmRButtonUp, 0xff515783, true, true, false},
+		{"right click", wmRButtonDown, wmRButtonUp, 0, false, false, true},
+		{"missing signature", wmRButtonDown, wmRButtonUp, 0x80, false, false, true},
+		{"pen right click", wmRButtonDown, wmRButtonUp, 0xff515701, false, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			events = nil
+			mouse := msllHookStruct{X: 100, Y: 200, Flags: injected, ExtraInfo: tc.extra}
+			dispatchSelectionPointer(tc.down, &mouse)
+			mouse.X = 140
+			dispatchSelectionPointer(tc.up, &mouse)
+			if tc.cancel {
+				if len(events) != 1 || events[0].Kind != SelectionPointerCancel {
+					t.Fatalf("expected a single cancellation, got %+v", events)
+				}
+				return
+			}
+			if len(events) != 2 || events[0].Kind != SelectionPointerDown || events[1].Kind != SelectionPointerUp {
+				t.Fatalf("expected a press and release, got %+v", events)
+			}
+			for i, event := range events {
+				point := mygo.Point{X: 100 + 40*i, Y: 200}
+				if event.Point != point || event.Touch != tc.touch || event.Hold != tc.hold {
+					t.Errorf("unexpected pointer event %+v", event)
+				}
+			}
+		})
 	}
 }
 

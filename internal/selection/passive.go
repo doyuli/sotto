@@ -12,6 +12,7 @@ import (
 type pointerGesture struct {
 	downCursor, upCursor uintptr
 	release              mygo.Point
+	touch                bool
 }
 
 type cursorShape uint8
@@ -42,6 +43,7 @@ const (
 	skipScreenshots
 	remoteNativeOnly
 	designNativeOnly
+	touchNativeOnly
 	documentViewer
 )
 
@@ -90,6 +92,11 @@ func (g *pointerGesture) sourcePolicy(ctx context.Context, lookup func() string)
 		logSelection(ctx, "passive=skipped reason=screenshot_app")
 		return policy, ErrNoSelection
 	}
+	// A pan or a context menu can look like selection. Never synthesize
+	// Copy for a finger gesture when the app exposes no selected text.
+	if g.touch {
+		return touchNativeOnly, nil
+	}
 	return policy, nil
 }
 
@@ -123,6 +130,8 @@ func (policy selectionPolicy) copyReason(surface selectionSurface, down, up curs
 		return "remote_client"
 	case designNativeOnly:
 		return "design_app"
+	case touchNativeOnly:
+		return "touch"
 	}
 	if surface == surfaceObject {
 		return "object_selection"

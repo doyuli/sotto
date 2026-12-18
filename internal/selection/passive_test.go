@@ -19,6 +19,17 @@ func TestPassiveScreenshotSource(t *testing.T) {
 	}
 }
 
+func TestTouchSelectionDoesNotCopy(t *testing.T) {
+	// A pan over a document may end with the same mouse events as a drag.
+	g := pointerGesture{touch: true}
+	for _, app := range []string{"chrome.exe", "Acrobat.exe"} {
+		policy, err := g.sourcePolicy(t.Context(), func() string { return app })
+		if err != nil || !errors.Is(policy.checkCopy(t.Context(), surfaceText, cursorUnknown, cursorUnknown), ErrNoSelection) {
+			t.Fatalf("expected a native-only read in %s, got policy=%v err=%v", app, policy, err)
+		}
+	}
+}
+
 func TestPassiveSelectionCopy(t *testing.T) {
 	// A drag can select files or move an object. A native text miss alone
 	// must not cause Copy, even with an I-beam at one edge of the gesture.

@@ -150,6 +150,62 @@ func TestSelectionButtonGesture(t *testing.T) {
 	}
 }
 
+func TestSelectionButtonTouchGesture(t *testing.T) {
+	// A stationary finger hold used to be discarded as a single mouse click.
+	now := time.Unix(1, 0)
+	for _, tc := range []struct {
+		name     string
+		touch    bool
+		hold     bool
+		duration time.Duration
+		dx       int
+		want     bool
+	}{
+		{"tap", true, false, 50 * time.Millisecond, 0, false},
+		{"tap with finger drift", true, false, 50 * time.Millisecond, 7, false},
+		{"short mouse drag", false, false, 50 * time.Millisecond, 7, true},
+		{"hold", true, false, time.Second, 0, true},
+		{"promoted hold", true, true, time.Millisecond, 0, true},
+		{"drag handle", true, false, 100 * time.Millisecond, 30, true},
+		{"mouse hold", false, false, time.Second, 0, false},
+	} {
+		var g selectionButtonGesture
+		g.update(selection.SelectionPointer{Kind: selection.SelectionPointerDown, At: now, Touch: tc.touch, Hold: tc.hold})
+		up := selection.SelectionPointer{Kind: selection.SelectionPointerUp, Touch: tc.touch, Hold: tc.hold, At: now.Add(tc.duration), Point: mygo.Point{X: tc.dx}}
+		if got := g.update(up); got != tc.want {
+			t.Errorf("%s: probe=%t, want %t", tc.name, got, tc.want)
+		}
+		if g.update(up) {
+			t.Errorf("%s: duplicate release triggered a second probe", tc.name)
+		}
+	}
+}
+
+func TestSelectionButtonRejectsUnmatchedTouchRelease(t *testing.T) {
+	// A delayed right-button release must not turn a new left tap into a hold.
+	now := time.Unix(1, 0)
+	var g selectionButtonGesture
+	g.update(selection.SelectionPointer{Kind: selection.SelectionPointerDown, At: now, Touch: true})
+	if g.update(selection.SelectionPointer{Kind: selection.SelectionPointerUp, At: now.Add(time.Millisecond), Touch: true, Hold: true}) {
+		t.Fatal("unmatched hold release triggered a probe")
+	}
+}
+
+func TestSelectionButtonDoubleTap(t *testing.T) {
+	// A finger tap and a mouse click must not combine into a double tap.
+	var g selectionButtonGesture
+	now := time.Unix(1, 0)
+	for i, touch := range []bool{false, true, true} {
+		at := now.Add(time.Duration(i) * 100 * time.Millisecond)
+		point := mygo.Point{X: i * 7}
+		g.update(selection.SelectionPointer{Kind: selection.SelectionPointerDown, At: at, Touch: touch, Point: point})
+		up := selection.SelectionPointer{Kind: selection.SelectionPointerUp, At: at.Add(time.Millisecond), Touch: touch, Point: point}
+		if g.update(up) != (i == 2) {
+			t.Fatalf("unexpected selection probe decision on tap %d", i+1)
+		}
+	}
+}
+
 func TestSelectionButtonDragCanFocusItsSource(t *testing.T) {
 	// Selecting in an inactive window can activate it between the two mouse edges.
 	now := time.Unix(1, 0)
@@ -185,12 +241,32 @@ func TestSelectionButtonClick(t *testing.T) {
 	}
 }
 
+func TestSelectionButtonTouchTarget(t *testing.T) {
+	// The padding around the visible mark must accept taps too.
+	bounds := selectionButtonBounds(mygo.Point{}, mygo.Rectangle{Width: 800, Height: 600}, true)
+	clicks := 0
+	tester := ui.NewTester(func(c *ui.Context) {
+		renderSelectionButton(c, func() { clicks++ })
+	}, bounds.Width, bounds.Height)
+	tester.Frame()
+	tester.FingerDown(4, 4)
+	tester.FingerUp(4, 4)
+	if clicks != 1 {
+		t.Fatalf("tap in the button padding triggered translation %d times", clicks)
+	}
+}
+
 func TestSelectionButtonPositionFitsDisplay(t *testing.T) {
 	work := mygo.Rectangle{X: -500, Y: 30, Width: 500, Height: 400}
 	point := mygo.Point{X: -2, Y: 428}
-	got := selectionButtonPosition(point, work)
-	if got != (mygo.Point{X: -40, Y: 390}) {
+	got := selectionButtonBounds(point, work, false)
+	if got.X != -40 || got.Y != 390 {
 		t.Fatalf("button position = %+v, want it flipped away from both display edges", got)
+	}
+	// A larger tap target must still fit when the finger is near a corner.
+	touch := selectionButtonBounds(point, work, true)
+	if touch.Width <= got.Width || touch.Height <= got.Height || touch.X+touch.Width > point.X || touch.Y+touch.Height > point.Y {
+		t.Fatalf("touch target overlaps the selection handle or did not grow: %+v", touch)
 	}
 }
 

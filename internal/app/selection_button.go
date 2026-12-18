@@ -219,7 +219,7 @@ func (a *application) handleSelectionPointer(watch *selectionButtonWatch, event 
 		}
 		mygo.RunOnMain(func() {
 			if b.watch == watch && !a.isQuitting() && checkSource(ctx) == nil && event.version == watch.version.Load() {
-				a.showSelectionButton(event.Point, watch.confirmedSelection(event.version, sel, checkSource))
+				a.showSelectionButton(event.Point, event.Touch, watch.confirmedSelection(event.version, sel, checkSource))
 				sel.Replacement = nil
 			}
 		})
@@ -295,8 +295,10 @@ func (s *confirmedButtonSelection) release() {
 	}
 }
 
-func (a *application) showSelectionButton(point mygo.Point, pending *confirmedButtonSelection) {
+func (a *application) showSelectionButton(point mygo.Point, touch bool, pending *confirmedButtonSelection) {
 	b := &a.selectionButton
+	work := mygo.Screen.DisplayNearestPoint(point).WorkArea
+	bounds := selectionButtonBounds(point, work, touch)
 	if b.win == nil {
 		var w *mygo.Window
 		translate := func() {
@@ -309,10 +311,10 @@ func (a *application) showSelectionButton(point mygo.Point, pending *confirmedBu
 		}
 		w = mygo.NewWindow(mygo.WindowOptions{
 			Title: "划词翻译", Hidden: true, Panel: true,
-			Width: selectionButtonSize, Height: selectionButtonSize, UseContentSize: true,
+			Width: bounds.Width, Height: bounds.Height, UseContentSize: true,
 			Frameless: true, DisableResize: true, Transparent: true,
 			// MyGo's internal/windows/window.go adds SWP_NOMOVE in wmWindowPosChanging
-			// for immovable windows, which also blocks our SetPosition call.
+			// for immovable windows, which also blocks our SetBounds call.
 			DisableMove:   runtime.GOOS == "darwin",
 			DisableShadow: true,
 			Content:       ui.View(func(c *ui.Context) { renderSelectionButton(c, translate) }),
@@ -334,11 +336,9 @@ func (a *application) showSelectionButton(point mygo.Point, pending *confirmedBu
 			}
 		})
 	}
-	work := mygo.Screen.DisplayNearestPoint(point).WorkArea
-	position := selectionButtonPosition(point, work)
 	b.discardSelection()
 	b.pending = pending
-	b.win.SetPosition(position.X, position.Y)
+	b.win.SetBounds(bounds)
 	b.win.ShowInactive()
 }
 
@@ -363,28 +363,41 @@ type selectionButtonGesture struct {
 }
 
 func (g *selectionButtonGesture) update(event selection.SelectionPointer) bool {
-	if event.Kind == selection.SelectionPointerSourceChanged {
+	switch event.Kind {
+	case selection.SelectionPointerSourceChanged:
 		// A drag that starts in an inactive app can give it focus on mouse-down.
 		g.lastTap = selection.SelectionPointer{}
 		return false
-	}
-	if event.Kind == selection.SelectionPointerDown {
+	case selection.SelectionPointerDown:
 		g.down = event
 		return false
-	}
-	if event.Kind != selection.SelectionPointerUp || g.down.At.IsZero() {
+	case selection.SelectionPointerUp:
+		// Consume the press below, even for a mismatched release.
+	default:
+		*g = selectionButtonGesture{}
 		return false
 	}
-	from := g.down.Point
-	g.down = selection.SelectionPointer{}
-	if !selectionButtonNear(from, event.Point, 5) {
-		g.lastTap = selection.SelectionPointer{}
+	down, previous := g.down, g.lastTap
+	*g = selectionButtonGesture{}
+	if down.At.IsZero() || down.Touch != event.Touch || down.Hold != event.Hold {
+		return false
+	}
+	tolerance := 5
+	if event.Touch {
+		// Allow finger drift on both taps. Windows may report the two
+		// edges together after it has already recognized a hold.
+		tolerance = 8
+		if event.Hold || event.At.Sub(down.At) >= 500*time.Millisecond {
+			return true
+		}
+	}
+	if !selectionButtonNear(down.Point, event.Point, tolerance) {
 		return true
 	}
-	previous := g.lastTap
 	g.lastTap = event
 	gap := event.At.Sub(previous.At)
-	return gap > 0 && gap <= 500*time.Millisecond && selectionButtonNear(previous.Point, event.Point, 5)
+	return previous.Touch == event.Touch && gap > 0 && gap <= 500*time.Millisecond &&
+		selectionButtonNear(previous.Point, event.Point, tolerance)
 }
 
 func selectionButtonNear(a, b mygo.Point, distance int) bool {
@@ -397,18 +410,22 @@ func selectionButtonContains(bounds mygo.Rectangle, point mygo.Point) bool {
 		point.Y >= bounds.Y && point.Y < bounds.Y+bounds.Height
 }
 
-func selectionButtonPosition(point mygo.Point, work mygo.Rectangle) mygo.Point {
-	const gap = 8
-	x, y := point.X+gap, point.Y+gap
-	if x+selectionButtonSize > work.X+work.Width {
-		x = point.X - gap - selectionButtonSize
+func selectionButtonBounds(point mygo.Point, work mygo.Rectangle, touch bool) mygo.Rectangle {
+	size, gap := selectionButtonSize, 8
+	if touch {
+		// Expand the transparent tap target and leave room for the selection handle.
+		size, gap = 44, 16
 	}
-	if y+selectionButtonSize > work.Y+work.Height {
-		y = point.Y - gap - selectionButtonSize
+	x, y := point.X+gap, point.Y+gap
+	if x+size > work.X+work.Width {
+		x = point.X - gap - size
+	}
+	if y+size > work.Y+work.Height {
+		y = point.Y - gap - size
 	}
 	if work.Width > 0 && work.Height > 0 {
-		x = max(work.X, min(x, work.X+work.Width-selectionButtonSize))
-		y = max(work.Y, min(y, work.Y+work.Height-selectionButtonSize))
+		x = max(work.X, min(x, work.X+work.Width-size))
+		y = max(work.Y, min(y, work.Y+work.Height-size))
 	}
-	return mygo.Point{X: x, Y: y}
+	return mygo.Rectangle{X: x, Y: y, Width: size, Height: size}
 }

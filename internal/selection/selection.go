@@ -37,6 +37,8 @@ const (
 type SelectionPointer struct {
 	cursor uintptr // Windows HCURSOR sampled at the input edge.
 	Kind   SelectionPointerKind
+	Touch  bool // Windows promoted a finger contact to mouse input.
+	Hold   bool // Both edges of a touch hold promoted to the right button.
 	At     time.Time
 	Point  mygo.Point
 }
@@ -168,5 +170,7 @@ func Prepare(shortcut string, protectClipboard bool) func(context.Context) (Sele
 // PreparePassive never prompts for permission or simulates copy in known
 // remote desktop clients. Keep the release point in native screen coordinates.
 func PreparePassive(protectClipboard bool, down, up SelectionPointer) (read func(context.Context) (Selection, error), check func(context.Context) error) {
-	return prepare("", protectClipboard, &pointerGesture{downCursor: down.cursor, upCursor: up.cursor, release: up.Point})
+	return prepare("", protectClipboard, &pointerGesture{
+		downCursor: down.cursor, upCursor: up.cursor, release: up.Point, touch: down.Touch || up.Touch,
+	})
 }

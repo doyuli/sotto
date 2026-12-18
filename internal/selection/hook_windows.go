@@ -29,6 +29,7 @@ const (
 	wmLButtonDown = 0x0201
 	wmLButtonUp   = 0x0202
 	wmRButtonDown = 0x0204
+	wmRButtonUp   = 0x0205
 	wmMButtonDown = 0x0207
 	wmMouseWheel  = 0x020A
 	wmXButtonDown = 0x020B
@@ -305,7 +306,7 @@ func foregroundHookProc(hook, event, hwnd, object, child, thread, timestamp uint
 func mouseHookProc(code int, wparam uintptr, lparam uintptr) uintptr {
 	if code >= 0 {
 		switch wparam {
-		case wmLButtonDown, wmLButtonUp, wmRButtonDown, wmMButtonDown, wmXButtonDown, wmMouseWheel, wmMouseHWheel:
+		case wmLButtonDown, wmLButtonUp, wmRButtonDown, wmRButtonUp, wmMButtonDown, wmXButtonDown, wmMouseWheel, wmMouseHWheel:
 			dispatchSelectionPointer(wparam, (*msllHookStruct)(native(lparam)))
 		}
 		switch wparam {
@@ -332,32 +333,54 @@ func mouseHookProc(code int, wparam uintptr, lparam uintptr) uintptr {
 }
 
 func dispatchSelectionPointer(message uintptr, mouse *msllHookStruct) {
-	// Remote-control software can inject the user's mouse gestures.
+	// MI_WP_SIGNATURE also marks pens. Bit 7 distinguishes fingers from
+	// pens, while the injected flag alone can also mean a remote mouse.
+	const signature, mask, finger = 0xff515700, 0xffffff00, 0x80
+	touch := mouse.ExtraInfo&(mask|finger) == signature|finger
+	hold := touch && (message == wmRButtonDown || message == wmRButtonUp)
+	var kind SelectionPointerKind
+	switch {
+	case message == wmLButtonDown || hold && message == wmRButtonDown:
+		kind = SelectionPointerDown
+	case message == wmLButtonUp || hold && message == wmRButtonUp:
+		kind = SelectionPointerUp
+	case message == wmRButtonUp:
+		return // A real right click already canceled on press.
+	default:
+		kind = SelectionPointerCancel
+	}
+
 	watches, _ := watch.outside.Load().([]*windowLeaveWatch)
+	var event SelectionPointer
 	for _, w := range watches {
 		if w.pointer == nil {
 			continue
 		}
-		event := SelectionPointer{At: time.Now(), Point: mygo.Point{X: int(mouse.X), Y: int(mouse.Y)}}
-		switch message {
-		case wmLButtonDown:
-			event.Kind = SelectionPointerDown
-		case wmLButtonUp:
-			event.Kind = SelectionPointerUp
-		}
-		if message == wmLButtonDown || message == wmLButtonUp {
-			var info struct {
-				size, flags uint32
-				cursor      uintptr
-				x, y        int32
+		// Sample once, and only while the selection button is enabled.
+		if event.At.IsZero() {
+			event = SelectionPointer{
+				Kind: kind, Touch: touch, Hold: hold,
+				At: time.Now(), Point: mygo.Point{X: int(mouse.X), Y: int(mouse.Y)},
 			}
-			info.size = uint32(unsafe.Sizeof(info))
-			if ok, _, _ := procGetCursorInfo.Call(uintptr(unsafe.Pointer(&info))); ok != 0 && info.flags == 1 {
-				event.cursor = info.cursor
+			if !touch && kind != SelectionPointerCancel {
+				event.cursor = selectionCursor()
 			}
 		}
 		w.pointer(event)
 	}
+}
+
+func selectionCursor() uintptr {
+	var info struct {
+		size, flags uint32
+		cursor      uintptr
+		x, y        int32
+	}
+	info.size = uint32(unsafe.Sizeof(info))
+	if ok, _, _ := procGetCursorInfo.Call(uintptr(unsafe.Pointer(&info))); ok != 0 && info.flags == 1 {
+		return info.cursor
+	}
+	return 0
 }
 
 func SelectionPointerScreenPoint(point mygo.Point) mygo.Point {
