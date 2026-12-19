@@ -237,21 +237,8 @@ func validateBackupServices(raw, normalized ServiceSettings) error {
 		return err
 	}
 	for _, s := range raw {
-		if s.Provider == compatibleProvider {
-			if strings.TrimSpace(s.BaseURL) == "" {
-				return usermessage.New("缺少服务地址")
-			}
-			if _, err := s.OpenAIEndpoint(); err != nil {
-				return err
-			}
-		} else if s.ID == "deepl" && strings.TrimSpace(s.BaseURL) != "" {
-			if _, err := s.DeepLEndpoint(false); err != nil {
-				return err
-			}
-		} else if s.ID == "deeplx" && (!s.Unconfigured() || strings.TrimSpace(s.BaseURL) != "") {
-			if _, err := s.DeepLXEndpoint(); err != nil {
-				return err
-			}
+		if err := s.validatePortableOptions(); err != nil {
+			return err
 		}
 	}
 	for _, s := range normalized {

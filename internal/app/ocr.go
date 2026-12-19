@@ -12,15 +12,8 @@ import (
 	"sotto/internal/usermessage"
 )
 
-var ocrKeyPages = map[string]string{
-	config.OCRBaidu:      "https://console.bce.baidu.com/ai/#/ai/ocr/app/list",
-	config.OCRTencent:    "https://console.cloud.tencent.com/cam/capi",
-	config.OCRVolcengine: "https://console.volcengine.com/iam/keymanage/",
-	config.OCROpenAI:     "https://platform.openai.com/api-keys",
-}
-
 func (ConfigSvc) OpenOCRKeyPage(provider string) error {
-	return openCredentialPage(ocrKeyPages, provider)
+	return openCredentialPage(config.OCRService{Provider: provider}.Definition().Console, provider)
 }
 
 // Read each account independently so a locked entry doesn't hide other engines.
@@ -30,14 +23,14 @@ func (a *application) ocrCredentialIssues() map[string]string {
 	defer a.configWriteMu.Unlock()
 	issues := make(map[string]string)
 	for _, s := range a.settings().OCR.Services {
-		if s.LocalEndpoint() || s.Validate() != nil {
+		if s.CredentialFields().Complete(nil) || s.Validate() != nil {
 			continue
 		}
 		names := keys.ForOCR(s)
 		stored := a.keys.Snapshot(names)
 		if stored.Err() != nil {
 			issues[s.ID] = "暂时无法读取系统凭证，请稍后重试"
-		} else if slices.ContainsFunc(names, func(k string) bool { return stored.Get(k) == "" }) {
+		} else if !s.Complete(stored.Get) {
 			issues[s.ID] = "待配置，缺少服务凭证"
 		}
 	}
@@ -56,7 +49,7 @@ func (a *application) screenshotEngine(cfg config.OCRSettings) *ocr.Screenshot {
 		// A selection can outlive an engine switch, deletion or endpoint edit.
 		selected, ok := current.Find(current.Engine)
 		if !ok || selected != service {
-			return ocr.Credentials{}, usermessage.New("文字识别服务已更改")
+			return nil, usermessage.New("文字识别服务已更改")
 		}
 		return a.ocrCredentials(ctx, settings.OCREdit{Service: service})
 	})
@@ -66,35 +59,40 @@ func (a *application) screenshotEngine(cfg config.OCRSettings) *ocr.Screenshot {
 // never forward a saved key to an edited endpoint.
 func (a *application) ocrCredentials(ctx context.Context, edit settings.OCREdit) (ocr.Credentials, error) {
 	if err := ctx.Err(); err != nil {
-		return ocr.Credentials{}, err
+		return nil, err
 	}
 	s := edit.Service
 	if err := s.Validate(); err != nil {
-		return ocr.Credentials{}, err
+		return nil, err
 	}
-	creds := ocr.Credentials{Access: strings.TrimSpace(edit.Access), Secret: strings.TrimSpace(edit.Secret)}
 	old, exists := a.settings().OCR.Find(s.ID)
-	names := keys.ForOCR(s)
-	if exists && old.SameEndpoint(s) && (creds.Secret == "" || (len(names) > 1 && creds.Access == "")) {
-		stored := a.keys.Snapshot(names)
+	reuse := exists && old.SameEndpoint(s)
+	fields := s.CredentialFields()
+	creds := make(ocr.Credentials, len(fields))
+	var missing []string
+	for _, f := range fields {
+		value := strings.TrimSpace(edit.Credentials[f.Name])
+		if value == "" && reuse {
+			missing = append(missing, s.CredentialName(f.Name))
+		}
+		creds[f.Name] = value
+	}
+	if len(missing) > 0 {
+		stored := a.keys.Snapshot(missing)
 		if stored.Err() != nil {
-			return ocr.Credentials{}, usermessage.New("无法读取系统凭证，请稍后重试")
+			return nil, usermessage.New("无法读取系统凭证，请稍后重试")
 		}
-		if creds.Secret == "" {
-			creds.Secret = stored.Get(names[0])
-		}
-		if len(names) > 1 && creds.Access == "" {
-			creds.Access = stored.Get(names[1])
+		for _, f := range fields {
+			if creds[f.Name] == "" {
+				creds[f.Name] = stored.Get(s.CredentialName(f.Name))
+			}
 		}
 	}
-	if creds.Secret == "" && !s.LocalEndpoint() {
-		if exists && !old.SameEndpoint(s) {
-			return ocr.Credentials{}, usermessage.New("更改地址后请重新输入 API Key")
+	if !fields.Complete(func(name string) string { return creds[name] }) {
+		if exists && !reuse {
+			return nil, usermessage.New("更改地址后请重新输入 API Key")
 		}
-		return ocr.Credentials{}, usermessage.New("请填写文字识别服务凭证")
-	}
-	if len(names) > 1 && creds.Access == "" {
-		return ocr.Credentials{}, usermessage.New("请填写完整的文字识别服务凭证")
+		return nil, usermessage.New("请填写完整的文字识别服务凭证")
 	}
 	return creds, nil
 }
@@ -118,15 +116,13 @@ func (a *application) saveOCR(edit settings.OCREdit) error {
 		}
 		next.OCR.Services[idx] = s
 	}
-	names := keys.ForOCR(s)
 	// Omitted fields reuse saved credentials without writing a snapshot back
 	// over newer keyring values. A new address must clear any old local key.
 	writes := map[string]string{}
-	if !sameEndpoint || strings.TrimSpace(edit.Secret) != "" {
-		writes[names[0]] = creds.Secret
-	}
-	if len(names) > 1 && strings.TrimSpace(edit.Access) != "" {
-		writes[names[1]] = creds.Access
+	for _, f := range s.CredentialFields() {
+		if !sameEndpoint || strings.TrimSpace(edit.Credentials[f.Name]) != "" {
+			writes[s.CredentialName(f.Name)] = creds[f.Name]
+		}
 	}
 	return a.commitService(next, true, writes)
 }

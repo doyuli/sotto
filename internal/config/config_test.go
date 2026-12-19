@@ -525,14 +525,14 @@ func TestOpenAICompatibleServicesNormalizeAndRemove(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got.Services.OpenAIName("openai") != "官方 OpenAI" {
-		t.Fatalf("primary OpenAI name = %q", got.Services.OpenAIName("openai"))
+	if got.Services.Find("openai").DisplayName() != "官方 OpenAI" {
+		t.Fatalf("primary OpenAI name = %q", got.Services.Find("openai").DisplayName())
 	}
 	if len(got.Services.OpenAICompatibleIDs()) != 2 {
 		t.Fatalf("custom count = %d, want 2: %+v", len(got.Services.OpenAICompatibleIDs()), got.Services)
 	}
-	if got.Services.OpenAIName("openai-1111") != "DeepSeek" || got.Services.OpenAIName("openai-2222") != "OpenAI 兼容" {
-		t.Fatalf("unexpected custom names: %q / %q", got.Services.OpenAIName("openai-1111"), got.Services.OpenAIName("openai-2222"))
+	if got.Services.Find("openai-1111").DisplayName() != "DeepSeek" || got.Services.Find("openai-2222").DisplayName() != "OpenAI 兼容" {
+		t.Fatalf("unexpected custom names: %q / %q", got.Services.Find("openai-1111").DisplayName(), got.Services.Find("openai-2222").DisplayName())
 	}
 	if got.Services.Find("openai-2222").BaseURL != Default().Services.Find("openai").BaseURL || got.Services.Find("openai-2222").Model != Default().Services.Find("openai").Model {
 		t.Fatalf("empty custom options did not default: %+v", got.Services.Find("openai-2222"))
@@ -583,64 +583,35 @@ func TestApplyLayoutPreservesServiceMembership(t *testing.T) {
 	}
 }
 
-func TestDeepLAndDeepLXEndpoints(t *testing.T) {
-	freeDefault := Service{ID: "deepl", Provider: "deepl"}
-	if u, err := freeDefault.DeepLEndpoint(false); err != nil || u.String() != "https://api-free.deepl.com/v2/translate" {
-		t.Fatalf("free default = %v, %v", u, err)
+func TestTemplateAndSavedEndpointValidation(t *testing.T) {
+	// A required URL must not make untouched built-ins unexportable. Conversely
+	// an enabled account must never be restored to an implicit destination.
+	cfg := Default()
+	svc := cfg.Services.Find("deeplx")
+	if err := svc.validatePortableOptions(); err != nil || svc.Complete(nil) {
+		t.Fatal("template should be portable but inactive", err)
 	}
-	if u, err := freeDefault.DeepLEndpoint(true); err != nil || u.String() != "https://api.deepl.com/v2/translate" {
-		t.Fatalf("pro default = %v, %v", u, err)
-	}
-	if u, ok := freeDefault.DeepLUsageEndpoint(false); !ok || u.String() != "https://api-free.deepl.com/v2/usage" {
-		t.Fatalf("free usage = %v, %v", u, ok)
-	}
-
-	deeplCases := []struct {
-		base      string
-		wantTrans string
-		wantUsage string
-		hasUsage  bool
-	}{
-		{"https://proxy.example", "https://proxy.example/v2/translate", "https://proxy.example/v2/usage", true},
-		{"https://proxy.example/", "https://proxy.example/v2/translate", "https://proxy.example/v2/usage", true},
-		{"https://proxy.example/prefix/v2", "https://proxy.example/prefix/v2/translate", "https://proxy.example/prefix/v2/usage", true},
-		{"https://proxy.example/a%2Fb/v2", "https://proxy.example/a%2Fb/v2/translate", "https://proxy.example/a%2Fb/v2/usage", true},
-		{"https://proxy.example/v2/translate", "https://proxy.example/v2/translate", "https://proxy.example/v2/usage", true},
-		{"https://proxy.example/a%2Fb/v2/translate/", "https://proxy.example/a%2Fb/v2/translate", "https://proxy.example/a%2Fb/v2/usage", true},
-		{"https://proxy.example/a%2Fv2", "https://proxy.example/a%2Fv2", "", false},
-		{"https://proxy.example/deepl", "https://proxy.example/deepl", "", false},
-	}
-	for _, tc := range deeplCases {
-		svc := Service{ID: "deepl", Provider: "deepl", ServiceOptions: ServiceOptions{BaseURL: tc.base}}
-		u, err := svc.DeepLEndpoint(true)
-		if err != nil || u.String() != tc.wantTrans {
-			t.Fatalf("DeepLEndpoint(%q) = %v, %v, want %q", tc.base, u, err, tc.wantTrans)
+	svc.Enabled = true
+	for _, address := range []string{"", "  ", "file:///bad"} {
+		svc.BaseURL = address
+		raw, err := json.Marshal(cfg)
+		if err != nil {
+			t.Fatal("a repairable account prevented a preference save", err)
 		}
-		usage, ok := svc.DeepLUsageEndpoint(true)
-		if ok != tc.hasUsage || (ok && usage.String() != tc.wantUsage) {
-			t.Fatalf("DeepLUsageEndpoint(%q) = %v, %v, want (%q, %v)", tc.base, usage, ok, tc.wantUsage, tc.hasUsage)
+		if _, err := decodeBackupSettings(backupVersion, raw); err == nil {
+			t.Fatalf("restored invalid destination %q", address)
 		}
 	}
-	if _, err := (Service{ID: "deepl", ServiceOptions: ServiceOptions{BaseURL: "ftp://bad"}}).DeepLEndpoint(false); err == nil {
-		t.Fatal("accepted invalid deepl scheme")
+	svc.BaseURL = "https://relay.example"
+	if !svc.Complete(nil) {
+		t.Fatal("optional token blocked activation")
 	}
-
-	deeplxCases := []struct {
-		base string
-		want string
-	}{
-		{"http://127.0.0.1:1188", "http://127.0.0.1:1188/translate"},
-		{"http://127.0.0.1:1188/?token=abc", "http://127.0.0.1:1188/translate?token=abc"},
-		{"https://example.com/deeplx?token=abc", "https://example.com/deeplx?token=abc"},
+	cfg.Services.Find("deepl").BaseURL = "invalid"
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, tc := range deeplxCases {
-		svc := Service{ID: "deeplx", Provider: "deeplx", ServiceOptions: ServiceOptions{BaseURL: tc.base}}
-		u, err := svc.DeepLXEndpoint()
-		if err != nil || u.String() != tc.want {
-			t.Fatalf("DeepLXEndpoint(%q) = %v, %v, want %q", tc.base, u, err, tc.want)
-		}
-	}
-	if _, err := (Service{ID: "deeplx"}).DeepLXEndpoint(); err == nil {
-		t.Fatal("accepted empty deeplx url")
+	if _, err := decodeBackupSettings(backupVersion, raw); err == nil {
+		t.Fatal("accepted malformed optional endpoint")
 	}
 }

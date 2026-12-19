@@ -13,7 +13,6 @@ import (
 )
 
 const schemaVersion = 2
-const compatibleProvider = "openai-compatible"
 
 // Frozen service list for migrating v0.3.11 settings.
 var initialServiceOrder = []string{"index-translate", "google", "siliconflow", "zhipu", "baidu", "volcengine", "deepl", "openai", "tencent", "youdao", "youdaoweb", "azure", "dictionary", "magpie"}
@@ -117,7 +116,7 @@ func (s *Service) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	item := Service{ID: ref.ID, Provider: ref.Provider, Name: ref.Name}
-	if item.known() {
+	if item.Supported() {
 		type document Service
 		if err := jsonv2.Unmarshal(data, (*document)(&item)); err != nil {
 			return err
@@ -133,8 +132,15 @@ func (s Service) validateStored() error {
 	if s.ID == "" || strings.TrimSpace(s.ID) != s.ID || strings.TrimSpace(s.Provider) == "" {
 		return usermessage.New("设置包含无效的服务")
 	}
-	if IsOpenAICompatibleID(s.ID) != (s.Provider == compatibleProvider) ||
-		(slices.Contains(builtinServiceOrder, s.ID) && s.Provider != defaultService(s.ID).Provider) {
+	d := translationDefinition(s.ID)
+	// Keep unknown pairs for newer versions, but never let either half of a
+	// known identity claim a different credential namespace.
+	if d.ID == "" && !slices.ContainsFunc(translationDefinitions, func(def ServiceDefinition) bool {
+		return def.Provider == s.Provider
+	}) {
+		return nil
+	}
+	if d.Provider != s.Provider {
 		return usermessage.New("服务标识与提供方不匹配")
 	}
 	return nil

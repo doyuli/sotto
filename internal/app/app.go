@@ -25,6 +25,7 @@ import (
 	"sotto/internal/mdict"
 	"sotto/internal/naming"
 	"sotto/internal/platform"
+	"sotto/internal/providers/magpie"
 	"sotto/internal/selection"
 	"sotto/internal/speech"
 	"sotto/internal/translate"
@@ -886,7 +887,7 @@ func (a *application) settingsController() *settings.View {
 		TestOCR:                a.testOCR,
 		DeleteService:          svc.DeleteService,
 		TestService:            svc.TestService,
-		DiscoverMagpie:         translate.DiscoverMagpie,
+		DiscoverMagpie:         magpie.Discover,
 		OpenKeyPage:            svc.OpenKeyPage,
 		OpenOCRKeyPage:         svc.OpenOCRKeyPage,
 		DeeplUsage:             svc.DeeplUsage,

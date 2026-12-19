@@ -14,6 +14,7 @@ import (
 	"sotto/internal/config"
 	"sotto/internal/keys"
 	"sotto/internal/platform"
+	"sotto/internal/providers/deepl"
 	"sotto/internal/translate"
 	"sotto/internal/ui/settings"
 	"sotto/internal/usermessage"
@@ -58,14 +59,23 @@ func (s ConfigSvc) SaveService(name string, changes settings.ServiceChanges) (se
 	previous := a.settings()
 	next := previous
 	next.Services = previous.Services.Clone()
+	def := config.TranslationDefinition(name)
 	if changes.Create {
-		if name == "openai" || !config.IsOpenAICompatibleID(name) || next.Services.IsOpenAICompatible(name) {
+		if !config.IsServiceInstance(name) || next.Services.Find(name) != nil {
 			return settings.ServiceSaveResult{}, errors.New("无法新建此服务实例")
 		}
-		if strings.TrimSpace(changes.Credentials[keys.OpenAIKeyFor(name)]) == "" {
-			return settings.ServiceSaveResult{}, errors.New("请输入 API Key")
+		if field, missing := def.Credentials.Missing(func(k string) string { return changes.Credentials[k] }); missing {
+			return settings.ServiceSaveResult{}, errors.New("请输入 " + field.Label)
 		}
-		next.Services = append(next.Services, config.NewOpenAICompatibleService(name))
+		// A reused ID may still have detached optional credentials. Never
+		// attach them to a newly configured destination.
+		writes := make(map[string]string, len(def.Credentials))
+		for _, field := range def.Credentials {
+			writes[field.Name] = ""
+		}
+		maps.Copy(writes, changes.Credentials)
+		changes.Credentials = writes
+		next.Services = append(next.Services, config.Service{ID: name, Provider: def.Provider})
 	} else if !next.Services.KnowsService(name) {
 		return settings.ServiceSaveResult{}, errors.New("服务不存在")
 	}
@@ -73,38 +83,27 @@ func (s ConfigSvc) SaveService(name string, changes settings.ServiceChanges) (se
 	item := next.Services.Find(name)
 	before := *item
 	if changes.Name != nil {
-		if !next.Services.IsOpenAICompatible(name) {
+		if def.InstancePrefix == "" {
 			return settings.ServiceSaveResult{}, errors.New("该服务不支持修改名称或 Base URL")
 		}
 		item.Name = *changes.Name
 	}
 	if changes.BaseURL != nil {
-		if !config.SupportsCustomBaseURL(name) {
+		if def.Address.Resolve == nil {
 			return settings.ServiceSaveResult{}, errors.New("该服务不支持修改名称或 Base URL")
 		}
 		item.BaseURL = *changes.BaseURL
 	}
-	if changes.Create || changes.BaseURL != nil || (name == "deeplx" && len(changes.Credentials) != 0) {
-		switch {
-		case next.Services.IsOpenAICompatible(name):
-			if _, err := item.OpenAIEndpoint(); err != nil {
-				return settings.ServiceSaveResult{}, err
-			}
-		case name == "deepl":
-			if strings.TrimSpace(item.BaseURL) != "" {
-				if _, err := item.DeepLEndpoint(false); err != nil {
-					return settings.ServiceSaveResult{}, err
-				}
-			}
-		case name == "deeplx":
-			if _, err := item.DeepLXEndpoint(); err != nil {
-				return settings.ServiceSaveResult{}, err
-			}
+	if changes.Create || changes.BaseURL != nil || (def.Address.Required && len(changes.Credentials) != 0) {
+		if err := item.ValidateEndpoint(); err != nil {
+			return settings.ServiceSaveResult{}, err
+		}
+		if def.Address.Required {
 			item.HasAccount = true
 		}
 	}
 	if changes.Port != nil {
-		if name != "magpie" {
+		if !def.Port {
 			return settings.ServiceSaveResult{}, errors.New("该服务不支持修改端口")
 		}
 		port := 0
@@ -128,7 +127,7 @@ func (s ConfigSvc) SaveService(name string, changes settings.ServiceChanges) (se
 		item.Manual = *changes.Manual
 	}
 	if changes.Prompt != nil {
-		if !config.SupportsTranslationInstructions(name) {
+		if !def.Instructions {
 			return settings.ServiceSaveResult{}, errors.New("该服务不支持自定义翻译指令")
 		}
 		item.Prompt = *changes.Prompt
@@ -145,7 +144,7 @@ func (s ConfigSvc) SaveService(name string, changes settings.ServiceChanges) (se
 		if !slices.Contains(allowed, key) {
 			return settings.ServiceSaveResult{}, errors.New("该服务不支持此凭证")
 		}
-		if translate.RequiresCredential(next, name, key) {
+		if def.Credentials.Required(key) {
 			if changes.Credentials[key] == "" {
 				item.Enabled = false
 				removed = true
@@ -174,7 +173,7 @@ func (s ConfigSvc) DeleteService(name string) error {
 
 	next := a.settings()
 	allowed := keys.ForServices(name)
-	if !next.Services.KnowsService(name) || (len(allowed) == 0 && name != "magpie") {
+	if !next.Services.KnowsService(name) || !config.TranslationDefinition(name).Resettable() {
 		return errors.New("该服务不支持删除")
 	}
 	next.Services = next.Services.Clone()
@@ -281,7 +280,7 @@ func (s ConfigSvc) Credentials(name string) (settings.CredentialStatus, error) {
 	cfg := a.settings()
 	var names []string
 	if name == "" {
-		names = keys.NamesFor(cfg.Services.OpenAICompatibleIDs()...)
+		names = keys.ForServices(cfg.Services.IDs()...)
 	} else {
 		names = keys.ForServices(name)
 	}
@@ -318,32 +317,13 @@ func (s ConfigSvc) TestService(ctx context.Context, name string) string {
 	return translate.UserMessage(translate.Test(ctx, name, cfg, credentials))
 }
 
-// serviceKeyPages maps a service to the console page where its
-// credentials are issued. The whitelist keeps the pages from opening
-// anything but these addresses.
-var serviceKeyPages = map[string]string{
-	"deepl":       "https://www.deepl.com/zh/pro-api",
-	"openai":      "https://platform.openai.com/api-keys",
-	"siliconflow": "https://cloud.siliconflow.cn/account/ak",
-	"zhipu":       "https://bigmodel.cn/usercenter/proj-mgmt/apikeys",
-	"baidu":       "https://fanyi-api.baidu.com/manage/repository",
-	"tencent":     "https://console.cloud.tencent.com/cam/capi",
-	"youdao":      "https://ai.youdao.com/console",
-	"azure":       "https://portal.azure.com/#create/Microsoft.CognitiveServicesTextTranslation",
-	"volcengine":  "https://console.volcengine.com/iam/keymanage/",
-}
-
-// OpenKeyPage opens the service's credential page in the default browser.
+// Only built-in definitions can supply a console URL.
 func (ConfigSvc) OpenKeyPage(service string) error {
-	if config.IsOpenAICompatibleID(service) {
-		service = "openai"
-	}
-	return openCredentialPage(serviceKeyPages, service)
+	return openCredentialPage(config.TranslationDefinition(service).Console, service)
 }
 
-func openCredentialPage(pages map[string]string, service string) error {
-	page, ok := pages[service]
-	if !ok {
+func openCredentialPage(page, service string) error {
+	if page == "" {
 		return fmt.Errorf("%s 没有需要配置的密钥", service)
 	}
 	err := platform.OpenInBrowser(page)
@@ -365,11 +345,16 @@ func (s ConfigSvc) DeeplUsage(ctx context.Context) (settings.DeeplUsage, error) 
 		return settings.DeeplUsage{}, err
 	}
 	cfg := a.settings()
+	item := cfg.Services.Find("deepl")
+	if item == nil || !item.Supported() {
+		a.configWriteMu.Unlock()
+		return settings.DeeplUsage{}, translate.ErrNotConfigured
+	}
 	credentials := a.keys.Snapshot([]string{keys.DeeplKey})
 	a.configWriteMu.Unlock()
 	if err := credentials.Err(); err != nil {
 		return settings.DeeplUsage{}, errors.New(translate.UserMessage(err))
 	}
-	used, limit, err := translate.DeepL{}.UsageWithSettings(ctx, credentials.Get(keys.DeeplKey), cfg)
+	used, limit, err := deepl.Provider{}.Usage(ctx, credentials.Get(keys.DeeplKey), item.BaseURL)
 	return settings.DeeplUsage{Used: used, Limit: limit}, err
 }

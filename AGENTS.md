@@ -80,7 +80,10 @@ internal/langdetect   # Coarse Unicode-script detection (pure functions)
 internal/languages    # Supported language definitions and tags
 internal/mdict        # Imported dictionary lookup and preview documents
 internal/naming       # Identifier splitting + five naming styles (pure functions)
-internal/translate    # Translator interface, provider implementations, fan-out, and embedded offline dictionary
+internal/service      # Translation and online OCR contracts, scoped credentials
+internal/providers    # Built-in catalog, vendor implementations and shared protocol helpers
+internal/translate    # Translation dispatch, connection assembly, chunking and progress
+internal/dictionarydata # Bundled English dictionary shared by translation and OCR
 internal/usermessage  # Converts errors into concise Chinese messages for the desktop UI
 internal/selection    # Windows UIA / macOS AX primary path + simulated-copy fallback; outside-click detection
 internal/capture      # Windows GDI / macOS ScreenCaptureKit capture

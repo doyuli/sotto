@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"net/url"
@@ -10,15 +11,14 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/config"
-	"sotto/internal/translate"
 	"sotto/internal/ui/shared"
 	"sotto/internal/usermessage"
 )
 
 // OCREdit carries only freshly typed credentials. Saved values stay in the keyring.
 type OCREdit struct {
-	Service        config.OCRService
-	Access, Secret string
+	Service     config.OCRService
+	Credentials map[string]string
 }
 
 type ocrEditor struct {
@@ -50,7 +50,7 @@ func (v *View) editOCR(s config.OCRService) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.closeOCREditorLocked()
-	v.ocrEditor = &ocrEditor{edit: OCREdit{Service: s}}
+	v.ocrEditor = &ocrEditor{edit: OCREdit{Service: s, Credentials: make(map[string]string)}}
 	if _, exists := v.settings.OCR.Find(s.ID); !exists && s.Provider == config.OCROpenAI {
 		v.ensureMagpieLocked()
 	}
@@ -148,7 +148,11 @@ func (v *View) renderOCR(c *ui.Context, p settingsPalette, goos string) {
 		})
 		renderSettingsCard(c, p, func() {
 			if len(cfg.Services) == 0 {
-				settingsDescription(c, "支持 OpenAI 兼容视觉模型、百度 OCR、腾讯云 OCR 和火山引擎 OCR", p.muted).Padding(12, 16)
+				var names []string
+				for _, d := range config.OCRProviders() {
+					names = append(names, d.Name)
+				}
+				settingsDescription(c, "支持 "+strings.Join(names, "、"), p.muted).Padding(12, 16)
 				return
 			}
 			// Keep cloud radios outside the local arrow-key group so navigating
@@ -165,7 +169,7 @@ func (v *View) renderOCR(c *ui.Context, p settingsPalette, goos string) {
 				issue := issues[s.ID]
 				if err := s.Validate(); err != nil {
 					issue = usermessage.Format("配置不完整", err)
-				} else if loading && !s.LocalEndpoint() {
+				} else if loading && !s.CredentialFields().Complete(nil) {
 					issue = "正在检查凭证…"
 				}
 				if issue != "" {
@@ -178,19 +182,14 @@ func (v *View) renderOCR(c *ui.Context, p settingsPalette, goos string) {
 }
 
 func ocrServiceHint(s config.OCRService) (summary, action string) {
-	switch s.Provider {
-	case config.OCRBaidu:
-		return "通用文字识别（标准含位置版）", ""
-	case config.OCRTencent:
-		return "通用印刷体识别", "GeneralBasicOCR"
-	case config.OCRVolcengine:
-		return "通用文字识别", "OCRNormal"
-	default:
-		if u, err := url.Parse(s.BaseURL); err == nil && u.Host != "" {
-			return s.Model + " · " + u.Host, ""
-		}
-		return s.Model, ""
+	d := s.Definition()
+	if !d.Vision {
+		return d.Summary, d.Action
 	}
+	if u, err := url.Parse(s.BaseURL); err == nil && u.Host != "" {
+		return s.Model + " · " + u.Host, ""
+	}
+	return s.Model, ""
 }
 
 func (v *View) renderOCRDialog(c *ui.Context, p settingsPalette) {
@@ -199,6 +198,7 @@ func (v *View) renderOCRDialog(c *ui.Context, p settingsPalette) {
 	var draft ocrEditor
 	if editor != nil {
 		draft = *editor
+		draft.edit.Credentials = maps.Clone(editor.edit.Credentials)
 	}
 	v.mu.Unlock()
 	if editor == nil {
@@ -268,14 +268,20 @@ func (v *View) renderOCRDialog(c *ui.Context, p settingsPalette) {
 
 func (v *View) renderOCRCatalog(c *ui.Context, p settingsPalette, cfg config.OCRSettings, panelW, maxH float32, closeDialog func()) {
 	renderCatalogHeader(c, p, "添加在线识别服务", "识别凭证与翻译服务分开保存，添加后可在列表中选择使用", closeDialog)
+	providers := config.OCRProviders()
 	renderServiceCatalog(c, p, panelW, maxH, closeDialog, func() {
-		renderCompatibleCard(c, p, "OpenAI 兼容视觉模型", "添加 OpenAI 兼容视觉模型", "支持 Chat Completions 图片输入，可连接本机模型", func() {
-			v.editOCR(config.NewOCRService(config.OCROpenAI))
-		})
+		for _, d := range providers {
+			if d.Vision {
+				renderCompatibleCard(c.Key(d.Provider), p, d.Name, "添加 "+d.Name, d.AddHint, func() { v.editOCR(config.NewOCRService(d.Provider)) })
+			}
+		}
 	}, func(cols int) {
 		var available []config.OCRService
-		for _, provider := range []string{config.OCRBaidu, config.OCRTencent, config.OCRVolcengine} {
-			item := config.NewOCRService(provider)
+		for _, d := range providers {
+			if d.Vision {
+				continue
+			}
+			item := config.NewOCRService(d.Provider)
 			if _, exists := cfg.Find(item.ID); !exists {
 				available = append(available, item)
 			}
@@ -287,38 +293,17 @@ func (v *View) renderOCRCatalog(c *ui.Context, p settingsPalette, cfg config.OCR
 		ui.Grid(c).FillWidth().Columns(min(cols, len(available))).Gap(8).Children(func() {
 			for _, item := range available {
 				title := item.DisplayName()
-				access, secret := ocrCredentialLabels(item.Provider)
-				hint := access + " 和 " + secret
-				if item.Provider == config.OCRVolcengine {
-					hint = "Access Key（AK / SK）"
+				var labels []string
+				for _, f := range item.CredentialFields() {
+					if !f.Optional {
+						labels = append(labels, f.Label)
+					}
 				}
+				hint := cmp.Or(item.Definition().AddHint, strings.Join(labels, " 和 "))
 				renderCatalogTile(c.Key(item.ID), p, title, "添加 "+title, hint, func() { v.editOCR(item) })
 			}
 		})
 	})
-}
-
-func ocrCredentialLabels(provider string) (string, string) {
-	switch provider {
-	case config.OCRBaidu:
-		return "API Key", "Secret Key"
-	case config.OCRTencent:
-		return "SecretId", "SecretKey"
-	case config.OCRVolcengine:
-		return "Access Key ID", "Secret Access Key"
-	default:
-		return "", "API Key"
-	}
-}
-
-func (e *ocrEditor) useMagpie(gateway translate.MagpieGateway) {
-	s := &e.edit.Service
-	s.BaseURL = gateway.CompatibleURL()
-	if !e.magpie {
-		e.magpie = true
-		e.edit.Secret = translate.MagpieClientID
-		s.Name, s.Model = magpieDefaults(gateway, s.Name, s.Model)
-	}
 }
 
 func (v *View) renderOCRFields(c *ui.Context, p settingsPalette, old config.OCRService, editor *ocrEditor, draft ocrEditor, magpie magpieStatus) {
@@ -333,45 +318,27 @@ func (v *View) renderOCRFields(c *ui.Context, p settingsPalette, old config.OCRS
 		editor.result = ""
 		change(&editor.edit)
 	}
-	access, secret := ocrCredentialLabels(s.Provider)
-	showConsole := s.Provider != config.OCROpenAI || officialOpenAIEndpoint(s.BaseURL)
+	def := s.Definition()
+	showConsole := def.Console != "" && (s.Provider != config.OCROpenAI || officialOpenAIEndpoint(s.BaseURL))
 	normalized := draft.edit.normalized().Service
 	endpointChanged := exists && !old.SameEndpoint(normalized)
-	local := s.Provider == config.OCROpenAI && normalized.LocalEndpoint()
+	local := def.Vision && normalized.LocalEndpoint()
 	field := func(f serviceEditorField, set func(*OCREdit, string)) {
 		v.renderServiceField(c.Key(f.label), p, s.ID, f, busy, func(value string) {
 			update(func(e *OCREdit) { set(e, value) })
 		})
 	}
-	credential := func(label, value string, set func(*OCREdit, string)) {
-		f := serviceEditorField{label: label, credential: label, optional: local, value: value}
-		switch {
-		case exists && !endpointChanged:
-			f.placeholder = "已保存凭证时可留空沿用"
-		case local:
-			f.placeholder = "仅在本机服务需要认证时填写"
-		default:
-			f.placeholder = "请输入 " + label
-		}
-		if showConsole && (access == "" || label == access) {
-			f.link = consoleCaption
-			f.onLink = func() { v.openKeyPageAsync(v.actions.OpenOCRKeyPage, s.Provider) }
-		}
-		field(f, set)
-	}
-	if s.Provider == config.OCROpenAI {
+
+	if def.Vision {
 		field(serviceEditorField{label: "服务名称", optional: true, placeholder: "默认显示服务类型", value: s.Name}, func(e *OCREdit, x string) { e.Service.Name = x })
-		base := serviceEditorField{label: "Base URL", placeholder: config.DefaultOpenAIBaseURL, value: s.BaseURL}
-		if !exists && (draft.magpie || draft.edit.Secret == "") {
+		base := serviceEditorField{label: "Base URL", placeholder: def.DefaultBaseURL, value: s.BaseURL}
+		if !exists && draft.canUseMagpie() {
 			v.magpieLink(&base, magpie, draft.magpie, func() {
 				update(func(*OCREdit) { editor.useMagpie(magpie.gateway) })
 			})
 		}
 		field(base, func(e *OCREdit, value string) {
-			if editor.magpie && e.Secret == translate.MagpieClientID {
-				e.Secret = ""
-			}
-			editor.magpie = false
+			editor.detachMagpie()
 			e.Service.BaseURL = value
 		})
 		modelField := serviceEditorField{label: "视觉模型", placeholder: "支持图片输入的模型 ID", value: s.Model}
@@ -391,10 +358,24 @@ func (v *View) renderOCRFields(c *ui.Context, p settingsPalette, old config.OCRS
 			hint += " · " + action
 		}
 		settingsDescription(c, hint, p.muted)
-		credential(access, draft.edit.Access, func(e *OCREdit, x string) { e.Access = x })
 	}
-	credential(secret, draft.edit.Secret, func(e *OCREdit, x string) { e.Secret = x })
-	if s.Provider == config.OCROpenAI {
+	for i, spec := range normalized.CredentialFields() {
+		f := serviceEditorField{label: spec.Label, credential: spec.Name, optional: spec.Optional, value: draft.edit.Credentials[spec.Name]}
+		switch {
+		case exists && !endpointChanged:
+			f.placeholder = "已保存凭证时可留空沿用"
+		case local && spec.Optional:
+			f.placeholder = "仅在本机服务需要认证时填写"
+		default:
+			f.placeholder = cmp.Or(spec.Placeholder, "请输入 "+spec.Label)
+		}
+		if showConsole && i == 0 {
+			f.link = consoleCaption
+			f.onLink = func() { v.openKeyPageAsync(v.actions.OpenOCRKeyPage, s.Provider) }
+		}
+		field(f, func(e *OCREdit, x string) { e.Credentials[spec.Name] = x })
+	}
+	if def.Vision {
 		ui.Column(c).FillWidth().Gap(4).Children(func() {
 			hint := renderServiceFieldLabel(c, p, "识别提示词", true)
 			prompt := s.Prompt.Recognize
@@ -437,6 +418,7 @@ func (v *View) renderOCRDeletion(c *ui.Context, p settingsPalette, s config.OCRS
 }
 
 func (e OCREdit) normalized() OCREdit {
+	e.Credentials = maps.Clone(e.Credentials)
 	e.Service.Name = strings.TrimSpace(e.Service.Name)
 	e.Service.BaseURL = strings.TrimRight(strings.TrimSpace(e.Service.BaseURL), "/")
 	e.Service.Model = strings.TrimSpace(e.Service.Model)

@@ -3,6 +3,7 @@ package settings
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -153,7 +154,7 @@ func TestOnlineOCRSettings(t *testing.T) {
 	click("编辑Secret Key")
 	tt.Type("def")
 	click("测试识别")
-	if test := <-tested; test.Access != "abc" || test.Secret != "def" {
+	if test := <-tested; test.Credentials[config.OCRAccess] != "abc" || test.Credentials[config.OCRSecret] != "def" {
 		t.Fatal("probe missed draft credentials")
 	}
 	<-refreshed
@@ -164,7 +165,7 @@ func TestOnlineOCRSettings(t *testing.T) {
 	click("保存配置")
 	drainSettingsTasks(v)
 	tt.Frame()
-	if saved.Access != "abc" || saved.Secret != "def" || cfg.OCR.Engine != config.EngineVision {
+	if saved.Credentials[config.OCRAccess] != "abc" || saved.Credentials[config.OCRSecret] != "def" || cfg.OCR.Engine != config.EngineVision {
 		t.Fatalf("unexpected state %v %v", saved, cfg.OCR)
 	}
 	click("百度 OCR")
@@ -238,7 +239,7 @@ func TestOCRSaveRetry(t *testing.T) {
 	}
 	settingsClick(t, tt, "保存配置")
 	drainSettingsTasks(v)
-	if len(attempts) != 2 || attempts[1].Access != "example" || attempts[0] != attempts[1] {
+	if len(attempts) != 2 || attempts[1].Credentials[config.OCRAccess] != "example" || !reflect.DeepEqual(attempts[0], attempts[1]) {
 		t.Fatal("retry lost draft credentials")
 	}
 }
@@ -247,9 +248,10 @@ func TestVisionOCRDraft(t *testing.T) {
 	// An edited probe must not publish a result for an old model or save a stale draft.
 	started := make(chan context.Context, 1)
 	canceled := make(chan struct{})
-	var saved OCREdit
+	var saved, probed OCREdit
 	v := NewView(TabOCR, config.Default(), Actions{
 		TestOCR: func(ctx context.Context, draft OCREdit) error {
+			probed = draft
 			started <- ctx
 			<-ctx.Done()
 			close(canceled)
@@ -276,11 +278,18 @@ func TestVisionOCRDraft(t *testing.T) {
 		t.Fatal("editing prompt did not cancel the old probe")
 	}
 	<-canceled
+	// A probe must own a snapshot even when more credentials are typed later.
+	click("编辑API Key")
+	tt.Key(0, ui.KeyEnd)
+	tt.Type("-edited")
+	if probed.Credentials[config.OCRSecret] != "key" {
+		t.Fatal("editing changed a submitted credential snapshot")
+	}
 	v.SetActiveTab(TabGeneral)
 	tt.Frame()
 	click("保存配置")
 	drainSettingsTasks(v)
-	if saved.Service.Name != "Vision" || saved.Service.Model != "model" || saved.Secret != "key" || saved.Service.Prompt.Recognize != "keep code" {
+	if saved.Service.Name != "Vision" || saved.Service.Model != "model" || saved.Credentials[config.OCRSecret] != "key-edited" || saved.Service.Prompt.Recognize != "keep code" {
 		t.Fatalf("lost draft %#v", saved)
 	}
 }
@@ -453,7 +462,7 @@ func TestPendingOCRRepair(t *testing.T) {
 			return map[string]string{cloud.ID: "待配置，缺少服务凭证"}
 		},
 		SaveOCR: func(edit OCREdit) error {
-			ready = edit.Service.ID == cloud.ID && edit.Secret == "sample"
+			ready = edit.Service.ID == cloud.ID && edit.Credentials[config.OCRSecret] == "sample"
 			if !ready {
 				return errors.New("missing credentials")
 			}

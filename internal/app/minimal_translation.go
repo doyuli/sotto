@@ -164,13 +164,13 @@ func (a *application) minimalTranslation(ctx context.Context, text string, progr
 	if err != nil {
 		return translate.Result{Err: translate.UserMessage(err)}
 	}
-	if prepared.provider == nil {
+	if prepared.instance == nil {
 		record.Done()
 		return translate.Result{Err: "请在「设置 → 翻译服务」中启用至少一个自动执行的翻译服务"}
 	}
 	var final translate.Result
 	var partial string
-	translate.RunWith(ctx, []translate.Translator{prepared.provider}, prepared.settings, prepared.credentials, prepared.request, func(result translate.Result) {
+	prepared.instance.Run(ctx, prepared.settings, prepared.credentials, prepared.request, func(result translate.Result) {
 		if result.Streaming {
 			if result.Text != partial && strings.TrimSpace(result.Text) != "" {
 				partial = result.Text
@@ -206,7 +206,7 @@ type minimalRequest struct {
 	request     translate.Request
 	settings    config.Settings
 	credentials keys.Snapshot
-	provider    translate.Translator
+	instance    *translate.Instance
 	history     *history.Request
 }
 
@@ -232,17 +232,17 @@ func (a *application) prepareMinimalRequest(ctx context.Context, text string) (_
 	if err != nil {
 		return minimalRequest{}, err
 	}
-	return minimalRequest{request: request, settings: cfg, credentials: credentials, provider: service, history: record}, nil
+	return minimalRequest{request: request, settings: cfg, credentials: credentials, instance: service, history: record}, nil
 }
 
-func (a *application) pickMinimalProvider(ctx context.Context, cfg *config.Settings) (translate.Translator, keys.Snapshot, error) {
+func (a *application) pickMinimalProvider(ctx context.Context, cfg *config.Settings) (*translate.Instance, keys.Snapshot, error) {
 	tried := make(map[string]bool)
 	// Rebuild the remaining candidates after a settings write or a failed probe.
-	next := func() (translate.Translator, []string) {
+	next := func() (*translate.Instance, []string) {
 		*cfg = a.settings()
 		for _, service := range translate.EnabledProviders(cfg.Services) {
-			if !tried[service.Name()] {
-				return service, keys.ForServices(service.Name())
+			if !tried[service.ID] {
+				return &service, keys.ForServices(service.ID)
 			}
 		}
 		return nil, nil
@@ -274,17 +274,13 @@ func (a *application) pickMinimalProvider(ctx context.Context, cfg *config.Setti
 			}
 			return nil, nil, nil
 		}
-		tried[service.Name()] = true
-		if !service.Available(credentials, *cfg) {
+		tried[service.ID] = true
+		if !translate.Available(service.ID, credentials, *cfg) {
 			continue
 		}
-		if magpie, ok := service.(translate.Magpie); ok {
-			resolved, err := magpie.Connect(ctx, cfg.Services.MagpieOptions())
-			if err != nil {
-				discoveryErr = err
-				continue
-			}
-			service = resolved
+		if err := service.PrepareMagpie(ctx, cfg.Services); err != nil {
+			discoveryErr = err
+			continue
 		}
 		return service, credentials, nil
 	}

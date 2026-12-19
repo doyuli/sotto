@@ -8,38 +8,16 @@ import (
 	"sotto/internal/languages"
 )
 
-var serviceDisplayNames = map[string]string{
-	"deepl":           "DeepL",
-	"deeplx":          "DeepLX",
-	"openai":          "OpenAI",
-	"magpie":          "Magpie",
-	"siliconflow":     "硅基流动",
-	"zhipu":           "智谱",
-	"baidu":           "百度翻译",
-	"volcengine":      "火山引擎",
-	"tencent":         "腾讯云",
-	"youdao":          "有道",
-	"youdaoweb":       "有道查词与翻译",
-	"azure":           "微软翻译",
-	"google":          "Google",
-	"index-translate": "Bilibili",
-	"dictionary":      "词典",
-}
-
 func ServiceName(service string) string {
-	if name, ok := serviceDisplayNames[service]; ok {
+	if name := config.TranslationDefinition(service).Name; name != "" {
 		return name
-	}
-	if config.IsOpenAICompatibleID(service) {
-		return "OpenAI 兼容"
 	}
 	return service
 }
 
-// ServiceDisplayName resolves a custom OpenAI-compatible display name before falling back to ServiceName.
 func ServiceDisplayName(services config.ServiceSettings, service string) string {
-	if name := services.OpenAIName(service); name != "" {
-		return name
+	if item := services.Find(service); item != nil {
+		return item.DisplayName()
 	}
 	return ServiceName(service)
 }

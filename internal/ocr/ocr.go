@@ -12,8 +12,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"sotto/internal/dictionarydata"
 	"sotto/internal/ocr/pipeline"
-	"sotto/internal/translate/dictionarydata"
 )
 
 // Text carries a recognition result. Engines with positioned lines leave

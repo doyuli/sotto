@@ -5,19 +5,18 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"testing/synctest"
-	"time"
 
 	"sotto/internal/config"
+	"sotto/internal/service"
 )
 
 func TestOversizedInputNeverStartsTranslation(t *testing.T) {
 	// Per-chunk limits used to allow an arbitrarily large multi-service job.
 	cfg := config.Default()
-	cfg.Services = config.ServiceSettings{{ID: "one", Enabled: true}, {ID: "two", Enabled: true}}
-	one, two := &recordingTranslator{name: "one"}, &recordingTranslator{name: "two"}
+	cfg.Services = config.ServiceSettings{{ID: "google", Provider: "google", Enabled: true}, {ID: "index-translate", Provider: "index-translate", Enabled: true}}
+	one, two := &recordingTranslator{name: "google"}, &recordingTranslator{name: "index-translate"}
 	got := 0
-	RunWith(context.Background(), []Translator{one, two}, cfg, nil, Request{Text: strings.Repeat("字", MaxInputRunes+1)}, func(r Result) {
+	RunWith(context.Background(), []service.Translator{one, two}, cfg, nil, Request{Text: strings.Repeat("字", MaxInputRunes+1)}, func(r Result) {
 		got++
 		if r.Streaming || r.Text != "" || r.Err != UserMessage(ErrInputLimit) {
 			t.Error(r)
@@ -33,12 +32,13 @@ func TestOversizedInputNeverStartsTranslation(t *testing.T) {
 
 type limitStream struct{ calls int }
 
-func (*limitStream) Name() string                             { return "limit" }
-func (*limitStream) Available(KeyStore, config.Settings) bool { return true }
-func (*limitStream) Translate(context.Context, Request, KeyStore, config.Settings) (Result, error) {
+func (*limitStream) Definition() config.ServiceDefinition {
+	return config.TranslationDefinition("google")
+}
+func (*limitStream) Translate(context.Context, service.Request, service.Connection) (Result, error) {
 	panic("stream expected")
 }
-func (s *limitStream) Stream(ctx context.Context, _ Request, _ KeyStore, _ config.Settings, emit func(Result)) (Result, error) {
+func (s *limitStream) Stream(ctx context.Context, _ service.Request, _ service.Connection, emit func(Result)) (Result, error) {
 	s.calls++
 	if s.calls == 1 {
 		return Result{Text: strings.Repeat("a", maxResultBytes-5)}, nil
@@ -55,9 +55,9 @@ func TestCumulativeResultLimitCancelsAndKeepsSafeText(t *testing.T) {
 	// Each chunk can fit the provider limit while their combined output does not.
 	engine := &limitStream{}
 	cfg := config.Default()
-	cfg.Services = config.ServiceSettings{{ID: engine.Name(), Enabled: true}}
+	cfg.Services = config.ServiceSettings{{ID: "google", Provider: "google", Enabled: true}}
 	var res Result
-	RunWith(context.Background(), []Translator{engine}, cfg, nil, Request{Text: strings.Repeat("x", maxChunkRunes*2+1)}, func(r Result) {
+	RunWith(context.Background(), []service.Translator{engine}, cfg, nil, Request{Text: strings.Repeat("x", maxChunkRunes*2+1)}, func(r Result) {
 		if len(r.Text) > maxResultBytes {
 			t.Error("published over-budget output")
 		}
@@ -68,28 +68,6 @@ func TestCumulativeResultLimitCancelsAndKeepsSafeText(t *testing.T) {
 	}
 }
 
-func TestProgressCoalescesPrefixesAndStops(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		var got []string
-		progress, stop := streamProgressWithPrefix(context.Background(), func(r Result) { got = append(got, r.Text) })
-		progress("first\n", Result{Text: "a"})
-		progress("first\n", Result{Text: "ab"})
-		progress("first\nsecond\n", Result{Text: "c"})
-		time.Sleep(40 * time.Millisecond)
-		synctest.Wait()
-		if len(got) != 2 || got[1] != "first\nsecond\nc" {
-			t.Fatal(got)
-		}
-		progress("obsolete\n", Result{Text: "d"})
-		stop()
-		time.Sleep(time.Second)
-		synctest.Wait()
-		if len(got) != 2 {
-			t.Fatal("partial emitted after terminal result")
-		}
-	})
-}
-
 func BenchmarkSplitLongText(b *testing.B) {
 	text := strings.Repeat("A paragraph of documentation.\n", 500)
 	b.ReportAllocs()
@@ -98,5 +76,48 @@ func BenchmarkSplitLongText(b *testing.B) {
 		if len(parts) == 0 {
 			b.Fatal("empty")
 		}
+	}
+}
+
+func TestSplitLongText(t *testing.T) {
+	text := strings.Repeat("这是第一句。", 500) // 3000 runes
+	parts := splitLongText(text)
+	if len(parts) < 2 {
+		t.Fatalf("split into %d parts, want more than one", len(parts))
+	}
+	if got := strings.Join(parts, ""); got != text {
+		t.Error("split lost or reordered text")
+	}
+	for _, p := range parts {
+		if n := len([]rune(p)); n > maxChunkRunes {
+			t.Errorf("part has %d runes, over the %d limit", n, maxChunkRunes)
+		}
+	}
+	if got := splitLongText("hello"); len(got) != 1 || got[0] != "hello" {
+		t.Errorf("short text = %q, want it whole", got)
+	}
+}
+
+func TestPreparePartsUTF8ByteLimit(t *testing.T) {
+	// A chunk of supplementary characters can fit the rune budget but exceed 6000 bytes.
+	const byteLimit = 6000
+	for _, tc := range []struct {
+		name, text, first string
+	}{
+		{"exact limit", strings.Repeat("𠮷", 1500), strings.Repeat("𠮷", 1500)},
+		{"crossing limit", strings.Repeat("𠮷", 1499) + "字😀", strings.Repeat("𠮷", 1499) + "字"},
+		{"prefer punctuation", strings.Repeat("😀", 1490) + "。" + strings.Repeat("𠮷", 12), strings.Repeat("😀", 1490) + "。"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parts, err := prepareParts(tc.text)
+			if err != nil || len(parts) == 0 || parts[0] != tc.first || strings.Join(parts, "") != tc.text {
+				t.Fatalf("incorrect split into %d parts: %v", len(parts), err)
+			}
+			for _, part := range parts {
+				if len(part) == 0 || len(part) > byteLimit {
+					t.Errorf("chunk has %d bytes", len(part))
+				}
+			}
+		})
 	}
 }

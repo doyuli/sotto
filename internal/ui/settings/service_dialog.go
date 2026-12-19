@@ -30,7 +30,7 @@ func (v *View) renderAddServiceDialog(c *ui.Context, p settingsPalette) {
 			if len(credentialFieldsFor(svc)) != 0 && (!loaded || credErr != "") {
 				continue
 			}
-			if svc != "openai" && v.needsServiceSetupLocked(svc) {
+			if config.TranslationDefinition(svc).InstancePrefix == "" && v.needsServiceSetupLocked(svc) {
 				unconfigured = append(unconfigured, svc)
 			}
 		}
@@ -87,7 +87,10 @@ func renderServiceDialog(c *ui.Context, p settingsPalette, label string, catalog
 func (v *View) renderAddServiceDialogCatalog(c *ui.Context, p settingsPalette, unconfigured, stored []string, loaded bool, credErr string, readingCredentials bool, panelW, maxH float32) {
 	renderCatalogHeader(c, p, "添加翻译服务", "选择需要接入的服务，保存后将加入左侧可启用列表", v.closeAddService)
 	renderServiceCatalog(c, p, panelW, maxH, v.closeAddService, func() {
-		renderCompatibleCard(c, p, "OpenAI 兼容服务", "添加OpenAI 兼容服务", "支持 OpenAI、DeepSeek 和本地模型，可选翻译、润色、总结或自定义", func() { v.startAddingService(config.NewOpenAICompatibleID()) })
+		for _, d := range config.RepeatableServices() {
+			title := d.InstanceName + "服务"
+			renderCompatibleCard(c.Key(d.ID), p, title, "添加"+title, d.InstanceHint, func() { v.startAddingService(config.NewInstanceID(d.ID)) })
+		}
 	}, func(cols int) {
 		if !loaded || credErr != "" {
 			ui.Row(c.Key("catalog-cred-status")).FillWidth().Padding(10, 12).Radius(8).Background(p.card).Border(1, p.tileBorder).AlignItems(ui.Center).Gap(10).Children(func() {
@@ -148,7 +151,7 @@ func renderServiceCatalog(c *ui.Context, p settingsPalette, panelW, maxH float32
 func (v *View) renderAddServiceTile(c *ui.Context, p settingsPalette, svc string, stored []string) {
 	title := shared.ServiceName(svc)
 	hint := addServiceHint(svc, stored)
-	if svc == "siliconflow" {
+	if config.TranslationDefinition(svc).ModeFilter != nil {
 		hint += " · 模式取决于模型"
 	} else if config.SupportsPromptModes(svc, "") {
 		hint += " · 多种模式"
@@ -180,7 +183,7 @@ func renderCatalogHeader(c *ui.Context, p settingsPalette, title, subtitle strin
 }
 
 func renderCompatibleCard(c *ui.Context, p settingsPalette, title, label, hint string, add func()) {
-	openAICard := ui.ButtonBase(c.Key("add-openai")).
+	card := ui.ButtonBase(c.Key("add-instance")).
 		Label(label).
 		Justify(ui.Start).
 		FillWidth().
@@ -192,11 +195,11 @@ func renderCompatibleCard(c *ui.Context, p settingsPalette, title, label, hint s
 		AlignItems(ui.Center).
 		Gap(12).
 		Cursor(ui.CursorPointer)
-	if openAICard.Hovered() {
-		openAICard.Background(p.btnHover).Border(1, p.accent.Alpha(0.55))
+	if card.Hovered() {
+		card.Background(p.btnHover).Border(1, p.accent.Alpha(0.55))
 	}
-	openAICard.OnClick(add)
-	openAICard.Children(func() {
+	card.OnClick(add)
+	card.Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
 				ui.Text(c, title).FontSize(13.5).FontWeight(600).TextColor(p.fg).SingleLine()
@@ -207,7 +210,7 @@ func renderCompatibleCard(c *ui.Context, p settingsPalette, title, label, hint s
 			ui.Text(c, hint).FontSize(12).TextColor(p.muted)
 		})
 		pillBg := p.btnFace
-		if openAICard.Hovered() {
+		if card.Hovered() {
 			pillBg = p.btnHover
 		}
 		ui.Box(c).Shrink(0).Padding(6, 11).Radius(6).Background(pillBg).Border(1, p.btnBorder).Shadow(0, 1, 2, 0, p.btnShadow).Children(func() {
@@ -241,9 +244,9 @@ func renderCatalogTile(c *ui.Context, p settingsPalette, title, label, hint stri
 }
 
 func (v *View) renderAddServiceDialogForm(c *ui.Context, p settingsPalette, cfg config.Settings, svc string, maxH float32) {
-	title := "OpenAI 兼容服务"
-	if !config.IsOpenAICompatibleID(svc) {
-		title = shared.ServiceDisplayName(cfg.Services, svc)
+	title := shared.ServiceDisplayName(cfg.Services, svc)
+	if config.IsServiceInstance(svc) {
+		title += "服务"
 	}
 	v.mu.Lock()
 	busy := v.serviceSaving[svc]
@@ -362,27 +365,25 @@ func renderServiceFormHeader(c *ui.Context, p settingsPalette, title string, bus
 }
 
 func addServiceHint(svc string, stored []string) string {
-	if svc == "magpie" {
-		return "本地网关服务"
-	}
-	if svc == "deeplx" {
-		return "需填写接口地址"
+	def := config.TranslationDefinition(svc)
+	if def.Address.Required {
+		return "需填写" + def.Address.Label
 	}
 	var required []string
 	for _, field := range credentialFieldsFor(svc) {
-		if field.optional {
+		if field.Optional {
 			continue
 		}
-		if slices.Contains(stored, field.name) {
+		if slices.Contains(stored, field.Name) {
 			return "凭证待补全"
 		}
-		required = append(required, field.label)
+		required = append(required, field.Label)
 	}
 	switch {
+	case def.AddHint != "":
+		return def.AddHint
 	case len(required) == 0:
 		return ""
-	case svc == "volcengine":
-		return "需 Access Key 与密钥"
 	default:
 		return "需 " + strings.Join(required, " 与 ")
 	}
@@ -393,10 +394,10 @@ func (v *View) renderDeleteServiceConfirmation(c *ui.Context, p settingsPalette)
 	target := v.deletingService
 	open := target != ""
 	displayName := ""
-	isOpenAI := false
+	custom := false
 	if target != "" {
 		displayName = shared.ServiceDisplayName(v.settings.Services, target)
-		isOpenAI = target != "openai" && v.settings.Services.IsOpenAICompatible(target)
+		custom = config.IsServiceInstance(target)
 	}
 	v.mu.Unlock()
 	if !open {
@@ -407,9 +408,9 @@ func (v *View) renderDeleteServiceConfirmation(c *ui.Context, p settingsPalette)
 	if target == "magpie" {
 		msg = "将重置本地网关端口和模型，并停用此服务"
 	}
-	if isOpenAI {
+	if custom {
 		title = "删除「" + displayName + "」？"
-		msg = "将移除此服务的配置与系统密钥环中的 API Key"
+		msg = "将移除此服务的配置与系统密钥环中的凭证"
 	}
 	shared.ConfirmDialog(c.Key("delete-service-dialog"), &open, shared.ConfirmDialogOptions{
 		Title:        title,

@@ -1,19 +1,26 @@
 package config
 
 import (
+	"crypto/rand"
 	jsonv2 "encoding/json/v2"
-	"net"
-	"net/url"
+	"slices"
 	"strings"
 
+	"sotto/internal/providers"
+	"sotto/internal/providers/baidu"
+	"sotto/internal/providers/openai"
+	"sotto/internal/providers/tencent"
+	"sotto/internal/providers/volcengine"
+	"sotto/internal/service"
+	"sotto/internal/service/recognition"
 	"sotto/internal/usermessage"
 )
 
 const (
-	OCROpenAI     = compatibleProvider
-	OCRBaidu      = "baidu"
-	OCRTencent    = "tencent"
-	OCRVolcengine = "volcengine"
+	OCROpenAI     = openai.OCRID
+	OCRBaidu      = baidu.OCRID
+	OCRTencent    = tencent.OCRID
+	OCRVolcengine = volcengine.OCRID
 )
 
 type OCRSettings struct {
@@ -23,7 +30,7 @@ type OCRSettings struct {
 }
 
 // OCR services have their own identities and credentials, even when a
-// translation service uses the same cloud provider.
+// translation service uses the same cloud recognition.
 type OCRService struct {
 	ID                string            `json:"id"`
 	Provider          string            `json:"provider"`
@@ -60,9 +67,9 @@ func (s *OCRService) UnmarshalJSON(data []byte) error {
 
 func NewOCRService(provider string) OCRService {
 	s := OCRService{ID: "ocr-" + provider, Provider: provider}
-	if provider == OCROpenAI {
-		s.ID = "ocr-" + NewOpenAICompatibleID()
-		s.BaseURL = DefaultOpenAIBaseURL
+	if d := s.definition(); d.Vision {
+		s.ID = "ocr-" + d.InstancePrefix + rand.Text()
+		s.BaseURL = d.DefaultBaseURL
 	}
 	return s
 }
@@ -76,36 +83,97 @@ func (o OCRSettings) Find(id string) (OCRService, bool) {
 	return OCRService{}, false
 }
 
-var ocrProviders = map[string]string{
-	OCROpenAI:     "OpenAI 兼容视觉模型",
-	OCRBaidu:      "百度 OCR",
-	OCRTencent:    "腾讯云 OCR",
-	OCRVolcengine: "火山引擎 OCR",
+const (
+	OCRSecret = recognition.OCRSecret
+	OCRAccess = recognition.OCRAccess
+)
+
+type OCRDefinition = recognition.Definition
+
+var ocrDefinitions = func() []OCRDefinition {
+	var defs []OCRDefinition
+	for _, p := range providers.OCRProviders() {
+		defs = append(defs, p.Definition)
+	}
+	return defs
+}()
+
+func OCRProviders() []OCRDefinition {
+	defs := slices.Clone(ocrDefinitions)
+	for i := range defs {
+		defs[i].Credentials = slices.Clone(defs[i].Credentials)
+	}
+	return defs
+}
+
+func (s OCRService) Definition() OCRDefinition {
+	d := s.definition()
+	d.Credentials = slices.Clone(d.Credentials)
+	return d
+}
+
+func (s OCRService) definition() OCRDefinition {
+	for _, d := range ocrDefinitions {
+		if d.Provider == s.Provider {
+			return d
+		}
+	}
+	return OCRDefinition{}
 }
 
 func (s OCRService) Supported() bool {
-	_, ok := ocrProviders[s.Provider]
-	return ok
+	d := s.definition()
+	id, ok := strings.CutPrefix(s.ID, "ocr-")
+	if !ok || d.Provider == "" {
+		return false
+	}
+	if !d.Vision {
+		return id == d.Provider
+	}
+	suffix, ok := strings.CutPrefix(id, d.InstancePrefix)
+	return ok && len(suffix) >= 16 && len(suffix) <= 64 && strings.Trim(suffix, "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567") == ""
+}
+
+func (s OCRService) CredentialFields() CredentialFields {
+	if !s.Supported() {
+		return nil
+	}
+	d := s.Definition()
+	fields := d.Credentials
+	if d.LocalOptional != "" && s.LocalEndpoint() {
+		for i := range fields {
+			if fields[i].Name == d.LocalOptional {
+				fields[i].Optional = true
+			}
+		}
+	}
+	return fields
+}
+
+func (s OCRService) CredentialName(field string) string { return service.CredentialName(s.ID, field) }
+
+func (s OCRService) Complete(get func(string) string) bool {
+	if s.Validate() != nil {
+		return false
+	}
+	fields := s.CredentialFields()
+	if get == nil {
+		return fields.Complete(nil)
+	}
+	return fields.Complete(func(field string) string { return get(s.CredentialName(field)) })
 }
 
 func (s OCRService) DisplayName() string {
 	if name := strings.TrimSpace(s.Name); name != "" {
 		return name
 	}
-	if name := ocrProviders[s.Provider]; name != "" {
+	if name := s.definition().Name; name != "" {
 		return name
 	}
 	return s.Provider
 }
 
-func (s OCRService) LocalEndpoint() bool {
-	u, err := url.Parse(s.BaseURL)
-	return err == nil && localOCRHost(u.Hostname())
-}
-
-func localOCRHost(host string) bool {
-	return strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback()
-}
+func (s OCRService) LocalEndpoint() bool { return openai.LocalEndpoint(s.BaseURL) }
 
 // The chat request appends its path after removing any trailing slashes.
 func (s OCRService) SameEndpoint(other OCRService) bool {
@@ -124,7 +192,7 @@ func (s OCRService) Validate() error {
 
 // Backups can retain unsupported providers without allowing them to run.
 func (s OCRService) validateOptions() error {
-	if s.Provider == OCROpenAI {
+	if s.definition().Vision {
 		if strings.TrimSpace(s.Model) == "" {
 			return usermessage.New("请填写视觉模型")
 		}
@@ -141,26 +209,21 @@ func (s OCRService) validateStored() error {
 	if !ok || id == "" || strings.TrimSpace(id) != id || strings.TrimSpace(s.Provider) == "" {
 		return invalid
 	}
-	switch s.Provider {
-	case OCRBaidu, OCRTencent, OCRVolcengine:
-		if id != s.Provider || s.Name != "" || s.OCRServiceOptions != (OCRServiceOptions{}) || s.Prompt != (OCRPromptSettings{}) {
+	d := s.definition()
+	switch {
+	case d.Provider != "" && !s.Supported():
+		return invalid
+	case d.Provider != "" && !d.Vision:
+		if s.Name != "" || s.OCRServiceOptions != (OCRServiceOptions{}) || s.Prompt != (OCRPromptSettings{}) {
 			return invalid
 		}
-	case OCROpenAI:
-		suffix, ok := strings.CutPrefix(id, openAICompatiblePrefix)
-		if !ok || len(suffix) < 16 || len(suffix) > 64 || strings.Trim(suffix, "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567") != "" {
-			return invalid
-		}
-		if strings.TrimSpace(s.BaseURL) == "" {
-			return nil
-		}
-		u, err := url.Parse(s.BaseURL)
-		if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Scheme != "https" && !(u.Scheme == "http" && localOCRHost(u.Hostname()))) {
-			return usermessage.New("请填写不带凭证和查询参数的 HTTPS 地址，本机服务可用 HTTP")
-		}
+	case d.Vision:
+		return openai.ValidateVisionAddress(s.BaseURL)
 	default:
-		if _, reserved := ocrProviders[id]; reserved || strings.HasPrefix(id, openAICompatiblePrefix) {
-			return invalid
+		for _, def := range ocrDefinitions {
+			if id == def.Provider || (def.InstancePrefix != "" && strings.HasPrefix(id, def.InstancePrefix)) {
+				return invalid
+			}
 		}
 	}
 	return nil

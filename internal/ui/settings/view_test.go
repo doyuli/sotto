@@ -19,7 +19,7 @@ import (
 
 	"sotto/internal/config"
 	"sotto/internal/keys"
-	"sotto/internal/translate"
+	"sotto/internal/service"
 	"sotto/internal/ui/shared"
 )
 
@@ -2150,8 +2150,8 @@ func TestAzureRegionOptionalInCatalogAndForm(t *testing.T) {
 		t.Error("catalog should only require the Azure subscription key")
 	}
 	settingsClick(t, tt, "配置微软翻译")
-	assertServiceFieldOptional(t, tt, "编辑区域", !translate.RequiresCredential(cfg, "azure", keys.AzureRegion))
-	assertServiceFieldOptional(t, tt, "编辑订阅密钥", !translate.RequiresCredential(cfg, "azure", keys.AzureKey))
+	assertServiceFieldOptional(t, tt, "编辑区域", true)
+	assertServiceFieldOptional(t, tt, "编辑订阅密钥", false)
 }
 
 func TestSettingsCredentialRemovalRemovesServiceFromLeftList(t *testing.T) {
@@ -2702,7 +2702,7 @@ func TestSettingsServicesRepeatAddEditReorderAndDeleteOpenAICompatible(t *testin
 	remaining := current.Services.OpenAICompatibleIDs()
 	remainingName := ""
 	if len(remaining) == 1 {
-		remainingName = current.Services.OpenAIName(remaining[0])
+		remainingName = current.Services.Find(remaining[0]).DisplayName()
 	}
 	mu.Unlock()
 	if len(remaining) != 1 || remainingName != "DeepSeek" {
@@ -3135,7 +3135,7 @@ func TestPromptModeDraftsAndVariables(t *testing.T) {
 	drainSettingsTasks(v)
 	tt.Frame()
 	want.Mode = config.Custom
-	want.Custom = translate.BuiltinTemplate(config.Summarize)
+	want.Custom = service.BuiltinTemplate(config.Summarize)
 	if got := cfg.Services.Find("openai").Prompt; got != want {
 		t.Fatalf("saved template %+v, want %+v", got, want)
 	}

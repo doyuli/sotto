@@ -203,14 +203,13 @@ func backupTranslationHosts(services config.ServiceSettings) string {
 	seen := make(map[string]bool)
 	var hosts []string
 	for _, s := range services {
-		if !s.Enabled || s.Manual || !config.IsOpenAICompatibleID(s.ID) || (s.ID == "openai" && officialOpenAIEndpoint(s.BaseURL)) {
+		if !s.Enabled || s.Manual {
 			continue
 		}
-		u, err := s.OpenAIEndpoint()
-		if err != nil {
+		host := s.CustomHost()
+		if host == "" {
 			continue
 		}
-		host := strings.ToLower(u.Host)
 		if !seen[host] {
 			hosts = append(hosts, host)
 			seen[host] = true
@@ -435,7 +434,7 @@ func (f *backupForm) renderSections(c *ui.Context, p settingsPalette) {
 		ocr := f.data.Settings.OCR
 		if service, ok := ocr.Find(ocr.Engine); ok {
 			target := service.DisplayName()
-			if service.Provider == config.OCROpenAI {
+			if service.Definition().Vision {
 				target, _ = ocrServiceHint(service)
 			}
 			settingsDescription(c, "若恢复后使用「"+target+"」，截图识字和截图翻译会将图片发送给该服务", p.warning)

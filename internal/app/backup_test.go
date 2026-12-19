@@ -458,30 +458,6 @@ func TestRestoreCredentialScope(t *testing.T) {
 	}
 }
 
-func TestRestoreChatDestination(t *testing.T) {
-	// A trailing slash in a proxy query is part of the destination, unlike
-	// the single slash removed before appending /chat/completions.
-	local := config.Default().Services
-	old := local.Find("openai")
-	old.BaseURL = "https://relay.example/v1"
-	next := *old
-	next.BaseURL += "/"
-	if endpointChanged(local, next) {
-		t.Fatal("identical request URLs split a service")
-	}
-	for _, suffix := range []string{"//", "%2F", "?route=/"} {
-		next.BaseURL = old.BaseURL + suffix
-		if !endpointChanged(local, next) {
-			t.Fatal("different proxy path reused a credential")
-		}
-	}
-	old.BaseURL += "?route=work"
-	next.BaseURL = old.BaseURL + "/"
-	if !endpointChanged(local, next) {
-		t.Fatal("query suffix was trimmed")
-	}
-}
-
 func TestRestoreOmittedFields(t *testing.T) {
 	// Neither a missing nor an empty list should remove local services.
 	dir := t.TempDir()
@@ -572,23 +548,80 @@ func TestRestoreIncompleteCredentials(t *testing.T) {
 	}
 }
 
-func TestBackupConflictAddresses(t *testing.T) {
-	// Two gateways can share a service name and host but route by path.
-	local, incoming := config.Default(), config.Default()
-	local.Services.Find("openai").BaseURL = "https://user:secret@relay.example/old?token=secret"
-	incoming.Services.Find("openai").BaseURL = "https://relay.example/new#secret"
-	detail := backupConflictPrompt(local, incoming, []string{"openai"})
-	if !strings.Contains(detail, "https://relay.example/old") || !strings.Contains(detail, "https://relay.example/new") || strings.Contains(detail, "secret") || strings.Contains(detail, "user:") {
-		t.Fatalf("misleading or sensitive address in prompt: %q", detail)
+func TestBackupConflictNames(t *testing.T) {
+	// Paths, user info and queries can all carry secrets. Even an address-only
+	// conflict must identify the account without including any URL component.
+	local := config.Default()
+	relay := config.NewOpenAICompatibleService("openai-work")
+	relay.Name, relay.BaseURL = "工作", "https://user:secret@relay.example/secret?key=secret"
+	local.Services = append(local.Services, relay)
+	vision := config.NewOCRService(config.OCROpenAI)
+	vision.Name, vision.BaseURL = "自定义视觉模型", "https://vision.example/secret"
+	local.OCR.Services = []config.OCRService{vision}
+	incoming := local.Clone()
+	incoming.Services.Find(relay.ID).BaseURL = "https://backup.example/secret"
+	incoming.OCR.Services[0].BaseURL = "https://new.example/secret"
+	other := relay
+	other.ID = "openai-another"
+	local.Services = append(local.Services, other)
+	incoming.Services = append(incoming.Services, other)
+	detail := backupConflictPrompt(local, incoming, []string{"deepl", "deeplx", relay.ID, other.ID, vision.ID})
+	for _, name := range []string{"DeepL", "DeepLX", "工作（2）", "文字识别 · 自定义视觉模型"} {
+		if !strings.Contains(detail, name) {
+			t.Fatalf("missing account %q in %q", name, detail)
+		}
 	}
-	s := config.NewOCRService(config.OCROpenAI)
-	s.BaseURL = "https://local.example/v1"
-	local.OCR.Services = []config.OCRService{s}
-	s.BaseURL = "https://backup.example/v1"
-	incoming.OCR.Services = []config.OCRService{s}
-	detail = backupConflictPrompt(local, incoming, []string{"openai", s.ID})
-	if !strings.Contains(detail, "https://relay.example/new") || !strings.Contains(detail, "local.example") || !strings.Contains(detail, "backup.example") {
-		t.Fatalf("missing OCR destinations: %q", detail)
+	if strings.Contains(detail, "example") || strings.Contains(detail, "secret") || strings.Contains(detail, "user:") {
+		t.Fatalf("sensitive address in prompt: %q", detail)
+	}
+}
+
+func TestRestoreOptionalTokenWithChangedEndpoint(t *testing.T) {
+	// Even a query-only address change must not inherit a local optional token.
+	for _, tc := range []struct {
+		token   string
+		replace bool
+	}{{"local", false}, {"", false}, {"", true}} {
+		replace := tc.replace
+		a, store := ocrApp(t)
+		old := a.cfg.Services.Find("deeplx")
+		old.Enabled, old.HasAccount, old.BaseURL = true, true, "https://relay.example/translate?route=local"
+		store.values[keys.DeeplxToken] = "local"
+		incoming := a.cfg.Clone()
+		incoming.Services.Find(old.ID).BaseURL = "https://relay.example/translate?route=backup"
+		sel := config.BackupSelection{Sections: config.BackupServices}
+		data := fullBackup(incoming, nil)
+		if tc.token != "" {
+			data.Credentials = map[string]string{keys.DeeplxToken: tc.token}
+		}
+		_, err := a.commitSettingsBackup(t.Context(), data, sel, nil)
+		var conflicts serviceConflicts
+		if !errors.As(err, &conflicts) || !slices.Equal(conflicts.ids, []string{old.ID}) || len(store.writes) != 0 {
+			t.Fatalf("expected conflict before writes: %v", err)
+		}
+		conflicts.replace = replace
+		if _, err := a.commitSettingsBackup(t.Context(), data, sel, &conflicts); err != nil {
+			t.Fatal(err)
+		}
+		want, key := *old, "local"
+		if replace {
+			want, key = *incoming.Services.Find(old.ID), ""
+		}
+		if *a.cfg.Services.Find(old.ID) != want || store.values[keys.DeeplxToken] != key {
+			t.Fatal("address and optional token were split")
+		}
+		if replace {
+			snapshot, err := a.previousBackup(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := a.undoSettingsBackup(t.Context(), snapshot); err != nil {
+				t.Fatal(err)
+			}
+			if *a.cfg.Services.Find(old.ID) != *old || store.values[keys.DeeplxToken] != "local" {
+				t.Fatal("undo did not restore the whole account")
+			}
+		}
 	}
 }
 
@@ -1122,5 +1155,22 @@ func TestRestoreSnapshotRemovesLaterCredentials(t *testing.T) {
 		if store.values[name] != "" {
 			t.Fatal("removed service left a credential")
 		}
+	}
+}
+
+func TestRestoreTemplateWithoutDestination(t *testing.T) {
+	// A token left in the vault after reinstall must not turn an empty template
+	// into a saved account that fails the next automatic backup.
+	a, store := ocrApp(t)
+	sel := config.BackupSelection{Sections: config.BackupServices}
+	data := fullBackup(config.Default(), map[string]string{keys.DeeplxToken: "detached"})
+	if _, err := a.restoreSettingsBackup(t.Context(), data, sel); err != nil {
+		t.Fatal(err)
+	}
+	if !a.cfg.Services.Find("deeplx").Unconfigured() || store.values[keys.DeeplxToken] != "" {
+		t.Fatal("restored a credential without a destination")
+	}
+	if err := config.SaveBackup(filepath.Join(t.TempDir(), "again.sotto-backup"), a.cfg, sel, nil, "", "test"); err != nil {
+		t.Fatal(err)
 	}
 }

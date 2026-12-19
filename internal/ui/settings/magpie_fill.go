@@ -6,8 +6,9 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"sotto/internal/config"
 	"sotto/internal/keys"
-	"sotto/internal/translate"
+	"sotto/internal/providers/magpie"
 	"sotto/internal/ui/shared"
 )
 
@@ -19,7 +20,7 @@ func magpieName(model string) string {
 }
 
 // A manual model ID is valid even if the gateway omits it from its catalog.
-func magpieDefaults(gateway translate.MagpieGateway, name, model string) (string, string) {
+func magpieDefaults(gateway magpie.Gateway, name, model string) (string, string) {
 	if strings.TrimSpace(model) == "" && len(gateway.Models) == 1 {
 		model = gateway.Models[0]
 	}
@@ -29,22 +30,65 @@ func magpieDefaults(gateway translate.MagpieGateway, name, model string) (string
 	return name, model
 }
 
-func (v *View) fillMagpieService(svc string, gateway translate.MagpieGateway) {
+// Only new OpenAI-compatible drafts can opt into the local gateway.
+// Recheck on click in case a credential was entered after the last render.
+func (d serviceDraft) canUseMagpie(svc string) bool {
+	return config.IsOpenAICompatibleID(svc) && (d.magpie || len(d.credentials) == 0)
+}
+
+func (v *View) fillMagpieService(svc string, gateway magpie.Gateway) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if v.addingService != svc || !v.canEditServiceLocked(svc) {
+	d := v.serviceDrafts[svc]
+	if v.addingService != svc || !v.canEditServiceLocked(svc) || !d.canUseMagpie(svc) {
 		return
 	}
-	d := v.serviceDrafts[svc]
 	base := gateway.CompatibleURL()
 	d.baseURL = &base
 	if !d.magpie {
 		d.magpie = true
 		name, model := magpieDefaults(gateway, draftValue(d.name, ""), draftValue(d.model, ""))
 		d.name, d.model = &name, &model
-		d.credentials = map[string]credentialDraft{keys.OpenAIKeyFor(svc): {value: translate.MagpieClientID}}
+		d.credentials = map[string]credentialDraft{keys.OpenAIKeyFor(svc): {value: magpie.ClientID}}
 	}
 	v.updateServiceDraftLocked(svc, d)
+}
+
+// A manually edited address no longer belongs to the discovered gateway.
+// Drop only the prefilled client ID, preserving a key the user supplied.
+func (draft *serviceDraft) detachMagpie(name string) {
+	if !draft.magpie {
+		return
+	}
+	draft.magpie = false
+	key := keys.OpenAIKeyFor(name)
+	if draft.credentials[key].value == magpie.ClientID {
+		delete(draft.credentials, key)
+	}
+}
+
+func (e ocrEditor) canUseMagpie() bool {
+	return e.edit.Service.Provider == config.OCROpenAI && (e.magpie || e.edit.Credentials[config.OCRSecret] == "")
+}
+
+func (e *ocrEditor) useMagpie(gateway magpie.Gateway) {
+	if !e.canUseMagpie() {
+		return
+	}
+	s := &e.edit.Service
+	s.BaseURL = gateway.CompatibleURL()
+	if !e.magpie {
+		e.magpie = true
+		e.edit.Credentials[config.OCRSecret] = magpie.ClientID
+		s.Name, s.Model = magpieDefaults(gateway, s.Name, s.Model)
+	}
+}
+
+func (e *ocrEditor) detachMagpie() {
+	if e.magpie && e.edit.Credentials[config.OCRSecret] == magpie.ClientID {
+		e.edit.Credentials[config.OCRSecret] = ""
+	}
+	e.magpie = false
 }
 
 // Keep suggestions tied to the endpoint the user accepted, even if a refresh

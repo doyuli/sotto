@@ -1,0 +1,153 @@
+# Adding a translation or online OCR service
+
+For an HTTP translator with an editable URL and optional token, start with [DeepLX](../internal/providers/deeplx). For a fixed cloud OCR service, see [Tencent](../internal/providers/tencent/ocr.go) and [its test](../internal/providers/tencent/ocr_test.go). Add a package with its tests, then import it and add one entry in [builtin.go](../internal/providers/builtin.go). Ordinary services need no changes to settings, keyring, backup or dispatch code.
+
+## Where things live
+
+```text
+internal/
+  service/                 Translation types, prompts, results and scoped credentials
+    recognition/           Online OCR definition, request, connection, result and errors
+  providers/
+    builtin.go             Translations(library) and OCRProviders()
+    deeplx/                provider.go and provider_test.go
+    openai/                translate.go and vision.go, each with its own tests
+    baidu/                 translate.go, ocr.go and tests, including the shared limiter
+    internal/
+      chat/                Messages, HTTP, response limits, activity timers and SSE
+      httpx/               Short requests, URL checks, Retry-After and safe errors
+      langcode/            Only codes shared by multiple protocols
+      ocrwire/             Bounded POST, safe status handling and cloud geometry
+      testhttp/            HTTP fixtures used only by tests
+  translate/               Translation scheduling, connection assembly, progress and chunking
+  dictionarydata/          Bundled English dictionary shared by translation and OCR
+  ocr/                     Crop encoding, probes, engine lifetime and native OCR
+    pipeline/              Platform-independent line geometry and layout
+```
+
+- A **provider** defines a protocol and its capabilities. Keep definitions deterministic and cheap. Reading the catalog must never contact a gateway, open a dictionary or fetch credentials.
+- An **instance** is a saved row with a stable ID. Each [config.Service](../internal/config/config.go) or [config.OCRService](../internal/config/ocr.go) owns its settings. The dispatcher checks the ID and declared provider together before selecting an implementation. Several rows may share one implementation.
+- A **connection** is the effective options and provider-local credentials for one operation. The app coordinates settings and credential reads under `configWriteMu`. [Translation](../internal/translate/connection.go) resolves defaults, mode and instructions once per selected instance and reuses the snapshot across chunks. [OCR](../internal/ocr/online.go) validates the selected service before encoding and rechecks it at credential lookup. Never store a connection on a shared receiver.
+
+Configuration and scheduling both consume the explicit lists in `providers`. That package imports implementations. Implementations depend on [service](../internal/service), [recognition](../internal/service/recognition) and small protocol helpers. Keep those dependencies one-way, including in provider tests. No provider needs an application controller, settings, key store, UI, sibling provider or registry import. Go restricts `providers/internal` to the provider tree.
+
+## Translation walkthrough
+
+Create `internal/providers/<name>/provider.go`. Use a stable ID and a Chinese display label where appropriate. This is [DeepLX's definition](../internal/providers/deeplx/provider.go) with form hints omitted.
+
+```go
+func (Provider) Definition() service.ServiceDefinition {
+    return service.ServiceDefinition{
+        ID: "deeplx", Name: "DeepLX",
+        Address: service.AddressField{
+            Label: "接口地址", Required: true, Resolve: resolveEndpoint,
+        },
+        Credentials: service.CredentialFields{
+            {Name: "token", Label: "Token", Optional: true},
+        },
+    }
+}
+```
+
+1. Implement `Translate(ctx context.Context, req service.Request, conn service.Connection) (service.Result, error)`. Use `req.Text`, `req.SourceLang` and `req.TargetLang`. The dispatcher chooses the cleaned chunk or full original text before calling the provider. Retry selection, preprocessing errors and the original document remain in `translate.Request`.
+2. Put the resolver beside the implementation. DeepLX calls `resolveEndpoint(conn.BaseURL)` for the same validation as the editor. It uses `httpx.ParseURL` for scheme and host checks and supplies `/translate` on an empty or root path. Keep custom proxy paths and escaped segments intact. URLs are ordinary settings data. Warn users when a legacy URL can include credentials and prefer a separate secret field.
+3. Use `http.NewRequestWithContext`, close response bodies, and bound reads. [httpx](../internal/providers/internal/httpx/http.go) provides `Client`, `ReadResponse` (1 MiB), `StatusError`, `CodeError` and cancelable `WaitRetry`. The provider chooses retryable statuses and the attempt limit. Read `conn.Credentials["token"]` and omit the authorization header when empty. Avoid raw response bodies, request URLs and secrets in user-visible errors.
+4. Return `service.Result{Text: text, DetectedLang: code}` and an error when appropriate. Use app language codes for detected language. Unknown detections map to the empty string. The dispatcher assigns the instance ID and task mode. Implement [StreamingTranslator](../internal/service/translation.go) only for streaming, with synchronous cumulative updates and a final result that retains accepted text on failure.
+5. Register the value, for example `deeplx.Provider{}`, in `providers.Translations`. Position determines fresh-install order. Set `EnabledByDefault` only when intended. Existing installations keep their order and append missing built-ins disabled. Leave the frozen v1 migration list unchanged.
+
+Put a local HTTP test in the same package. This example runs in `package deeplx` with `io`, `net/http`, `net/http/httptest`, `testing` and `sotto/internal/service`.
+
+```go
+func TestTokenAndPath(t *testing.T) {
+    server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        if r.URL.Path != "/translate" || r.Header.Get("Authorization") != "Bearer fixture" {
+            t.Error("unexpected route or authorization")
+        }
+        io.WriteString(w, `{"code":200,"data":"你好","source_lang":"EN"}`)
+    }))
+    defer server.Close()
+
+    conn := service.Connection{
+        ServiceOptions: service.ServiceOptions{BaseURL: server.URL},
+        Credentials: service.Credentials{"token": "fixture"},
+    }
+    req := service.Request{Text: "hello", SourceLang: "auto", TargetLang: "zh-HANS"}
+    got, err := (Provider{Client: server.Client()}).Translate(t.Context(), req, conn)
+    if err != nil || got.Text != "你好" || got.DetectedLang != "en" {
+        t.Fatalf("got %+v, err %v", got, err)
+    }
+}
+```
+
+See [provider_test.go](../internal/providers/deeplx/provider_test.go) for the no-token path, query compatibility, authentication errors and retries.
+
+### Multiple instances and prompts
+
+The built-in row uses `ID`. The protocol ID defaults to that ID unless `Provider` overrides it. [OpenAI](../internal/providers/openai/translate.go) uses `openai`, `openai-compatible` and `InstancePrefix: "openai-"`. Supply a unique prefix, `InstanceName`, `InstanceHint` and `InstanceHelp`. Avoid overlaps with other IDs and prefixes, including the reserved `ocr-` namespace. The editor calls `config.NewInstanceID`. A new instance must supply its own editable address. Only the built-in inherits a default URL.
+
+Each row can have its own name, model, credentials, prompts, enabled flag and manual policy. Declare `Defaults`, `Model`, `Instructions` and `Modes` as supported. Use `ModeFilter` for model-dependent restrictions. Translation inherits global preferences only when its local instruction is empty. Other modes use their own instructions. Retries and minimal mode select one instance.
+
+### Shared protocols
+
+- [Chat](../internal/providers/internal/chat) serves OpenAI, SiliconFlow, Zhipu, Index Translate and Magpie. Call `chat.Prepare(req, conn, label, nil)`, optionally set `prompt.MapError` and `prompt.TrimQuotes`, then call `prompt.Complete(ctx, client, endpoint, key, payload, stream, emit)`. The payload supplies the model and vendor options. Chat expands variables once, adds messages and stream flags, handles JSON fallback, SSE, cancellation, idle deadlines and size limits. A business error mapper receives code and type, returns a safe error or nil for HTTP fallback, and never sees the user's display name as a protocol selector.
+- [Index Translate](../internal/providers/indextranslate/provider.go) and [SiliconFlow](../internal/providers/siliconflow/provider.go) supply their own single-message format. Model reasoning controls belong to each provider. The editor and chat share [built-in templates](../internal/service/prompt.go).
+- [languages](../internal/languages) defines app codes and names. Keep provider-specific maps beside the protocol. [langcode](../internal/providers/internal/langcode/languages.go) shares non-regional DeepL source and DeepLX target codes, plus the two Youdao protocols' mappings. DeepL has regional targets and its own usage URL rules. Each service owns its reverse map unless the two protocols agree.
+- Keep state at its intended lifetime. `baidu.New()` shares the process-wide budget. The dictionary receives the runtime MDict library. YoudaoWeb uses `ForRun` to share a session only across one job's sequential chunks. Magpie resolves the local gateway once for that job.
+
+### Local Magpie gateway
+
+The built-in [Magpie translator](../internal/providers/magpie/provider.go) discovers the gateway and selects a model. Minimal mode checks availability before selecting its only result. Long translations reuse the resolved gateway across chunks. Connection tests exercise the streaming path. Keep these scheduling decisions explicit in [connection.go](../internal/translate/connection.go) and [stream.go](../internal/translate/stream.go).
+
+Settings share [discovery state](../internal/ui/settings/magpie.go) across the window. The [setup shortcut](../internal/ui/settings/magpie_fill.go) fills a new OpenAI-compatible translator or vision draft with the local URL, model and client ID. The saved instance uses its own OpenAI-compatible provider and saved endpoint. Editing the draft URL detaches it from discovery and clears the prefilled ID. Other services need no Magpie-specific declaration.
+
+## Online OCR walkthrough
+
+Create `ocr.go` in the vendor package, or create a new package for a new service. Return a [recognition.Provider](../internal/service/recognition/recognition.go) pairing the definition and one function. This is the [Baidu constructor](../internal/providers/baidu/ocr.go) without console and summary metadata.
+
+```go
+func OCR() recognition.Provider {
+    return recognition.Provider{
+        Definition: recognition.Definition{
+            Provider: OCRID, Name: "百度 OCR", ImageLimit: baiduLimit,
+            Credentials: service.CredentialFields{
+                {Name: recognition.OCRAccess, Label: "API Key"},
+                {Name: recognition.OCRSecret, Label: "Secret Key"},
+            },
+        },
+        Recognize: baiduOCR,
+    }
+}
+```
+
+1. Implement `baiduOCR(ctx context.Context, req recognition.Request, conn recognition.Connection) (recognition.Result, error)` or its equivalent. Read the final base64 PNG from `req.PNG`. The connection probe supplies a bundled sample. No provider captures the screen or chooses an engine.
+2. Use `ocrwire.Post` with `conn.Client` to preserve the timeout, redirect policy and bounded JSON response. Supply a signing callback when needed. Tencent and Volcengine use [cloudsign](../internal/cloudsign) for both domains with different actions and credentials. Map operation-specific `ocrwire.Status` values locally and return fixed errors. Check the escaped form size as well as the encoded `ImageLimit` when required.
+3. Use `result.AddLine` for text with geometry and optional confidence. A missing box keeps all lines in provider order. Use `Text` and `PreserveLayout` for formatted vision output. Test with a fake transport as in [Baidu OCR](../internal/providers/baidu/ocr_test.go).
+4. Add `baidu.OCR()` or the new constructor to `providers.OCRProviders`. Fixed services use one `ocr-<provider>` ID. [OpenAI vision](../internal/providers/openai/vision.go) uses generated IDs, an editable model, a prompt, a default URL and `LocalOptional` for a key optional only on loopback. Online OCR has its own destinations, identity checks, selection and credential namespace.
+
+## Credentials, compatibility and recovery
+
+- [CredentialField](../internal/service/credentials.go) is required by default. For an optional field see [Azure](../internal/providers/azure/provider.go) and its `region` header. Declare the field, read its local name and test both values. No key constant or backup branch is required.
+- Keep the stable keyring name `<instance ID>-<field>`. `Service.Definition` returns local names. `config.TranslationDefinition(id)` binds them for the editor. OCR uses `OCRService.CredentialName`. Never rename fields without migration or choose ambiguous suffixes on repeatable providers. Ordinary credentials belong only in the system keyring.
+- The common lifecycle supplies forms, save, enable, delete or reset, credential enumeration, conflict detection, backup, recovery and rollback. A template may be unconfigured. A saved account with missing credentials stays editable. Enabling requires a usable account. Probes can target disabled services. A new account must not inherit detached keys.
+- Settings-only exports omit credentials. Credential exports require encryption. Restore compares whole accounts including addresses, prefers complete accounts, asks about conflicting peers, rechecks pending choices, takes an encrypted local snapshot and clears omitted fields on replacement. The conflict dialog shows names. The separate sending preview warns about destinations. Changing an active OCR endpoint requires explicit reactivation. Test old backups, reset, rollback and undo.
+- Unknown services retain only safe identity and name data. Discard opaque JSON, skip credential enumeration and never execute unknown providers. New option types, identity rules, native engines, lifecycle policies or special operations such as DeepL usage and Magpie discovery may require explicit changes to storage, validation, scheduling and UI.
+- This is a compiled-in Go extension point. Scoped inputs do not sandbox code. Untrusted plugins would need process isolation, permissions and a versioned storage and execution contract.
+
+## Test ownership
+
+- Keep service-specific HTTP payloads, session setup and model behavior beside the implementation. Construct a request and a scoped connection directly. See [YoudaoWeb sessions](../internal/providers/youdaoweb/session_test.go) and [vision requests](../internal/providers/openai/vision_test.go).
+- Check common template expansion and SSE parsing in [chat](../internal/providers/internal/chat). A chat adapter can run [CheckChatPrompts](../internal/providers/internal/testhttp/prompt.go) from its own package. Use the standard message checks or supply a [model-specific assertion](../internal/providers/siliconflow/prompt_test.go). No dispatcher test list needs updating.
+- Use fake translators for [dispatch and chunking](../internal/translate/translate_test.go) and [stream progress](../internal/translate/stream_test.go). Check instance isolation and effective instructions in [connection tests](../internal/translate/connection_test.go). Reserve [integration tests](../internal/translate/integration_test.go) for behavior that needs the real chain, such as canceling the HTTP request or sharing Magpie discovery across chunks. Magpie discovery is an explicit dispatcher exception.
+- Keep [crop timing and layout](../internal/ocr/online_test.go) and engine selection in OCR. Test migration, credential storage, backup, stale results and UI in the modules responsible for them.
+
+## Verification
+
+```sh
+CGO_ENABLED=0 go test ./internal/providers/deeplx -count=1
+CGO_ENABLED=0 go test ./internal/providers/baidu -run 'TestCloudOCR' -count=1
+CGO_ENABLED=0 go test ./internal/providers/internal/chat -count=1
+CGO_ENABLED=0 go test ./... -count=1
+CGO_ENABLED=0 bunx mygo vet .
+```
+
+Follow [project checks](../AGENTS.md) and [desktop verification](../e2e/README.md) with the required opt-ins and disposable accounts.

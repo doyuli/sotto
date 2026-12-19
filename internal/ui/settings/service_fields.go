@@ -1,74 +1,19 @@
 package settings
 
 import (
-	"cmp"
 	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/config"
-	"sotto/internal/keys"
 )
 
-type serviceCredentialField struct {
-	name        string
-	label       string
-	placeholder string
-	optional    bool
-	help        string
-}
-
-var serviceCredentialFields = map[string][]serviceCredentialField{
-	"deepl": {{name: keys.DeeplKey, label: "API Key", placeholder: "免费版以 :fx 结尾"}},
-	"deeplx": {{
-		name:        keys.DeeplxToken,
-		label:       "Token",
-		placeholder: "无鉴权可留空",
-		optional:    true,
-		help:        "推荐在此填写，将加密保存在系统密钥环并作为 Bearer Token 发送",
-	}},
-	"openai":      {{name: keys.OpenAIKey, label: "API Key", placeholder: "sk-…"}},
-	"siliconflow": {{name: keys.SiliconFlowKey, label: "API Key", placeholder: "硅基流动控制台 API Key"}},
-	"zhipu":       {{name: keys.ZhipuKey, label: "API Key", placeholder: "智谱开放平台 API Key"}},
-	"baidu": {
-		{name: keys.BaiduAppID, label: "APP ID", placeholder: "控制台 APP ID"},
-		{name: keys.BaiduKey, label: "密钥", placeholder: "控制台密钥"},
-	},
-	"volcengine": {
-		{name: keys.VolcAccessKey, label: "Access Key ID", placeholder: "AKLT…"},
-		{name: keys.VolcSecretKey, label: "Secret Access Key", placeholder: "控制台生成的密钥"},
-	},
-	"tencent": {
-		{name: keys.TencentSecretID, label: "SecretId", placeholder: "AKID…"},
-		{name: keys.TencentSecretKey, label: "SecretKey", placeholder: "控制台密钥"},
-	},
-	"youdao": {
-		{name: keys.YoudaoAppKey, label: "应用 ID", placeholder: "控制台 appKey"},
-		{name: keys.YoudaoSecret, label: "应用密钥", placeholder: "控制台密钥"},
-	},
-	"azure": {
-		{name: keys.AzureKey, label: "订阅密钥", placeholder: "Key 1 或 Key 2"},
-		{name: keys.AzureRegion, label: "区域", placeholder: "如 eastasia", optional: true, help: "全局资源请留空"},
-	},
-	"magpie":          nil,
-	"google":          nil,
-	"index-translate": nil,
-	"youdaoweb":       nil,
-	"dictionary":      nil,
-}
-
-var serviceNotes = map[string]string{
-	"deeplx":      "接口地址会明文保存在配置文件并随设置备份，请优先使用上方独立的 Token 字段",
-	"siliconflow": "需实名认证，费用及限流以平台为准",
-	"zhipu":       "费用及限流以平台为准",
-	"baidu":       "需开通「通用文本翻译」",
-	"volcengine":  "需开通「机器翻译」并授权 Access Key",
+func credentialFieldsFor(name string) config.CredentialFields {
+	return config.TranslationDefinition(name).Credentials
 }
 
 const consoleCaption = "前往控制台获取凭证"
-
-var defaultServiceSettings = config.Default().Services
 
 // A compatible gateway issues its own keys.
 func officialOpenAIEndpoint(base string) bool {
@@ -83,69 +28,61 @@ func savedBaseURL(saved config.ServiceSettings, svc string) string {
 }
 
 func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc string, saved config.ServiceSettings, draft serviceDraft, stored []string, magpie magpieStatus, locked bool) {
+	def := config.TranslationDefinition(svc)
 	console := svc
-	if svc == "deeplx" {
+	if def.Console == "" {
 		console = ""
-		baseValue := draftValue(draft.baseURL, savedBaseURL(saved, svc))
-		v.renderServiceField(c.Key("baseURL"), p, svc, serviceEditorField{
-			label: "接口地址", help: "留空路径时默认补全 /translate；建议将密钥填在下方 Token 中",
-			placeholder: "http://127.0.0.1:1188/translate", value: baseValue,
-		}, locked, func(value string) { v.editServiceBaseURL(svc, value) })
 	}
-	if config.IsOpenAICompatibleID(svc) {
-		nameValue, baseValue := "", ""
-		opts := saved.OpenAIOptionsFor(svc)
+	opts := saved.Find(svc)
+	if def.InstancePrefix != "" {
+		var name string
 		if opts != nil {
-			nameValue, baseValue = opts.Name, opts.BaseURL
-		}
-		nameValue = draftValue(draft.name, nameValue)
-		builtIn := svc == "openai"
-		namePlaceholder := "OpenAI 兼容"
-		baseHelp := "请填写服务商提供的 OpenAI 兼容接口地址"
-		if builtIn {
-			namePlaceholder = "OpenAI"
-			baseHelp = "留空使用 " + config.DefaultOpenAIBaseURL
+			name = opts.Name
 		}
 		v.renderServiceField(c.Key("name"), p, svc, serviceEditorField{
 			label: "服务名称", optional: true, help: "显示在左侧列表、译文卡片与历史记录中",
-			placeholder: namePlaceholder, value: nameValue,
+			placeholder: def.Name, value: draftValue(draft.name, name),
 		}, locked, func(value string) { v.editServiceName(svc, value) })
-
-		baseValue = draftValue(draft.baseURL, baseValue)
-		console = ""
-		if strings.TrimSpace(baseValue) == "" || officialOpenAIEndpoint(baseValue) {
-			console = "openai"
+	}
+	address := def.Address
+	renderAddress := func() {
+		value := draftValue(draft.baseURL, savedBaseURL(saved, svc))
+		base := serviceEditorField{label: address.Label, optional: !address.Required, help: address.Help, placeholder: address.Placeholder, value: value}
+		if config.IsOpenAICompatibleID(svc) {
+			console = ""
+			if strings.TrimSpace(value) == "" || officialOpenAIEndpoint(value) {
+				console = def.ID
+			}
 		}
-		base := serviceEditorField{
-			label: "Base URL", optional: builtIn, help: baseHelp,
-			placeholder: config.DefaultOpenAIBaseURL, value: baseValue,
-		}
-		if opts == nil && (draft.magpie || len(draft.credentials) == 0) {
+		if opts == nil && draft.canUseMagpie(svc) {
 			v.magpieLink(&base, magpie, draft.magpie, func() { v.fillMagpieService(svc, magpie.gateway) })
 		}
 		v.renderServiceField(c.Key("baseURL"), p, svc, base, locked, func(value string) { v.editServiceBaseURL(svc, value) })
 	}
+	if address.Resolve != nil && !address.AfterCredentials {
+		renderAddress()
+	}
 
 	if svc == "magpie" {
 		v.renderMagpieOptions(c.Key("magpie"), p, saved.MagpieOptions(), draft, magpie, locked)
-	} else if config.IsOpenAICompatibleID(svc) || saved.Model(svc) != nil {
+	} else if def.Model {
 		field := serviceEditorField{label: "模型", value: draftValue(draft.model, saved.ModelName(svc))}
 		if draft.magpie {
 			field.placeholder = "请输入模型 ID"
 			field.models = magpie.modelsFor(draftValue(draft.baseURL, ""))
 		} else {
 			field.optional, field.help = true, "留空恢复默认模型"
-			field.placeholder = cmp.Or(defaultServiceSettings.ModelName(svc), config.DefaultOpenAIModel)
+			field.placeholder = def.Defaults.Model
 		}
 		v.renderServiceField(c.Key("model"), p, svc, field, locked, func(value string) { v.editServiceModel(svc, value) })
 	}
 
-	for i, spec := range credentialFieldsFor(svc) {
-		edit := draft.credentials[spec.name]
+	for i, spec := range def.Credentials {
+		edit := draft.credentials[spec.Name]
 		field := serviceEditorField{
-			credential: spec.name, label: spec.label, optional: spec.optional,
-			help: spec.help, placeholder: spec.placeholder, value: edit.value,
-			stored: slices.Contains(stored, spec.name), remove: edit.remove,
+			credential: spec.Name, label: spec.Label, optional: spec.Optional,
+			help: spec.Help, placeholder: spec.Placeholder, value: edit.value,
+			stored: slices.Contains(stored, spec.Name), remove: edit.remove,
 		}
 		if field.stored {
 			field.placeholder = "已保存，留空保留"
@@ -160,21 +97,16 @@ func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc stri
 			field.link = consoleCaption
 			field.onLink = func() { v.openKeyPageAsync(v.actions.OpenKeyPage, console) }
 		}
-		v.renderServiceField(c.Key(spec.name), p, svc, field, locked, func(value string) {
-			v.editServiceCredential(svc, spec.name, value)
+		v.renderServiceField(c.Key(spec.Name), p, svc, field, locked, func(value string) {
+			v.editServiceCredential(svc, spec.Name, value)
 		})
 	}
 
-	if svc == "deepl" {
-		baseValue := draftValue(draft.baseURL, savedBaseURL(saved, svc))
-		v.renderServiceField(c.Key("baseURL"), p, svc, serviceEditorField{
-			label: "Base URL", optional: true, help: "留空使用 DeepL 官方接口，支持填写代理域名或完整接口地址",
-			placeholder: "https://api-free.deepl.com", value: baseValue,
-		}, locked, func(value string) { v.editServiceBaseURL(svc, value) })
+	if address.Resolve != nil && address.AfterCredentials {
+		renderAddress()
 	}
-
-	if note, ok := serviceNotes[svc]; ok {
-		ui.Text(c, note).FontSize(12).TextColor(p.muted)
+	if def.Note != "" {
+		ui.Text(c, def.Note).FontSize(12).TextColor(p.muted)
 	}
 }
 

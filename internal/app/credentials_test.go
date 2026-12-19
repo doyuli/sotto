@@ -11,6 +11,8 @@ import (
 
 	"sotto/internal/config"
 	"sotto/internal/keys"
+	"sotto/internal/providers/deepl"
+	"sotto/internal/providers/magpie"
 	"sotto/internal/translate"
 	"sotto/internal/ui/bubble"
 	"sotto/internal/ui/settings"
@@ -203,7 +205,7 @@ func TestSaveMagpieServiceOptionsWithoutCredentials(t *testing.T) {
 		t.Fatal("saved an invalid TCP port")
 	}
 	saved, err := config.Load(a.cfgPath)
-	if err != nil || saved.Services.MagpieOptions() != (config.MagpieOptions{Port: 4425, Model: "group/translation"}) ||
+	if err != nil || saved.Services.MagpieOptions() != (magpie.Options{Port: 4425, Model: "group/translation"}) ||
 		saved.Services.Find("openai").ServiceOptions != cfg.Services.Find("openai").ServiceOptions {
 		t.Fatalf("saved services: %+v, err: %v", saved.Services, err)
 	}
@@ -211,7 +213,7 @@ func TestSaveMagpieServiceOptionsWithoutCredentials(t *testing.T) {
 	if _, err := svc.SaveService("magpie", settings.ServiceChanges{Port: &auto, Model: &auto}); err != nil {
 		t.Fatal(err)
 	}
-	if got := a.settings().Services.MagpieOptions(); got != (config.MagpieOptions{}) {
+	if got := a.settings().Services.MagpieOptions(); got != (magpie.Options{}) {
 		t.Fatalf("clearing options did not restore discovery: %+v", got)
 	}
 }
@@ -586,8 +588,8 @@ func TestManualServiceSettingsAndCredentials(t *testing.T) {
 		t.Fatalf("explicit credentials=%v", got)
 	}
 	minimal, err := a.prepareMinimalRequest(t.Context(), "Example")
-	if err != nil || minimal.provider == nil || minimal.provider.Name() != "google" {
-		t.Fatalf("minimal translation: %v, %v", minimal.provider, err)
+	if err != nil || minimal.instance == nil || minimal.instance.ID != "google" {
+		t.Fatalf("minimal translation: %v, %v", minimal.instance, err)
 	}
 	manual = false
 	if _, err := svc.SaveService("openai", settings.ServiceChanges{Manual: &manual}); err != nil {
@@ -636,7 +638,7 @@ func TestDeepLCustomURLAndDeepLXServiceLifecycle(t *testing.T) {
 	if a.settings().Services.Find("deepl").BaseURL != deeplURL {
 		t.Fatalf("deepl BaseURL = %q", a.settings().Services.Find("deepl").BaseURL)
 	}
-	if _, err := svc.DeeplUsage(t.Context()); !errors.Is(err, translate.ErrUsageUnsupported) {
+	if _, err := svc.DeeplUsage(t.Context()); !errors.Is(err, deepl.ErrUsageUnsupported) {
 		t.Fatalf("DeeplUsage err = %v, want ErrUsageUnsupported", err)
 	}
 

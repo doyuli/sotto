@@ -3,41 +3,21 @@ package config
 import (
 	"strings"
 
+	"sotto/internal/service"
 	"sotto/internal/usermessage"
 )
 
-// The zero value is translation, including for services without a prompt editor.
-type PromptMode string
+type PromptMode = service.PromptMode
+type PromptSettings = service.PromptSettings
 
 const (
-	Translate PromptMode = ""
-	Polish    PromptMode = "polish"
-	Summarize PromptMode = "summarize"
-	Custom    PromptMode = "custom"
+	Translate = service.Translate
+	Polish    = service.Polish
+	Summarize = service.Summarize
+	Custom    = service.Custom
 )
 
-type PromptSettings struct {
-	Mode      PromptMode `json:"mode,omitempty"`
-	Translate string     `json:"translate,omitempty"`
-	Polish    string     `json:"polish,omitempty"`
-	Summarize string     `json:"summarize,omitempty"`
-	Custom    string     `json:"custom,omitempty"`
-}
-
-func (p *PromptSettings) ActiveText() *string {
-	switch p.Mode {
-	case Polish:
-		return &p.Polish
-	case Summarize:
-		return &p.Summarize
-	case Custom:
-		return &p.Custom
-	default:
-		return &p.Translate
-	}
-}
-
-func (p *PromptSettings) normalize() {
+func normalizePrompt(p *PromptSettings) {
 	if p.Mode == "translate" {
 		p.Mode = Translate
 	}
@@ -55,14 +35,8 @@ func (s ServiceSettings) PromptFor(id string) PromptSettings {
 }
 
 func SupportsPromptModes(id, model string) bool {
-	if !SupportsTranslationInstructions(id) || id == "index-translate" {
-		return false
-	}
-	if id == "siliconflow" {
-		model = strings.TrimSpace(model)
-		return model != "" && strings.TrimPrefix(model, "Pro/") != DefaultSiliconFlowModel
-	}
-	return true
+	d := translationDefinition(id)
+	return d.Modes && (d.ModeFilter == nil || d.ModeFilter(model))
 }
 
 var ErrEmptyCustomPrompt = usermessage.New("请填写自定义提示词")

@@ -11,9 +11,10 @@ import (
 	"github.com/egoist/mygo"
 
 	"sotto/internal/config"
+	"sotto/internal/service"
 )
 
-// The keyring entries, by service.
+// Stable names used by integrations with existing accounts.
 const (
 	DeeplKey       = "deepl-key"
 	DeeplxToken    = "deeplx-token"
@@ -33,13 +34,6 @@ const (
 	VolcSecretKey    = "volcengine-secret-key"
 )
 
-// Names lists every keyring entry, so the settings page can enumerate them.
-var Names = []string{
-	DeeplKey, DeeplxToken, OpenAIKey, SiliconFlowKey, ZhipuKey, BaiduAppID, BaiduKey,
-	TencentSecretID, TencentSecretKey, YoudaoAppKey, YoudaoSecret, AzureKey, AzureRegion,
-	VolcAccessKey, VolcSecretKey,
-}
-
 // ErrUnavailable distinguishes a temporarily inaccessible keyring from an absent key.
 var ErrUnavailable = errors.New("system credentials unavailable")
 
@@ -55,50 +49,24 @@ func (Store) Set(name, value string) error {
 }
 
 // OpenAIKeyFor returns the keyring entry name for "openai" or a custom OpenAI-compatible ID.
-func OpenAIKeyFor(service string) string {
-	if config.IsOpenAICompatibleID(service) {
-		return service + "-key"
+func OpenAIKeyFor(id string) string {
+	if config.IsOpenAICompatibleID(id) {
+		return service.CredentialName(id, "key")
 	}
 	return ""
-}
-
-// NamesFor returns all built-in keyring entries plus any entries for the given extra services.
-func NamesFor(services ...string) []string {
-	names := slices.Clone(Names)
-	for _, key := range ForServices(services...) {
-		if !slices.Contains(names, key) {
-			names = append(names, key)
-		}
-	}
-	return names
 }
 
 // ForServices includes optional request credentials as well as required ones.
 func ForServices(services ...string) []string {
 	var names []string
-	for _, service := range services {
-		if key := OpenAIKeyFor(service); key != "" {
-			if !slices.Contains(names, key) {
-				names = append(names, key)
-			}
-			continue
-		}
-		for _, name := range serviceKeys[service] {
-			if !slices.Contains(names, name) {
-				names = append(names, name)
+	for _, id := range services {
+		for _, f := range config.TranslationDefinition(id).Credentials {
+			if !slices.Contains(names, f.Name) {
+				names = append(names, f.Name)
 			}
 		}
 	}
 	return names
-}
-
-var serviceKeys = map[string][]string{
-	"deepl":       {DeeplKey},
-	"deeplx":      {DeeplxToken},
-	"siliconflow": {SiliconFlowKey}, "zhipu": {ZhipuKey},
-	"baidu": {BaiduAppID, BaiduKey}, "tencent": {TencentSecretID, TencentSecretKey},
-	"youdao": {YoudaoAppKey, YoudaoSecret}, "azure": {AzureKey, AzureRegion},
-	"volcengine": {VolcAccessKey, VolcSecretKey},
 }
 
 // Snapshot owns the values and read failures for a single operation. Missing
@@ -144,12 +112,9 @@ func snapshot(names []string, read func(string) ([]byte, error)) snapshotData {
 
 // ForOCR returns the secret first, followed by the account ID for signed APIs.
 func ForOCR(s config.OCRService) []string {
-	if !s.Supported() {
-		return nil
-	}
-	names := []string{s.ID + "-secret"}
-	if s.Provider != config.OCROpenAI {
-		names = append(names, s.ID+"-access")
+	var names []string
+	for _, field := range slices.Backward(s.CredentialFields()) {
+		names = append(names, s.CredentialName(field.Name))
 	}
 	return names
 }
@@ -162,6 +127,9 @@ func BackupKeysFor(cfg config.Settings, scope config.BackupScope) BackupKeys {
 	groups := make(BackupKeys)
 	if scope.Has(config.BackupServices) {
 		for _, s := range cfg.Services {
+			if !s.Supported() {
+				continue
+			}
 			for _, name := range ForServices(s.ID) {
 				groups[name] = config.BackupServices
 			}

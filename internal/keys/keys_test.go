@@ -3,6 +3,7 @@ package keys
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo"
@@ -48,8 +49,9 @@ func TestOpenAICompatibleKeys(t *testing.T) {
 	if got := OpenAIKeyFor("google"); got != "" {
 		t.Fatalf("OpenAIKeyFor(google) = %q, want empty", got)
 	}
-	names := NamesFor("openai-abc123", "openai-abc123")
-	if !slices.Equal(names, append(slices.Clone(Names), "openai-abc123-key")) {
+	builtins := config.Default().Services.IDs()
+	names := ForServices(append(builtins, "openai-abc123", "openai-abc123")...)
+	if !slices.Equal(names, append(ForServices(builtins...), "openai-abc123-key")) {
 		t.Fatalf("unexpected keyring entries: %v", names)
 	}
 	// An unfiltered status read must surface failures for custom keys too.
@@ -90,5 +92,61 @@ func TestBackupNamesByFeature(t *testing.T) {
 	}
 	if len(BackupKeysFor(cfg, config.BackupAll&^config.BackupKeyGroups)) != 0 {
 		t.Fatal("preferences export accessed the keyring")
+	}
+}
+
+func TestCredentialOwnership(t *testing.T) {
+	// A reused key name would let deleting or restoring one account change another.
+	cfg := config.Default()
+	for _, d := range config.RepeatableServices() {
+		for range 2 {
+			id := config.NewInstanceID(d.ID)
+			cfg.Services = append(cfg.Services, config.Service{ID: id, Provider: d.Provider})
+		}
+		// Legacy instance IDs may contain hyphens. With fields "api-key" and
+		// "key", instances "work" and "work-api" could share a keyring entry.
+		fields := cfg.Services.Find(d.ID).Definition().Credentials
+		for _, field := range fields {
+			for _, other := range fields {
+				if strings.HasSuffix(field.Name, "-"+other.Name) {
+					t.Fatalf("ambiguous credential names %q and %q", field.Name, other.Name)
+				}
+			}
+		}
+	}
+	for _, d := range config.OCRProviders() {
+		cfg.OCR.Services = append(cfg.OCR.Services, config.NewOCRService(d.Provider))
+		if d.Vision {
+			cfg.OCR.Services = append(cfg.OCR.Services, config.NewOCRService(d.Provider))
+		}
+	}
+	owners := map[string]string{}
+	check := func(id string, names []string) {
+		for _, name := range names {
+			if old, ok := owners[name]; ok || name == "" {
+				t.Fatalf("credential %q shared by %q and %q", name, old, id)
+			}
+			owners[name] = id
+		}
+	}
+	for _, s := range cfg.Services {
+		check(s.ID, ForServices(s.ID))
+	}
+	for _, s := range cfg.OCR.Services {
+		check(s.ID, ForOCR(s))
+	}
+	if len(BackupKeysFor(cfg, config.BackupAll)) != len(owners) {
+		t.Fatal("backup omitted declared credentials")
+	}
+}
+
+func TestMismatchedProviderCannotClaimCredentials(t *testing.T) {
+	// Backup enumeration must not grant a forged row another account's secrets.
+	cfg := config.Settings{
+		Services: config.ServiceSettings{{ID: "openai-work", Provider: "azure"}, {ID: "azure", Provider: "openai-compatible"}},
+		OCR:      config.OCRSettings{Services: []config.OCRService{{ID: "ocr-baidu", Provider: config.OCRTencent}}},
+	}
+	if got := BackupKeysFor(cfg, config.BackupAll); len(got) != 0 {
+		t.Fatalf("claimed entries: %v", got)
 	}
 }

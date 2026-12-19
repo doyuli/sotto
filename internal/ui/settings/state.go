@@ -15,7 +15,7 @@ import (
 	"sotto/internal/hotkey"
 	"sotto/internal/keys"
 	"sotto/internal/mdict"
-	"sotto/internal/translate"
+	"sotto/internal/providers/magpie"
 	"sotto/internal/ui/shared"
 	"sotto/internal/usermessage"
 )
@@ -50,7 +50,7 @@ type Actions struct {
 	SaveOCR                func(OCREdit) error
 	DeleteOCR              func(string) error
 	TestOCR                func(context.Context, OCREdit) error
-	DiscoverMagpie         func(context.Context, int) (translate.MagpieGateway, error)
+	DiscoverMagpie         func(context.Context, int) (magpie.Gateway, error)
 	OpenKeyPage            func(service string) error
 	OpenOCRKeyPage         func(provider string) error
 	DeeplUsage             func(context.Context) (DeeplUsage, error)
@@ -740,33 +740,14 @@ func (v *View) loadDeeplUsageAsync() {
 	}()
 }
 
-func credentialFieldsFor(name string) []serviceCredentialField {
-	if fields, ok := serviceCredentialFields[name]; ok {
-		return fields
-	}
-	if key := keys.OpenAIKeyFor(name); key != "" {
-		return []serviceCredentialField{{name: key, label: "API Key", placeholder: "sk-…"}}
-	}
-	return nil
-}
-
 // Saved custom endpoints stay editable even if their key is removed externally.
 func (v *View) needsServiceSetupLocked(name string) bool {
 	services := v.settings.Services
 	if name == "magpie" {
-		// A failed refresh must leave the current editor and unsaved drafts reachable.
-		if _, dirty := v.serviceDrafts[name]; dirty || v.selectedService == name {
-			return false
-		}
-		return v.magpie.gateway.Port == 0 && !services.IsEnabled(name) &&
-			services.MagpieOptions() == (config.MagpieOptions{}) && services.PromptFor(name) == (config.PromptSettings{})
+		return v.needsMagpieSetupLocked()
 	}
-	if item := services.Find(name); item != nil && item.HasAccount {
-		return false
-	}
-	if config.IsOpenAICompatibleID(name) {
-		configured := services.HasCustomOpenAIOptions() || services.PromptFor("openai") != (config.PromptSettings{}) || services.IsEnabled("openai")
-		if name != "openai" || configured {
+	if item := services.Find(name); item != nil {
+		if item.HasAccount || (config.TranslationDefinition(name).InstancePrefix != "" && !item.Unconfigured()) {
 			return false
 		}
 	}
@@ -774,7 +755,11 @@ func (v *View) needsServiceSetupLocked(name string) bool {
 }
 
 func (v *View) hasServiceCredentialsLocked(name string) bool {
-	return len(credentialFieldsFor(name)) == 0 || slices.Contains(v.credentials.Configured, name)
+	if len(credentialFieldsFor(name)) == 0 {
+		item := v.settings.Services.Find(name)
+		return item != nil && item.ValidateEndpoint() == nil
+	}
+	return slices.Contains(v.credentials.Configured, name)
 }
 
 // Enabled services stay in the list even when a local gateway is temporarily unavailable.
@@ -865,19 +850,19 @@ func (v *View) canDeleteServiceLocked(name string) bool {
 		return false
 	}
 	if name == "magpie" {
-		return v.settings.Services.MagpieOptions() != (config.MagpieOptions{}) || v.settings.Services.PromptFor(name) != (config.PromptSettings{})
+		return hasMagpieSettings(v.settings.Services)
 	}
-	if v.settings.Services.IsOpenAICompatible(name) {
+	if config.TranslationDefinition(name).InstancePrefix != "" {
 		return true
 	}
 	fields := credentialFieldsFor(name)
 	item := v.settings.Services.Find(name)
-	return len(fields) > 0 && ((item != nil && item.HasAccount) || slices.Contains(v.credentials.Configured, name) || v.hasStoredCredentialLocked(fields))
+	return config.TranslationDefinition(name).Resettable() && ((item != nil && item.HasAccount) || slices.Contains(v.credentials.Configured, name) || v.hasStoredCredentialLocked(fields))
 }
 
-func (v *View) hasStoredCredentialLocked(fields []serviceCredentialField) bool {
+func (v *View) hasStoredCredentialLocked(fields config.CredentialFields) bool {
 	for _, field := range fields {
-		if slices.Contains(v.credentials.Stored, field.name) {
+		if slices.Contains(v.credentials.Stored, field.Name) {
 			return true
 		}
 	}
@@ -915,11 +900,11 @@ func changedOption(value, saved string) *string {
 func (v *View) editServiceName(name, value string) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if !v.canEditServiceLocked(name) || !config.IsOpenAICompatibleID(name) {
+	if !v.canEditServiceLocked(name) || config.TranslationDefinition(name).InstancePrefix == "" {
 		return
 	}
 	saved := ""
-	if opts := v.settings.Services.OpenAIOptionsFor(name); opts != nil {
+	if opts := v.settings.Services.Find(name); opts != nil {
 		saved = opts.Name
 	}
 	draft := v.serviceDrafts[name]
@@ -938,13 +923,7 @@ func (v *View) editServiceBaseURL(name, value string) {
 		saved = item.BaseURL
 	}
 	draft := v.serviceDrafts[name]
-	if draft.magpie && config.IsOpenAICompatibleID(name) {
-		draft.magpie = false
-		key := keys.OpenAIKeyFor(name)
-		if draft.credentials[key].value == translate.MagpieClientID {
-			delete(draft.credentials, key)
-		}
-	}
+	draft.detachMagpie(name)
 	draft.baseURL = changedOption(value, saved)
 	v.updateServiceDraftLocked(name, draft)
 }
@@ -958,7 +937,7 @@ func (v *View) editServiceModel(name, value string) {
 	saved := ""
 	if ptr := v.settings.Services.Model(name); ptr != nil {
 		saved = *ptr
-	} else if !config.IsOpenAICompatibleID(name) {
+	} else if !config.TranslationDefinition(name).Model {
 		return
 	}
 	draft := v.serviceDrafts[name]
@@ -1088,14 +1067,16 @@ func (v *View) saveService(name string) {
 	if !v.canEditServiceLocked(name) || !dirty {
 		return
 	}
-	create := v.addingService == name && config.IsOpenAICompatibleID(name) && !v.settings.Services.IsOpenAICompatible(name)
+	create := v.addingService == name && config.IsServiceInstance(name) && v.settings.Services.Find(name) == nil
 	if draft.magpie && strings.TrimSpace(draftValue(draft.model, "")) == "" {
 		v.testStatuses[name] = serviceTestStatus{result: "请选择或输入模型", isError: true}
 		return
 	}
-	if create && strings.TrimSpace(draft.credentials[keys.OpenAIKeyFor(name)].value) == "" {
-		v.testStatuses[name] = serviceTestStatus{result: "请输入 API Key", isError: true}
-		return
+	if create {
+		if field, missing := credentialFieldsFor(name).Missing(func(key string) string { return draft.credentials[key].value }); missing {
+			v.testStatuses[name] = serviceTestStatus{result: "请输入 " + field.Label, isError: true}
+			return
+		}
 	}
 	changes := ServiceChanges{
 		Create: create,
@@ -1204,7 +1185,7 @@ func (v *View) deleteService(name string) {
 		v.mu.Unlock()
 		return
 	}
-	custom := name != "openai" && v.settings.Services.IsOpenAICompatible(name)
+	custom := config.IsServiceInstance(name)
 	if name == "deepl" {
 		v.resetUsageLocked()
 	}

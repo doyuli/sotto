@@ -6,6 +6,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/config"
+	"sotto/internal/providers/dictionary"
+	"sotto/internal/service"
 	"sotto/internal/translate"
 	"sotto/internal/ui/shared"
 )
@@ -85,8 +87,8 @@ func TestDictionaryDoesNotOverrideDetectedLanguage(t *testing.T) {
 	cfg := testBubbleConfig()
 	cfg.Services = cfg.Services.WithEnabled("google", "dictionary", "youdaoweb")
 	cfg.Services = cfg.Services.Reorder(cfg.Services.EnabledIDs()...)
-	request := translate.Request{Text: "Gift", SourceLang: "auto", TargetLang: "zh-HANS"}
-	entry, err := (translate.Dictionary{}).Translate(t.Context(), request, nil, cfg)
+	request := service.Request{Text: "Gift", SourceLang: "auto", TargetLang: "zh-HANS"}
+	entry, err := (dictionary.Provider{}).Translate(t.Context(), request, service.Connection{})
 	if err != nil || entry.Dictionary == nil {
 		t.Fatalf("dictionary lookup = %+v, %v", entry, err)
 	}

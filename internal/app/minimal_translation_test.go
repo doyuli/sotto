@@ -177,17 +177,17 @@ func TestMinimalTranslationOnlyReadsFirstEnabledProvider(t *testing.T) {
 	}}
 	a := &application{cfg: cfg, keys: keyring}
 	got, err := a.prepareMinimalRequest(t.Context(), "测试文本")
-	if err != nil || got.provider == nil || got.provider.Name() != "openai" ||
+	if err != nil || got.instance == nil || got.instance.ID != "openai" ||
 		!slices.Equal(keyring.read, []string{keys.OpenAIKey}) || got.request.TargetLang != "en" {
-		t.Fatalf("provider=%v target=%s credentials=%v err=%v", got.provider, got.request.TargetLang, keyring.read, err)
+		t.Fatalf("provider=%v target=%s credentials=%v err=%v", got.instance, got.request.TargetLang, keyring.read, err)
 	}
 	a.cfg.Services = a.cfg.Services.Reorder("azure", "openai")
 	a.cfg.Translation.TargetLanguage = "ja"
 	keyring.read = nil
 	got, err = a.prepareMinimalRequest(t.Context(), "测试文本")
-	if err != nil || got.provider == nil || got.provider.Name() != "azure" ||
+	if err != nil || got.instance == nil || got.instance.ID != "azure" ||
 		!slices.Equal(keyring.read, []string{keys.AzureKey, keys.AzureRegion}) || got.request.TargetLang != "ja" {
-		t.Fatalf("after settings change: provider=%v target=%s credentials=%v err=%v", got.provider, got.request.TargetLang, keyring.read, err)
+		t.Fatalf("after settings change: provider=%v target=%s credentials=%v err=%v", got.instance, got.request.TargetLang, keyring.read, err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -208,7 +208,7 @@ func TestMinimalTranslationUsesUpdatedEnabledServices(t *testing.T) {
 	a := &application{cfg: current, keys: &unusedKeyring{t: t}}
 
 	provider, _, err := a.pickMinimalProvider(t.Context(), &original)
-	if err != nil || provider == nil || provider.Name() != "youdaoweb" {
+	if err != nil || provider == nil || provider.ID != "youdaoweb" {
 		t.Fatalf("provider = %v, err = %v", provider, err)
 	}
 }
@@ -236,7 +236,7 @@ func TestMinimalTranslationSkipsUnavailableMagpie(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		got, err := a.prepareMinimalRequest(t.Context(), "Hello world")
-		if err == nil && (got.provider == nil || got.provider.Name() != "azure") {
+		if err == nil && (got.instance == nil || got.instance.ID != "azure") {
 			err = errors.New("the enabled fallback was not selected")
 		}
 		done <- err
@@ -275,8 +275,8 @@ func TestMinimalTranslationUsesYoudaoWebAsTranslator(t *testing.T) {
 	a := &application{cfg: cfg, keys: &unusedKeyring{t: t}}
 	minimal, err := a.prepareMinimalRequest(t.Context(), "classical")
 	if err != nil || !minimal.request.TranslationOnly || minimal.request.Text != "classical" ||
-		minimal.provider == nil || minimal.provider.Name() != "youdaoweb" {
-		t.Fatalf("minimal request = %+v, provider = %v, err = %v", minimal.request, minimal.provider, err)
+		minimal.instance == nil || minimal.instance.ID != "youdaoweb" {
+		t.Fatalf("minimal request = %+v, provider = %v, err = %v", minimal.request, minimal.instance, err)
 	}
 }
 
@@ -290,9 +290,9 @@ func TestMinimalTranslationSkipsMissingCredentialsButReportsReadFailures(t *test
 	}}
 	a := &application{cfg: cfg, keys: keyring}
 	got, err := a.prepareMinimalRequest(t.Context(), "Test input")
-	if err != nil || got.provider == nil || got.provider.Name() != "google" ||
+	if err != nil || got.instance == nil || got.instance.ID != "google" ||
 		!slices.Equal(keyring.read, []string{keys.OpenAIKey, keys.BaiduAppID, keys.BaiduKey}) {
-		t.Fatalf("provider=%v credentials=%v err=%v", got.provider, keyring.read, err)
+		t.Fatalf("provider=%v credentials=%v err=%v", got.instance, keyring.read, err)
 	}
 	keyring.failRead = keys.OpenAIKey
 	keyring.read = nil
@@ -439,8 +439,8 @@ func TestMinimalSkipsNonTranslationTasks(t *testing.T) {
 	keyring := &minimalTestKeyring{}
 	a := &application{cfg: cfg, keys: keyring}
 	req, err := a.prepareMinimalRequest(t.Context(), "Hello")
-	if err != nil || req.provider == nil || req.provider.Name() != "google" || len(keyring.read) != 0 {
-		t.Fatalf("provider=%v reads=%v err=%v", req.provider, keyring.read, err)
+	if err != nil || req.instance == nil || req.instance.ID != "google" || len(keyring.read) != 0 {
+		t.Fatalf("provider=%v reads=%v err=%v", req.instance, keyring.read, err)
 	}
 	a.cfg.Services = a.cfg.Services.WithEnabled("openai")
 	if res := a.minimalTranslation(t.Context(), "Hello", func(string) {}); res.Err == "" || len(keyring.read) != 0 {
@@ -456,7 +456,34 @@ func TestMinimalSkipsIncompleteRelay(t *testing.T) {
 	cfg.Services = cfg.Services.WithEnabled(id, "google").Reorder(id, "google")
 	a := &application{cfg: cfg, keys: &unusedKeyring{t}}
 	got, err := a.prepareMinimalRequest(t.Context(), "Test input")
-	if err != nil || got.provider == nil || got.provider.Name() != "google" {
-		t.Fatalf("provider=%v err=%v", got.provider, err)
+	if err != nil || got.instance == nil || got.instance.ID != "google" {
+		t.Fatalf("provider=%v err=%v", got.instance, err)
+	}
+}
+
+func TestMinimalUsesOnlySelectedInstance(t *testing.T) {
+	// Both rows resolve to the same implementation. Running it without the
+	// chosen ID would let the second account overwrite the minimal result.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/first/chat/completions" || r.Header.Get("Authorization") != "Bearer first" {
+			t.Error("wrong account")
+		}
+		io.WriteString(w, `{"choices":[{"message":{"content":"selected"}}]}`)
+	}))
+	defer server.Close()
+	cfg := config.Default()
+	cfg.Services = nil
+	store := &serviceTestKeyring{values: map[string]string{}}
+	for _, name := range []string{"first", "second"} {
+		item := config.NewOpenAICompatibleService("openai-" + name)
+		item.Enabled = true
+		item.BaseURL = server.URL + "/" + name
+		cfg.Services = append(cfg.Services, item)
+		store.values[keys.OpenAIKeyFor(item.ID)] = name
+	}
+	a := &application{cfg: cfg, keys: store}
+	got := a.minimalTranslation(t.Context(), "review", func(string) {})
+	if got.Service != "openai-first" || got.Text != "selected" || got.Err != "" {
+		t.Fatalf("result = %+v", got)
 	}
 }

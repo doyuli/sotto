@@ -5,11 +5,9 @@ package config
 
 import (
 	"cmp"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -18,10 +16,17 @@ import (
 
 	"sotto/internal/languages"
 	"sotto/internal/naming"
+	"sotto/internal/providers/deepl"
+	"sotto/internal/providers/magpie"
+	"sotto/internal/providers/openai"
+	"sotto/internal/providers/siliconflow"
+	"sotto/internal/providers/zhipu"
+	"sotto/internal/service"
 	"sotto/internal/usermessage"
 )
 
-const openAICompatiblePrefix = "openai-"
+const openAICompatiblePrefix = openai.CompatiblePrefix
+const compatibleProvider = openai.CompatibleProvider
 
 // ServiceSettings stores configured instances in card and translation order.
 type ServiceSettings []Service
@@ -39,18 +44,7 @@ type Service struct {
 	ServiceOptions `json:"options,omitempty"`
 }
 
-type ServiceOptions struct {
-	BaseURL string `json:"baseURL,omitempty"`
-	Model   string `json:"model,omitempty"`
-	Port    int    `json:"port,omitzero"`
-}
-
-// MagpieOptions use zero for automatic port discovery and an empty model for
-// automatic selection when the gateway lists a single chat model.
-type MagpieOptions struct {
-	Port  int
-	Model string
-}
+type ServiceOptions = service.ServiceOptions
 
 // Clone isolates editable entries from previously published settings.
 func (s ServiceSettings) Clone() ServiceSettings { return slices.Clone(s) }
@@ -86,7 +80,7 @@ func (s ServiceSettings) EnabledIDs() []string {
 func (s ServiceSettings) ActiveIDs() []string {
 	var ids []string
 	for _, item := range s {
-		if item.Enabled && item.known() {
+		if item.Enabled && item.Supported() {
 			ids = append(ids, item.ID)
 		}
 	}
@@ -104,7 +98,7 @@ func (s Service) RunsFor(only string) bool {
 // RunIDs separates workers from idle cards in display order.
 func (s ServiceSettings) RunIDs(only string) (running, waiting []string) {
 	for _, item := range s {
-		if !item.Enabled || !item.known() {
+		if !item.Enabled || !item.Supported() {
 			continue
 		}
 		if item.RunsFor(only) {
@@ -164,15 +158,15 @@ func (s ServiceSettings) ApplyLayout(layout ServiceSettings) ServiceSettings {
 
 // SupportsCustomBaseURL reports whether service supports editing a custom Base URL.
 func SupportsCustomBaseURL(service string) bool {
-	return IsOpenAICompatibleID(service) || service == "deepl" || service == "deeplx"
+	return translationDefinition(service).Address.Resolve != nil
 }
 
 // IsOpenAICompatibleID reports whether service is the built-in OpenAI ID or a custom instance ID.
 func IsOpenAICompatibleID(service string) bool {
-	return service == "openai" || (strings.HasPrefix(service, openAICompatiblePrefix) && len(service) > len(openAICompatiblePrefix))
+	return translationDefinition(service).Provider == compatibleProvider
 }
 
-func NewOpenAICompatibleID() string { return openAICompatiblePrefix + rand.Text() }
+func NewOpenAICompatibleID() string { return NewInstanceID("openai") }
 
 func (s ServiceSettings) IsOpenAICompatible(id string) bool {
 	return s.OpenAIOptionsFor(id) != nil
@@ -196,27 +190,23 @@ func (s ServiceSettings) OpenAIOptionsFor(id string) *Service {
 	return nil
 }
 
-func (s ServiceSettings) OpenAIName(id string) string {
-	item := s.OpenAIOptionsFor(id)
-	if item == nil {
-		return ""
+func (s Service) DisplayName() string {
+	def := translationDefinition(s.ID)
+	if def.InstancePrefix != "" || def.ID == "" {
+		if name := strings.TrimSpace(s.Name); name != "" {
+			return name
+		}
 	}
-	if name := strings.TrimSpace(item.Name); name != "" {
-		return name
-	}
-	if id == "openai" {
-		return "OpenAI"
-	}
-	return "OpenAI 兼容"
+	return cmp.Or(def.Name, s.ID)
 }
 
-func (s Service) known() bool {
-	return s.Provider == compatibleProvider || slices.Contains(builtinServiceOrder, s.ID)
+func (s Service) Supported() bool {
+	return translationDefinition(s.ID).Provider == s.Provider && s.Provider != ""
 }
 
 func (s ServiceSettings) KnowsService(id string) bool {
 	item := s.Find(id)
-	return item != nil && item.known()
+	return item != nil && item.Supported()
 }
 
 func (s ServiceSettings) Model(id string) *string {
@@ -227,22 +217,21 @@ func (item *Service) modelField() *string {
 	if item == nil {
 		return nil
 	}
-	switch item.Provider {
-	case compatibleProvider, "magpie", "siliconflow", "zhipu":
+	if translationDefinition(item.ID).Model {
 		return &item.Model
 	}
 	return nil
 }
 
-func (s ServiceSettings) MagpieOptions() MagpieOptions {
+func (s ServiceSettings) MagpieOptions() magpie.Options {
 	if item := s.Find("magpie"); item != nil {
-		return MagpieOptions{Port: item.Port, Model: item.Model}
+		return magpie.Options{Port: item.Port, Model: item.Model}
 	}
-	return MagpieOptions{}
+	return magpie.Options{}
 }
 
 func SupportsTranslationInstructions(id string) bool {
-	return IsOpenAICompatibleID(id) || id == "magpie" || id == "siliconflow" || id == "zhipu" || id == "index-translate"
+	return translationDefinition(id).Instructions
 }
 
 func (s Settings) TranslationInstructionsFor(id string) string {
@@ -257,10 +246,9 @@ func (s Settings) TranslationInstructionsFor(id string) string {
 }
 
 const (
-	DefaultOpenAIBaseURL    = "https://api.openai.com/v1"
-	DefaultOpenAIModel      = "gpt-4o-mini"
-	DefaultSiliconFlowModel = "tencent/Hunyuan-MT-7B"
-	DefaultZhipuModel       = "glm-4.7-flash"
+	DefaultOpenAIBaseURL    = openai.DefaultBaseURL
+	DefaultSiliconFlowModel = siliconflow.DefaultModel
+	DefaultZhipuModel       = zhipu.DefaultModel
 )
 
 // HotkeySettings use platform modifier names in accelerator syntax. An empty
@@ -447,39 +435,18 @@ func NormalizeBodyFontSize(size int) int {
 	return max(MinBodyFontSize, min(MaxBodyFontSize, size))
 }
 
-// Extend the current catalog here without changing the legacy migration defaults.
-var builtinServiceOrder = func() []string {
-	order := slices.Clone(initialServiceOrder)
-	if i := slices.Index(order, "deepl"); i >= 0 {
-		return slices.Insert(order, i+1, "deeplx")
-	}
-	return append(order, "deeplx")
-}()
-
-func defaultService(id string) Service {
-	item := Service{ID: id, Provider: id}
-	switch id {
-	case "openai":
-		item.Provider = compatibleProvider
-		item.BaseURL, item.Model = DefaultOpenAIBaseURL, DefaultOpenAIModel
-	case "siliconflow":
-		item.Model = DefaultSiliconFlowModel
-	case "zhipu":
-		item.Model = DefaultZhipuModel
-	}
-	return item
-}
-
 // An untouched built-in account is present in settings.json even before
 // the user adds it. It should not become a missing-key repair task.
-func (s Service) Unconfigured() bool { return s == defaultService(s.ID) }
+func (s Service) Unconfigured() bool {
+	return translationDefinition(s.ID).ID == s.ID && s == defaultService(s.ID)
+}
 
 // Default returns the settings a fresh install starts with.
 func Default() Settings {
 	services := make(ServiceSettings, 0, len(builtinServiceOrder))
 	for _, id := range builtinServiceOrder {
 		item := defaultService(id)
-		item.Enabled = id == "index-translate" || id == "youdaoweb"
+		item.Enabled = translationDefinition(id).EnabledByDefault
 		services = append(services, item)
 	}
 	return Settings{
@@ -618,22 +585,21 @@ func (s *Settings) normalizeFields() {
 	s.Services = s.Services.Clone()
 	for i := range s.Services {
 		item := &s.Services[i]
-		if item.Provider == compatibleProvider {
+		d := translationDefinition(item.ID)
+		if d.InstancePrefix != "" {
 			item.Name = strings.TrimSpace(item.Name)
-			item.BaseURL = item.openAIBaseURL()
-			item.Model = cmp.Or(strings.TrimSpace(item.Model), DefaultOpenAIModel)
-		} else {
-			if item.ID == "deepl" || item.ID == "deeplx" {
-				item.BaseURL = strings.TrimSpace(item.BaseURL)
-			}
-			if model := item.modelField(); model != nil {
-				*model = cmp.Or(strings.TrimSpace(*model), defaultService(item.ID).Model)
-			}
 		}
-		if item.Provider == "magpie" && (item.Port < 0 || item.Port > 65535) {
-			item.Port = 0
+		effective := d.EffectiveOptions(item.ServiceOptions)
+		if d.Address.Resolve != nil {
+			item.BaseURL = effective.BaseURL
 		}
-		item.Prompt.normalize()
+		if d.Model {
+			item.Model = effective.Model
+		}
+		if d.Port {
+			item.Port = effective.Port
+		}
+		normalizePrompt(&item.Prompt)
 	}
 	s.normalizePreferences()
 }
@@ -681,153 +647,14 @@ func validFormats(formats []string) []string {
 	return out
 }
 
-// Only the built-in service has an implicit destination.
-func (s Service) openAIBaseURL() string {
-	base := strings.TrimSpace(s.BaseURL)
-	if base == "" && s.ID == "openai" {
-		return DefaultOpenAIBaseURL
-	}
-	return base
-}
-
-func parseHTTPURL(raw string) (*url.URL, error) {
-	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return nil, usermessage.New("服务地址格式有误，请检查服务设置")
-	}
-	return u, nil
-}
-
-// OpenAIEndpoint resolves the same destination for the editor, provider
-// selection and requests. Callers can append the API path to their own URL.
-func (s Service) OpenAIEndpoint() (*url.URL, error) {
-	base := s.openAIBaseURL()
-	if base == "" {
-		return nil, usermessage.New("请填写自定义服务的 Base URL")
-	}
-	return parseHTTPURL(base)
-}
-
-// DeepLEndpoint resolves the DeepL translate endpoint, falling back to the
-// official free or pro host when BaseURL is empty.
-func (s Service) DeepLEndpoint(pro bool) (*url.URL, error) {
-	u, _, err := s.deepLEndpoint(pro, false)
-	return u, err
-}
-
-// DeepLUsageEndpoint resolves the DeepL usage endpoint when the configured
-// BaseURL uses the official host or a /v2-compatible path.
-func (s Service) DeepLUsageEndpoint(pro bool) (*url.URL, bool) {
-	u, ok, err := s.deepLEndpoint(pro, true)
-	if err != nil || !ok {
-		return nil, false
-	}
-	return u, true
-}
-
-func (s Service) deepLEndpoint(pro, usage bool) (*url.URL, bool, error) {
-	base := strings.TrimSpace(s.BaseURL)
-	if base == "" {
-		host := "https://api-free.deepl.com"
-		if pro {
-			host = "https://api.deepl.com"
-		}
-		u, err := url.Parse(host)
-		if err != nil {
-			return nil, false, err
-		}
-		u.Path = "/v2/translate"
-		if usage {
-			u.Path = "/v2/usage"
-		}
-		return u, true, nil
-	}
-	u, err := parseHTTPURL(base)
-	if err != nil {
-		return nil, false, err
-	}
-	// Keep custom proxy paths verbatim, including percent-encoded segments and slashes.
-	escapedPath, trailingSlash := strings.CutSuffix(u.EscapedPath(), "/")
-	trimmedPath := u.Path
-	if trailingSlash {
-		trimmedPath = strings.TrimSuffix(trimmedPath, "/")
-	}
-	switch {
-	case escapedPath == "":
-		u.Path = "/v2/translate"
-		if usage {
-			u.Path = "/v2/usage"
-		}
-		u.RawPath = ""
-		return u, true, nil
-	case strings.HasSuffix(escapedPath, "/v2"):
-		suffix := "/translate"
-		if usage {
-			suffix = "/usage"
-		}
-		u.Path = trimmedPath + suffix
-		u.RawPath = escapedPath + suffix
-		return u, true, nil
-	case strings.HasSuffix(escapedPath, "/v2/translate"):
-		if usage {
-			u.Path = strings.TrimSuffix(trimmedPath, "/translate") + "/usage"
-			u.RawPath = strings.TrimSuffix(escapedPath, "/translate") + "/usage"
-		} else {
-			u.Path = trimmedPath
-			u.RawPath = escapedPath
-		}
-		return u, true, nil
-	default:
-		if usage {
-			return nil, false, nil
-		}
-		return u, false, nil
-	}
-}
-
 // SupportsDeepLUsage reports whether the configured DeepL endpoint supports /v2/usage.
 func (s ServiceSettings) SupportsDeepLUsage() bool {
 	item := s.Find("deepl")
 	if item == nil {
 		return true
 	}
-	_, ok := item.DeepLUsageEndpoint(false)
+	_, ok := deepl.UsageEndpoint(item.BaseURL, false)
 	return ok
-}
-
-// DeepLXEndpoint resolves the DeepLX request URL, defaulting empty/root paths to /translate.
-func (s Service) DeepLXEndpoint() (*url.URL, error) {
-	base := strings.TrimSpace(s.BaseURL)
-	if base == "" {
-		return nil, usermessage.New("请填写 DeepLX 的接口地址")
-	}
-	u, err := parseHTTPURL(base)
-	if err != nil {
-		return nil, err
-	}
-	if u.Path == "" || u.Path == "/" {
-		u.Path = "/translate"
-		u.RawPath = ""
-	}
-	return u, nil
-}
-
-// OpenAIChatEndpoint resolves the final chat request URL; restore compares
-// it to describe endpoint changes in conflict prompts.
-func (s Service) OpenAIChatEndpoint() (*url.URL, error) {
-	endpoint, err := s.OpenAIEndpoint()
-	if err != nil {
-		return nil, err
-	}
-	// Keep custom proxy paths verbatim, including escaped and repeated slashes.
-	const completionsPath = "/chat/completions"
-	escapedPath, trailingSlash := strings.CutSuffix(endpoint.EscapedPath(), "/")
-	if trailingSlash {
-		endpoint.Path = strings.TrimSuffix(endpoint.Path, "/")
-	}
-	endpoint.Path += completionsPath
-	endpoint.RawPath = escapedPath + completionsPath
-	return endpoint, nil
 }
 
 func NewOpenAICompatibleService(id string) Service {
@@ -840,7 +667,7 @@ func (s *ServiceSettings) RemoveOrReset(id string) {
 		if item.ID != id {
 			continue
 		}
-		if id != "openai" && item.Provider == compatibleProvider {
+		if IsServiceInstance(id) {
 			*s = slices.Delete(*s, i, i+1)
 		} else {
 			(*s)[i] = defaultService(id)
@@ -854,9 +681,4 @@ func (s ServiceSettings) ModelName(id string) string {
 		return *model
 	}
 	return ""
-}
-
-func (s ServiceSettings) HasCustomOpenAIOptions() bool {
-	item := s.OpenAIOptionsFor("openai")
-	return item != nil && (item.Name != "" || item.ServiceOptions != defaultService("openai").ServiceOptions)
 }

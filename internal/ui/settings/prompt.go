@@ -8,7 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/config"
-	"sotto/internal/translate"
+	"sotto/internal/service"
 	"sotto/internal/ui/shared"
 	"sotto/internal/usermessage"
 )
@@ -75,7 +75,7 @@ func (v *View) renderPrompt(c *ui.Context, p settingsPalette, id string, saved c
 				prompt.Mode = modes[index]
 				v.editServicePrompt(id, prompt)
 			}
-		} else if id == "siliconflow" {
+		} else if config.TranslationDefinition(id).ModeFilter != nil {
 			ui.Text(c, "当前模型仅支持翻译，换用通用对话模型可选择其他模式").FontSize(12).TextColor(p.muted)
 		}
 		title, help := "自定义翻译指令", "仅对当前服务生效，留空沿用默认设置"
@@ -151,7 +151,7 @@ func promptTemplateMenu(c *ui.Context, p settingsPalette, open *bool, locked boo
 			}
 			item.Children(func() { ui.Text(c, label).FontSize(13).TextColor(p.fg).SingleLine() })
 			if item.Clicked() {
-				template = translate.BuiltinTemplate(mode)
+				template = service.BuiltinTemplate(mode)
 			}
 		}
 	})

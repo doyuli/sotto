@@ -42,7 +42,7 @@ func TestSettingsMigrationWritesOnce(t *testing.T) {
 			got.Hotkeys.Panel != "" || !reflect.DeepEqual(got.History, (HistorySettings{})) ||
 			!slices.Equal(services.EnabledIDs(), []string{"openai-custom", "google"}) ||
 			got.TranslationInstructionsFor("openai") != "legacy" || got.TranslationInstructionsFor("openai-custom") != "override" ||
-			got.Translation.Instructions != "global" || services.OpenAIName("openai-custom") != "Relay" {
+			got.Translation.Instructions != "global" || services.Find("openai-custom").DisplayName() != "Relay" {
 			t.Fatalf("lost migrated preferences: %+v", got)
 		}
 		raw, err := os.ReadFile(path)

@@ -4,19 +4,21 @@ import (
 	"errors"
 	"unicode"
 	"unicode/utf8"
+
+	"sotto/internal/service"
 )
 
 // A desktop selection may contain a whole document. Bound the entire job,
 // independently of provider-specific per-request limits and service fan-out.
 const MaxInputRunes = 18000
-const maxResultBytes = 256 << 10
+const maxResultBytes = service.MaxResultBytes
 
 // Shared chunks also fit Baidu's 6000-byte text limit for four-byte characters.
 const maxChunkRunes = 1800
 const maxChunkBytes = 6000
 
 var ErrInputLimit = errors.New("translation input exceeds budget")
-var ErrResultLimit = errors.New("translation result exceeds budget")
+var ErrResultLimit = service.ErrResultLimit
 var ErrEmptySource = errors.New("translation source is empty after cleanup")
 
 func ValidateInput(text string) error {

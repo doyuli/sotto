@@ -2,6 +2,7 @@ package translate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -9,6 +10,8 @@ import (
 	"testing"
 
 	"sotto/internal/config"
+	"sotto/internal/keys"
+	"sotto/internal/service"
 )
 
 // fakeTranslator reports a canned result, possibly after an error.
@@ -18,13 +21,11 @@ type fakeTranslator struct {
 	err  error
 }
 
-func (f fakeTranslator) Name() string { return f.name }
-
-func (f fakeTranslator) Available(k KeyStore, _ config.Settings) bool {
-	return k.Get(f.name) != ""
+func (f fakeTranslator) Definition() config.ServiceDefinition {
+	return config.TranslationDefinition(f.name)
 }
 
-func (f fakeTranslator) Translate(context.Context, Request, KeyStore, config.Settings) (Result, error) {
+func (f fakeTranslator) Translate(context.Context, service.Request, service.Connection) (Result, error) {
 	if f.err != nil {
 		return Result{}, f.err
 	}
@@ -32,19 +33,17 @@ func (f fakeTranslator) Translate(context.Context, Request, KeyStore, config.Set
 }
 
 func TestRunFanOut(t *testing.T) {
-	all := []Translator{
-		fakeTranslator{name: "a", res: Result{Service: "a", Text: "甲"}},
-		fakeTranslator{name: "b", res: Result{Service: "b", Text: "乙"}},
-		fakeTranslator{name: "c", res: Result{Service: "c"}, err: ErrQuota},
-		fakeTranslator{name: "off", res: Result{Service: "off", Text: "不应出现"}},
+	all := []service.Translator{
+		fakeTranslator{name: "google", res: Result{Service: "google", Text: "甲"}},
+		fakeTranslator{name: "index-translate", res: Result{Service: "index-translate", Text: "乙"}},
+		fakeTranslator{name: "youdaoweb", res: Result{Service: "youdaoweb"}, err: service.ErrQuota},
+		fakeTranslator{name: "magpie", res: Result{Service: "magpie", Text: "不应出现"}},
 	}
 	cfg := config.Default()
-	cfg.Services = config.ServiceSettings{{ID: "b", Enabled: true}, {ID: "a", Enabled: true}, {ID: "c", Enabled: true}, {ID: "off"}}
-	k := fakeKeys{"a": "1", "b": "2", "c": "3"} // "off" has no key: unavailable
-
+	cfg.Services = cfg.Services.WithEnabled("index-translate", "google", "youdaoweb")
 	var mu sync.Mutex
 	var got []Result
-	RunWith(context.Background(), all, cfg, k, Request{Text: "x", TargetLang: "en"}, func(res Result) {
+	RunWith(context.Background(), all, cfg, nil, Request{Text: "x", TargetLang: "en"}, func(res Result) {
 		mu.Lock()
 		got = append(got, res)
 		mu.Unlock()
@@ -52,16 +51,10 @@ func TestRunFanOut(t *testing.T) {
 	if len(got) != 3 {
 		t.Fatalf("results = %v, want 3", got)
 	}
-	// Results arrive in completion order, so only the set is fixed here;
-	// the card order itself is TestRunTranslatorsFollowSettingsOrder's.
-	var names []string
-	for _, r := range got {
-		names = append(names, r.Service)
-	}
 	// The quota error becomes a user-facing message on its card.
 	var c Result
 	for _, r := range got {
-		if r.Service == "c" {
+		if r.Service == "youdaoweb" {
 			c = r
 		}
 	}
@@ -71,28 +64,28 @@ func TestRunFanOut(t *testing.T) {
 }
 
 func TestRunAllEnabled(t *testing.T) {
-	all := []Translator{fakeTranslator{name: "a", res: Result{Service: "a", Text: "甲"}}}
+	all := []service.Translator{fakeTranslator{name: "google", res: Result{Service: "google", Text: "甲"}}}
 	cfg := config.Default()
-	cfg.Services = config.ServiceSettings{{ID: "a", Enabled: true}}
+	cfg.Services = cfg.Services.WithEnabled("google")
 	var count int
-	RunWith(context.Background(), all, cfg, fakeKeys{"a": "1"}, Request{TargetLang: "en"}, func(Result) { count++ })
+	RunWith(context.Background(), all, cfg, nil, Request{TargetLang: "en"}, func(Result) { count++ })
 	if count != 1 {
 		t.Errorf("count = %d, want 1", count)
 	}
 }
 
 func TestRunTranslatorsFollowSettingsOrder(t *testing.T) {
-	all := []Translator{
-		fakeTranslator{name: "a"},
-		fakeTranslator{name: "b"},
-		fakeTranslator{name: "c"},
+	all := []service.Translator{
+		fakeTranslator{name: "google"},
+		fakeTranslator{name: "index-translate"},
+		fakeTranslator{name: "youdaoweb"},
 	}
-	got := runTranslators(all, config.ServiceSettings{{ID: "c", Enabled: true}, {ID: "a", Enabled: true}, {ID: "b"}}, "")
+	got := runTranslators(all, config.Default().Services.WithEnabled("youdaoweb", "google").Reorder("youdaoweb", "google"), "")
 	var names []string
 	for _, t := range got {
-		names = append(names, t.Name())
+		names = append(names, t.ID)
 	}
-	if !reflect.DeepEqual(names, []string{"c", "a"}) {
+	if !reflect.DeepEqual(names, []string{"youdaoweb", "google"}) {
 		t.Errorf("order = %v", names)
 	}
 }
@@ -103,41 +96,22 @@ type recordingTranslator struct {
 	texts []string
 }
 
-func (r *recordingTranslator) Name() string { return r.name }
+func (r *recordingTranslator) Definition() config.ServiceDefinition {
+	return config.TranslationDefinition(r.name)
+}
 
-func (r *recordingTranslator) Available(KeyStore, config.Settings) bool { return true }
-
-func (r *recordingTranslator) Translate(_ context.Context, req Request, _ KeyStore, _ config.Settings) (Result, error) {
+func (r *recordingTranslator) Translate(_ context.Context, req service.Request, _ service.Connection) (Result, error) {
 	r.texts = append(r.texts, req.Text)
 	return Result{Service: r.name, Text: "[" + req.Text + "]"}, nil
 }
 
-func TestSplitLongText(t *testing.T) {
-	text := strings.Repeat("这是第一句。", 500) // 3000 runes
-	parts := splitLongText(text)
-	if len(parts) < 2 {
-		t.Fatalf("split into %d parts, want more than one", len(parts))
-	}
-	if got := strings.Join(parts, ""); got != text {
-		t.Error("split lost or reordered text")
-	}
-	for _, p := range parts {
-		if n := len([]rune(p)); n > maxChunkRunes {
-			t.Errorf("part has %d runes, over the %d limit", n, maxChunkRunes)
-		}
-	}
-	if got := splitLongText("hello"); len(got) != 1 || got[0] != "hello" {
-		t.Errorf("short text = %q, want it whole", got)
-	}
-}
-
 func TestRunWithMergesChunks(t *testing.T) {
 	text := strings.Repeat("这是一个很长的段落。", 300) // 3000 runes
-	rec := &recordingTranslator{name: "x"}
+	rec := &recordingTranslator{name: "google"}
 	cfg := config.Default()
-	cfg.Services = config.ServiceSettings{{ID: rec.Name(), Enabled: true}}
+	cfg.Services = cfg.Services.WithEnabled(rec.name)
 	var res Result
-	RunWith(context.Background(), []Translator{rec}, cfg, fakeKeys{}, Request{Text: text, TargetLang: "en"}, func(r Result) { res = r })
+	RunWith(context.Background(), []service.Translator{rec}, cfg, fakeKeys{}, Request{Text: text, TargetLang: "en"}, func(r Result) { res = r })
 	if res.Err != "" || res.Streaming {
 		t.Fatalf("terminal result = %+v", res)
 	}
@@ -147,32 +121,8 @@ func TestRunWithMergesChunks(t *testing.T) {
 	if got := strings.Join(rec.texts, ""); got != text {
 		t.Error("chunks lost or reordered text")
 	}
-	if res.Service != "x" || !strings.Contains(res.Text, "这是一个很长的段落") {
+	if res.Service != rec.name || !strings.Contains(res.Text, "这是一个很长的段落") {
 		t.Errorf("merged result = %+v", res)
-	}
-}
-
-func TestPreparePartsUTF8ByteLimit(t *testing.T) {
-	// A chunk of supplementary characters can fit the rune budget but exceed 6000 bytes.
-	const byteLimit = 6000
-	for _, tc := range []struct {
-		name, text, first string
-	}{
-		{"exact limit", strings.Repeat("𠮷", 1500), strings.Repeat("𠮷", 1500)},
-		{"crossing limit", strings.Repeat("𠮷", 1499) + "字😀", strings.Repeat("𠮷", 1499) + "字"},
-		{"prefer punctuation", strings.Repeat("😀", 1490) + "。" + strings.Repeat("𠮷", 12), strings.Repeat("😀", 1490) + "。"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			parts, err := prepareParts(tc.text)
-			if err != nil || len(parts) == 0 || parts[0] != tc.first || strings.Join(parts, "") != tc.text {
-				t.Fatalf("incorrect split into %d parts: %v", len(parts), err)
-			}
-			for _, part := range parts {
-				if len(part) == 0 || len(part) > byteLimit {
-					t.Errorf("chunk has %d bytes", len(part))
-				}
-			}
-		})
 	}
 }
 
@@ -181,8 +131,8 @@ func TestUserMessage(t *testing.T) {
 		err  error
 		want string
 	}{
-		{ErrQuota, "本月额度已用完"},
-		{ErrAuth, "凭证无效，请检查设置"},
+		{service.ErrQuota, "本月额度已用完"},
+		{service.ErrAuth, "凭证无效，请检查设置"},
 		{ErrNotConfigured, "未配置"},
 		{fmt.Errorf("boom"), "boom"},
 	}
@@ -190,42 +140,6 @@ func TestUserMessage(t *testing.T) {
 		if got := UserMessage(tt.err); got != tt.want {
 			t.Errorf("UserMessage(%v) = %q, want %q", tt.err, got, tt.want)
 		}
-	}
-}
-
-func TestLanguageMapping(t *testing.T) {
-	for _, code := range []string{"zh-HANS", "en", "ja", "ko", "fr", "de", "ru", "es", "pt", "it"} {
-		for _, service := range []string{"deepl", "baidu", "google"} {
-			if _, ok := mapLanguage(service, code); !ok {
-				t.Errorf("%s has no mapping for %s", service, code)
-			}
-		}
-		if englishName(code) == "" {
-			t.Errorf("no English name for %s", code)
-		}
-	}
-	if v, _ := mapLanguage("deepl", "zh-HANS"); v != "ZH-HANS" {
-		t.Errorf("deepl zh = %q", v)
-	}
-	if v, _ := mapLanguage("baidu", "ja"); v != "jp" {
-		t.Errorf("baidu ja = %q", v)
-	}
-	if v, _ := mapLanguage("google", "zh-HANS"); v != "zh-CN" {
-		t.Errorf("google zh = %q", v)
-	}
-	// Detected languages map back.
-	for _, tt := range []struct{ service, in, want string }{
-		{"deepl", "EN", "en"},
-		{"deepl", "ZH", "zh-HANS"},
-		{"baidu", "jp", "ja"},
-		{"google", "zh-CN", "zh-HANS"},
-	} {
-		if got := fromDetected(tt.service, tt.in); got != tt.want {
-			t.Errorf("fromDetected(%s, %s) = %q, want %q", tt.service, tt.in, got, tt.want)
-		}
-	}
-	if got := fromDetected("deepl", "XX"); got != "" {
-		t.Errorf("unknown detected language should map to empty, got %q", got)
 	}
 }
 
@@ -238,7 +152,7 @@ func TestFanOutPreservesWholeDocument(t *testing.T) {
 	google, summary, polish := &recordingTranslator{name: "google"}, &recordingTranslator{name: "openai"}, &recordingTranslator{name: "zhipu"}
 	original := strings.Repeat("## Paragraph\n", 500)
 	cleaned := strings.Repeat("Paragraph ", 500)
-	RunWith(t.Context(), []Translator{google, summary, polish}, cfg, nil, Request{Text: cleaned, Original: original}, func(Result) {})
+	RunWith(t.Context(), []service.Translator{google, summary, polish}, cfg, fakeKeys{keys.OpenAIKey: "test", keys.ZhipuKey: "test"}, Request{Text: cleaned, Original: original}, func(Result) {})
 	if len(google.texts) < 2 || strings.Join(google.texts, "") != cleaned || !reflect.DeepEqual(summary.texts, []string{original}) || !reflect.DeepEqual(polish.texts, summary.texts) {
 		t.Fatalf("requests: %d %d %d", len(google.texts), len(summary.texts), len(polish.texts))
 	}
@@ -253,7 +167,7 @@ func TestFanOutIsolatesInputErrors(t *testing.T) {
 	req := Request{Original: "  ---\n", TranslationErr: ErrEmptySource}
 	var mu sync.Mutex
 	got := make(map[string]Result)
-	RunWith(t.Context(), []Translator{google, summary}, cfg, nil, req, func(r Result) {
+	RunWith(t.Context(), []service.Translator{google, summary}, cfg, fakeKeys{keys.OpenAIKey: "test", keys.ZhipuKey: "test"}, req, func(r Result) {
 		mu.Lock()
 		got[r.Service] = r
 		mu.Unlock()
@@ -269,7 +183,7 @@ func TestFanOutIsolatesInputErrors(t *testing.T) {
 	summary.texts = nil
 	req = Request{Text: "short", Original: strings.Repeat("x", MaxInputRunes+1)}
 	var result Result
-	RunWith(t.Context(), []Translator{summary}, cfg, nil, req, func(r Result) { result = r })
+	RunWith(t.Context(), []service.Translator{summary}, cfg, fakeKeys{keys.OpenAIKey: "test", keys.ZhipuKey: "test"}, req, func(r Result) { result = r })
 	if len(summary.texts) != 0 || result.Mode != config.Summarize || result.Err != UserMessage(ErrInputLimit) {
 		t.Fatalf("summary: %v, requests: %d", result.Err, len(summary.texts))
 	}
@@ -283,7 +197,7 @@ func TestManualServiceDispatch(t *testing.T) {
 	cfg.Services.Find("openai").Manual = true
 	summary, google := &recordingTranslator{name: "openai"}, &recordingTranslator{name: "google"}
 	run := func(only string) {
-		RunWith(t.Context(), []Translator{summary, google}, cfg, nil, Request{OnlyService: only, Text: "clean", Original: "  original"}, func(Result) {})
+		RunWith(t.Context(), []service.Translator{summary, google}, cfg, fakeKeys{keys.OpenAIKey: "test", keys.ZhipuKey: "test"}, Request{OnlyService: only, Text: "clean", Original: "  original"}, func(Result) {})
 	}
 	run("")
 	if len(summary.texts) != 0 || !reflect.DeepEqual(google.texts, []string{"clean"}) {
@@ -293,5 +207,89 @@ func TestManualServiceDispatch(t *testing.T) {
 	run("")
 	if !reflect.DeepEqual(summary.texts, []string{"  original"}) || len(google.texts) != 2 {
 		t.Fatalf("manual dispatch leaked across requests: %v, %v", summary.texts, google.texts)
+	}
+}
+
+func TestRunWithOmitsDictionaryMissAlongsideTranslation(t *testing.T) {
+	// A missing dictionary word should emit no card while other providers complete.
+	all := []service.Translator{
+		fakeTranslator{name: "google", res: Result{Service: "google", Text: "甲"}},
+		fakeTranslator{name: "dictionary", err: service.ErrSkip},
+	}
+	cfg := config.Default()
+	cfg.Services = config.ServiceSettings{{ID: "google", Provider: "google", Enabled: true}, {ID: "dictionary", Provider: "dictionary", Enabled: true}}
+	results := make(chan Result, len(all))
+	RunWith(t.Context(), all, cfg, fakeKeys{"google": "1"}, Request{Text: "zzznodictionaryentry"}, func(r Result) {
+		results <- r
+	})
+	close(results)
+	got := make(map[string]Result)
+	for res := range results {
+		got[res.Service] = res
+	}
+	if len(got) != 1 || got["google"].Text != "甲" {
+		t.Fatalf("expected only the translation, got %+v", got)
+	}
+}
+
+type sessionTranslator struct {
+	fakeTranslator
+	runs []*chunkSession
+}
+
+type chunkSession struct {
+	fakeTranslator
+	requests []service.Request
+}
+
+func (p *sessionTranslator) ForRun() service.Translator {
+	session := &chunkSession{fakeTranslator: p.fakeTranslator}
+	p.runs = append(p.runs, session)
+	return session
+}
+
+func (s *chunkSession) Translate(_ context.Context, req service.Request, _ service.Connection) (Result, error) {
+	s.requests = append(s.requests, req)
+	return Result{Text: req.Text}, nil
+}
+
+func TestChunkSessionScope(t *testing.T) {
+	// A final one-word chunk must stay in the same translation session, never start a dictionary lookup.
+	provider := &sessionTranslator{fakeTranslator: fakeTranslator{name: "google"}}
+	cfg := config.Default()
+	cfg.Services = cfg.Services.WithEnabled("google")
+	first := strings.Repeat("x", maxChunkRunes-1) + "\n"
+	const last = "classical"
+	for run := 1; run <= 2; run++ {
+		var got Result
+		RunWith(t.Context(), []service.Translator{provider}, cfg, nil, Request{Text: first + last}, func(r Result) { got = r })
+		if got.Err != "" || len(provider.runs) != run {
+			t.Fatalf("sessions=%d, err=%q", len(provider.runs), got.Err)
+		}
+		calls := provider.runs[run-1].requests
+		if len(calls) != 2 || calls[0].Text != first || calls[1].Text != last || !calls[0].TranslationOnly || !calls[1].TranslationOnly {
+			t.Fatalf("session %d got unexpected requests: %+v", run, calls)
+		}
+	}
+}
+
+type unavailableKeys struct{}
+
+func (unavailableKeys) Get(string) string   { return "present" }
+func (unavailableKeys) Err(...string) error { return keys.ErrUnavailable }
+
+func TestKeyringFailureDoesNotBlockKeylessTranslation(t *testing.T) {
+	// Failed credential reads must settle the affected card without suppressing keyless work.
+	cfg := config.Default()
+	cfg.Services = cfg.Services.WithEnabled("openai", "google")
+	all := []service.Translator{fakeTranslator{name: "openai", res: Result{Service: "openai", Text: "should not run"}}, fakeTranslator{name: "google", res: Result{Service: "google", Text: "translated"}}}
+	var mu sync.Mutex
+	got := map[string]Result{}
+	RunWith(context.Background(), all, cfg, unavailableKeys{}, Request{Text: "hello"}, func(r Result) { mu.Lock(); defer mu.Unlock(); got[r.Service] = r })
+	if got["google"].Text != "translated" || got["openai"].Text != "" || !strings.Contains(got["openai"].Err, "凭据") {
+		t.Fatal(got)
+	}
+	if err := Test(context.Background(), "openai", cfg, unavailableKeys{}); !errors.Is(err, keys.ErrUnavailable) {
+		t.Fatal(err)
 	}
 }

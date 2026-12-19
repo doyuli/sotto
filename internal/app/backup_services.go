@@ -6,8 +6,6 @@ import (
 
 	"sotto/internal/config"
 	"sotto/internal/keys"
-	"sotto/internal/translate"
-	"sotto/internal/ui/shared"
 	"sotto/internal/usermessage"
 )
 
@@ -62,22 +60,25 @@ func (m *serviceMerge) translations(local, incoming config.Settings) config.Serv
 		old := local.Services.Find(s.ID)
 		names := keys.ForServices(s.ID)
 		hasIncoming := slices.ContainsFunc(names, func(k string) bool { return m.get(k) != "" })
-		if len(names) > 0 && s.Unconfigured() && !hasIncoming {
+		account := config.TranslationDefinition(s.ID).HasAccountSettings()
+		// A detached credential cannot supply a missing destination. Attaching
+		// it to an empty template would make the next recovery point invalid.
+		if account && s.Unconfigured() && (!hasIncoming || s.ValidateEndpoint() != nil) {
 			if old != nil {
 				s = *old
 			}
 			result = append(result, s)
 			continue
 		}
-		complete := !missingTranslationCredentials(incoming, s.ID, names, m.get)
+		complete := s.Complete(m.get)
 		if !complete {
 			s.Enabled = false
 			s.HasAccount = true
 		} else if hasIncoming && s.Unconfigured() {
 			s.HasAccount = true
 		}
-		exists := old != nil && (len(names) == 0 || !old.Unconfigured() || slices.ContainsFunc(names, func(k string) bool { return m.local.Get(k) != "" }))
-		localComplete := exists && !missingTranslationCredentials(local, s.ID, names, m.local.Get)
+		exists := old != nil && (!account || !old.Unconfigured() || slices.ContainsFunc(names, func(k string) bool { return m.local.Get(k) != "" }))
+		localComplete := exists && old.Complete(m.local.Get)
 		same := false
 		if exists {
 			before := *old
@@ -91,7 +92,7 @@ func (m *serviceMerge) translations(local, incoming config.Settings) config.Serv
 			complete = localComplete
 		}
 		if !complete {
-			m.pending = append(m.pending, shared.ServiceDisplayName(config.ServiceSettings{s}, s.ID))
+			m.pending = append(m.pending, s.DisplayName())
 		}
 		result = append(result, s)
 	}
@@ -107,8 +108,8 @@ func (m *serviceMerge) ocr(local, incoming config.OCRSettings, selected bool) co
 	result := config.OCRSettings{Engine: incoming.Engine}
 	for _, s := range incoming.Services {
 		old, exists := local.Find(s.ID)
-		complete := s.Validate() == nil && !missingOCRCredentials(s, m.get)
-		localComplete := exists && old.Validate() == nil && !missingOCRCredentials(old, m.local.Get)
+		complete := s.Complete(m.get)
+		localComplete := exists && old.Complete(m.local.Get)
 		if !m.take(s.ID, keys.ForOCR(s), exists, old == s, localComplete, complete) {
 			if result.Engine == s.ID && !old.SameEndpoint(s) {
 				result.Engine = local.Engine
@@ -135,7 +136,7 @@ func (m *serviceMerge) ocr(local, incoming config.OCRSettings, selected bool) co
 		}
 		return m.local.Get(name)
 	}
-	if online && (missingOCRCredentials(active, get) || active.Validate() != nil) || !selected && wasOnline && (!online || !previous.SameEndpoint(active)) {
+	if online && !active.Complete(get) || !selected && wasOnline && (!online || !previous.SameEndpoint(active)) {
 		result.Engine = config.Default().OCR.Engine
 	}
 	return result
@@ -145,7 +146,7 @@ func (m *serviceMerge) ocr(local, incoming config.OCRSettings, selected bool) co
 func backupReadError(cfg config.Settings, stored keys.Snapshot, err error) error {
 	for _, s := range cfg.Services {
 		if names := keys.ForServices(s.ID); len(names) > 0 && stored.Err(names...) != nil {
-			return usermessage.Explain(err, fmt.Sprintf("无法读取「%s」的凭证，请稍后重试，或取消勾选翻译服务", shared.ServiceDisplayName(cfg.Services, s.ID)))
+			return usermessage.Explain(err, fmt.Sprintf("无法读取「%s」的凭证，请稍后重试，或取消勾选翻译服务", s.DisplayName()))
 		}
 	}
 	for _, s := range cfg.OCR.Services {
@@ -154,16 +155,6 @@ func backupReadError(cfg config.Settings, stored keys.Snapshot, err error) error
 		}
 	}
 	return usermessage.Explain(err, "无法读取系统凭证，请稍后重试")
-}
-
-func missingTranslationCredentials(cfg config.Settings, id string, names []string, get func(string) string) bool {
-	return slices.ContainsFunc(names, func(name string) bool {
-		return get(name) == "" && (config.IsOpenAICompatibleID(id) || translate.RequiresCredential(cfg, id, name))
-	})
-}
-
-func missingOCRCredentials(s config.OCRService, get func(string) string) bool {
-	return !s.LocalEndpoint() && slices.ContainsFunc(keys.ForOCR(s), func(name string) bool { return get(name) == "" })
 }
 
 func countIncompleteAccounts(cfg config.Settings, scope config.BackupScope, values map[string]string) int {
@@ -175,14 +166,14 @@ func countIncompleteAccounts(cfg config.Settings, scope config.BackupScope, valu
 			if s.Unconfigured() && !slices.ContainsFunc(group, func(k string) bool { return values[k] != "" }) {
 				continue
 			}
-			if missingTranslationCredentials(cfg, s.ID, group, get) {
+			if !s.Complete(get) {
 				missing++
 			}
 		}
 	}
 	if scope.Has(config.BackupOCR) {
 		for _, s := range cfg.OCR.Services {
-			if missingOCRCredentials(s, get) {
+			if s.Supported() && !s.Complete(get) {
 				missing++
 			}
 		}

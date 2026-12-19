@@ -16,7 +16,7 @@ import (
 
 	"sotto/internal/config"
 	"sotto/internal/keys"
-	"sotto/internal/translate"
+	"sotto/internal/providers/magpie"
 )
 
 func TestSettingsMagpieDiscoveryPerWindow(t *testing.T) {
@@ -27,13 +27,13 @@ func TestSettingsMagpieDiscoveryPerWindow(t *testing.T) {
 		cfg := config.Default()
 		cfg.Services = cfg.Services.WithEnabled("magpie")
 		v := NewView(TabGeneral, cfg, Actions{
-			DiscoverMagpie: func(ctx context.Context, port int) (translate.MagpieGateway, error) {
+			DiscoverMagpie: func(ctx context.Context, port int) (magpie.Gateway, error) {
 				probes = append(probes, ctx)
 				select {
 				case <-release:
-					return translate.MagpieGateway{Port: port, Models: []string{"group/only"}}, nil
+					return magpie.Gateway{Port: port, Models: []string{"group/only"}}, nil
 				case <-ctx.Done():
-					return translate.MagpieGateway{}, ctx.Err()
+					return magpie.Gateway{}, ctx.Err()
 				}
 			},
 		})
@@ -87,12 +87,12 @@ func TestSettingsMagpieFirstKeepsLayoutDuringDiscovery(t *testing.T) {
 	cfg.Services = cfg.Services.Reorder("magpie", "index-translate").WithEnabled("magpie", "index-translate")
 	release := make(chan struct{})
 	v := NewView(TabServices, cfg, Actions{
-		DiscoverMagpie: func(ctx context.Context, _ int) (translate.MagpieGateway, error) {
+		DiscoverMagpie: func(ctx context.Context, _ int) (magpie.Gateway, error) {
 			select {
 			case <-release:
-				return translate.MagpieGateway{Port: 3425, Models: []string{"group/translation"}}, nil
+				return magpie.Gateway{Port: 3425, Models: []string{"group/translation"}}, nil
 			case <-ctx.Done():
-				return translate.MagpieGateway{}, ctx.Err()
+				return magpie.Gateway{}, ctx.Err()
 			}
 		},
 	})
@@ -125,8 +125,8 @@ func TestSettingsMagpieFirstKeepsLayoutDuringDiscovery(t *testing.T) {
 func TestMagpieAutoModelFollowsPort(t *testing.T) {
 	// A new port used to inherit the old gateway's automatic model and optional hint.
 	v := NewView(TabServices, config.Default(), Actions{
-		DiscoverMagpie: func(context.Context, int) (translate.MagpieGateway, error) {
-			return translate.MagpieGateway{Port: 3425, Models: []string{"group/only"}}, nil
+		DiscoverMagpie: func(context.Context, int) (magpie.Gateway, error) {
+			return magpie.Gateway{Port: 3425, Models: []string{"group/only"}}, nil
 		},
 	})
 	defer v.Dispose()
@@ -157,15 +157,15 @@ func TestSettingsMagpieRefreshKeepsDraft(t *testing.T) {
 	results <- nil
 	v := NewView(TabServices, config.Default(), Actions{
 		Credentials: func(string) (CredentialStatus, error) { return CredentialStatus{}, nil },
-		DiscoverMagpie: func(ctx context.Context, _ int) (translate.MagpieGateway, error) {
+		DiscoverMagpie: func(ctx context.Context, _ int) (magpie.Gateway, error) {
 			select {
 			case err := <-results:
 				if err != nil {
-					return translate.MagpieGateway{}, err
+					return magpie.Gateway{}, err
 				}
-				return translate.MagpieGateway{Port: 3425, Models: []string{"group/only"}}, nil
+				return magpie.Gateway{Port: 3425, Models: []string{"group/only"}}, nil
 			case <-ctx.Done():
-				return translate.MagpieGateway{}, ctx.Err()
+				return magpie.Gateway{}, ctx.Err()
 			}
 		},
 	})
@@ -214,11 +214,11 @@ func TestSettingsMagpieSelectsAndEnablesModel(t *testing.T) {
 			return nil
 		},
 		Credentials: func(string) (CredentialStatus, error) { return CredentialStatus{}, errors.New("keyring locked") },
-		DiscoverMagpie: func(_ context.Context, port int) (translate.MagpieGateway, error) {
+		DiscoverMagpie: func(_ context.Context, port int) (magpie.Gateway, error) {
 			if port == 0 {
 				port = 3425
 			}
-			return translate.MagpieGateway{Port: port, Models: []string{"workbuddy/auto", "group/translation"}}, nil
+			return magpie.Gateway{Port: port, Models: []string{"workbuddy/auto", "group/translation"}}, nil
 		},
 		SaveService: func(name string, changes ServiceChanges) (ServiceSaveResult, error) {
 			if name != "magpie" {
@@ -289,7 +289,7 @@ func TestSettingsMagpieSelectsAndEnablesModel(t *testing.T) {
 	settingsClick(t, tt, "启用Magpie")
 	select {
 	case got := <-saved:
-		if got.Services.MagpieOptions() != (config.MagpieOptions{Port: 4425, Model: "group/translation"}) ||
+		if got.Services.MagpieOptions() != (magpie.Options{Port: 4425, Model: "group/translation"}) ||
 			!got.Services.IsEnabled("magpie") {
 			t.Fatalf("saved Magpie options: %+v; enabled: %v", got.Services.MagpieOptions(), got.Services.EnabledIDs())
 		}
@@ -316,9 +316,9 @@ func TestSettingsMagpieRefreshesPortAfterQueuedWrite(t *testing.T) {
 				cfg = next
 				return nil
 			},
-			DiscoverMagpie: func(_ context.Context, port int) (translate.MagpieGateway, error) {
+			DiscoverMagpie: func(_ context.Context, port int) (magpie.Gateway, error) {
 				ports <- port
-				return translate.MagpieGateway{Port: port, Models: []string{"group/translation"}}, nil
+				return magpie.Gateway{Port: port, Models: []string{"group/translation"}}, nil
 			},
 		})
 		defer v.Dispose()
@@ -409,18 +409,53 @@ func waitMagpieDiscovery(t *testing.T, v *View, tt *ui.Tester) {
 	tt.Frame()
 }
 
+func TestMagpieFillHonorsDraft(t *testing.T) {
+	// A delayed shortcut must never overwrite a typed key or fill another protocol.
+	gateway := magpie.Gateway{Port: 3425, Models: []string{"local"}}
+	v := NewView(TabServices, config.Default(), Actions{})
+	defer v.Dispose()
+	v.startAddingService("deeplx")
+	v.fillMagpieService("deeplx", gateway)
+	if _, changed := v.serviceDrafts["deeplx"]; changed {
+		t.Error("applied OpenAI settings to DeepLX")
+	}
+
+	id := config.NewOpenAICompatibleID()
+	key := keys.OpenAIKeyFor(id)
+	v.startAddingService(id)
+	v.editServiceCredential(id, key, "typed")
+	v.fillMagpieService(id, gateway)
+	if d := v.serviceDrafts[id]; d.baseURL != nil || d.credentials[key].value != "typed" {
+		t.Error("gateway replaced the translation draft")
+	}
+
+	for _, provider := range []string{config.OCRBaidu, config.OCROpenAI} {
+		s := config.NewOCRService(provider)
+		creds := make(map[string]string)
+		if provider == config.OCROpenAI {
+			creds[config.OCRSecret] = "typed"
+		}
+		original := creds[config.OCRSecret]
+		editor := ocrEditor{edit: OCREdit{Service: s, Credentials: creds}}
+		editor.useMagpie(gateway)
+		if editor.edit.Service != s || editor.edit.Credentials[config.OCRSecret] != original {
+			t.Errorf("gateway changed %s draft", provider)
+		}
+	}
+}
+
 func TestMagpieCompatibleRetriesAfterStartup(t *testing.T) {
 	// Starting Magpie after opening settings used to leave both forms without a gateway link.
 	for _, tab := range []Tab{TabOCR, TabServices} {
 		t.Run(string(tab), func(t *testing.T) {
 			var attempts int
 			_, tt := openMagpieForm(t, tab, Actions{
-				DiscoverMagpie: func(context.Context, int) (translate.MagpieGateway, error) {
+				DiscoverMagpie: func(context.Context, int) (magpie.Gateway, error) {
 					attempts++
 					if attempts == 1 {
-						return translate.MagpieGateway{}, errors.New("gateway offline")
+						return magpie.Gateway{}, errors.New("gateway offline")
 					}
-					return translate.MagpieGateway{Port: 3425, Models: []string{"group/only"}}, nil
+					return magpie.Gateway{Port: 3425, Models: []string{"group/only"}}, nil
 				},
 			})
 			settingsClick(t, tt, "使用本机 Magpie")
@@ -437,11 +472,11 @@ func TestMagpieCompatiblePicker(t *testing.T) {
 		t.Run(string(tab), func(t *testing.T) {
 			var name, url, model, key string
 			v, tt := openMagpieForm(t, tab, Actions{
-				DiscoverMagpie: func(context.Context, int) (translate.MagpieGateway, error) {
-					return translate.MagpieGateway{Port: 4425, Models: []string{"group/text", "group/Vision"}}, nil
+				DiscoverMagpie: func(context.Context, int) (magpie.Gateway, error) {
+					return magpie.Gateway{Port: 4425, Models: []string{"group/text", "group/Vision"}}, nil
 				},
 				SaveOCR: func(e OCREdit) error {
-					name, url, model, key = e.Service.Name, e.Service.BaseURL, e.Service.Model, e.Secret
+					name, url, model, key = e.Service.Name, e.Service.BaseURL, e.Service.Model, e.Credentials[config.OCRSecret]
 					return nil
 				},
 				SaveService: func(id string, changes ServiceChanges) (ServiceSaveResult, error) {
@@ -475,7 +510,7 @@ func TestMagpieCompatiblePicker(t *testing.T) {
 			}
 			settingsClick(t, tt, "保存配置")
 			waitSettingsIdle(t, v)
-			if name != "Magpie · group/Vision" || url != "http://127.0.0.1:4425/v1" || model != "group/Vision" || key != translate.MagpieClientID {
+			if name != "Magpie · group/Vision" || url != "http://127.0.0.1:4425/v1" || model != "group/Vision" || key != magpie.ClientID {
 				t.Fatalf("unexpected saved name=%q url=%q model=%q", name, url, model)
 			}
 		})
@@ -487,8 +522,8 @@ func TestMagpieCompatibleEndpointChange(t *testing.T) {
 	for _, tab := range []Tab{TabOCR, TabServices} {
 		t.Run(string(tab), func(t *testing.T) {
 			v, tt := openMagpieForm(t, tab, Actions{
-				DiscoverMagpie: func(context.Context, int) (translate.MagpieGateway, error) {
-					return translate.MagpieGateway{Port: 3425, Models: []string{"group/only"}}, nil
+				DiscoverMagpie: func(context.Context, int) (magpie.Gateway, error) {
+					return magpie.Gateway{Port: 3425, Models: []string{"group/only"}}, nil
 				},
 			})
 			settingsClick(t, tt, "使用本机 Magpie")
@@ -509,7 +544,7 @@ func TestMagpieCompatibleEndpointChange(t *testing.T) {
 			v.mu.Lock()
 			defer v.mu.Unlock()
 			if tab == TabOCR {
-				if v.ocrEditor.magpie || v.ocrEditor.edit.Secret != "" {
+				if v.ocrEditor.magpie || v.ocrEditor.edit.Credentials[config.OCRSecret] != "" {
 					t.Fatal("OCR retained gateway credentials")
 				}
 			} else {
@@ -525,9 +560,9 @@ func TestMagpieCompatibleEndpointChange(t *testing.T) {
 func TestMagpieCompatibleRefresh(t *testing.T) {
 	// A failed catalog request must still allow a manually entered route and a retry.
 	var saved OCREdit
-	gateway := translate.MagpieGateway{Port: 3425}
+	gateway := magpie.Gateway{Port: 3425}
 	v, tt := openMagpieForm(t, TabOCR, Actions{
-		DiscoverMagpie: func(context.Context, int) (translate.MagpieGateway, error) {
+		DiscoverMagpie: func(context.Context, int) (magpie.Gateway, error) {
 			if gateway.Models == nil {
 				return gateway, errors.New("catalog offline")
 			}
@@ -551,7 +586,7 @@ func TestMagpieCompatibleRefresh(t *testing.T) {
 		}
 		tt.Key(0, ui.KeyEscape)
 	}
-	gateway = translate.MagpieGateway{Port: 4425, Models: []string{"group/new"}}
+	gateway = magpie.Gateway{Port: 4425, Models: []string{"group/new"}}
 	settingsClick(t, tt, "刷新模型")
 	waitMagpieDiscovery(t, v, tt)
 	settingsClick(t, tt, "更新地址")

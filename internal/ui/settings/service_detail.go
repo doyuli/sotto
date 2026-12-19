@@ -10,7 +10,6 @@ import (
 	"sotto/internal/config"
 	"sotto/internal/design"
 	"sotto/internal/keys"
-	"sotto/internal/translate"
 	"sotto/internal/ui/shared"
 	"sotto/internal/usermessage"
 )
@@ -55,8 +54,8 @@ func (v *View) renderDetailBoxAndActions(c *ui.Context, p settingsPalette, cfg c
 	magpie := v.magpie
 	v.mu.Unlock()
 
-	willDisable := cfg.Services.IsEnabled(svc) && readiness.ready && slices.ContainsFunc(credentialFieldsFor(svc), func(field serviceCredentialField) bool {
-		return draft.credentials[field.name].remove && translate.RequiresCredential(cfg, svc, field.name)
+	willDisable := cfg.Services.IsEnabled(svc) && readiness.ready && slices.ContainsFunc(credentialFieldsFor(svc), func(field config.CredentialField) bool {
+		return draft.credentials[field.Name].remove && !field.Optional
 	})
 
 	detail := ui.Scroll(c.Key("detail-scroll:"+svc)).FillWidth().
@@ -66,7 +65,9 @@ func (v *View) renderDetailBoxAndActions(c *ui.Context, p settingsPalette, cfg c
 		detail.Grow(1)
 	}
 	expanded := ui.Local(detail, "connection", func() bool { return false })
-	collapsible := config.SupportsTranslationInstructions(svc) && svc != "index-translate"
+	def := config.TranslationDefinition(svc)
+	collapsible := def.Modes
+	editable := def.Resettable() || def.Instructions
 	// Keep connection edits and failed probes visible. A prompt-only error belongs in the editor.
 	pinned := draft.connectionChanged() || (status.isError && !dirty)
 	if pinned {
@@ -88,22 +89,22 @@ func (v *View) renderDetailBoxAndActions(c *ui.Context, p settingsPalette, cfg c
 
 			ui.Box(c).FillWidth().Height(1).Background(p.divider)
 
-			switch svc {
-			case "dictionary":
+			if svc == "dictionary" {
 				ui.Text(c, "内置英文词典，也可导入本地 MDX 词典在完整气泡中离线查词").FontSize(12.5).LineHeight(1.5).TextColor(p.muted)
 				if v.actions.ImportMDict != nil {
 					v.renderMDict(c, p)
 				}
 				return
-			case "google", "youdaoweb":
-				desc := "内置 Google 翻译服务，无需配置凭证，打开左侧开关即可启用"
-				if svc == "youdaoweb" {
-					desc = "内置有道查词与翻译服务，无需配置凭证，在完整气泡中可查看英文单词释义"
+			}
+			if def.Description != "" {
+				size := float32(13)
+				if editable {
+					size = 12.5
 				}
-				ui.Text(c, desc).FontSize(13).LineHeight(1.55).TextColor(p.muted)
+				ui.Text(c, def.Description).FontSize(size).LineHeight(1.55).TextColor(p.muted)
+			}
+			if !editable {
 				return
-			case "index-translate":
-				ui.Text(c, "内置 Bilibili 翻译接口，无需配置凭证，可在下方设置专属翻译指令").FontSize(12.5).LineHeight(1.55).TextColor(p.muted)
 			}
 
 			if credErr != "" {
@@ -155,7 +156,7 @@ func (v *View) renderDetailBoxAndActions(c *ui.Context, p settingsPalette, cfg c
 		})
 	})
 
-	if svc == "google" || svc == "youdaoweb" || svc == "dictionary" {
+	if !editable {
 		ui.Box(c).FillWidth().Height(28)
 		return
 	}
@@ -229,8 +230,8 @@ func connectionSummary(services config.ServiceSettings, id string, readiness ser
 	if model == "" {
 		model = "默认模型"
 	}
-	if service := services.OpenAIOptionsFor(id); service != nil {
-		u, err := service.OpenAIEndpoint()
+	if service := services.Find(id); service != nil && config.SupportsCustomBaseURL(id) {
+		u, err := service.ResolveEndpoint()
 		if err != nil {
 			return model, usermessage.Text(err)
 		}

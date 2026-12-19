@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -203,7 +202,7 @@ func (a *application) restoreSettingsBackup(ctx context.Context, data config.Bac
 	}
 	reply, err := mygo.Dialog.Message(mygo.MessageOptions{
 		Parent: parent, Type: mygo.MessageWarning, Title: "服务冲突",
-		Message:      "要用备份中的服务覆盖以下本机服务吗？",
+		Message:      "要用备份中的服务覆盖本机服务吗？",
 		Detail:       backupConflictPrompt(conflicts.local, data.Settings, conflicts.ids),
 		Buttons:      []string{"保留本机", "覆盖服务", "取消恢复"},
 		CancelButton: 2, DestructiveButtons: []int{1},
@@ -216,50 +215,35 @@ func (a *application) restoreSettingsBackup(ctx context.Context, data config.Bac
 }
 
 func backupConflictPrompt(local, incoming config.Settings, ids []string) string {
-	details := make([]string, 0, len(ids))
+	var lines []string
+	counts := make(map[string]int)
 	for _, id := range ids {
-		details = append(details, backupConflictAccount(local, incoming, id))
-	}
-	return strings.Join(details, "\n") + "\n\n你的选择适用于以上所有服务。覆盖会替换本机配置和凭证，备份中缺少的对应凭证将从本机清除。\n\n可用「还原自动备份」撤销本次恢复"
-}
-
-func backupConflictAccount(local, incoming config.Settings, id string) string {
-	name := shared.ServiceDisplayName(incoming.Services, id)
-	var before, after string
-	if service, ok := incoming.OCR.Find(id); ok {
-		name = "文字识别 · " + service.DisplayName()
-		old, _ := local.OCR.Find(id)
-		if service.Provider == config.OCROpenAI && !old.SameEndpoint(service) {
-			before, after = old.BaseURL, service.BaseURL
+		name := shared.ServiceDisplayName(incoming.Services, id)
+		current := shared.ServiceDisplayName(local.Services, id)
+		prefix := ""
+		if s, ok := incoming.OCR.Find(id); ok {
+			prefix = "文字识别 · "
+			name = s.DisplayName()
+			old, _ := local.OCR.Find(id)
+			current = old.DisplayName()
+		} else if d := config.TranslationDefinition(id); d.InstancePrefix != "" && name != d.Name {
+			prefix = shared.ServiceName(d.ID) + " · "
 		}
-	} else {
-		if current := shared.ServiceDisplayName(local.Services, id); local.Services.KnowsService(id) && current != name {
-			name = fmt.Sprintf("%s（本机为 %s）", name, current)
+		if current != "" && current != name {
+			name += "（本机为 " + current + "）"
 		}
-		if s := incoming.Services.OpenAIOptionsFor(id); s != nil && endpointChanged(local.Services, *s) {
-			after = s.BaseURL
-			if old := local.Services.OpenAIOptionsFor(id); old != nil {
-				before = old.BaseURL
-			}
+		// A pasted display name must not add rows to the confirmation.
+		line := "· " + prefix + strings.Join(strings.Fields(name), " ")
+		// Distinguish repeated labels in backup order without exposing IDs.
+		counts[line]++
+		if counts[line] > 1 {
+			line = fmt.Sprintf("%s（%d）", line, counts[line])
 		}
+		lines = append(lines, line)
 	}
-	if after == "" {
-		return name
-	}
-	before, after = backupDisplayAddress(before), backupDisplayAddress(after)
-	if before == after {
-		after += "（隐藏的地址信息不同）"
-	}
-	return fmt.Sprintf("%s\n本机地址　%s\n备份地址　%s", name, before, after)
-}
-
-func backupDisplayAddress(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
-		return "未知"
-	}
-	// Custom gateways may carry credentials in userinfo or query parameters.
-	return u.Scheme + "://" + u.Host + u.EscapedPath()
+	return "以下服务与本机配置不同\n\n" + strings.Join(lines, "\n") +
+		"\n\n覆盖将替换这些服务的配置和凭证，包括自定义服务地址。备份中缺少的凭证将从本机清除。" +
+		"\n\n可通过「还原自动备份」撤销此次操作"
 }
 
 func (a *application) commitSettingsBackup(ctx context.Context, data config.BackupData, selection config.BackupSelection, confirmed *serviceConflicts) (string, error) {
@@ -437,23 +421,6 @@ func (a *application) undoSettingsBackup(ctx context.Context, preview *config.Ba
 		return "已还原设置，但未能删除自动备份", nil
 	}
 	return "已还原自动备份", nil
-}
-
-func endpointChanged(previous config.ServiceSettings, next config.Service) bool {
-	if !config.IsOpenAICompatibleID(next.ID) {
-		return false
-	}
-	old := previous.OpenAIOptionsFor(next.ID)
-	return old == nil || !sameChatEndpoint(*old, next)
-}
-
-func sameChatEndpoint(a, b config.Service) bool {
-	first, err := a.OpenAIChatEndpoint()
-	if err != nil {
-		return false
-	}
-	second, err := b.OpenAIChatEndpoint()
-	return err == nil && first.String() == second.String()
 }
 
 func (a *application) commitBackupHotkeys(cfg *config.Settings, previous config.HotkeySettings, persist func() error) error {

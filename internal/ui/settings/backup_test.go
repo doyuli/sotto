@@ -336,7 +336,9 @@ func TestBackupTranslationHosts(t *testing.T) {
 		s.BaseURL, s.Enabled, s.Manual = address, address != "https://off.example", address == "https://manual.example"
 		cfg.Services = append(cfg.Services, s)
 	}
-	if hosts := backupTranslationHosts(cfg.Services); hosts != "relay.example、second.example:8080" {
+	cfg.Services.Find("deeplx").Enabled = true
+	cfg.Services.Find("deeplx").BaseURL = "https://custom.example/secret?token=secret"
+	if hosts := backupTranslationHosts(cfg.Services); hosts != "custom.example、relay.example、second.example:8080" {
 		t.Fatalf("incorrect preview destinations: %q", hosts)
 	}
 }
