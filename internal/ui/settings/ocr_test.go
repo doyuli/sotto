@@ -439,9 +439,11 @@ func TestRepairIncompleteOCR(t *testing.T) {
 	settingsClick(t, tt, "编辑 Work")
 	settingsClick(t, tt, "编辑视觉模型")
 	tt.Type("vision-model")
+	settingsClick(t, tt, "编辑API Key")
+	tt.Type("sample-key")
 	settingsClick(t, tt, "保存配置")
 	drainSettingsTasks(v)
-	if saved.Service.ID != item.ID || saved.Service.Model != "vision-model" || saved.Service.Validate() != nil {
+	if saved.Service.ID != item.ID || saved.Service.Model != "vision-model" || saved.Service.Validate() != nil || saved.Credentials[config.OCRSecret] != "sample-key" {
 		t.Fatalf("repair lost service: %+v", saved.Service)
 	}
 }
@@ -462,7 +464,7 @@ func TestPendingOCRRepair(t *testing.T) {
 			return map[string]string{cloud.ID: "待配置，缺少服务凭证"}
 		},
 		SaveOCR: func(edit OCREdit) error {
-			ready = edit.Service.ID == cloud.ID && edit.Credentials[config.OCRSecret] == "sample"
+			ready = edit.Service.ID == cloud.ID && edit.Credentials[config.OCRAccess] == "sample-api" && edit.Credentials[config.OCRSecret] == "sample"
 			if !ready {
 				return errors.New("missing credentials")
 			}
@@ -479,6 +481,8 @@ func TestPendingOCRRepair(t *testing.T) {
 		t.Fatal("pending engine was selectable")
 	}
 	settingsClick(t, tt, "编辑 百度 OCR")
+	settingsClick(t, tt, "编辑API Key")
+	tt.Type("sample-api")
 	settingsClick(t, tt, "编辑Secret Key")
 	tt.Type("sample")
 	settingsClick(t, tt, "保存配置")

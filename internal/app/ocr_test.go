@@ -64,6 +64,29 @@ func TestOCRCredentialTransaction(t *testing.T) {
 	}
 }
 
+func TestSavePendingOCRRequiresCredentials(t *testing.T) {
+	// A UI mock accepted a model edit that left a restored cloud account unusable.
+	a, store := ocrApp(t)
+	s := config.NewOCRService(config.OCROpenAI)
+	s.Name, s.Model = "Work", "original"
+	a.cfg.OCR.Services = []config.OCRService{s}
+	edit := settings.OCREdit{Service: s}
+	edit.Service.Model = "updated"
+	if err := a.saveOCR(edit); err == nil {
+		t.Fatal("saved a cloud model change without the required key")
+	}
+	if a.cfg.OCR.Services[0] != s || len(store.writes) != 0 {
+		t.Fatal("failed save changed the account or credentials")
+	}
+	edit.Credentials = map[string]string{config.OCRSecret: "sample-key"}
+	if err := a.saveOCR(edit); err != nil {
+		t.Fatal(err)
+	}
+	if a.cfg.OCR.Services[0] != edit.Service || store.values[s.CredentialName(config.OCRSecret)] != "sample-key" || a.cfg.OCR.Engine == s.ID {
+		t.Fatal("repair must save the model and key without activating the account")
+	}
+}
+
 func TestOCRBackupEndpoint(t *testing.T) {
 	// A different URL must not inherit the old key, but its own approved key restores activation.
 	a, k := ocrApp(t)
