@@ -26,7 +26,7 @@ var serviceCredentialFields = map[string][]serviceCredentialField{
 		label:       "Token",
 		placeholder: "无鉴权可留空",
 		optional:    true,
-		help:        "将作为 Bearer Token 发送，也可直接在接口地址中附带 token 参数",
+		help:        "推荐在此填写，将加密保存在系统密钥环并作为 Bearer Token 发送",
 	}},
 	"openai":      {{name: keys.OpenAIKey, label: "API Key", placeholder: "sk-…"}},
 	"siliconflow": {{name: keys.SiliconFlowKey, label: "API Key", placeholder: "硅基流动控制台 API Key"}},
@@ -59,6 +59,7 @@ var serviceCredentialFields = map[string][]serviceCredentialField{
 }
 
 var serviceNotes = map[string]string{
+	"deeplx":      "接口地址会明文保存在配置文件并随设置备份，请优先使用上方独立的 Token 字段",
 	"siliconflow": "需实名认证，费用及限流以平台为准",
 	"zhipu":       "费用及限流以平台为准",
 	"baidu":       "需开通「通用文本翻译」",
@@ -87,7 +88,7 @@ func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc stri
 		console = ""
 		baseValue := draftValue(draft.baseURL, savedBaseURL(saved, svc))
 		v.renderServiceField(c.Key("baseURL"), p, svc, serviceEditorField{
-			label: "接口地址", help: "留空路径时默认补全 /translate，保留 URL 中的 query 参数",
+			label: "接口地址", help: "留空路径时默认补全 /translate；建议将密钥填在下方 Token 中",
 			placeholder: "http://127.0.0.1:1188/translate", value: baseValue,
 		}, locked, func(value string) { v.editServiceBaseURL(svc, value) })
 	}

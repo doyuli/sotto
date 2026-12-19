@@ -604,7 +604,10 @@ func TestDeepLAndDeepLXEndpoints(t *testing.T) {
 		{"https://proxy.example", "https://proxy.example/v2/translate", "https://proxy.example/v2/usage", true},
 		{"https://proxy.example/", "https://proxy.example/v2/translate", "https://proxy.example/v2/usage", true},
 		{"https://proxy.example/prefix/v2", "https://proxy.example/prefix/v2/translate", "https://proxy.example/prefix/v2/usage", true},
+		{"https://proxy.example/a%2Fb/v2", "https://proxy.example/a%2Fb/v2/translate", "https://proxy.example/a%2Fb/v2/usage", true},
 		{"https://proxy.example/v2/translate", "https://proxy.example/v2/translate", "https://proxy.example/v2/usage", true},
+		{"https://proxy.example/a%2Fb/v2/translate/", "https://proxy.example/a%2Fb/v2/translate", "https://proxy.example/a%2Fb/v2/usage", true},
+		{"https://proxy.example/a%2Fv2", "https://proxy.example/a%2Fv2", "", false},
 		{"https://proxy.example/deepl", "https://proxy.example/deepl", "", false},
 	}
 	for _, tc := range deeplCases {

@@ -746,29 +746,36 @@ func (s Service) deepLEndpoint(pro, usage bool) (*url.URL, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	trimmed := strings.TrimSuffix(u.Path, "/")
+	// Keep custom proxy paths verbatim, including percent-encoded segments and slashes.
+	escapedPath, trailingSlash := strings.CutSuffix(u.EscapedPath(), "/")
+	trimmedPath := u.Path
+	if trailingSlash {
+		trimmedPath = strings.TrimSuffix(trimmedPath, "/")
+	}
 	switch {
-	case trimmed == "":
+	case escapedPath == "":
 		u.Path = "/v2/translate"
 		if usage {
 			u.Path = "/v2/usage"
 		}
 		u.RawPath = ""
 		return u, true, nil
-	case strings.HasSuffix(trimmed, "/v2"):
-		u.Path = trimmed + "/translate"
+	case strings.HasSuffix(escapedPath, "/v2"):
+		suffix := "/translate"
 		if usage {
-			u.Path = trimmed + "/usage"
+			suffix = "/usage"
 		}
-		u.RawPath = ""
+		u.Path = trimmedPath + suffix
+		u.RawPath = escapedPath + suffix
 		return u, true, nil
-	case strings.HasSuffix(trimmed, "/v2/translate"):
+	case strings.HasSuffix(escapedPath, "/v2/translate"):
 		if usage {
-			u.Path = strings.TrimSuffix(trimmed, "/translate") + "/usage"
+			u.Path = strings.TrimSuffix(trimmedPath, "/translate") + "/usage"
+			u.RawPath = strings.TrimSuffix(escapedPath, "/translate") + "/usage"
 		} else {
-			u.Path = trimmed
+			u.Path = trimmedPath
+			u.RawPath = escapedPath
 		}
-		u.RawPath = ""
 		return u, true, nil
 	default:
 		if usage {
