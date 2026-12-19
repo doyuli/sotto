@@ -26,6 +26,42 @@ func TestLateMinimalOverlayCannotReplaceNewerPresentation(t *testing.T) {
 	}
 }
 
+func TestResultDismissesAfterVisibleCompletion(t *testing.T) {
+	// A slow translation or a hidden window must not consume the error's display time.
+	const message = "原选区已变化，请重新划词"
+	for _, pending := range []bool{false, true} {
+		closed := 0
+		v := resultView{
+			limit: size{320, 150}, measure: func() {}, measuring: true, pending: pending,
+			dismissAfter: 2 * time.Second, dismiss: func() { closed++ },
+		}
+		if !pending {
+			v.text = message
+		}
+		tt := ui.NewTester(v.render, 320, 150)
+		v.measuring = false
+		if pending {
+			tt.Frame()
+			tt.Advance(3 * time.Second)
+			v.complete("", message)
+		} else {
+			tt.SetWindowHidden(true)
+			tt.Frame()
+			tt.Advance(3 * time.Second)
+			tt.SetWindowHidden(false)
+		}
+		tt.Frame()
+		tt.Advance(2*time.Second - time.Millisecond)
+		if closed != 0 || !tt.HasText(message) {
+			t.Fatalf("pending=%t: error missing or dismissed early", pending)
+		}
+		tt.Advance(time.Millisecond)
+		if closed != 1 {
+			t.Fatalf("pending=%t: dismissed %d times, want once", pending, closed)
+		}
+	}
+}
+
 func TestLoadingViewSettlesOnResultAndRespectsReduceMotion(t *testing.T) {
 	// A loading animation must stop after completion and with Reduce Motion.
 	v := resultView{pending: true, animate: true, limit: size{320, 150}, measure: func() {}}

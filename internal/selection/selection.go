@@ -62,6 +62,7 @@ type Selection struct {
 	uiaReplacementBlocked bool
 	uiaOrigin             chan uiaLocation
 	uiaLocation           uiaLocation
+	ia2Start              int32 // UTF-16 offset of the single selection read through IA2.
 }
 
 // The errors Grab reports.

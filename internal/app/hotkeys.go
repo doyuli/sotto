@@ -14,10 +14,11 @@ import (
 	"sotto/internal/usermessage"
 )
 
-var hotkeyActions = []string{"panel", "selection", "ocr", "ocrText", "minimalTranslation", "history"}
+var hotkeyActions = []string{"panel", "selection", "translateReplace", "ocr", "ocrText", "minimalTranslation", "history"}
 var hotkeyLabels = map[string]string{
 	"panel":              "翻译面板",
 	"selection":          "划词翻译",
+	"translateReplace":   "翻译并替换",
 	"ocr":                "截图翻译",
 	"ocrText":            "截图识字",
 	"minimalTranslation": "简约翻译模式",
@@ -58,7 +59,7 @@ func (a *application) onShortcut(accel string) func() {
 			a.toggleHistory()
 		case "panel":
 			a.togglePanel()
-		case "selection", "ocr", "ocrText":
+		case "selection", "translateReplace", "ocr", "ocrText":
 			a.startEntry(action)
 		}
 	}

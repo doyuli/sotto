@@ -72,8 +72,11 @@ type macAXSelection struct {
 
 // Missing AX attributes leave the copy path available. A known caret or a
 // changed range is evidence that the original selection should not be edited.
-func (current macAXSelection) confirm(original string, span axTextRange) (needsCopy bool, err error) {
+func (current macAXSelection) confirm(ctx context.Context, original string, span axTextRange) (needsCopy bool, err error) {
 	if current.hasSpan && (current.span.length == 0 || span.length > 0 && current.span != span) {
+		return false, ErrSourceChanged
+	}
+	if automatic(ctx) && (current.text == "" || span.length > 0 && !current.hasSpan) {
 		return false, ErrSourceChanged
 	}
 	if current.text == "" {
@@ -163,8 +166,18 @@ func (target *macReplacementTarget) replaceSelection(ctx context.Context, source
 		if code != 0 {
 			selected = ""
 		}
-		span, hasSpan := axSelectedRange(node)
-		return macAXSelection{text: selected, span: span, hasSpan: hasSpan}, node, ctx.Err()
+		value, span := copyAXSelectedRange(node)
+		if value != 0 {
+			defer cfRelease(value)
+		}
+		// Range-only editors need the same native text probe used at acquisition.
+		if automatic(ctx) && selected == "" && span.length > 0 {
+			selected, err = axTextForSelection(ctx, node, value, span)
+			if err != nil {
+				return macAXSelection{}, node, err
+			}
+		}
+		return macAXSelection{text: selected, span: span, hasSpan: value != 0}, node, ctx.Err()
 	}
 	current, focus, err := readSelection()
 	if focus != 0 {
@@ -173,7 +186,7 @@ func (target *macReplacementTarget) replaceSelection(ctx context.Context, source
 	if err != nil {
 		return err
 	}
-	needsCopy, err := current.confirm(original, target.span)
+	needsCopy, err := current.confirm(ctx, original, target.span)
 	if err != nil || original == replacement {
 		return err
 	}
@@ -192,7 +205,7 @@ func (target *macReplacementTarget) replaceSelection(ctx context.Context, source
 		if focus != 0 && node != 0 && !cfEqualAX(focus, node) {
 			return false, ErrSourceChanged
 		}
-		return next.confirm(original, span)
+		return next.confirm(ctx, original, span)
 	}
 	if needsCopy || !current.hasSpan {
 		return pasteMacReplacement(ctx, source, 0, original, replacement, checkSelection, nil)

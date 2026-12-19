@@ -351,10 +351,10 @@ func (a *application) startEntryWithSelection(action string, grab func(context.C
 		a.snip.Hide()
 		a.bubbles.HideTransient()
 		go a.bubbles.ShowTask(a.settings(), "input", "", nil, bubble.TaskStatus{}, task.Valid, nil)
-	case "selection":
+	case "selection", "translateReplace":
 		if grab == nil {
 			cfg := a.settings()
-			grab = selection.Prepare(cfg.Hotkeys.Selection, cfg.Selection.ProtectClipboard)
+			grab = selection.Prepare(cfg.Hotkeys.Get(action), cfg.Selection.ProtectClipboard)
 		}
 		a.snip.Hide()
 		a.bubbles.HideTransient()
@@ -371,8 +371,12 @@ func (a *application) beginEntry(action string) *entryTask {
 	if cfg.Translation.Minimal.AutoHide {
 		a.stopMinimalJobs()
 	}
-	task := a.entry.begin(action != "panel" && action != bubble.TriggerOCRText && cfg.Translation.IsMinimal())
-	task.ocrText = action == bubble.TriggerOCRText
+	minimal := cfg.Translation.IsMinimal() && action != "panel" && action != bubble.TriggerOCRText
+	task := a.entry.begin(minimal || action == "translateReplace")
+	task.action = action
+	if action == "translateReplace" {
+		task.ctx = selection.WithAutomaticReplacement(task.ctx)
+	}
 	task.ocr = cfg.OCR
 	return task
 }
@@ -414,13 +418,26 @@ func (a *application) grabSelection(task *entryTask, grab func(context.Context) 
 	if task.minimal {
 		if text == "" {
 			a.showMinimalEntryError(task, source, status.Message)
-		} else {
-			mygo.RunOnMain(func() {
-				a.startMinimalJob(task, source, func(ctx context.Context, progress func(string)) translate.Result {
-					return a.minimalTranslation(ctx, text, progress)
-				})
-			})
+			return
 		}
+		target := task.automaticTarget(sel)
+		if task.action == "translateReplace" && target == nil {
+			a.showMinimalEntryError(task, source, "当前位置无法替换选中文字")
+			return
+		}
+		mygo.RunOnMain(func() {
+			started := a.startMinimalJob(task, source, func(ctx context.Context, progress func(string)) translate.Result {
+				if target != nil {
+					defer target.Close()
+					return a.translateAndReplace(ctx, sel.Text, target.Apply)
+				}
+				return a.minimalTranslation(ctx, text, progress)
+			})
+			// A rejected job or a stopped main loop leaves cleanup to the grab.
+			if started && target != nil {
+				sel.Replacement = nil
+			}
+		})
 		return
 	}
 	if text != "" {

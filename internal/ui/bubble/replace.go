@@ -2,9 +2,7 @@ package bubble
 
 import (
 	"context"
-	"errors"
 	"log"
-	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -92,11 +90,9 @@ func (m *Manager) replaceSelection(b *bubble, session string, showID int64, text
 	m.hideStopped(b, b.view, stopped)
 	go func() {
 		defer target.Close()
-		ctx, cancel := context.WithTimeout(entry, 2*time.Second)
-		defer cancel()
 		err := focusErr
 		if err == nil {
-			err = target.Apply(ctx, text)
+			err = target.Apply(entry, text)
 		}
 		if err == nil {
 			return
@@ -105,22 +101,8 @@ func (m *Manager) replaceSelection(b *bubble, session string, showID int64, text
 		mygo.RunOnMain(func() {
 			if entry.Err() == nil && (valid == nil || valid()) &&
 				(m.isQuitting == nil || !m.isQuitting()) && m.actions.ReplacementFeedback != nil {
-				m.actions.ReplacementFeedback(replacementErrorMessage(err))
+				m.actions.ReplacementFeedback(selection.ReplacementErrorMessage(err))
 			}
 		})
 	}()
-}
-
-func replacementErrorMessage(err error) string {
-	switch {
-	case errors.Is(err, selection.ErrReplacementUnconfirmed):
-		return "未能确认替换结果，请检查原应用"
-	case errors.Is(err, selection.ErrPasteUnavailable):
-		return "当前位置无法粘贴译文"
-	case errors.Is(err, selection.ErrClipboardVerification):
-		return "无法核实剪贴板来源或内容，已取消替换"
-	case errors.Is(err, selection.ErrSourceChanged):
-		return "原选区已变化，请重新划词"
-	}
-	return "未能确认替换结果，请检查原应用"
 }

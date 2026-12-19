@@ -6,6 +6,7 @@ import (
 	"log"
 	"runtime"
 	"slices"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -30,9 +31,10 @@ type Manager struct {
 
 // Source identifies the request and where to place its result.
 type Source struct {
-	EntryID   int64
-	Bounds    mygo.Rectangle
-	Workspace uint64
+	EntryID      int64
+	Bounds       mygo.Rectangle
+	Workspace    uint64
+	DismissAfter time.Duration // Starts when the completed result becomes visible.
 }
 
 // Result is a floating translation that can be completed in place.
@@ -71,6 +73,7 @@ func (m *Manager) show(source Source, text string, onCancel func()) *Result {
 	p := &Result{source: source, work: work, onCancel: onCancel}
 	p.view = resultView{
 		text: text, pending: onCancel != nil, measuring: true, limit: limit,
+		dismissAfter: source.DismissAfter,
 		bodyFontSize: m.bodyFontSize, adjustBodyFontSize: m.AdjustBodyFontSize,
 		cursor: mygo.Screen.CursorScreenPoint,
 		position: func() mygo.Point {

@@ -159,7 +159,7 @@ func finishWindowsNative(ctx context.Context, sel Selection, uiaErr error,
 		return Selection{}, editSelection{}, err
 	}
 	if legacy.Text != "" {
-		sel.Text, sel.Via = legacy.Text, legacy.Via
+		sel.Text, sel.Via, sel.ia2Start = legacy.Text, legacy.Via, legacy.ia2Start
 	}
 	if legacy.surface == surfaceObject {
 		sel.surface = surfaceObject

@@ -47,6 +47,47 @@ func (b testShortcutRegistry) Register(shortcut string, _ func()) error {
 
 func (b testShortcutRegistry) Unregister(shortcut string) { delete(b.held, shortcut) }
 
+func TestTranslateReplaceShortcut(t *testing.T) {
+	// Recording the selection hotkey must not trigger a read or take its binding.
+	cfg := config.Default()
+	backend := testShortcutRegistry{held: map[string]bool{}}
+	a := &application{cfg: cfg, cfgPath: filepath.Join(t.TempDir(), "settings.json"),
+		bubbles: bubble.NewManager(nil, bubble.Actions{}), shortcutBackend: backend}
+	if err := a.applyHotkeys(cfg.Hotkeys); err != nil || a.hotkeys["translateReplace"] != "" {
+		t.Fatalf("initial hotkeys = %v, err = %v", a.hotkeys, err)
+	}
+	v := a.settingsController()
+	defer v.Dispose()
+	v.SetActiveTab(settings.TabHotkeys)
+	tt := ui.NewTester(v.Render, 780, 600)
+	if err := tt.Click("翻译并替换快捷键"); err != nil {
+		t.Fatal(err)
+	}
+	a.onShortcut(a.hotkeys["selection"])()
+	tt.Frame()
+	if !tt.HasText("该组合键已用于划词翻译，请换一个组合键") {
+		t.Fatal(tt.Texts())
+	}
+	tt.Key(ui.Ctrl|ui.Shift, ui.KeyK)
+	// Quit immediately after recording. The pending binding must survive restart.
+	done := make(chan struct{})
+	if !v.PrepareQuit(func() { close(done) }) {
+		<-done
+	}
+	const key = "Ctrl+Shift+K"
+	saved, err := config.Load(a.cfgPath)
+	if err != nil || saved.Hotkeys.TranslateReplace != key || !backend.held[key] {
+		t.Fatalf("saved = %+v, held = %v, err = %v", saved.Hotkeys, backend.held, err)
+	}
+	if err := a.updateHotkey("translateReplace", ""); err != nil {
+		t.Fatal(err)
+	}
+	saved, err = config.Load(a.cfgPath)
+	if err != nil || saved.Hotkeys != cfg.Hotkeys || backend.held[key] || !backend.held[cfg.Hotkeys.Selection] {
+		t.Fatalf("cleared = %+v, held = %v, err = %v", saved.Hotkeys, backend.held, err)
+	}
+}
+
 func TestOCRTextShortcutPersistsIndependently(t *testing.T) {
 	// An older config must not allocate a new shortcut or replace screenshot translation.
 	cfg := config.Default()

@@ -79,13 +79,14 @@ Sotto replaces `{{source}}` with the source language (`auto` for automatic detec
 
 ## Shortcuts & Usage
 
-You can change or clear each global shortcut in **Settings → Shortcuts**. Assign a shortcut to **Screen OCR** before using it for the first time.
+You can change or clear each global shortcut in **Settings → Shortcuts**. **Translate and Replace** and **Screen OCR** have no default shortcuts.
 
 | Action | Windows Default | macOS Default | Description |
 | :--- | :--- | :--- | :--- |
 | Translation Panel | `Ctrl + Alt + A` | `⌥ Option + A` | Toggle the input bubble (`Enter` to translate, `Shift + Enter` for newline) |
 | Screenshot Translation | `Ctrl + Alt + S` | `⌥ Option + S` | Capture any screen region for OCR and instant translation |
 | Selection Translation | `Ctrl + Alt + D` | `⌥ Option + D` | Read highlighted text in the active app and pop up results beside it |
+| Translate and Replace | Unassigned | Unassigned | Select editable text and press the shortcut to replace it with its translation in the same app |
 | Screen OCR | Unassigned | Unassigned | Select a region, then press `Enter` to copy the text and close the bubble, or click **Copy Original** to keep it open |
 | Minimal Translation Mode | `Ctrl + Alt + F` | `⌥ Option + F` | Switch future selection/snip results between full Bubble and text-only Overlay |
 | Translation History | `Ctrl + Alt + H` | `⌥ Option + H` | Toggle Translation History to search, copy, or retranslate with another service |
