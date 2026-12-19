@@ -702,6 +702,7 @@ func (v *View) loadDeeplUsageAsync() {
 	}
 	v.mu.Lock()
 	if v.disposed || v.activeTab != TabServices || v.addingMode || v.selectedService != "deepl" ||
+		!v.settings.Services.SupportsDeepLUsage() ||
 		v.usageCancel != nil || v.usageLoaded || v.serviceSaving["deepl"] || v.credentialErrors["deepl"] != "" {
 		v.mu.Unlock()
 		return
@@ -809,7 +810,7 @@ func (v *View) selectService(name string) {
 	if name == "magpie" {
 		v.ensureMagpieLocked()
 	}
-	loadUsage := name == "deepl" && slices.Contains(v.credentials.Stored, keys.DeeplKey)
+	loadUsage := name == "deepl" && slices.Contains(v.credentials.Stored, keys.DeeplKey) && v.settings.Services.SupportsDeepLUsage()
 	v.mu.Unlock()
 	if loadUsage {
 		v.loadDeeplUsageAsync()
@@ -929,15 +930,15 @@ func (v *View) editServiceName(name, value string) {
 func (v *View) editServiceBaseURL(name, value string) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if !v.canEditServiceLocked(name) || !config.IsOpenAICompatibleID(name) {
+	if !v.canEditServiceLocked(name) || !config.SupportsCustomBaseURL(name) {
 		return
 	}
 	saved := ""
-	if opts := v.settings.Services.OpenAIOptionsFor(name); opts != nil {
-		saved = opts.BaseURL
+	if item := v.settings.Services.Find(name); item != nil {
+		saved = item.BaseURL
 	}
 	draft := v.serviceDrafts[name]
-	if draft.magpie {
+	if draft.magpie && config.IsOpenAICompatibleID(name) {
 		draft.magpie = false
 		key := keys.OpenAIKeyFor(name)
 		if draft.credentials[key].value == translate.MagpieClientID {
@@ -1126,7 +1127,7 @@ func (v *View) saveService(name string) {
 		}
 		var status CredentialStatus
 		var credErr error
-		readCredentials := len(changes.Credentials) != 0 && v.actions.Credentials != nil
+		readCredentials := (len(changes.Credentials) != 0 || changes.BaseURL != nil) && v.actions.Credentials != nil
 		if changes.Create && writeErr != nil {
 			readCredentials = false
 		}
@@ -1186,7 +1187,7 @@ func (v *View) saveService(name string) {
 				}
 			}
 		}
-		loadUsage := !disposed && credErr == nil && name == "deepl" && !v.addingMode && v.selectedService == "deepl" && slices.Contains(v.credentials.Stored, keys.DeeplKey)
+		loadUsage := !disposed && credErr == nil && name == "deepl" && !v.addingMode && v.selectedService == "deepl" && slices.Contains(v.credentials.Stored, keys.DeeplKey) && v.settings.Services.SupportsDeepLUsage()
 		v.mu.Unlock()
 		if loadUsage {
 			v.loadDeeplUsageAsync()

@@ -162,6 +162,11 @@ func (s ServiceSettings) ApplyLayout(layout ServiceSettings) ServiceSettings {
 	return out
 }
 
+// SupportsCustomBaseURL reports whether service supports editing a custom Base URL.
+func SupportsCustomBaseURL(service string) bool {
+	return IsOpenAICompatibleID(service) || service == "deepl" || service == "deeplx"
+}
+
 // IsOpenAICompatibleID reports whether service is the built-in OpenAI ID or a custom instance ID.
 func IsOpenAICompatibleID(service string) bool {
 	return service == "openai" || (strings.HasPrefix(service, openAICompatiblePrefix) && len(service) > len(openAICompatiblePrefix))
@@ -443,7 +448,13 @@ func NormalizeBodyFontSize(size int) int {
 }
 
 // Extend the current catalog here without changing the legacy migration defaults.
-var builtinServiceOrder = slices.Clone(initialServiceOrder)
+var builtinServiceOrder = func() []string {
+	order := slices.Clone(initialServiceOrder)
+	if i := slices.Index(order, "deepl"); i >= 0 {
+		return slices.Insert(order, i+1, "deeplx")
+	}
+	return append(order, "deeplx")
+}()
 
 func defaultService(id string) Service {
 	item := Service{ID: id, Provider: id}
@@ -611,8 +622,13 @@ func (s *Settings) normalizeFields() {
 			item.Name = strings.TrimSpace(item.Name)
 			item.BaseURL = item.openAIBaseURL()
 			item.Model = cmp.Or(strings.TrimSpace(item.Model), DefaultOpenAIModel)
-		} else if model := item.modelField(); model != nil {
-			*model = cmp.Or(strings.TrimSpace(*model), defaultService(item.ID).Model)
+		} else {
+			if item.ID == "deepl" || item.ID == "deeplx" {
+				item.BaseURL = strings.TrimSpace(item.BaseURL)
+			}
+			if model := item.modelField(); model != nil {
+				*model = cmp.Or(strings.TrimSpace(*model), defaultService(item.ID).Model)
+			}
 		}
 		if item.Provider == "magpie" && (item.Port < 0 || item.Port > 65535) {
 			item.Port = 0
@@ -674,6 +690,14 @@ func (s Service) openAIBaseURL() string {
 	return base
 }
 
+func parseHTTPURL(raw string) (*url.URL, error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return nil, usermessage.New("服务地址格式有误，请检查服务设置")
+	}
+	return u, nil
+}
+
 // OpenAIEndpoint resolves the same destination for the editor, provider
 // selection and requests. Callers can append the API path to their own URL.
 func (s Service) OpenAIEndpoint() (*url.URL, error) {
@@ -681,9 +705,102 @@ func (s Service) OpenAIEndpoint() (*url.URL, error) {
 	if base == "" {
 		return nil, usermessage.New("请填写自定义服务的 Base URL")
 	}
-	u, err := url.Parse(base)
-	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return nil, usermessage.New("服务地址格式有误，请检查服务设置")
+	return parseHTTPURL(base)
+}
+
+// DeepLEndpoint resolves the DeepL translate endpoint, falling back to the
+// official free or pro host when BaseURL is empty.
+func (s Service) DeepLEndpoint(pro bool) (*url.URL, error) {
+	u, _, err := s.deepLEndpoint(pro, false)
+	return u, err
+}
+
+// DeepLUsageEndpoint resolves the DeepL usage endpoint when the configured
+// BaseURL uses the official host or a /v2-compatible path.
+func (s Service) DeepLUsageEndpoint(pro bool) (*url.URL, bool) {
+	u, ok, err := s.deepLEndpoint(pro, true)
+	if err != nil || !ok {
+		return nil, false
+	}
+	return u, true
+}
+
+func (s Service) deepLEndpoint(pro, usage bool) (*url.URL, bool, error) {
+	base := strings.TrimSpace(s.BaseURL)
+	if base == "" {
+		host := "https://api-free.deepl.com"
+		if pro {
+			host = "https://api.deepl.com"
+		}
+		u, err := url.Parse(host)
+		if err != nil {
+			return nil, false, err
+		}
+		u.Path = "/v2/translate"
+		if usage {
+			u.Path = "/v2/usage"
+		}
+		return u, true, nil
+	}
+	u, err := parseHTTPURL(base)
+	if err != nil {
+		return nil, false, err
+	}
+	trimmed := strings.TrimSuffix(u.Path, "/")
+	switch {
+	case trimmed == "":
+		u.Path = "/v2/translate"
+		if usage {
+			u.Path = "/v2/usage"
+		}
+		u.RawPath = ""
+		return u, true, nil
+	case strings.HasSuffix(trimmed, "/v2"):
+		u.Path = trimmed + "/translate"
+		if usage {
+			u.Path = trimmed + "/usage"
+		}
+		u.RawPath = ""
+		return u, true, nil
+	case strings.HasSuffix(trimmed, "/v2/translate"):
+		if usage {
+			u.Path = strings.TrimSuffix(trimmed, "/translate") + "/usage"
+		} else {
+			u.Path = trimmed
+		}
+		u.RawPath = ""
+		return u, true, nil
+	default:
+		if usage {
+			return nil, false, nil
+		}
+		return u, false, nil
+	}
+}
+
+// SupportsDeepLUsage reports whether the configured DeepL endpoint supports /v2/usage.
+func (s ServiceSettings) SupportsDeepLUsage() bool {
+	item := s.Find("deepl")
+	if item == nil {
+		return true
+	}
+	_, ok := item.DeepLUsageEndpoint(false)
+	return ok
+}
+
+// DeepLXEndpoint resolves the DeepLX request URL, defaulting empty/root paths to /translate.
+func (s Service) DeepLXEndpoint() (*url.URL, error) {
+	base := strings.TrimSpace(s.BaseURL)
+	if base == "" {
+		return nil, usermessage.New("请填写 DeepLX 的接口地址")
+	}
+	u, err := parseHTTPURL(base)
+	if err != nil {
+		return nil, err
+	}
+	if u.Path == "" || u.Path == "/" {
+		u.Path = "/translate"
+		u.RawPath = ""
 	}
 	return u, nil
 }

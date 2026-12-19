@@ -84,6 +84,7 @@ func defaultTranslators(library *mdict.Library) []Translator {
 		Baidu{Limiter: baiduLimiter},
 		Volcengine{},
 		DeepL{},
+		DeepLX{},
 		OpenAI{},
 		Tencent{},
 		Youdao{},
@@ -132,6 +133,16 @@ func EnabledProviders(settings config.ServiceSettings) []Translator {
 		if opts := settings.OpenAIOptionsFor(id); opts != nil {
 			_, err := opts.OpenAIEndpoint()
 			return err != nil
+		}
+		if item := settings.Find(id); item != nil {
+			switch id {
+			case "deepl":
+				_, err := item.DeepLEndpoint(false)
+				return err != nil
+			case "deeplx":
+				_, err := item.DeepLXEndpoint()
+				return err != nil
+			}
 		}
 		return false
 	})

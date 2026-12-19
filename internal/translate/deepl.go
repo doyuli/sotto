@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,7 +14,11 @@ import (
 
 	"sotto/internal/config"
 	"sotto/internal/keys"
+	"sotto/internal/usermessage"
 )
+
+// ErrUsageUnsupported reports that a custom DeepL endpoint does not expose /v2/usage.
+var ErrUsageUnsupported = errors.New("deepl usage unsupported")
 
 // DeepL is the primary translation service. A free API key ends in ":fx"
 // and switches the host on its own, so users cannot get it wrong.
@@ -28,10 +33,14 @@ func (DeepL) Available(k KeyStore, _ config.Settings) bool {
 	return k.Get(keys.DeeplKey) != ""
 }
 
-func (d DeepL) Translate(ctx context.Context, req Request, k KeyStore, _ config.Settings) (Result, error) {
+func (d DeepL) Translate(ctx context.Context, req Request, k KeyStore, cfg config.Settings) (Result, error) {
 	key := k.Get(keys.DeeplKey)
 	if key == "" {
 		return Result{}, ErrNotConfigured
+	}
+	endpoint, err := d.translateURL(key, cfg)
+	if err != nil {
+		return Result{}, usermessage.Explain(err, usermessage.Format("DeepL", err))
 	}
 	target, ok := mapLanguage("deepl", req.TargetLang)
 	if !ok {
@@ -49,7 +58,7 @@ func (d DeepL) Translate(ctx context.Context, req Request, k KeyStore, _ config.
 	// 429 and 529 ask for a pause; Retry-After counts the seconds. 456 is
 	// the quota running out, which is a stop condition, not a retry one.
 	for attempt := 0; ; attempt++ {
-		status, header, body, err := d.do(ctx, http.MethodPost, d.host(key)+"/v2/translate", key, payload)
+		status, header, body, err := d.do(ctx, http.MethodPost, endpoint, key, payload)
 		if err != nil {
 			return Result{}, err
 		}
@@ -60,16 +69,8 @@ func (d DeepL) Translate(ctx context.Context, req Request, k KeyStore, _ config.
 			if attempt >= 2 {
 				return Result{}, fmt.Errorf("DeepL: 请求过于频繁")
 			}
-			wait := time.Second
-			if s := header.Get("Retry-After"); s != "" {
-				if n, err := strconv.Atoi(s); err == nil && n >= 0 && n <= 30 {
-					wait = time.Duration(n) * time.Second
-				}
-			}
-			select {
-			case <-time.After(wait):
-			case <-ctx.Done():
-				return Result{}, ctx.Err()
+			if err := waitRetry(ctx, header); err != nil {
+				return Result{}, err
 			}
 		case status == 456:
 			return Result{}, ErrQuota
@@ -95,12 +96,21 @@ func deepLSourceLanguage(code string) (string, bool) {
 	}
 }
 
-// Usage reports this month's character count and limit.
+// Usage reports this month's character count and limit using the default host.
 func (d DeepL) Usage(ctx context.Context, key string) (used, limit int, err error) {
+	return d.UsageWithSettings(ctx, key, config.Settings{})
+}
+
+// UsageWithSettings reports this month's character count and limit using any configured custom endpoint.
+func (d DeepL) UsageWithSettings(ctx context.Context, key string, cfg config.Settings) (used, limit int, err error) {
 	if key == "" {
 		return 0, 0, ErrNotConfigured
 	}
-	status, _, body, err := d.do(ctx, http.MethodGet, d.host(key)+"/v2/usage", key, nil)
+	endpoint, ok := d.usageURL(key, cfg)
+	if !ok {
+		return 0, 0, ErrUsageUnsupported
+	}
+	status, _, body, err := d.do(ctx, http.MethodGet, endpoint, key, nil)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -117,16 +127,49 @@ func (d DeepL) Usage(ctx context.Context, key string) (used, limit int, err erro
 	return out.CharacterCount, out.CharacterLimit, nil
 }
 
-// host picks the API host: the free tier's key ends in ":fx" and only
-// works there, the pro key only on the main host.
-func (d DeepL) host(key string) string {
+func (d DeepL) translateURL(key string, cfg config.Settings) (string, error) {
 	if d.Host != "" {
-		return d.Host
+		return d.Host + "/v2/translate", nil
 	}
-	if strings.HasSuffix(key, ":fx") {
-		return "https://api-free.deepl.com"
+	svc := cfg.Services.Find("deepl")
+	if svc == nil {
+		svc = &config.Service{ID: "deepl"}
 	}
-	return "https://api.deepl.com"
+	u, err := svc.DeepLEndpoint(!strings.HasSuffix(key, ":fx"))
+	if err != nil {
+		return "", err
+	}
+	return u.String(), nil
+}
+
+func (d DeepL) usageURL(key string, cfg config.Settings) (string, bool) {
+	if d.Host != "" {
+		return d.Host + "/v2/usage", true
+	}
+	svc := cfg.Services.Find("deepl")
+	if svc == nil {
+		svc = &config.Service{ID: "deepl"}
+	}
+	u, ok := svc.DeepLUsageEndpoint(!strings.HasSuffix(key, ":fx"))
+	if !ok {
+		return "", false
+	}
+	return u.String(), true
+}
+
+func waitRetry(ctx context.Context, header http.Header) error {
+	wait := time.Second
+	if s := header.Get("Retry-After"); s != "" {
+		if n, err := strconv.Atoi(s); err == nil && n >= 0 && n <= 30 {
+			wait = time.Duration(n) * time.Second
+		}
+	}
+	select {
+	case <-time.After(wait):
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (d DeepL) parse(body []byte) (Result, error) {

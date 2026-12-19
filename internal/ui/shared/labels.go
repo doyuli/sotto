@@ -10,6 +10,7 @@ import (
 
 var serviceDisplayNames = map[string]string{
 	"deepl":           "DeepL",
+	"deeplx":          "DeepLX",
 	"openai":          "OpenAI",
 	"magpie":          "Magpie",
 	"siliconflow":     "硅基流动",

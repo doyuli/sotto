@@ -219,7 +219,7 @@ func TestNormalizeFillsAndDrops(t *testing.T) {
 	if !reflect.DeepEqual(got.Services.EnabledIDs(), []string{"deepl", "potato"}) {
 		t.Errorf("enabled = %v", got.Services.EnabledIDs())
 	}
-	if !reflect.DeepEqual(got.Services.IDs(), []string{"deepl", "potato", "index-translate", "google", "siliconflow", "zhipu", "baidu", "volcengine", "openai", "tencent", "youdao", "youdaoweb", "azure", "dictionary", "magpie"}) {
+	if !reflect.DeepEqual(got.Services.IDs(), []string{"deepl", "potato", "index-translate", "google", "siliconflow", "zhipu", "baidu", "volcengine", "deeplx", "openai", "tencent", "youdao", "youdaoweb", "azure", "dictionary", "magpie"}) {
 		t.Errorf("order = %v, want enabled and built-in services appended", got.Services.IDs())
 	}
 }
@@ -580,5 +580,64 @@ func TestApplyLayoutPreservesServiceMembership(t *testing.T) {
 	if !slices.Equal(got.IDs(), []string{"openai-work", "google", "openai-new"}) ||
 		!slices.Equal(got.EnabledIDs(), []string{"openai-work", "openai-new"}) || got[0].Name != "Updated" || current[1].Enabled {
 		t.Fatalf("applied stale layout: %+v, current: %+v", got, current)
+	}
+}
+
+func TestDeepLAndDeepLXEndpoints(t *testing.T) {
+	freeDefault := Service{ID: "deepl", Provider: "deepl"}
+	if u, err := freeDefault.DeepLEndpoint(false); err != nil || u.String() != "https://api-free.deepl.com/v2/translate" {
+		t.Fatalf("free default = %v, %v", u, err)
+	}
+	if u, err := freeDefault.DeepLEndpoint(true); err != nil || u.String() != "https://api.deepl.com/v2/translate" {
+		t.Fatalf("pro default = %v, %v", u, err)
+	}
+	if u, ok := freeDefault.DeepLUsageEndpoint(false); !ok || u.String() != "https://api-free.deepl.com/v2/usage" {
+		t.Fatalf("free usage = %v, %v", u, ok)
+	}
+
+	deeplCases := []struct {
+		base      string
+		wantTrans string
+		wantUsage string
+		hasUsage  bool
+	}{
+		{"https://proxy.example", "https://proxy.example/v2/translate", "https://proxy.example/v2/usage", true},
+		{"https://proxy.example/", "https://proxy.example/v2/translate", "https://proxy.example/v2/usage", true},
+		{"https://proxy.example/prefix/v2", "https://proxy.example/prefix/v2/translate", "https://proxy.example/prefix/v2/usage", true},
+		{"https://proxy.example/v2/translate", "https://proxy.example/v2/translate", "https://proxy.example/v2/usage", true},
+		{"https://proxy.example/deepl", "https://proxy.example/deepl", "", false},
+	}
+	for _, tc := range deeplCases {
+		svc := Service{ID: "deepl", Provider: "deepl", ServiceOptions: ServiceOptions{BaseURL: tc.base}}
+		u, err := svc.DeepLEndpoint(true)
+		if err != nil || u.String() != tc.wantTrans {
+			t.Fatalf("DeepLEndpoint(%q) = %v, %v, want %q", tc.base, u, err, tc.wantTrans)
+		}
+		usage, ok := svc.DeepLUsageEndpoint(true)
+		if ok != tc.hasUsage || (ok && usage.String() != tc.wantUsage) {
+			t.Fatalf("DeepLUsageEndpoint(%q) = %v, %v, want (%q, %v)", tc.base, usage, ok, tc.wantUsage, tc.hasUsage)
+		}
+	}
+	if _, err := (Service{ID: "deepl", ServiceOptions: ServiceOptions{BaseURL: "ftp://bad"}}).DeepLEndpoint(false); err == nil {
+		t.Fatal("accepted invalid deepl scheme")
+	}
+
+	deeplxCases := []struct {
+		base string
+		want string
+	}{
+		{"http://127.0.0.1:1188", "http://127.0.0.1:1188/translate"},
+		{"http://127.0.0.1:1188/?token=abc", "http://127.0.0.1:1188/translate?token=abc"},
+		{"https://example.com/deeplx?token=abc", "https://example.com/deeplx?token=abc"},
+	}
+	for _, tc := range deeplxCases {
+		svc := Service{ID: "deeplx", Provider: "deeplx", ServiceOptions: ServiceOptions{BaseURL: tc.base}}
+		u, err := svc.DeepLXEndpoint()
+		if err != nil || u.String() != tc.want {
+			t.Fatalf("DeepLXEndpoint(%q) = %v, %v, want %q", tc.base, u, err, tc.want)
+		}
+	}
+	if _, err := (Service{ID: "deeplx"}).DeepLXEndpoint(); err == nil {
+		t.Fatal("accepted empty deeplx url")
 	}
 }

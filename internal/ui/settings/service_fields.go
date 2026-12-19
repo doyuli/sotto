@@ -20,7 +20,14 @@ type serviceCredentialField struct {
 }
 
 var serviceCredentialFields = map[string][]serviceCredentialField{
-	"deepl":       {{name: keys.DeeplKey, label: "API Key", placeholder: "免费版以 :fx 结尾"}},
+	"deepl": {{name: keys.DeeplKey, label: "API Key", placeholder: "免费版以 :fx 结尾"}},
+	"deeplx": {{
+		name:        keys.DeeplxToken,
+		label:       "Token",
+		placeholder: "无鉴权可留空",
+		optional:    true,
+		help:        "将作为 Bearer Token 发送，也可直接在接口地址中附带 token 参数",
+	}},
 	"openai":      {{name: keys.OpenAIKey, label: "API Key", placeholder: "sk-…"}},
 	"siliconflow": {{name: keys.SiliconFlowKey, label: "API Key", placeholder: "硅基流动控制台 API Key"}},
 	"zhipu":       {{name: keys.ZhipuKey, label: "API Key", placeholder: "智谱开放平台 API Key"}},
@@ -67,8 +74,23 @@ func officialOpenAIEndpoint(base string) bool {
 	return strings.TrimRight(strings.TrimSpace(base), "/") == config.DefaultOpenAIBaseURL
 }
 
+func savedBaseURL(saved config.ServiceSettings, svc string) string {
+	if item := saved.Find(svc); item != nil {
+		return item.BaseURL
+	}
+	return ""
+}
+
 func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc string, saved config.ServiceSettings, draft serviceDraft, stored []string, magpie magpieStatus, locked bool) {
 	console := svc
+	if svc == "deeplx" {
+		console = ""
+		baseValue := draftValue(draft.baseURL, savedBaseURL(saved, svc))
+		v.renderServiceField(c.Key("baseURL"), p, svc, serviceEditorField{
+			label: "接口地址", help: "留空路径时默认补全 /translate，保留 URL 中的 query 参数",
+			placeholder: "http://127.0.0.1:1188/translate", value: baseValue,
+		}, locked, func(value string) { v.editServiceBaseURL(svc, value) })
+	}
 	if config.IsOpenAICompatibleID(svc) {
 		nameValue, baseValue := "", ""
 		opts := saved.OpenAIOptionsFor(svc)
@@ -140,6 +162,14 @@ func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc stri
 		v.renderServiceField(c.Key(spec.name), p, svc, field, locked, func(value string) {
 			v.editServiceCredential(svc, spec.name, value)
 		})
+	}
+
+	if svc == "deepl" {
+		baseValue := draftValue(draft.baseURL, savedBaseURL(saved, svc))
+		v.renderServiceField(c.Key("baseURL"), p, svc, serviceEditorField{
+			label: "Base URL", optional: true, help: "留空使用 DeepL 官方接口，支持填写代理域名或完整接口地址",
+			placeholder: "https://api-free.deepl.com", value: baseValue,
+		}, locked, func(value string) { v.editServiceBaseURL(svc, value) })
 	}
 
 	if note, ok := serviceNotes[svc]; ok {

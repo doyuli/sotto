@@ -244,6 +244,14 @@ func validateBackupServices(raw, normalized ServiceSettings) error {
 			if _, err := s.OpenAIEndpoint(); err != nil {
 				return err
 			}
+		} else if s.ID == "deepl" && strings.TrimSpace(s.BaseURL) != "" {
+			if _, err := s.DeepLEndpoint(false); err != nil {
+				return err
+			}
+		} else if s.ID == "deeplx" && (!s.Unconfigured() || strings.TrimSpace(s.BaseURL) != "") {
+			if _, err := s.DeepLXEndpoint(); err != nil {
+				return err
+			}
 		}
 	}
 	for _, s := range normalized {

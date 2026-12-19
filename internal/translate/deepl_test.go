@@ -202,3 +202,54 @@ func TestDeepLUsage(t *testing.T) {
 		t.Errorf("empty key: err = %v, want ErrNotConfigured", err)
 	}
 }
+
+func TestDeepLCustomBaseURL(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		suffix   string
+		wantPath string
+		hasUsage bool
+	}{
+		{"root", "", "/v2/translate", true},
+		{"v2", "/prefix/v2", "/prefix/v2/translate", true},
+		{"custom path", "/deepl", "/deepl", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var paths []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				paths = append(paths, r.URL.Path)
+				if strings.HasSuffix(r.URL.Path, "/usage") {
+					fmt.Fprint(w, `{"character_count":10,"character_limit":100}`)
+					return
+				}
+				fmt.Fprint(w, `{"translations":[{"detected_source_language":"EN","text":"你好"}]}`)
+			}))
+			t.Cleanup(srv.Close)
+
+			cfg := config.Default()
+			cfg.Services.Find("deepl").BaseURL = srv.URL + tc.suffix
+			d := DeepL{Client: srv.Client()}
+			res, err := d.Translate(context.Background(), Request{Text: "hello", TargetLang: "zh-HANS"}, fakeKeys{keys.DeeplKey: "custom-tok"}, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Text != "你好" || len(paths) != 1 || paths[0] != tc.wantPath {
+				t.Fatalf("res=%+v paths=%v, want %q", res, paths, tc.wantPath)
+			}
+			used, limit, err := d.UsageWithSettings(context.Background(), "custom-tok", cfg)
+			if tc.hasUsage {
+				if err != nil || used != 10 || limit != 100 {
+					t.Fatalf("usage = %d/%d, %v", used, limit, err)
+				}
+			} else if !errors.Is(err, ErrUsageUnsupported) {
+				t.Fatalf("usage err = %v, want ErrUsageUnsupported", err)
+			}
+		})
+	}
+
+	cfg := config.Default()
+	cfg.Services.Find("deepl").BaseURL = "not-a-url"
+	if _, err := (DeepL{}).Translate(context.Background(), Request{Text: "hi", TargetLang: "zh-HANS"}, fakeKeys{keys.DeeplKey: "k"}, cfg); err == nil {
+		t.Fatal("expected error for invalid custom BaseURL")
+	}
+}

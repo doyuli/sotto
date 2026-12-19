@@ -16,6 +16,7 @@ import (
 // The keyring entries, by service.
 const (
 	DeeplKey       = "deepl-key"
+	DeeplxToken    = "deeplx-token"
 	OpenAIKey      = "openai-key"
 	SiliconFlowKey = "siliconflow-key"
 	ZhipuKey       = "zhipu-key"
@@ -34,7 +35,7 @@ const (
 
 // Names lists every keyring entry, so the settings page can enumerate them.
 var Names = []string{
-	DeeplKey, OpenAIKey, SiliconFlowKey, ZhipuKey, BaiduAppID, BaiduKey,
+	DeeplKey, DeeplxToken, OpenAIKey, SiliconFlowKey, ZhipuKey, BaiduAppID, BaiduKey,
 	TencentSecretID, TencentSecretKey, YoudaoAppKey, YoudaoSecret, AzureKey, AzureRegion,
 	VolcAccessKey, VolcSecretKey,
 }
@@ -93,6 +94,7 @@ func ForServices(services ...string) []string {
 
 var serviceKeys = map[string][]string{
 	"deepl":       {DeeplKey},
+	"deeplx":      {DeeplxToken},
 	"siliconflow": {SiliconFlowKey}, "zhipu": {ZhipuKey},
 	"baidu": {BaiduAppID, BaiduKey}, "tencent": {TencentSecretID, TencentSecretKey},
 	"youdao": {YoudaoAppKey, YoudaoSecret}, "azure": {AzureKey, AzureRegion},

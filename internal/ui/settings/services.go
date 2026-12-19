@@ -72,7 +72,7 @@ func (v *View) renderServices(c *ui.Context, p settingsPalette) {
 			selected = ""
 		}
 		v.selectedService = selected
-		loadUsage = selected == "deepl" && slices.Contains(v.credentials.Stored, keys.DeeplKey)
+		loadUsage = selected == "deepl" && slices.Contains(v.credentials.Stored, keys.DeeplKey) && cfg.Services.SupportsDeepLUsage()
 		refreshMDict = selected == "dictionary"
 	}
 

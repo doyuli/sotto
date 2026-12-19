@@ -365,6 +365,9 @@ func addServiceHint(svc string, stored []string) string {
 	if svc == "magpie" {
 		return "本地网关服务"
 	}
+	if svc == "deeplx" {
+		return "需填写接口地址"
+	}
 	var required []string
 	for _, field := range credentialFieldsFor(svc) {
 		if field.optional {

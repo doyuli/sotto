@@ -72,20 +72,35 @@ func (s ConfigSvc) SaveService(name string, changes settings.ServiceChanges) (se
 
 	item := next.Services.Find(name)
 	before := *item
-	if changes.Name != nil || changes.BaseURL != nil {
+	if changes.Name != nil {
 		if !next.Services.IsOpenAICompatible(name) {
 			return settings.ServiceSaveResult{}, errors.New("该服务不支持修改名称或 Base URL")
 		}
-		if changes.Name != nil {
-			item.Name = *changes.Name
-		}
-		if changes.BaseURL != nil {
-			item.BaseURL = *changes.BaseURL
-		}
+		item.Name = *changes.Name
 	}
-	if changes.Create || changes.BaseURL != nil {
-		if _, err := item.OpenAIEndpoint(); err != nil {
-			return settings.ServiceSaveResult{}, err
+	if changes.BaseURL != nil {
+		if !config.SupportsCustomBaseURL(name) {
+			return settings.ServiceSaveResult{}, errors.New("该服务不支持修改名称或 Base URL")
+		}
+		item.BaseURL = *changes.BaseURL
+	}
+	if changes.Create || changes.BaseURL != nil || (name == "deeplx" && len(changes.Credentials) != 0) {
+		switch {
+		case next.Services.IsOpenAICompatible(name):
+			if _, err := item.OpenAIEndpoint(); err != nil {
+				return settings.ServiceSaveResult{}, err
+			}
+		case name == "deepl":
+			if strings.TrimSpace(item.BaseURL) != "" {
+				if _, err := item.DeepLEndpoint(false); err != nil {
+					return settings.ServiceSaveResult{}, err
+				}
+			}
+		case name == "deeplx":
+			if _, err := item.DeepLXEndpoint(); err != nil {
+				return settings.ServiceSaveResult{}, err
+			}
+			item.HasAccount = true
 		}
 	}
 	if changes.Port != nil {
@@ -349,11 +364,12 @@ func (s ConfigSvc) DeeplUsage(ctx context.Context) (settings.DeeplUsage, error) 
 		a.configWriteMu.Unlock()
 		return settings.DeeplUsage{}, err
 	}
+	cfg := a.settings()
 	credentials := a.keys.Snapshot([]string{keys.DeeplKey})
 	a.configWriteMu.Unlock()
 	if err := credentials.Err(); err != nil {
 		return settings.DeeplUsage{}, errors.New(translate.UserMessage(err))
 	}
-	used, limit, err := translate.DeepL{}.Usage(ctx, credentials.Get(keys.DeeplKey))
+	used, limit, err := translate.DeepL{}.UsageWithSettings(ctx, credentials.Get(keys.DeeplKey), cfg)
 	return settings.DeeplUsage{Used: used, Limit: limit}, err
 }

@@ -207,3 +207,22 @@ func TestSettingsUsageKeyChangeCancelsAndRejectsOldResult(t *testing.T) {
 		})
 	}
 }
+
+func TestSettingsUsageSkipsCustomNonUsageEndpoint(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := testSettingsConfig()
+		cfg.Services.Find("deepl").BaseURL = "https://example.org/deepl"
+		calls := 0
+		v := NewView(TabServices, cfg, Actions{DeeplUsage: func(context.Context) (DeeplUsage, error) {
+			calls++
+			return DeeplUsage{}, nil
+		}})
+		defer v.Dispose()
+		v.selectedService = "deepl"
+		v.loadDeeplUsageAsync()
+		synctest.Wait()
+		if calls != 0 {
+			t.Fatal("queried DeepL usage on non-/v2 custom endpoint")
+		}
+	})
+}

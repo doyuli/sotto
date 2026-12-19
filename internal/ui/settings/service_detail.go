@@ -146,7 +146,7 @@ func (v *View) renderDetailBoxAndActions(c *ui.Context, p settingsPalette, cfg c
 				promptValid = v.renderPrompt(c.Key("prompt:"+svc), p, svc, cfg.Services, draft, locked)
 			}
 
-			if svc == "deepl" && slices.Contains(stored, keys.DeeplKey) {
+			if svc == "deepl" && slices.Contains(stored, keys.DeeplKey) && cfg.Services.SupportsDeepLUsage() {
 				ui.Column(c).FillWidth().Gap(4).Children(func() {
 					ui.Text(c, deeplText).FontSize(12).TextColor(p.muted)
 					ui.Progress(c, deeplPct).FillWidth().Height(6)

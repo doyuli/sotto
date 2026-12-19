@@ -618,3 +618,55 @@ func TestCustomTranslationRequiresEndpoint(t *testing.T) {
 		t.Fatal("cleared the relay destination")
 	}
 }
+
+func TestDeepLCustomURLAndDeepLXServiceLifecycle(t *testing.T) {
+	cfg := config.Default()
+	keyring := &serviceTestKeyring{values: map[string]string{keys.DeeplKey: "custom-tok"}}
+	a := &application{
+		cfg: cfg, cfgPath: filepath.Join(t.TempDir(), "settings.json"),
+		keys: keyring, bubbles: bubble.NewManager(nil, bubble.Actions{}),
+	}
+	svc := ConfigSvc{a}
+
+	// Custom /deepl endpoint saves cleanly and skips /v2/usage without erroring out remotely.
+	deeplURL := "https://example.org/deepl"
+	if _, err := svc.SaveService("deepl", settings.ServiceChanges{BaseURL: &deeplURL}); err != nil {
+		t.Fatal(err)
+	}
+	if a.settings().Services.Find("deepl").BaseURL != deeplURL {
+		t.Fatalf("deepl BaseURL = %q", a.settings().Services.Find("deepl").BaseURL)
+	}
+	if _, err := svc.DeeplUsage(t.Context()); !errors.Is(err, translate.ErrUsageUnsupported) {
+		t.Fatalf("DeeplUsage err = %v, want ErrUsageUnsupported", err)
+	}
+
+	// DeepLX requires a valid BaseURL, treats Token as optional, and resets cleanly on delete.
+	if _, err := svc.SaveService("deeplx", settings.ServiceChanges{Credentials: map[string]string{keys.DeeplxToken: "tok"}}); err == nil {
+		t.Fatal("saved deeplx token without BaseURL")
+	}
+	deeplxURL := "http://127.0.0.1:1188"
+	if _, err := svc.SaveService("deeplx", settings.ServiceChanges{BaseURL: &deeplxURL}); err != nil {
+		t.Fatal(err)
+	}
+	if item := a.settings().Services.Find("deeplx"); item == nil || !item.HasAccount || item.BaseURL != deeplxURL {
+		t.Fatalf("deeplx = %+v", item)
+	}
+	status, err := svc.Credentials("deeplx")
+	if err != nil || !slices.Contains(status.Configured, "deeplx") {
+		t.Fatalf("Credentials(deeplx) = %+v, %v", status, err)
+	}
+	// Clearing optional token keeps deeplx enabled.
+	nextCfg := a.settings()
+	nextCfg.Services = nextCfg.Services.WithEnabled("deeplx")
+	a.cfg = nextCfg
+	res, err := svc.SaveService("deeplx", settings.ServiceChanges{Credentials: map[string]string{keys.DeeplxToken: ""}})
+	if err != nil || res.Disabled || !a.settings().Services.IsEnabled("deeplx") {
+		t.Fatalf("clearing optional token disabled deeplx: res=%+v err=%v", res, err)
+	}
+	if err := svc.DeleteService("deeplx"); err != nil {
+		t.Fatal(err)
+	}
+	if item := a.settings().Services.Find("deeplx"); item == nil || item.BaseURL != "" || item.HasAccount || item.Enabled {
+		t.Fatalf("deleted deeplx still populated: %+v", item)
+	}
+}

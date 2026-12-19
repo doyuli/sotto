@@ -3387,3 +3387,58 @@ func TestCompactServiceModePreservesDraft(t *testing.T) {
 		t.Fatal("changing modes changed automatic execution")
 	}
 }
+
+func TestSettingsDeepLCustomBaseURLAndAddDeepLX(t *testing.T) {
+	cfg := testSettingsConfig()
+	cfg.Services = cfg.Services.WithEnabled("deepl", "google")
+	cfg.Services = cfg.Services.Reorder("deepl", "google")
+	cfg.Services.Find("deepl").BaseURL = "https://example.org/deepl"
+	var saved []struct {
+		svc     string
+		changes ServiceChanges
+	}
+	usageCalled := 0
+	v := NewView(TabServices, cfg, Actions{
+		GetSettings: func() config.Settings { return cfg },
+		Credentials: func(service string) (CredentialStatus, error) {
+			return CredentialStatus{Stored: []string{keys.DeeplKey}, Configured: []string{"deepl", "google"}}, nil
+		},
+		DeeplUsage: func(context.Context) (DeeplUsage, error) {
+			usageCalled++
+			return DeeplUsage{}, nil
+		},
+		SaveService: func(name string, changes ServiceChanges) (ServiceSaveResult, error) {
+			saved = append(saved, struct {
+				svc     string
+				changes ServiceChanges
+			}{name, changes})
+			if item := cfg.Services.Find(name); item != nil && changes.BaseURL != nil {
+				item.BaseURL = *changes.BaseURL
+			}
+			return ServiceSaveResult{}, nil
+		},
+	})
+	defer v.Dispose()
+	drainSettingsTasks(v)
+
+	tt := ui.NewTester(v.Render, 820, 560)
+	baseField, ok := tt.AccessByRole(ui.RoleTextField, "编辑Base URL")
+	if !ok || baseField.Value != "https://example.org/deepl" {
+		t.Fatalf("deepl base field = %+v, ok=%v", baseField, ok)
+	}
+	if _, ok := tt.Find("额度查询中…"); ok || usageCalled != 0 {
+		t.Fatalf("unexpected usage query for custom /deepl endpoint: called=%d", usageCalled)
+	}
+
+	settingsClick(t, tt, "添加服务")
+	settingsClick(t, tt, "配置DeepLX")
+	settingsClick(t, tt, "编辑接口地址")
+	tt.Type("http://127.0.0.1:1188")
+	settingsClick(t, tt, "保存配置")
+	drainSettingsTasks(v)
+	tt.Frame()
+
+	if len(saved) != 1 || saved[0].svc != "deeplx" || saved[0].changes.BaseURL == nil || *saved[0].changes.BaseURL != "http://127.0.0.1:1188" {
+		t.Fatalf("saved = %+v", saved)
+	}
+}

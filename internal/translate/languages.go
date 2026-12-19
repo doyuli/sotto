@@ -18,6 +18,18 @@ var languageMaps = map[string]map[string]string{
 		"pt":      "PT-BR",
 		"it":      "IT",
 	},
+	"deeplx": {
+		"zh-HANS": "ZH",
+		"en":      "EN",
+		"ja":      "JA",
+		"ko":      "KO",
+		"fr":      "FR",
+		"de":      "DE",
+		"ru":      "RU",
+		"es":      "ES",
+		"pt":      "PT",
+		"it":      "IT",
+	},
 	"baidu": {
 		"zh-HANS": "zh",
 		"en":      "en",
@@ -100,6 +112,12 @@ var detectedMaps = map[string]map[string]string{
 		"ZH": "zh-HANS", "ZH-HANS": "zh-HANS",
 		"JA": "ja", "KO": "ko", "FR": "fr", "DE": "de",
 		"RU": "ru", "ES": "es", "PT": "pt", "IT": "it",
+	},
+	"deeplx": {
+		"EN": "en", "EN-US": "en", "EN-GB": "en",
+		"ZH": "zh-HANS", "ZH-HANS": "zh-HANS", "ZH-HANT": "zh-HANS",
+		"JA": "ja", "KO": "ko", "FR": "fr", "DE": "de",
+		"RU": "ru", "ES": "es", "PT": "pt", "PT-BR": "pt", "PT-PT": "pt", "IT": "it",
 	},
 	"baidu": {
 		"zh": "zh-HANS", "en": "en", "jp": "ja", "kor": "ko",
