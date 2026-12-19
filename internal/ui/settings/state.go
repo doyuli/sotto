@@ -747,7 +747,7 @@ func (v *View) needsServiceSetupLocked(name string) bool {
 		return v.needsMagpieSetupLocked()
 	}
 	if item := services.Find(name); item != nil {
-		if item.HasAccount || (config.TranslationDefinition(name).InstancePrefix != "" && !item.Unconfigured()) {
+		if item.Enabled || item.HasAccount || (config.SupportsCustomBaseURL(name) && !item.Unconfigured()) {
 			return false
 		}
 	}
@@ -762,9 +762,10 @@ func (v *View) hasServiceCredentialsLocked(name string) bool {
 	return slices.Contains(v.credentials.Configured, name)
 }
 
-// Enabled services stay in the list even when a local gateway is temporarily unavailable.
+// Dispatch follows the saved switch. After loading, keep it accessible
+// even when the address or credentials need repair.
 func (v *View) serviceOnLocked(name string) bool {
-	return v.settings.Services.IsEnabled(name) && v.hasServiceCredentialsLocked(name)
+	return v.settings.Services.IsEnabled(name) && (v.credentialsLoaded || v.hasServiceCredentialsLocked(name))
 }
 
 type serviceReadiness struct {
@@ -780,7 +781,13 @@ func (v *View) serviceReadinessLocked(name string) serviceReadiness {
 	if name == "magpie" {
 		return v.magpie.readiness(v.settings.Services.MagpieOptions())
 	}
-	return serviceReadiness{ready: v.hasServiceCredentialsLocked(name)}
+	if v.hasServiceCredentialsLocked(name) {
+		return serviceReadiness{ready: true}
+	}
+	if item := v.settings.Services.Find(name); item != nil {
+		return serviceReadiness{problem: usermessage.Text(item.ValidateEndpoint())}
+	}
+	return serviceReadiness{}
 }
 
 func (v *View) selectService(name string) {
@@ -857,7 +864,7 @@ func (v *View) canDeleteServiceLocked(name string) bool {
 	}
 	fields := credentialFieldsFor(name)
 	item := v.settings.Services.Find(name)
-	return config.TranslationDefinition(name).Resettable() && ((item != nil && item.HasAccount) || slices.Contains(v.credentials.Configured, name) || v.hasStoredCredentialLocked(fields))
+	return config.TranslationDefinition(name).Resettable() && ((item != nil && !item.Unconfigured()) || slices.Contains(v.credentials.Configured, name) || v.hasStoredCredentialLocked(fields))
 }
 
 func (v *View) hasStoredCredentialLocked(fields config.CredentialFields) bool {

@@ -43,7 +43,7 @@ type BackupFile struct {
 	Ciphertext []byte          `json:"ciphertext,omitempty"`
 }
 
-func (b BackupData) newBackup(appVersion string) (BackupFile, error) {
+func (b BackupData) newBackup(appVersion, format string) (BackupFile, error) {
 	if b.Sections == 0 || b.Sections&^BackupAll != 0 {
 		return BackupFile{}, usermessage.New("请选择要备份的功能")
 	}
@@ -51,11 +51,15 @@ func (b BackupData) newBackup(appVersion string) (BackupFile, error) {
 	if err != nil {
 		return BackupFile{}, fmt.Errorf("encode backup settings: %w", err)
 	}
-	// Both automatic and manual recovery points must pass the import checks.
-	if _, err := decodeBackupSettings(backupVersion, data); err != nil {
+	file := BackupFile{AppVersion: appVersion, CreatedAt: time.Now().UTC(), Format: format, Version: backupVersion, Platform: runtime.GOOS, Settings: data}
+	decoded, err := file.decodeSections(data)
+	if err == nil {
+		err = decoded.Validate(b.Sections)
+	}
+	if err != nil {
 		return BackupFile{}, fmt.Errorf("validate exported settings: %w", err)
 	}
-	return BackupFile{AppVersion: appVersion, CreatedAt: time.Now().UTC(), Format: backupFormat, Version: backupVersion, Platform: runtime.GOOS, Settings: data}, nil
+	return file, nil
 }
 
 func (f *BackupFile) associatedData() []byte {
@@ -82,7 +86,7 @@ func SaveBackup(path string, cfg Settings, selection BackupSelection, credential
 	if !selection.Valid() || selection.Credentials != (password != "") || (!selection.Credentials && len(credentials) != 0) {
 		return usermessage.New("请检查要备份的设置、服务凭证和密码")
 	}
-	file, err := (BackupData{Settings: cfg, Sections: selection.Sections}).newBackup(appVersion)
+	file, err := (BackupData{Settings: cfg, Sections: selection.Sections}).newBackup(appVersion, backupFormat)
 	if err != nil {
 		return err
 	}
@@ -177,7 +181,7 @@ func openBackup(path, format string) (*BackupFile, error) {
 		if len(file.Salt) != 0 {
 			return nil, usermessage.New("备份格式无效")
 		}
-		cfg, err := decodeSections(file.Version, file.Settings)
+		cfg, err := file.decodeSections(file.Settings)
 		if err != nil {
 			return nil, fmt.Errorf("decode backup settings: %w", err)
 		}
@@ -212,7 +216,7 @@ func (f *BackupFile) decrypt(aead cipher.AEAD) (BackupData, error) {
 	if err := jsonv2.Unmarshal(data, &payload); err != nil || payload.Settings == nil {
 		return BackupData{}, usermessage.New("加密备份缺少有效设置")
 	}
-	cfg, err := decodeSections(f.Version, payload.Settings)
+	cfg, err := f.decodeSections(payload.Settings)
 	if err != nil {
 		return BackupData{}, fmt.Errorf("decode encrypted settings: %w", err)
 	}
@@ -220,23 +224,21 @@ func (f *BackupFile) decrypt(aead cipher.AEAD) (BackupData, error) {
 	return cfg, nil
 }
 
-// Exports and whole-file restores require all included services to be valid.
-func decodeBackupSettings(version int, data []byte) (Settings, error) {
-	b, err := decodeSections(version, data)
-	if err != nil {
-		return Settings{}, err
-	}
-	b.Settings.addMissingBuiltins()
-	return b.Settings, b.Validate(b.Sections)
-}
-
 // Check the original addresses before normalization can fill in defaults.
 // Prompt support, on the other hand, depends on the effective model.
-func validateBackupServices(raw, normalized ServiceSettings) error {
+func (f BackupFile) validateBackupServices(raw, normalized ServiceSettings) error {
 	if err := (Settings{Services: raw}).validateStored(); err != nil {
 		return err
 	}
 	for _, s := range raw {
+		// Local undo may preserve a missing address only if the instance
+		// cannot inherit a default destination. Keep checking explicit URLs.
+		if f.Format == undoFormat && strings.TrimSpace(s.BaseURL) == "" {
+			d := translationDefinition(s.ID)
+			if d.Address.Required && d.Defaults.BaseURL == "" {
+				continue
+			}
+		}
 		if err := s.validatePortableOptions(); err != nil {
 			return err
 		}
@@ -249,9 +251,14 @@ func validateBackupServices(raw, normalized ServiceSettings) error {
 	return nil
 }
 
-func validateBackupOCR(ocr OCRSettings) error {
+func (f BackupFile) validateBackupOCR(ocr OCRSettings) error {
 	if err := (Settings{OCR: ocr}).validateStored(); err != nil {
 		return err
+	}
+	// Local drafts can lack a model or URL. Storage validation above
+	// still checks identities and any supplied vision address.
+	if f.Format == undoFormat {
+		return nil
 	}
 	for _, s := range ocr.Services {
 		if err := s.validateOptions(); err != nil {
@@ -305,9 +312,6 @@ func (f *BackupFile) DecodeUndo(key []byte) (BackupData, error) {
 	if err != nil {
 		return BackupData{}, err
 	}
-	if data.Sections != BackupAll {
-		return BackupData{}, usermessage.New("自动备份不完整")
-	}
 	data.Settings.addMissingBuiltins()
 	return data, data.Validate(BackupAll)
 }
@@ -315,11 +319,10 @@ func (f *BackupFile) DecodeUndo(key []byte) (BackupData, error) {
 // SaveUndo installs the encrypted snapshot before any destructive writes.
 // Call the returned function only if all changes were successfully rolled back.
 func SaveUndo(path string, previous Settings, credentials map[string]string, key []byte, version string) (func() error, error) {
-	file, err := (BackupData{Settings: previous, Sections: BackupAll}).newBackup(version)
+	file, err := (BackupData{Settings: previous, Sections: BackupAll}).newBackup(version, undoFormat)
 	if err != nil {
 		return nil, err
 	}
-	file.Format = undoFormat
 	aead, err := backupAEAD(key)
 	if err != nil {
 		return nil, err

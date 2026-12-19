@@ -152,7 +152,7 @@ func (b BackupData) Apply(local Settings, scope BackupScope) (Settings, error) {
 	return local, nil
 }
 
-func decodeSections(version int, raw []byte) (BackupData, error) {
+func (f BackupFile) decodeSections(raw []byte) (BackupData, error) {
 	// Read the service lists once, without filling in missing sections.
 	var doc struct {
 		Version     int                        `json:"schemaVersion"`
@@ -185,7 +185,7 @@ func decodeSections(version int, raw []byte) (BackupData, error) {
 	if doc.Services != nil {
 		data.Sections |= BackupServices
 		cfg.Services = doc.Services
-	} else if version == 1 {
+	} else if f.Version == 1 {
 		return BackupData{}, usermessage.New("备份缺少翻译服务列表")
 	}
 	if !data.noEngine || !data.noOCRServices {
@@ -203,8 +203,11 @@ func decodeSections(version int, raw []byte) (BackupData, error) {
 	if data.Settings.History.RetentionDays != cfg.History.RetentionDays {
 		return BackupData{}, usermessage.New("历史保留期限无效")
 	}
-	data.serviceErr = validateBackupServices(cfg.Services, data.Settings.Services)
-	data.ocrErr = validateBackupOCR(cfg.OCR)
+	if f.Format == undoFormat && (data.Sections != BackupAll || data.noEngine || data.noOCRServices) {
+		return BackupData{}, usermessage.New("自动备份不完整")
+	}
+	data.serviceErr = f.validateBackupServices(cfg.Services, data.Settings.Services)
+	data.ocrErr = f.validateBackupOCR(cfg.OCR)
 	for _, group := range []BackupScope{BackupPreferences, BackupServices, BackupOCR} {
 		if data.Sections.Has(group) && data.Validate(group) == nil {
 			return data, nil

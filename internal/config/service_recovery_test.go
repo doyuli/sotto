@@ -129,3 +129,16 @@ func TestServiceRecoveryCopyFailure(t *testing.T) {
 		t.Fatal("changed the original without a recovery copy")
 	}
 }
+
+func TestUnsupportedConnectionCannotClaimCredentials(t *testing.T) {
+	// An unknown provider looked keyless. A mismatched one could even ask
+	// the completeness check to read a different provider's credential.
+	for _, item := range []Service{{ID: "future", Provider: "future"}, {ID: "deepl", Provider: "google"}} {
+		if item.Complete(func(string) string {
+			t.Error("read unowned credential")
+			return "saved"
+		}) {
+			t.Errorf("unsupported connection %s reported ready", item.ID)
+		}
+	}
+}

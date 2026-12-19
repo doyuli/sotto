@@ -3442,3 +3442,30 @@ func TestSettingsDeepLCustomBaseURLAndAddDeepLX(t *testing.T) {
 		t.Fatalf("saved = %+v", saved)
 	}
 }
+
+func TestSettingsCanDisableIncompleteRelay(t *testing.T) {
+	// An invalid endpoint hid the switch while automatic dispatch stayed enabled.
+	cfg := config.Default()
+	relay := config.NewOpenAICompatibleService("openai-work")
+	relay.Name, relay.Enabled = "Relay", true
+	cfg.Services = append(cfg.Services.WithEnabled(), relay)
+	v := NewView(TabServices, cfg, Actions{
+		GetSettings:  func() config.Settings { return cfg },
+		SaveSettings: func(next config.Settings) error { cfg = next; return nil },
+		Credentials: func(string) (CredentialStatus, error) {
+			return CredentialStatus{Stored: []string{keys.OpenAIKeyFor(relay.ID)}}, nil
+		},
+	})
+	defer v.Dispose()
+	waitSettingsIdle(t, v)
+	tt := ui.NewTester(v.Render, 980, 700)
+	settingsClick(t, tt, "启用Relay")
+	waitSettingsIdle(t, v)
+	tt.Frame()
+	if cfg.Services.IsEnabled(relay.ID) || !tt.HasText("请填写自定义服务的 Base URL") {
+		t.Fatal("could not disable the relay and identify its missing address")
+	}
+	if _, ok := tt.Find("启用Relay"); ok {
+		t.Fatal("offered to reactivate an incomplete connection")
+	}
+}

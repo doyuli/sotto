@@ -152,7 +152,7 @@ func (s Service) CustomHost() string {
 
 // Complete checks the connection independently of activation and prompt mode.
 func (s Service) Complete(get func(string) string) bool {
-	if s.ValidateEndpoint() != nil {
+	if !s.Supported() || s.ValidateEndpoint() != nil {
 		return false
 	}
 	fields := translationDefinition(s.ID).Credentials

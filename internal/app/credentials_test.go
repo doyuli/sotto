@@ -672,3 +672,21 @@ func TestDeepLCustomURLAndDeepLXServiceLifecycle(t *testing.T) {
 		t.Fatalf("deleted deeplx still populated: %+v", item)
 	}
 }
+
+func TestClearCredentialOnIncompleteRelay(t *testing.T) {
+	// Removing the key must not require supplying a new destination first.
+	a, store := ocrApp(t)
+	relay := config.NewOpenAICompatibleService("openai-work")
+	relay.Enabled = true
+	a.cfg.Services = append(a.cfg.Services, relay)
+	key := keys.OpenAIKeyFor(relay.ID)
+	store.values[key] = "saved"
+	svc := ConfigSvc{a}
+	if _, err := svc.SaveService(relay.ID, settings.ServiceChanges{Credentials: map[string]string{key: "replacement"}}); err == nil || store.values[key] != "saved" {
+		t.Fatal("accepted a new credential without an endpoint")
+	}
+	result, err := svc.SaveService(relay.ID, settings.ServiceChanges{Credentials: map[string]string{key: ""}})
+	if err != nil || !result.Disabled || a.cfg.Services.IsEnabled(relay.ID) || store.values[key] != "" {
+		t.Fatal("could not clear a detached credential", err)
+	}
+}

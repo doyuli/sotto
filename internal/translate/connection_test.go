@@ -175,3 +175,21 @@ func TestConnectionInstructions(t *testing.T) {
 		}
 	}
 }
+
+func TestRelayAddressErrorReachesProbeAndBubble(t *testing.T) {
+	// The generic readiness check used to hide which setting needed repair.
+	cfg := config.Default()
+	cfg.Services = cfg.Services.WithEnabled("deepl")
+	item := cfg.Services.Find("deepl")
+	item.BaseURL = "invalid-address"
+	store := fakeKeys{keys.DeeplKey: "fixture"}
+	want := UserMessage(item.ValidateEndpoint())
+	if got := UserMessage(Test(t.Context(), item.ID, cfg, store)); got != want {
+		t.Errorf("probe: %q, want %q", got, want)
+	}
+	var result Result
+	Run(t.Context(), cfg, store, nil, Request{Text: "hello", TargetLang: "zh-HANS"}, func(r Result) { result = r })
+	if result.Service != item.ID || result.Err != want {
+		t.Errorf("bubble: %+v, want %q", result, want)
+	}
+}

@@ -3,7 +3,6 @@ package translate
 import (
 	"context"
 	"fmt"
-	"slices"
 
 	"sotto/internal/config"
 	"sotto/internal/keys"
@@ -48,7 +47,7 @@ func (i *Instance) PrepareMagpie(ctx context.Context, settings config.ServiceSet
 }
 
 // Resolve by provider only after checking the instance owns that namespace.
-func instances(all []service.Translator, services config.ServiceSettings) []Instance {
+func instances(all []service.Translator, services config.ServiceSettings, include func(config.Service) bool) []Instance {
 	byProvider := make(map[string]service.Translator, len(all))
 	for _, p := range all {
 		d := p.Definition()
@@ -56,7 +55,7 @@ func instances(all []service.Translator, services config.ServiceSettings) []Inst
 	}
 	var out []Instance
 	for _, s := range services {
-		if p := byProvider[s.Provider]; p != nil && s.Supported() {
+		if p := byProvider[s.Provider]; p != nil && s.Supported() && include(s) {
 			out = append(out, Instance{ID: s.ID, provider: p})
 		}
 	}
@@ -85,8 +84,14 @@ func prepareConnection(cfg config.Settings, id string, k KeyStore) (service.Conn
 		return service.Connection{}, err
 	}
 	s := cfg.Services.Find(id)
-	if s == nil || !s.Supported() || s.ValidateEndpoint() != nil {
+	if s == nil || !s.Supported() {
 		return service.Connection{}, ErrNotConfigured
+	}
+	if err := s.ValidateEndpoint(); err != nil {
+		if s.BaseURL == "" {
+			return service.Connection{}, ErrNotConfigured
+		}
+		return service.Connection{}, err
 	}
 	conn := connection(cfg, id, k)
 	if !s.Definition().Credentials.Complete(conn.Credentials.Get) {
@@ -102,7 +107,7 @@ func prepareConnection(cfg config.Settings, id string, k KeyStore) (service.Conn
 func Configured(cfg config.Settings, k KeyStore) []string {
 	out := []string{}
 	for _, item := range cfg.Services {
-		if Available(item.ID, k, cfg) {
+		if available(item, k) {
 			out = append(out, item.ID)
 		}
 	}
@@ -111,46 +116,39 @@ func Configured(cfg config.Settings, k KeyStore) []string {
 
 // EnabledProviders lists translation candidates for the minimal overlay in card order.
 func EnabledProviders(settings config.ServiceSettings) []Instance {
-	return slices.DeleteFunc(runTranslators(providers.Translations(nil), settings, ""), func(service Instance) bool {
-		id := service.ID
-		if id == "dictionary" || settings.PromptFor(id).Mode != config.Translate {
-			return true
-		}
-		// A broken relay can show its own error in a bubble. Minimal mode
-		// has only one result, so skip it before reading credentials.
-		item := settings.Find(id)
-		return item == nil || item.ValidateEndpoint() != nil
+	return instances(providers.Translations(nil), settings, func(s config.Service) bool {
+		// Minimal mode has only one result. Skip incomplete relays before
+		// touching their credentials and leave diagnostics to the bubble.
+		return s.RunsFor("") && s.ID != "dictionary" && s.Prompt.Mode == config.Translate && s.ValidateEndpoint() == nil
 	})
 }
 
 // Test runs a fixed translation probe, including for disabled services.
 func Test(ctx context.Context, name string, cfg config.Settings, k KeyStore) error {
-	for _, t := range instances(providers.Translations(nil), cfg.Services) {
-		if t.ID == name {
-			conn, err := prepareConnection(cfg, name, k)
-			if err != nil {
-				return err
-			}
-			probe := service.Request{Text: "Hello world", SourceLang: "en", TargetLang: "zh-HANS"}
-			if name == "dictionary" {
-				probe.Text = "hello"
-			}
-			if gateway, ok := t.provider.(magpie.Provider); ok {
-				_, err := gateway.Stream(ctx, probe, conn, nil)
-				return err
-			}
-			_, err = t.provider.Translate(ctx, probe, conn)
-			return err
-		}
+	targets := instances(providers.Translations(nil), cfg.Services, func(s config.Service) bool { return s.ID == name })
+	if len(targets) == 0 {
+		return fmt.Errorf("未知的翻译服务")
 	}
-	return fmt.Errorf("未知的翻译服务")
+	conn, err := prepareConnection(cfg, name, k)
+	if err != nil {
+		return err
+	}
+	probe := service.Request{Text: "Hello world", SourceLang: "en", TargetLang: "zh-HANS"}
+	if name == "dictionary" {
+		probe.Text = "hello"
+	}
+	provider := targets[0].provider
+	if gateway, ok := provider.(magpie.Provider); ok {
+		_, err = gateway.Stream(ctx, probe, conn, nil)
+	} else {
+		_, err = provider.Translate(ctx, probe, conn)
+	}
+	return err
 }
 
 // runTranslators matches configured entries to available implementations.
 func runTranslators(all []service.Translator, services config.ServiceSettings, only string) []Instance {
-	return slices.DeleteFunc(instances(all, services), func(i Instance) bool {
-		return !services.Find(i.ID).RunsFor(only)
-	})
+	return instances(all, services, func(s config.Service) bool { return s.RunsFor(only) })
 }
 
 func credentialError(k KeyStore, service string) error {
@@ -164,9 +162,10 @@ func credentialError(k KeyStore, service string) error {
 // Available uses the same account rules for settings, probes and requests.
 func Available(id string, k KeyStore, cfg config.Settings) bool {
 	item := cfg.Services.Find(id)
-	if item == nil || !item.Supported() {
-		return false
-	}
+	return item != nil && available(*item, k)
+}
+
+func available(item config.Service, k KeyStore) bool {
 	var get func(string) string
 	if k != nil {
 		get = k.Get

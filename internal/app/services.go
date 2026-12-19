@@ -94,13 +94,34 @@ func (s ConfigSvc) SaveService(name string, changes settings.ServiceChanges) (se
 		}
 		item.BaseURL = *changes.BaseURL
 	}
-	if changes.Create || changes.BaseURL != nil || (def.Address.Required && len(changes.Credentials) != 0) {
+	allowed := keys.ForServices(name)
+	var addedRequired, removedRequired, settingCredential bool
+	for key, value := range changes.Credentials {
+		if !slices.Contains(allowed, key) {
+			return settings.ServiceSaveResult{}, errors.New("该服务不支持此凭证")
+		}
+		settingCredential = settingCredential || value != ""
+		if def.Credentials.Required(key) {
+			if value == "" {
+				item.Enabled = false
+				removedRequired = true
+			} else {
+				addedRequired = true
+			}
+		}
+	}
+
+	// A missing address must not prevent revoking an existing credential.
+	if changes.Create || changes.BaseURL != nil || (def.Address.Required && settingCredential) {
 		if err := item.ValidateEndpoint(); err != nil {
 			return settings.ServiceSaveResult{}, err
 		}
 		if def.Address.Required {
 			item.HasAccount = true
 		}
+	}
+	if addedRequired || removedRequired {
+		item.HasAccount = addedRequired
 	}
 	if changes.Port != nil {
 		if !def.Port {
@@ -137,25 +158,6 @@ func (s ConfigSvc) SaveService(name string, changes settings.ServiceChanges) (se
 		if err := item.ValidatePrompt(); err != nil {
 			return settings.ServiceSaveResult{}, err
 		}
-	}
-	allowed := keys.ForServices(name)
-	var added, removed bool
-	for key := range changes.Credentials {
-		if !slices.Contains(allowed, key) {
-			return settings.ServiceSaveResult{}, errors.New("该服务不支持此凭证")
-		}
-		if def.Credentials.Required(key) {
-			if changes.Credentials[key] == "" {
-				item.Enabled = false
-				removed = true
-			} else {
-				added = true
-			}
-		}
-	}
-
-	if added || removed {
-		item.HasAccount = added
 	}
 
 	disabled := before.Enabled && !item.Enabled
@@ -288,11 +290,12 @@ func (s ConfigSvc) Credentials(name string) (settings.CredentialStatus, error) {
 	if err := credentials.Err(names...); err != nil {
 		return settings.CredentialStatus{}, errors.New(translate.UserMessage(err))
 	}
-	configured := translate.Configured(cfg, credentials)
-	if name != "" {
-		configured = slices.DeleteFunc(configured, func(service string) bool { return service != name })
+	status := settings.CredentialStatus{Stored: []string{}, Configured: []string{}}
+	if name == "" {
+		status.Configured = translate.Configured(cfg, credentials)
+	} else if translate.Available(name, credentials, cfg) {
+		status.Configured = []string{name}
 	}
-	status := settings.CredentialStatus{Stored: []string{}, Configured: configured}
 	for _, key := range names {
 		if credentials.Get(key) != "" {
 			status.Stored = append(status.Stored, key)

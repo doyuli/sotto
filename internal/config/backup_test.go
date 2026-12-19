@@ -167,7 +167,7 @@ func TestBackupRejectsInvalidFile(t *testing.T) {
 
 func TestBackupRejectsUnsupportedVersions(t *testing.T) {
 	// The envelope version is authenticated independently of the settings schema.
-	file, err := (BackupData{Settings: Default(), Sections: BackupAll}).newBackup("test")
+	file, err := (BackupData{Settings: Default(), Sections: BackupAll}).newBackup("test", backupFormat)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -420,5 +420,41 @@ func TestLocalUndoAuthentication(t *testing.T) {
 	}
 	if data, err := f.DecodeUndo(key); err != nil || data.Credentials["openai-work-key"] != "private" {
 		t.Fatal("valid snapshot failed", err)
+	}
+}
+
+func decodeSections(version int, raw []byte) (BackupData, error) {
+	return (BackupFile{Version: version, Format: backupFormat}).decodeSections(raw)
+}
+
+func decodeBackupSettings(version int, data []byte) (Settings, error) {
+	b, err := decodeSections(version, data)
+	if err != nil {
+		return Settings{}, err
+	}
+	b.Settings.addMissingBuiltins()
+	return b.Settings, b.Validate(b.Sections)
+}
+
+func TestUndoDraftValidation(t *testing.T) {
+	// An incomplete local address may survive undo, but explicit invalid
+	// addresses and mismatched identities must still block the snapshot.
+	cfg := Default()
+	cfg.Services = append(cfg.Services, NewOpenAICompatibleService("openai-work"))
+	data := BackupData{Settings: cfg, Sections: BackupAll}
+	if _, err := data.newBackup("test", backupFormat); err == nil {
+		t.Fatal("exported an incomplete relay")
+	}
+	if _, err := data.newBackup("test", undoFormat); err != nil {
+		t.Fatal(err)
+	}
+	relay := cfg.Services.Find("openai-work")
+	relay.BaseURL = "invalid"
+	if _, err := data.newBackup("test", undoFormat); err == nil {
+		t.Fatal("accepted a malformed destination")
+	}
+	relay.BaseURL, relay.Provider = "", "google"
+	if _, err := data.newBackup("test", undoFormat); err == nil {
+		t.Fatal("accepted a mismatched provider")
 	}
 }

@@ -1174,3 +1174,56 @@ func TestRestoreTemplateWithoutDestination(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRestoreRepairsIncompleteLocalAccountsAndCanUndo(t *testing.T) {
+	// A local draft used to fail the portable export checks while creating
+	// the undo point, blocking even a backup that would repair that draft.
+	a, store := ocrApp(t)
+	relay := config.NewOpenAICompatibleService("openai-work")
+	vision := config.NewOCRService(config.OCROpenAI)
+	a.cfg.Services = append(a.cfg.Services, relay)
+	a.cfg.OCR.Services = []config.OCRService{vision}
+	a.cfg = config.Normalize(a.cfg)
+	key := keys.OpenAIKeyFor(relay.ID)
+	store.values[key] = "old"
+	fixed := a.cfg.Clone()
+	fixed.Services.Find(relay.ID).BaseURL = "https://work.example/v1"
+	fixed.OCR.Services[0].Model = "vision"
+	visionKey := vision.CredentialName(config.OCRSecret)
+	data := fullBackup(fixed, map[string]string{key: "new", visionKey: "vision-key"})
+	if _, err := a.restoreSettingsBackup(t.Context(), data, config.BackupSelection{Sections: config.BackupKeyGroups}); err != nil {
+		t.Fatal(err)
+	}
+	if a.cfg.Services.Find(relay.ID).ValidateEndpoint() != nil || a.cfg.OCR.Services[0].Validate() != nil || store.values[key] != "new" || store.values[visionKey] != "vision-key" {
+		t.Fatal("restore did not repair both connections")
+	}
+	file, err := a.previousBackup(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.undoSettingsBackup(t.Context(), file); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := config.Load(a.cfgPath)
+	if err != nil || saved.Services.Find(relay.ID).BaseURL != "" || saved.OCR.Services[0] != vision || store.values[key] != "old" || store.values[visionKey] != "" {
+		t.Fatal("undo lost local drafts or credentials", err)
+	}
+}
+
+func TestUnknownServicesAreNotCredentialRepairTasks(t *testing.T) {
+	// A newer OCR provider cannot be repaired by entering a key in this build.
+	a, _ := ocrApp(t)
+	cfg := config.Default()
+	cfg.Services = append(cfg.Services, config.Service{ID: "future", Provider: "future"})
+	cfg.OCR.Services = []config.OCRService{config.NewOCRService("future")}
+	msg, err := a.restoreSettingsBackup(t.Context(), fullBackup(cfg, nil), config.BackupSelection{Sections: config.BackupKeyGroups})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(msg, "future") || countIncompleteAccounts(a.cfg, config.BackupKeyGroups, nil) != 0 {
+		t.Errorf("requested credentials for an unsupported provider: %s", msg)
+	}
+	if s := a.cfg.Services.Find("future"); s == nil || s.HasAccount || s.Enabled || len(a.cfg.OCR.Services) != 1 {
+		t.Fatal("unknown service identities were changed")
+	}
+}

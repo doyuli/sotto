@@ -71,7 +71,7 @@ func (m *serviceMerge) translations(local, incoming config.Settings) config.Serv
 			continue
 		}
 		complete := s.Complete(m.get)
-		if !complete {
+		if !complete && s.Supported() {
 			s.Enabled = false
 			s.HasAccount = true
 		} else if hasIncoming && s.Unconfigured() {
@@ -91,7 +91,7 @@ func (m *serviceMerge) translations(local, incoming config.Settings) config.Serv
 			s = *old
 			complete = localComplete
 		}
-		if !complete {
+		if !complete && s.Supported() {
 			m.pending = append(m.pending, s.DisplayName())
 		}
 		result = append(result, s)
@@ -117,7 +117,7 @@ func (m *serviceMerge) ocr(local, incoming config.OCRSettings, selected bool) co
 			s = old
 			complete = localComplete
 		}
-		if !complete {
+		if !complete && s.Supported() {
 			m.pending = append(m.pending, "文字识别 · "+s.DisplayName())
 		}
 		result.Services = append(result.Services, s)
@@ -166,7 +166,7 @@ func countIncompleteAccounts(cfg config.Settings, scope config.BackupScope, valu
 			if s.Unconfigured() && !slices.ContainsFunc(group, func(k string) bool { return values[k] != "" }) {
 				continue
 			}
-			if !s.Complete(get) {
+			if s.Supported() && !s.Complete(get) {
 				missing++
 			}
 		}
