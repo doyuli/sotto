@@ -9,8 +9,8 @@ import (
 	"sync"
 
 	"sotto/internal/config"
+	"sotto/internal/dictionary/mdict"
 	"sotto/internal/keys"
-	"sotto/internal/mdict"
 	"sotto/internal/providers"
 	"sotto/internal/providers/dictionary"
 	"sotto/internal/service"

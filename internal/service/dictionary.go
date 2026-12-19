@@ -4,7 +4,7 @@ import (
 	"strings"
 	"unicode"
 
-	"sotto/internal/mdict"
+	"sotto/internal/dictionary/mdict"
 )
 
 // DictionaryEntry is the provider-independent content of a word lookup.

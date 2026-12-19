@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"sotto/internal/mdict"
+	"sotto/internal/dictionary/mdict"
 	"sotto/internal/service"
 	"sotto/internal/usermessage"
 )

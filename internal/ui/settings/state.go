@@ -12,9 +12,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/config"
+	"sotto/internal/dictionary/mdict"
 	"sotto/internal/hotkey"
 	"sotto/internal/keys"
-	"sotto/internal/mdict"
 	"sotto/internal/providers/magpie"
 	"sotto/internal/ui/shared"
 	"sotto/internal/usermessage"

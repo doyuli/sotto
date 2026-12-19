@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"sotto/internal/config"
-	"sotto/internal/mdict"
+	"sotto/internal/dictionary/mdict"
 	"sotto/internal/translate"
 )
 

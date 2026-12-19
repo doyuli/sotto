@@ -9,7 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/config"
-	"sotto/internal/mdict"
+	"sotto/internal/dictionary/mdict"
 )
 
 func TestMDictSettingsScrollsToLastBook(t *testing.T) {

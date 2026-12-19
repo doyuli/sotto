@@ -10,7 +10,7 @@ import (
 
 	"sotto/internal/config"
 	"sotto/internal/design"
-	"sotto/internal/mdict"
+	"sotto/internal/dictionary/mdict"
 	"sotto/internal/translate"
 )
 

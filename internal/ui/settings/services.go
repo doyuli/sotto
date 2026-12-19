@@ -8,8 +8,8 @@ import (
 
 	"sotto/internal/config"
 	"sotto/internal/design"
+	"sotto/internal/dictionary/mdict"
 	"sotto/internal/keys"
-	"sotto/internal/mdict"
 	"sotto/internal/ui/shared"
 )
 

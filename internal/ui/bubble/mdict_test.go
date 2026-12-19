@@ -8,7 +8,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"sotto/internal/mdict"
+	"sotto/internal/dictionary/mdict"
 	"sotto/internal/translate"
 )
 

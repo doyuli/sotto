@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"sotto/internal/mdict"
+	"sotto/internal/dictionary/mdict"
 	"sotto/internal/service"
 )
 

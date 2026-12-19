@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { gzipSync } from "node:zlib";
 
-const dataDir = new URL("../internal/dictionarydata/", import.meta.url);
+const dataDir = new URL("../internal/dictionary/ecdict/", import.meta.url);
 const usage = "bun scripts/build_dictionary.ts <ecdict.csv> [--output <ecdict.csv.gz>]";
 const frequencyLimit = 30_000;
 const han = /[\u3400-\u9fff\uf900-\ufaff\u{20000}-\u{323af}]/u;

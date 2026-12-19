@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"sotto/internal/dictionarydata"
+	"sotto/internal/dictionary/ecdict"
 	"sotto/internal/ocr/pipeline"
 )
 
@@ -150,7 +150,7 @@ func finish(t Text) (Text, error) {
 	for i := range lines {
 		lines[i].Text = strings.ReplaceAll(cleanText(lines[i].Text), "\n", " ")
 	}
-	doc, err := pipeline.Layout(lines, pipeline.LayoutOptions{KnownWord: dictionarydata.Contains})
+	doc, err := pipeline.Layout(lines, pipeline.LayoutOptions{KnownWord: ecdict.Contains})
 	if err != nil {
 		return Text{}, fmt.Errorf("ocr layout: %w", err)
 	}

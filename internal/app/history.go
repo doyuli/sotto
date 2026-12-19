@@ -17,8 +17,8 @@ import (
 
 	"sotto/internal/config"
 	"sotto/internal/design"
+	"sotto/internal/dictionary/mdict"
 	"sotto/internal/history"
-	"sotto/internal/mdict"
 	"sotto/internal/platform"
 	"sotto/internal/selection"
 	"sotto/internal/translate"

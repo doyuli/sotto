@@ -18,11 +18,11 @@ import (
 
 	"sotto/internal/config"
 	"sotto/internal/design"
+	"sotto/internal/dictionary/mdict"
 	"sotto/internal/history"
 	"sotto/internal/hotkey"
 	"sotto/internal/keys"
 	"sotto/internal/langdetect"
-	"sotto/internal/mdict"
 	"sotto/internal/naming"
 	"sotto/internal/platform"
 	"sotto/internal/providers/magpie"

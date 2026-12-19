@@ -19,9 +19,9 @@ import (
 	"github.com/egoist/mygo"
 
 	"sotto/internal/config"
+	"sotto/internal/dictionary/mdict"
 	"sotto/internal/history"
 	"sotto/internal/keys"
-	"sotto/internal/mdict"
 	"sotto/internal/translate"
 	"sotto/internal/ui/bubble"
 	"sotto/internal/ui/settings"

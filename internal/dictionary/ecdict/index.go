@@ -1,6 +1,6 @@
-// Package dictionarydata reads the bundled English dictionary without loading
+// Package ecdict reads the bundled English dictionary without loading
 // translation providers or consulting user-installed dictionaries.
-package dictionarydata
+package ecdict
 
 import (
 	"bytes"

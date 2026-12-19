@@ -2,7 +2,7 @@
 package providers
 
 import (
-	"sotto/internal/mdict"
+	"sotto/internal/dictionary/mdict"
 	"sotto/internal/providers/azure"
 	"sotto/internal/providers/baidu"
 	"sotto/internal/providers/deepl"

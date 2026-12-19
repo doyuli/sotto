@@ -11,6 +11,7 @@ internal/
   providers/
     builtin.go             Translations(library) and OCRProviders()
     deeplx/                provider.go and provider_test.go
+    dictionary/            Offline lookup, fallback and translation results
     openai/                translate.go and vision.go, each with its own tests
     baidu/                 translate.go, ocr.go and tests, including the shared limiter
     internal/
@@ -20,7 +21,9 @@ internal/
       ocrwire/             Bounded POST, safe status handling and cloud geometry
       testhttp/            HTTP fixtures used only by tests
   translate/               Translation scheduling, connection assembly, progress and chunking
-  dictionarydata/          Bundled English dictionary shared by translation and OCR
+  dictionary/
+    ecdict/                Embedded English dictionary and shared lookup index
+    mdict/                 Imported dictionaries, resources and preview documents
   ocr/                     Crop encoding, probes, engine lifetime and native OCR
     pipeline/              Platform-independent line geometry and layout
 ```
@@ -92,7 +95,8 @@ Each row can have its own name, model, credentials, prompts, enabled flag and ma
 - [Chat](../internal/providers/internal/chat) serves OpenAI, SiliconFlow, Zhipu, Index Translate and Magpie. Call `chat.Prepare(req, conn, label, nil)`, optionally set `prompt.MapError` and `prompt.TrimQuotes`, then call `prompt.Complete(ctx, client, endpoint, key, payload, stream, emit)`. The payload supplies the model and vendor options. Chat expands variables once, adds messages and stream flags, handles JSON fallback, SSE, cancellation, idle deadlines and size limits. A business error mapper receives code and type, returns a safe error or nil for HTTP fallback, and never sees the user's display name as a protocol selector.
 - [Index Translate](../internal/providers/indextranslate/provider.go) and [SiliconFlow](../internal/providers/siliconflow/provider.go) supply their own single-message format. Model reasoning controls belong to each provider. The editor and chat share [built-in templates](../internal/service/prompt.go).
 - [languages](../internal/languages) defines app codes and names. Keep provider-specific maps beside the protocol. [langcode](../internal/providers/internal/langcode/languages.go) shares non-regional DeepL source and DeepLX target codes, plus the two Youdao protocols' mappings. DeepL has regional targets and its own usage URL rules. Each service owns its reverse map unless the two protocols agree.
-- Keep state at its intended lifetime. `baidu.New()` shares the process-wide budget. The dictionary receives the runtime MDict library. YoudaoWeb uses `ForRun` to share a session only across one job's sequential chunks. Magpie resolves the local gateway once for that job.
+- Keep state at its intended lifetime. `baidu.New()` shares the process-wide budget. YoudaoWeb uses `ForRun` to share a session only across one job's sequential chunks. Magpie resolves the local gateway once for that job.
+- The [dictionary provider](../internal/providers/dictionary) searches the imported [MDict library](../internal/dictionary/mdict) and falls back to [ECDICT](../internal/dictionary/ecdict) for eligible English lookups. OCR uses the same ECDICT index to check words split across lines, even when dictionary translation is disabled.
 
 ### Local Magpie gateway
 

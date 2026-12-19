@@ -5,8 +5,8 @@ import (
 	"regexp"
 	"strings"
 
-	"sotto/internal/dictionarydata"
-	"sotto/internal/mdict"
+	"sotto/internal/dictionary/ecdict"
+	"sotto/internal/dictionary/mdict"
 	"sotto/internal/service"
 	"sotto/internal/usermessage"
 )
@@ -43,7 +43,7 @@ func (d Provider) Translate(ctx context.Context, req service.Request, conn servi
 	if err := ctx.Err(); err != nil {
 		return service.Result{}, err
 	}
-	record, ok, err := dictionarydata.Lookup(req.Text)
+	record, ok, err := ecdict.Lookup(req.Text)
 	if err != nil {
 		return service.Result{}, usermessage.Explain(err, "无法读取离线词典")
 	}

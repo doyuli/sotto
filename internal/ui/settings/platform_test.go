@@ -11,8 +11,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/config"
+	"sotto/internal/dictionary/mdict"
 	"sotto/internal/keys"
-	"sotto/internal/mdict"
 )
 
 func writeSettingsPreview(t *testing.T, tt *ui.Tester, path string) {

@@ -1,4 +1,4 @@
-package dictionarydata
+package ecdict
 
 import (
 	"testing"
