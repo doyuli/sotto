@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"hash/maphash"
 	"log"
 	"runtime"
 	"sync/atomic"
@@ -18,6 +19,7 @@ import (
 
 const (
 	selectionButtonSize        = 30
+	touchDrift                 = 8
 	selectionButtonIdleTimeout = 30 * time.Second
 )
 
@@ -39,6 +41,7 @@ type selectionButtonWatch struct {
 	version          atomic.Uint64
 	lastCancel       atomic.Uint64
 	lastSourceChange atomic.Uint64
+	nativeTouch      atomic.Bool
 }
 
 type selectionPointerInput struct {
@@ -83,12 +86,27 @@ func (a *application) updateSelectionButton() {
 }
 
 func (watch *selectionButtonWatch) enqueue(input chan<- selectionPointerInput, event selection.SelectionPointer) {
+	// A UIA change is a complete selection signal. A trailing promoted
+	// release must neither cancel its read nor start a second one.
+	if event.Touch {
+		switch event.Kind {
+		case selection.SelectionTouchChanged:
+			watch.nativeTouch.Store(true)
+		case selection.SelectionPointerDown:
+			watch.nativeTouch.Store(false)
+		case selection.SelectionPointerUp:
+			if watch.nativeTouch.Load() {
+				return
+			}
+		}
+	}
 	next := selectionPointerInput{SelectionPointer: event, version: watch.version.Add(1)}
 	switch event.Kind {
 	case selection.SelectionPointerCancel:
-		watch.invalidateThrough(next.version)
-	case selection.SelectionPointerSourceChanged:
-		watch.lastSourceChange.Store(next.version)
+		advanceSelectionVersion(&watch.lastCancel, next.version)
+	case selection.SelectionPointerSourceChanged, selection.SelectionTouchChanged:
+		// Foreground and UIA notifications can race on different threads.
+		advanceSelectionVersion(&watch.lastSourceChange, next.version)
 	}
 	select {
 	case input <- next:
@@ -98,16 +116,16 @@ func (watch *selectionButtonWatch) enqueue(input chan<- selectionPointerInput, e
 
 	// A dropped edge makes pending input ambiguous. Publish the same
 	// invalidation used for keyboard, scroll, and foreground changes.
-	watch.invalidateThrough(next.version)
+	advanceSelectionVersion(&watch.lastCancel, next.version)
 	select {
 	case input <- next:
 	default: // Queued input will apply the invalidation when the UI catches up.
 	}
 }
 
-func (watch *selectionButtonWatch) invalidateThrough(version uint64) {
-	for previous := watch.lastCancel.Load(); previous < version; previous = watch.lastCancel.Load() {
-		if watch.lastCancel.CompareAndSwap(previous, version) {
+func advanceSelectionVersion(counter *atomic.Uint64, version uint64) {
+	for previous := counter.Load(); previous < version; previous = counter.Load() {
+		if counter.CompareAndSwap(previous, version) {
 			return
 		}
 	}
@@ -190,14 +208,17 @@ func (a *application) handleSelectionPointer(watch *selectionButtonWatch, event 
 	}
 	// Gesture matching uses DIPs and consumes the press. Preserve the
 	// original release point for native hit testing on mixed-DPI displays.
-	down, release := b.gesture.down, event.SelectionPointer
+	release := event.SelectionPointer
 	event.Point = selection.SelectionPointerScreenPoint(event.Point)
-	if b.win != nil && b.win.IsVisible() && selectionButtonContains(b.win.Bounds(), event.Point) {
+	nativeChange := event.Kind == selection.SelectionTouchChanged
+	if !nativeChange && b.win != nil && b.win.IsVisible() && selectionButtonContains(b.win.Bounds(), event.Point) {
 		return
 	}
-	if event.Kind == selection.SelectionPointerDown {
+	if event.Kind == selection.SelectionPointerDown || nativeChange {
+		b.gesture.rememberSelection(event.SelectionPointer, b.pending)
 		b.hide()
 	}
+	gesture := b.gesture
 	if !b.gesture.update(event.SelectionPointer) || event.version != watch.version.Load() {
 		return
 	}
@@ -207,7 +228,7 @@ func (a *application) handleSelectionPointer(watch *selectionButtonWatch, event 
 	ctx, cancel := context.WithDeadline(context.Background(), event.At.Add(selectionReadTimeout))
 	b.cancel = cancel
 	cfg := a.settings()
-	read, checkSource := selection.PreparePassive(cfg.Selection.ProtectClipboard, down, release)
+	read, checkSource := selection.PreparePassive(cfg.Selection.ProtectClipboard, gesture.down, release)
 	if !cfg.Translation.IsMinimal() {
 		ctx = selection.WithReplacement(ctx)
 	}
@@ -217,15 +238,27 @@ func (a *application) handleSelectionPointer(watch *selectionButtonWatch, event 
 		if !ok {
 			return
 		}
+		// RunOnMain can drop an invocation after the UI loop has stopped.
+		defer func() { sel.Replacement.Close() }()
+		point := selectionButtonAnchor(event.SelectionPointer, sel)
+		if gesture.retainedAfterPan(event.SelectionPointer, sel.Text) {
+			return
+		}
 		mygo.RunOnMain(func() {
 			if b.watch == watch && !a.isQuitting() && checkSource(ctx) == nil && event.version == watch.version.Load() {
-				a.showSelectionButton(event.Point, watch.confirmedSelection(event.version, sel, checkSource))
+				a.showSelectionButton(point, event.Touch, watch.confirmedSelection(event.version, sel, checkSource))
 				sel.Replacement = nil
 			}
 		})
-		// RunOnMain can drop an invocation after the UI loop has stopped.
-		sel.Replacement.Close()
 	}()
+}
+
+func selectionButtonAnchor(event selection.SelectionPointer, sel selection.Selection) mygo.Point {
+	// A suppressed mouse cursor can still be on another monitor.
+	if event.Kind == selection.SelectionTouchChanged && sel.HasRect {
+		return mygo.Point{X: sel.Rect.X + sel.Rect.W, Y: sel.Rect.Y + sel.Rect.H}
+	}
+	return event.Point
 }
 
 func (b *selectionButton) acceptPointerInput(version uint64) bool {
@@ -233,7 +266,12 @@ func (b *selectionButton) acceptPointerInput(version uint64) bool {
 		b.ignoreThrough = canceled
 		b.resetGesture()
 	}
-	return version > b.ignoreThrough
+	// Different hook threads can finish enqueueing out of order.
+	if version <= b.ignoreThrough {
+		return false
+	}
+	b.ignoreThrough = version
+	return true
 }
 
 func readSelectionForButton(ctx context.Context, read func(context.Context) (selection.Selection, error)) (selection.Selection, bool) {
@@ -295,8 +333,10 @@ func (s *confirmedButtonSelection) release() {
 	}
 }
 
-func (a *application) showSelectionButton(point mygo.Point, pending *confirmedButtonSelection) {
+func (a *application) showSelectionButton(point mygo.Point, touch bool, pending *confirmedButtonSelection) {
 	b := &a.selectionButton
+	work := mygo.Screen.DisplayNearestPoint(point).WorkArea
+	bounds := selectionButtonBounds(point, work, touch)
 	if b.win == nil {
 		var w *mygo.Window
 		translate := func() {
@@ -309,10 +349,10 @@ func (a *application) showSelectionButton(point mygo.Point, pending *confirmedBu
 		}
 		w = mygo.NewWindow(mygo.WindowOptions{
 			Title: "划词翻译", Hidden: true, Panel: true,
-			Width: selectionButtonSize, Height: selectionButtonSize, UseContentSize: true,
+			Width: bounds.Width, Height: bounds.Height, UseContentSize: true,
 			Frameless: true, DisableResize: true, Transparent: true,
 			// MyGo's internal/windows/window.go adds SWP_NOMOVE in wmWindowPosChanging
-			// for immovable windows, which also blocks our SetPosition call.
+			// for immovable windows, which also blocks our SetBounds call.
 			DisableMove:   runtime.GOOS == "darwin",
 			DisableShadow: true,
 			Content:       ui.View(func(c *ui.Context) { renderSelectionButton(c, translate) }),
@@ -334,11 +374,9 @@ func (a *application) showSelectionButton(point mygo.Point, pending *confirmedBu
 			}
 		})
 	}
-	work := mygo.Screen.DisplayNearestPoint(point).WorkArea
-	position := selectionButtonPosition(point, work)
 	b.discardSelection()
 	b.pending = pending
-	b.win.SetPosition(position.X, position.Y)
+	b.win.SetBounds(bounds)
 	b.win.ShowInactive()
 }
 
@@ -357,34 +395,72 @@ func renderSelectionButton(c *ui.Context, translate func()) {
 	})
 }
 
+var touchTextSeed = maphash.MakeSeed()
+
 type selectionButtonGesture struct {
-	down    selection.SelectionPointer
-	lastTap selection.SelectionPointer
+	previousText uint64
+	down         selection.SelectionPointer
+	lastTap      selection.SelectionPointer
+}
+
+// Remember only a fingerprint, even when the original selection was
+// made with a mouse. Later pans can leave it selected with no button.
+func (g *selectionButtonGesture) rememberSelection(event selection.SelectionPointer, pending *confirmedButtonSelection) {
+	if event.Kind == selection.SelectionPointerDown && event.Touch && pending != nil {
+		g.previousText = maphash.String(touchTextSeed, pending.selection.Text)
+	}
+}
+
+// A fresh UIA change, hold or double tap can still select the same word.
+func (g selectionButtonGesture) retainedAfterPan(up selection.SelectionPointer, text string) bool {
+	return up.Touch && up.Kind == selection.SelectionPointerUp && !up.Hold &&
+		!selectionButtonNear(g.down.Point, up.Point, touchDrift) &&
+		g.previousText != 0 && g.previousText == maphash.String(touchTextSeed, text)
 }
 
 func (g *selectionButtonGesture) update(event selection.SelectionPointer) bool {
-	if event.Kind == selection.SelectionPointerSourceChanged {
+	switch event.Kind {
+	case selection.SelectionTouchChanged:
+		*g = selectionButtonGesture{}
+		return true
+	case selection.SelectionPointerSourceChanged:
+		g.previousText = 0
 		// A drag that starts in an inactive app can give it focus on mouse-down.
 		g.lastTap = selection.SelectionPointer{}
 		return false
-	}
-	if event.Kind == selection.SelectionPointerDown {
+	case selection.SelectionPointerDown:
+		if !event.Touch {
+			g.previousText = 0
+		}
 		g.down = event
 		return false
-	}
-	if event.Kind != selection.SelectionPointerUp || g.down.At.IsZero() {
+	case selection.SelectionPointerUp:
+		// Consume the press below, even for a mismatched release.
+	default:
+		*g = selectionButtonGesture{}
 		return false
 	}
-	from := g.down.Point
-	g.down = selection.SelectionPointer{}
-	if !selectionButtonNear(from, event.Point, 5) {
-		g.lastTap = selection.SelectionPointer{}
+	down, previous := g.down, g.lastTap
+	*g = selectionButtonGesture{previousText: g.previousText}
+	if down.At.IsZero() || down.Touch != event.Touch || down.Hold != event.Hold {
+		return false
+	}
+	tolerance := 5
+	if event.Touch {
+		// Allow finger drift on both taps. Windows may report the two
+		// edges together after it has already recognized a hold.
+		tolerance = touchDrift
+		if event.Hold || event.At.Sub(down.At) >= 500*time.Millisecond {
+			return true
+		}
+	}
+	if !selectionButtonNear(down.Point, event.Point, tolerance) {
 		return true
 	}
-	previous := g.lastTap
 	g.lastTap = event
 	gap := event.At.Sub(previous.At)
-	return gap > 0 && gap <= 500*time.Millisecond && selectionButtonNear(previous.Point, event.Point, 5)
+	return previous.Touch == event.Touch && gap > 0 && gap <= 500*time.Millisecond &&
+		selectionButtonNear(previous.Point, event.Point, tolerance)
 }
 
 func selectionButtonNear(a, b mygo.Point, distance int) bool {
@@ -397,18 +473,22 @@ func selectionButtonContains(bounds mygo.Rectangle, point mygo.Point) bool {
 		point.Y >= bounds.Y && point.Y < bounds.Y+bounds.Height
 }
 
-func selectionButtonPosition(point mygo.Point, work mygo.Rectangle) mygo.Point {
-	const gap = 8
-	x, y := point.X+gap, point.Y+gap
-	if x+selectionButtonSize > work.X+work.Width {
-		x = point.X - gap - selectionButtonSize
+func selectionButtonBounds(point mygo.Point, work mygo.Rectangle, touch bool) mygo.Rectangle {
+	size, gap := selectionButtonSize, 8
+	if touch {
+		// Expand the transparent tap target and leave room for the selection handle.
+		size, gap = 44, 16
 	}
-	if y+selectionButtonSize > work.Y+work.Height {
-		y = point.Y - gap - selectionButtonSize
+	x, y := point.X+gap, point.Y+gap
+	if x+size > work.X+work.Width {
+		x = point.X - gap - size
+	}
+	if y+size > work.Y+work.Height {
+		y = point.Y - gap - size
 	}
 	if work.Width > 0 && work.Height > 0 {
-		x = max(work.X, min(x, work.X+work.Width-selectionButtonSize))
-		y = max(work.Y, min(y, work.Y+work.Height-selectionButtonSize))
+		x = max(work.X, min(x, work.X+work.Width-size))
+		y = max(work.Y, min(y, work.Y+work.Height-size))
 	}
-	return mygo.Point{X: x, Y: y}
+	return mygo.Rectangle{X: x, Y: y, Width: size, Height: size}
 }

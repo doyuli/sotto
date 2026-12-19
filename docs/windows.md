@@ -111,7 +111,11 @@ Some providers omit `STATE_SYSTEM_FOCUSED` even on the node returned by `accFocu
 
 Automatic selection checks the foreground process and the window under the physical release point for known screenshot tools before reading UIA. On a native miss, focused object controls, selected UIA items, remote clients and known design tools suppress simulated copy. A text cursor at either edge allows a normal copy attempt. Arrow and hand cursors require a text control, and custom cursors require a viewer exception. An unavailable cursor alone does not block copying. Explicit shortcuts bypass these gesture filters.
 
-When native reads cannot supply text, Sotto can simulate `Ctrl+C`:
+Touch gestures use native text only. On touchscreen systems with the selection button enabled, Sotto also listens for UIA text selection changes in the foreground `Chrome_WidgetWin_*` window. Chromium can consume a touch without producing mouse events. The subscription and its COM client live on a separate MTA thread until the window loses foreground or the setting is disabled. The callback queues a probe only if Windows has suppressed the cursor, input is recent, and no nearby key press or mouse gesture explains the change.
+
+A native notification supersedes the corresponding promoted release. The button follows the selection rectangle when available. An empty touch UIA read can retry once after 150 ms, outside the shared read slot and only if the same control remains current. A timeout, cancellation or protected field stops the retry.
+
+For eligible mouse selections and explicit shortcuts, Sotto can simulate `Ctrl+C` when native reads cannot supply text:
 
 1. **Safety Checks**: Confirms mouse buttons and keys are released (`waitCopyRelease`) and the foreground window still matches. When the original focus HWND is available, Sotto also checks that control before injecting copy, while reading and before restoring the clipboard.
 2. **Low-Level Hook Protection**: Sotto temporarily installs `WH_KEYBOARD_LL` and `WH_MOUSE_LL` hooks. The keyboard hook recognizes Sotto's simulated copy keystrokes by their injection flag and the current transaction's unique `ExtraInfo` marker. Any other keyboard input or mouse button event cancels the transaction.

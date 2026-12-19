@@ -12,6 +12,8 @@ import (
 type pointerGesture struct {
 	downCursor, upCursor uintptr
 	release              mygo.Point
+	source               uintptr
+	touch                bool
 }
 
 type cursorShape uint8
@@ -42,6 +44,7 @@ const (
 	skipScreenshots
 	remoteNativeOnly
 	designNativeOnly
+	touchNativeOnly
 	documentViewer
 )
 
@@ -90,6 +93,11 @@ func (g *pointerGesture) sourcePolicy(ctx context.Context, lookup func() string)
 		logSelection(ctx, "passive=skipped reason=screenshot_app")
 		return policy, ErrNoSelection
 	}
+	// A pan or a context menu can look like selection. Never synthesize
+	// Copy for a finger gesture when the app exposes no selected text.
+	if g.touch {
+		return touchNativeOnly, nil
+	}
 	return policy, nil
 }
 
@@ -123,6 +131,8 @@ func (policy selectionPolicy) copyReason(surface selectionSurface, down, up curs
 		return "remote_client"
 	case designNativeOnly:
 		return "design_app"
+	case touchNativeOnly:
+		return "touch"
 	}
 	if surface == surfaceObject {
 		return "object_selection"
@@ -170,4 +180,10 @@ func macControlSurface(role string) selectionSurface {
 		return surfaceObject
 	}
 	return surfaceUnknown
+}
+
+// Cursor suppression can persist after a tap. Reject idle document updates
+// and nearby keyboard or mouse events. Tick counts wrap every 2^32 ms.
+func recentTouchInput(now, input, other uint32) bool {
+	return now-input <= 2000 && (other == 0 || now-other > now-input+250)
 }

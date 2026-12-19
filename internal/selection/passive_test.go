@@ -19,6 +19,17 @@ func TestPassiveScreenshotSource(t *testing.T) {
 	}
 }
 
+func TestTouchSelectionDoesNotCopy(t *testing.T) {
+	// A pan over a document may end with the same mouse events as a drag.
+	g := pointerGesture{touch: true}
+	for _, app := range []string{"chrome.exe", "Acrobat.exe"} {
+		policy, err := g.sourcePolicy(t.Context(), func() string { return app })
+		if err != nil || !errors.Is(policy.checkCopy(t.Context(), surfaceText, cursorUnknown, cursorUnknown), ErrNoSelection) {
+			t.Fatalf("expected a native-only read in %s, got policy=%v err=%v", app, policy, err)
+		}
+	}
+}
+
 func TestPassiveSelectionCopy(t *testing.T) {
 	// A drag can select files or move an object. A native text miss alone
 	// must not cause Copy, even with an I-beam at one edge of the gesture.
@@ -55,5 +66,27 @@ func TestPassiveSelectionCopy(t *testing.T) {
 				t.Fatalf("shortcut blocked: %v", err)
 			}
 		})
+	}
+}
+
+func TestRecentTouchInput(t *testing.T) {
+	// The cursor may still be suppressed when the user switches to the keyboard.
+	for _, tc := range []struct {
+		name              string
+		now, input, other uint32
+		want              bool
+	}{
+		{"long press", 3000, 2000, 0, true},
+		{"after typing", 3000, 2700, 1000, true},
+		{"keyboard selection", 3000, 2920, 2920, false},
+		{"immediately after mouse click", 3000, 2990, 2800, false},
+		{"key after touch", 3000, 2600, 2980, false},
+		{"idle update", 6000, 2000, 0, false},
+		{"tick rollover", 50, ^uint32(100), ^uint32(500), true},
+		{"key before rollover", 50, 25, ^uint32(20), false},
+	} {
+		if recentTouchInput(tc.now, tc.input, tc.other) != tc.want {
+			t.Errorf("unexpected touch eligibility for %s", tc.name)
+		}
 	}
 }

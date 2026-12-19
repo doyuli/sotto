@@ -13,30 +13,70 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func TestDispatchSelectionPointerAcceptsInjectedGesture(t *testing.T) {
-	// The hook used to drop both edges of a remote-control selection gesture.
-	const llmhfInjected = 0x00000001
+func TestDispatchSelectionPointer(t *testing.T) {
+	// Remote-control clicks may be injected. Only a finger's signature
+	// turns a right click into a hold, even when the low bits vary.
+	const injected = 0x00000001
 	previous, _ := watch.outside.Load().([]*windowLeaveWatch)
 	t.Cleanup(func() { watch.outside.Store(previous) })
 	var events []SelectionPointer
 	watch.outside.Store([]*windowLeaveWatch{{pointer: func(event SelectionPointer) {
 		events = append(events, event)
 	}}})
-
-	dispatchSelectionPointer(wmLButtonDown, &msllHookStruct{X: 100, Y: 200, Flags: llmhfInjected})
-	dispatchSelectionPointer(wmLButtonUp, &msllHookStruct{X: 140, Y: 200, Flags: llmhfInjected})
-
-	want := []SelectionPointer{
-		{Kind: SelectionPointerDown, Point: mygo.Point{X: 100, Y: 200}},
-		{Kind: SelectionPointerUp, Point: mygo.Point{X: 140, Y: 200}},
+	for _, tc := range []struct {
+		name                string
+		down, up, extra     uintptr
+		touch, hold, cancel bool
+	}{
+		{"remote drag", wmLButtonDown, wmLButtonUp, 0, false, false, false},
+		{"finger drag", wmLButtonDown, wmLButtonUp, 0xff515780, true, false, false},
+		{"finger hold", wmRButtonDown, wmRButtonUp, 0xff515783, true, true, false},
+		{"right click", wmRButtonDown, wmRButtonUp, 0, false, false, true},
+		{"missing signature", wmRButtonDown, wmRButtonUp, 0x80, false, false, true},
+		{"pen right click", wmRButtonDown, wmRButtonUp, 0xff515701, false, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			events = nil
+			mouse := msllHookStruct{X: 100, Y: 200, Flags: injected, ExtraInfo: tc.extra}
+			dispatchSelectionPointer(tc.down, &mouse)
+			mouse.X = 140
+			dispatchSelectionPointer(tc.up, &mouse)
+			if tc.cancel {
+				if len(events) != 1 || events[0].Kind != SelectionPointerCancel {
+					t.Fatalf("expected a single cancellation, got %+v", events)
+				}
+				return
+			}
+			if len(events) != 2 || events[0].Kind != SelectionPointerDown || events[1].Kind != SelectionPointerUp {
+				t.Fatalf("expected a press and release, got %+v", events)
+			}
+			for i, event := range events {
+				point := mygo.Point{X: 100 + 40*i, Y: 200}
+				if event.Point != point || event.Touch != tc.touch || event.Hold != tc.hold {
+					t.Errorf("unexpected pointer event %+v", event)
+				}
+			}
+		})
 	}
-	if len(events) != len(want) {
-		t.Fatalf("forwarded %d pointer events, want %d", len(events), len(want))
+}
+
+func TestMouseSuppressesTouchNotification(t *testing.T) {
+	// Switching to the mouse can race a delayed Chromium selection event.
+	previous, _ := watch.outside.Load().([]*windowLeaveWatch)
+	t.Cleanup(func() { watch.outside.Store(previous) })
+	touch := &touchWatch{}
+	var inputs []SelectionPointer
+	watch.outside.Store([]*windowLeaveWatch{{touch: touch, pointer: func(event SelectionPointer) {
+		inputs = append(inputs, event)
+	}}})
+	dispatchSelectionPointer(wmLButtonDown, &msllHookStruct{Time: 1000})
+	dispatchSelectionPointer(wmLButtonUp, &msllHookStruct{Time: 1100})
+	if len(inputs) != 2 || inputs[0].Touch || inputs[1].Touch || recentTouchInput(1150, 1100, touch.lastOtherInput.Load()) {
+		t.Fatal("mouse selection was also accepted as a touch notification")
 	}
-	for i, event := range events {
-		if event.Kind != want[i].Kind || event.Point != want[i].Point {
-			t.Errorf("pointer event %d = %+v, want kind %v at %+v", i, event, want[i].Kind, want[i].Point)
-		}
+	dispatchSelectionPointer(wmLButtonDown, &msllHookStruct{Time: 1500, ExtraInfo: 0xff515780})
+	if !recentTouchInput(1550, 1500, touch.lastOtherInput.Load()) {
+		t.Fatal("previous mouse selection suppressed the next finger contact")
 	}
 }
 
@@ -247,5 +287,26 @@ func TestPassiveCopyWithSystemCursors(t *testing.T) {
 	}
 	if normalSelection.copyReason(surfaceUnknown, beam, hand) != "" || normalSelection.copyReason(surfaceText, hand, hand) != "" {
 		t.Fatal("blocked text across a link")
+	}
+}
+
+func TestTouchHandlerSurvivesUnsubscribe(t *testing.T) {
+	// UIA can hold its own reference and deliver a callback after removal.
+	// Call through the COM vtable to exercise the native callback ABI.
+	handler, err := newTouchHandler(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var retained unsafe.Pointer
+	if err := comCall(unsafe.Pointer(handler), 0, uintptr(unsafe.Pointer(iidAutomationEventHandler)), uintptr(unsafe.Pointer(&retained))); err != nil || retained == nil {
+		touchRelease(handler)
+		t.Fatalf("query event handler: %v", err)
+	}
+	if touchRelease(handler) != 1 {
+		t.Fatal("unsubscribing released the outstanding UIA reference")
+	}
+	defer comCall(retained, vtblRelease)
+	if err := comCall(retained, 3, 0, uiaTextSelectionChanged); err != nil {
+		t.Fatalf("late notification failed: %v", err)
 	}
 }
