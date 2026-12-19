@@ -117,6 +117,7 @@ func migrateLegacyHotkeys(data json.RawMessage, goos string, defaults HotkeySett
 	defaults.Ocr = binding(stored.Ocr, defaults.Ocr)
 	defaults.OcrText = binding(stored.OcrText, defaults.OcrText)
 	defaults.Selection = binding(stored.Selection, defaults.Selection)
+	defaults.TranslateReplace = binding(stored.TranslateReplace, defaults.TranslateReplace)
 	defaults.MinimalTranslation = binding(stored.MinimalTranslation, defaults.MinimalTranslation)
 	defaults.History = binding(stored.History, defaults.History)
 	return defaults, nil

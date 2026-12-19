@@ -13,6 +13,7 @@ import (
 	"sotto/internal/history"
 	"sotto/internal/keys"
 	"sotto/internal/platform"
+	"sotto/internal/selection"
 	"sotto/internal/translate"
 	"sotto/internal/ui/overlay"
 	"sotto/internal/ui/snip"
@@ -21,6 +22,7 @@ import (
 const minimalLoadingDelay = 300 * time.Millisecond
 
 type minimalJob struct {
+	ctx       context.Context
 	cancel    context.CancelFunc
 	workspace uint64
 	result    *overlay.Result
@@ -90,8 +92,13 @@ func (a *application) beginMinimalJob(task *entryTask) (context.Context, bool) {
 	if a.minimalJobs == nil {
 		a.minimalJobs = make(map[int64]*minimalJob)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	a.minimalJobs[task.id] = &minimalJob{cancel: cancel, workspace: task.workspace}
+	parent := context.Background()
+	if task.action == "translateReplace" {
+		// A new entry must revoke a pending edit even with auto-hide off.
+		parent = task.Context()
+	}
+	ctx, cancel := context.WithCancel(parent)
+	a.minimalJobs[task.id] = &minimalJob{ctx: ctx, cancel: cancel, workspace: task.workspace}
 	return ctx, true
 }
 
@@ -101,12 +108,12 @@ func (a *application) finishMinimalJob(id int64) bool {
 		return false
 	}
 	delete(a.minimalJobs, id)
-	job.cancel()
+	defer job.cancel()
 	return a.canPresentMinimalJob(job)
 }
 
 func (a *application) canPresentMinimalJob(job *minimalJob) bool {
-	return job.workspace == platform.WorkspaceGeneration() && !a.isQuitting()
+	return job.ctx.Err() == nil && job.workspace == platform.WorkspaceGeneration() && !a.isQuitting()
 }
 
 func (a *application) stopMinimalJobs() {
@@ -137,7 +144,12 @@ func (a *application) showMinimalEntryError(task *entryTask, bounds mygo.Rectang
 }
 
 func (t *entryTask) overlaySource(bounds mygo.Rectangle) overlay.Source {
-	return overlay.Source{EntryID: t.id, Bounds: bounds, Workspace: t.workspace}
+	source := overlay.Source{EntryID: t.id, Bounds: bounds, Workspace: t.workspace}
+	if t.action == "translateReplace" {
+		// Only failures leave a result visible after a replacement attempt.
+		source.DismissAfter = 2 * time.Second
+	}
+	return source
 }
 
 func (a *application) minimalScreenshot(ctx context.Context, shot *snip.Capture, progress func(string)) translate.Result {
@@ -152,6 +164,25 @@ func (a *application) minimalScreenshot(ctx context.Context, shot *snip.Capture,
 		return translate.Result{Err: status.Message}
 	}
 	return a.minimalTranslation(ctx, text, progress)
+}
+
+func (a *application) translateAndReplace(ctx context.Context, original string, apply func(context.Context, string) error) translate.Result {
+	// A failed stream can carry partial text for display. Never paste it.
+	body := strings.TrimSpace(strings.TrimPrefix(original, "\ufeff"))
+	result := a.minimalTranslation(ctx, selectionText(body), func(string) {})
+	if ctx.Err() != nil {
+		return translate.Result{}
+	}
+	if result.Err != "" || result.Text == "" {
+		return translate.Result{Err: result.Err}
+	}
+	// Editors may include indentation or a trailing line break in the selection.
+	replacement := strings.Replace(original, body, result.Text, 1)
+	if err := apply(ctx, replacement); err != nil && ctx.Err() == nil {
+		log.Printf("replace selection: %v", err)
+		return translate.Result{Err: selection.ReplacementErrorMessage(err)}
+	}
+	return translate.Result{}
 }
 
 func (a *application) minimalTranslation(ctx context.Context, text string, progress func(string)) translate.Result {

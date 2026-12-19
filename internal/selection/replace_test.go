@@ -43,6 +43,47 @@ func TestReplacementKeepsTargetAliveDuringWrite(t *testing.T) {
 	}
 }
 
+func TestReplacementWriteDeadline(t *testing.T) {
+	// Both entry points must bound a stalled write and respect an earlier cancellation.
+	synctest.Test(t, func(t *testing.T) {
+		for _, limit := range []time.Duration{time.Second, 5 * time.Second} {
+			ctx, cancel := context.WithTimeout(t.Context(), limit)
+			target := &Replacement{apply: func(ctx context.Context, _ string) error {
+				<-ctx.Done()
+				return ctx.Err()
+			}}
+			start := time.Now()
+			err := target.Apply(ctx, "你好")
+			cancel()
+			if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != min(limit, 2*time.Second) {
+				t.Fatalf("parent timeout %s: write ended after %s with %v", limit, time.Since(start), err)
+			}
+		}
+	})
+}
+
+func TestReplacementFeedbackWhenPasteIsUnavailable(t *testing.T) {
+	// A disabled Paste command never dispatched a write to the editor.
+	if got := ReplacementErrorMessage(ErrPasteUnavailable); got != "当前位置无法粘贴译文" {
+		t.Fatalf("disabled paste reported %q", got)
+	}
+}
+
+func TestReplacementFeedbackAvoidsRetryForUnconfirmedWrite(t *testing.T) {
+	if got := ReplacementErrorMessage(ErrSourceChanged); got != "原选区已变化，请重新划词" {
+		t.Fatalf("changed selection reported %q", got)
+	}
+	// Clipboard ownership can change while the editor still selects the same word.
+	clipboardErr := errors.Join(ErrClipboardVerification, ErrSourceChanged)
+	if got := ReplacementErrorMessage(clipboardErr); got != "无法核实剪贴板来源或内容，已取消替换" {
+		t.Fatalf("clipboard verification failure reported %q", got)
+	}
+	err := errors.Join(ErrReplacementUnconfirmed, clipboardErr)
+	if got := ReplacementErrorMessage(err); got != "未能确认替换结果，请检查原应用" {
+		t.Fatalf("unconfirmed write reported %q", got)
+	}
+}
+
 func TestCanceledReplacementReleasesTargetWithoutWriting(t *testing.T) {
 	released := false
 	target := &Replacement{
@@ -280,5 +321,53 @@ func TestWindowsClipboardReplacementRequiresOriginalRangeAndText(t *testing.T) {
 	if !verifiesWindowsPaste(original, Selection{uiaLocation: atStart}, "译文") ||
 		verifiesWindowsPaste(original, Selection{uiaLocation: atStart}, "別の") {
 		t.Fatal("paste verification accepted a textless range without matching its document text")
+	}
+}
+
+func TestAutomaticReplacementRequiresNativeSelection(t *testing.T) {
+	// Some editors copy the current line even after the selection collapses.
+	auto := WithAutomaticReplacement(t.Context())
+	manual := WithReplacement(t.Context())
+	if !wantsReplacement(auto) || !errors.Is(explicitSelection.checkCopy(auto, surfaceUnknown, cursorUnknown, cursorUnknown), ErrNoSelection) {
+		t.Fatal("automatic replacement must capture a native target without simulating copy")
+	}
+	if err := explicitSelection.checkCopy(manual, surfaceUnknown, cursorUnknown, cursorUnknown); err != nil {
+		t.Fatal(err)
+	}
+	original := Selection{Text: "line", Via: "uia"}
+	if copy, err := verifyWindowsPasteSelection(manual, original, Selection{}, nil); !copy || err != nil {
+		t.Fatalf("manual fallback = %t, %v", copy, err)
+	}
+	if copy, err := verifyWindowsPasteSelection(auto, original, Selection{}, nil); copy || !errors.Is(err, ErrSourceChanged) {
+		t.Fatalf("missing UIA selection = %t, %v", copy, err)
+	}
+	if copy, err := verifyWindowsPasteSelection(auto, original, original, nil); copy || err != nil {
+		t.Fatalf("matching UIA selection = %t, %v", copy, err)
+	}
+	original.uiaLocation.editor = "editor"
+	if _, err := verifyWindowsPasteSelection(auto, original, Selection{Text: original.Text}, nil); !errors.Is(err, ErrSourceChanged) {
+		t.Fatalf("lost editor identity = %v", err)
+	}
+}
+
+func TestAutomaticReplacementRechecksIA2(t *testing.T) {
+	// IA2 can supply a real selection when UIA exposes no text.
+	original := Selection{Via: "msaa", Text: "line"}
+	for _, tc := range []struct {
+		text    string
+		start   int32
+		wantErr error
+	}{
+		{"line", 0, nil},
+		{"", 0, ErrSourceChanged},
+		{"changed", 0, ErrSourceChanged},
+		{"line", 5, ErrSourceChanged},
+	} {
+		copy, err := verifyWindowsPasteSelection(WithAutomaticReplacement(t.Context()), original, Selection{}, func(context.Context) (Selection, error) {
+			return Selection{Via: "msaa", Text: tc.text, ia2Start: tc.start}, nil
+		})
+		if copy || !errors.Is(err, tc.wantErr) {
+			t.Errorf("IA2 text %q at %d: copy=%t, err=%v", tc.text, tc.start, copy, err)
+		}
 	}
 }

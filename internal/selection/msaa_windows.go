@@ -127,13 +127,16 @@ func msaaFocusedSelection(ctx context.Context, hwnd uintptr, identified *atomic.
 		}
 		return focused, err
 	}
+	var start int32
 	var readText func() (string, error)
 	if child.Val == 0 {
-		readText = func() (string, error) { return ia2SelectedText(ctx, node) }
+		readText = func() (string, error) { return ia2SelectedText(ctx, node, &start) }
 	}
-	return readAccessibleSelection(ctx, state, readText, func() bool {
+	sel, err := readAccessibleSelection(ctx, state, readText, func() bool {
 		return hasSelectedObjects(node) || node != root && ctx.Err() == nil && hasSelectedObjects(root)
 	})
+	sel.ia2Start = start
+	return sel, err
 }
 
 func accessibleFocusState(node unsafe.Pointer, child ole.VARIANT) (bool, error) {
@@ -175,7 +178,7 @@ func queryAccessibleInterface(node unsafe.Pointer, iid *ole.GUID) unsafe.Pointer
 	return out
 }
 
-func ia2SelectedText(ctx context.Context, node unsafe.Pointer) (string, error) {
+func ia2SelectedText(ctx context.Context, node unsafe.Pointer, offset *int32) (string, error) {
 	service := queryAccessibleInterface(node, iidServiceProvider)
 	if service == nil {
 		return "", nil
@@ -209,6 +212,7 @@ func ia2SelectedText(ctx context.Context, node unsafe.Pointer) (string, error) {
 		}
 		return start, end, true
 	}, func(start, end int32) string {
+		*offset = start
 		var bstr uintptr
 		err := comCall(text, ia2Text, uintptr(start), uintptr(end), uintptr(unsafe.Pointer(&bstr)))
 		if bstr == 0 {

@@ -103,6 +103,9 @@ func (policy selectionPolicy) checkCopy(ctx context.Context, surface selectionSu
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if automatic(ctx) {
+		return ErrNoSelection
+	}
 	if skip := policy.copyReason(surface, down, up); skip != "" {
 		logSelection(ctx, "fallback=skipped reason=%s", skip)
 		return ErrNoSelection

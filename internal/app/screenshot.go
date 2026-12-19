@@ -17,7 +17,7 @@ import (
 )
 
 func screenshotTrigger(task snip.Task) string {
-	if entry, ok := task.(*entryTask); ok && entry.ocrText {
+	if entry, ok := task.(*entryTask); ok && entry.action == bubble.TriggerOCRText {
 		return bubble.TriggerOCRText
 	}
 	return "ocr"

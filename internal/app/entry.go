@@ -25,7 +25,7 @@ type entryTask struct {
 	gate      *entryGate
 	workspace uint64
 	minimal   bool
-	ocrText   bool
+	action    string
 	ocr       config.OCRSettings
 	cursor    mygo.Point
 }
@@ -67,6 +67,19 @@ func (t *entryTask) selectionSource(sel selection.Selection) mygo.Rectangle {
 		return mygo.Rectangle{X: sel.Rect.X, Y: sel.Rect.Y, Width: sel.Rect.W, Height: sel.Rect.H}
 	}
 	return t.source()
+}
+
+// A button can carry a manual target across a display mode change. Only the
+// dedicated shortcut may edit automatically. Copy alone can return a whole
+// line at a caret, even when the editor supports paste.
+func (t *entryTask) automaticTarget(sel selection.Selection) *selection.Replacement {
+	if t.action == "translateReplace" {
+		switch sel.Via {
+		case "ax", "uia", "edit", "msaa":
+			return sel.Replacement
+		}
+	}
+	return nil
 }
 
 // A workspace notification can arrive after a hotkey in the new workspace.

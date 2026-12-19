@@ -36,6 +36,8 @@ type resultView struct {
 	measure       func()
 	boundsChanged func()
 	dismiss       func()
+	dismissAfter  time.Duration
+	dismissAt     time.Time
 	focus         func()
 	cursor        func() mygo.Point
 	position      func() mygo.Point
@@ -53,6 +55,7 @@ type resultView struct {
 func (v *resultView) render(c *ui.Context) {
 	if !v.measuring {
 		shared.BodyFontShortcuts(c, v.adjustBodyFontSize)
+		v.scheduleDismiss(c)
 	}
 	background, ink := ui.Hex("#e0ded8"), ui.Hex("#252522")
 	if c.Theme().Dark {
@@ -150,6 +153,21 @@ func (v *resultView) complete(text, message string) {
 		// The error starts above the partial translation, even during a zoom.
 		v.scroll.Y, v.readingScroll = 0, 0
 	}
+}
+
+func (v *resultView) scheduleDismiss(c *ui.Context) {
+	if v.dismissAfter <= 0 || v.pending || c.WindowHidden() {
+		return
+	}
+	if v.dismissAt.IsZero() {
+		v.dismissAt = c.Now().Add(v.dismissAfter)
+	}
+	if remaining := v.dismissAt.Sub(c.Now()); remaining > 0 {
+		c.After(remaining)
+		return
+	}
+	v.dismissAfter = 0
+	v.dismiss()
 }
 
 func (v *resultView) renderLoading(c *ui.Context, ink ui.Color) {

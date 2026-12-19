@@ -76,7 +76,7 @@ func (e winEdit) paste(ctx context.Context, original Selection, text string) (er
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	needsCopy, err := confirmWindowsPasteSelection(original, current)
+	needsCopy, err := verifyWindowsPasteSelection(ctx, original, current, e.readMSAA)
 	if err != nil {
 		return err
 	}

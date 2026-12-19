@@ -64,7 +64,25 @@ func (r *Replacement) Apply(ctx context.Context, text string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	// Bound the editor write independently of translation time.
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
 	return apply(ctx, text)
+}
+
+// ReplacementErrorMessage prioritizes uncertain writes over retryable errors.
+func ReplacementErrorMessage(err error) string {
+	switch {
+	case errors.Is(err, ErrReplacementUnconfirmed):
+		return "未能确认替换结果，请检查原应用"
+	case errors.Is(err, ErrPasteUnavailable):
+		return "当前位置无法粘贴译文"
+	case errors.Is(err, ErrClipboardVerification):
+		return "无法核实剪贴板来源或内容，已取消替换"
+	case errors.Is(err, ErrSourceChanged):
+		return "原选区已变化，请重新划词"
+	}
+	return "未能确认替换结果，请检查原应用"
 }
 
 // An enqueued paste may still read its payload after cancellation. Keep the
@@ -93,15 +111,30 @@ func awaitPastedText(ctx context.Context, dispatchErr error, verified func(conte
 }
 
 type replacementKey struct{}
+type replacementMode uint8
+
+const (
+	manualReplacement replacementMode = iota + 1
+	automaticReplacement
+)
 
 // WithReplacement asks the grab to capture a target owned by the caller.
 func WithReplacement(ctx context.Context) context.Context {
-	return context.WithValue(ctx, replacementKey{}, true)
+	return context.WithValue(ctx, replacementKey{}, manualReplacement)
+}
+
+// WithAutomaticReplacement requires native selection evidence both during
+// acquisition and immediately before editing. Copy can return a line at a caret.
+func WithAutomaticReplacement(ctx context.Context) context.Context {
+	return context.WithValue(ctx, replacementKey{}, automaticReplacement)
+}
+
+func automatic(ctx context.Context) bool {
+	return ctx.Value(replacementKey{}) == automaticReplacement
 }
 
 func wantsReplacement(ctx context.Context) bool {
-	want, _ := ctx.Value(replacementKey{}).(bool)
-	return want
+	return ctx.Value(replacementKey{}) != nil
 }
 
 func sameWindowsText(a, b string) bool {
@@ -175,6 +208,32 @@ func windowsCopyBackup(original, copied string, owned bool, sequence uint32, sna
 		return nil, ErrClipboardVerification
 	}
 	return current, nil
+}
+
+// IA2 editors may expose no UIA text. Recheck the same native reader before
+// an automatic paste instead of trusting a matching copy of the current line.
+func verifyWindowsPasteSelection(ctx context.Context, original, current Selection, readMSAA func(context.Context) (Selection, error)) (bool, error) {
+	needsCopy, err := confirmWindowsPasteSelection(original, current)
+	if err != nil || !automatic(ctx) {
+		return needsCopy, err
+	}
+	if original.uiaLocation.editor != "" && current.uiaLocation.editor == "" {
+		return false, ErrSourceChanged
+	}
+	if original.Via == "msaa" {
+		legacy, err := readMSAA(ctx)
+		if err != nil {
+			return false, err
+		}
+		if original.ia2Start != legacy.ia2Start || original.Text != legacy.Text {
+			return false, ErrSourceChanged
+		}
+		return false, nil
+	}
+	if needsCopy {
+		return false, ErrSourceChanged
+	}
+	return false, nil
 }
 
 // Compare each piece of evidence exposed by UIA. Missing text requires a

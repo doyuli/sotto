@@ -19,6 +19,7 @@ import (
 
 	"sotto/internal/config"
 	"sotto/internal/keys"
+	"sotto/internal/selection"
 	"sotto/internal/translate"
 	"sotto/internal/ui/bubble"
 )
@@ -131,7 +132,7 @@ func TestMinimalJobsSurviveModeSwitch(t *testing.T) {
 
 func TestNewEntryDismissesAutoHidingMinimalResults(t *testing.T) {
 	// A slow selection used to surface after opening the panel or starting another translation.
-	for _, action := range []string{"panel", "selection", "ocr", "ocrText"} {
+	for _, action := range []string{"panel", "selection", "translateReplace", "ocr", "ocrText"} {
 		t.Run(action, func(t *testing.T) {
 			for _, autoHide := range []bool{true, false} {
 				a := &application{cfg: config.Settings{Translation: config.TranslationSettings{DisplayMode: config.ModeMinimal, Minimal: config.BubbleSettings{AutoHide: autoHide}}}}
@@ -150,6 +151,114 @@ func TestNewEntryDismissesAutoHidingMinimalResults(t *testing.T) {
 				if present := a.finishMinimalJob(task.ID()); present == autoHide {
 					t.Errorf("auto-hide=%t: previous translation accepted=%t", autoHide, present)
 				}
+			}
+		})
+	}
+}
+
+func TestTranslateReplaceOverlayLifetime(t *testing.T) {
+	// Replacement errors used to stay open indefinitely with auto-hide off.
+	for _, autoHide := range []bool{false, true} {
+		cfg := config.Default()
+		cfg.Translation.SetMinimal(true)
+		cfg.Translation.Minimal.AutoHide = autoHide
+		a := &application{cfg: cfg}
+		for action, want := range map[string]time.Duration{"translateReplace": 2 * time.Second, "selection": 0, "ocr": 0} {
+			task := a.beginEntry(action)
+			if got := task.overlaySource(task.source()).DismissAfter; got != want {
+				t.Errorf("%s with auto-hide=%t: dismiss after %v, want %v", action, autoHide, got, want)
+			}
+		}
+	}
+}
+
+func TestTranslateReplaceTarget(t *testing.T) {
+	// The normal shortcut can copy a line at a caret, and a button can
+	// carry a manual target into minimal mode. Neither authorizes an edit.
+	target := &selection.Replacement{}
+	for _, tc := range []struct {
+		action       string
+		via          string
+		target, want *selection.Replacement
+	}{
+		{"translateReplace", "clipboard", target, nil},
+		{"translateReplace", "", target, nil},
+		{"translateReplace", "uia", target, target},
+		{"selection", "ax", target, nil},
+		{"translateReplace", "uia", nil, nil},
+		{"translateReplace", "ax", target, target},
+		{"translateReplace", "edit", target, target},
+		{"translateReplace", "msaa", target, target},
+	} {
+		task := entryTask{action: tc.action}
+		sel := selection.Selection{Text: "hello", Via: tc.via, Replacement: tc.target}
+		if got := task.automaticTarget(sel); got != tc.want {
+			t.Errorf("%s via %s: got target %p, want %p", tc.action, tc.via, got, tc.want)
+		}
+	}
+}
+
+func TestTranslateReplaceCanceledByNextEntry(t *testing.T) {
+	// Keeping previous results visible must never keep a pending edit alive.
+	for _, minimal := range []bool{false, true} {
+		cfg := config.Default()
+		cfg.Translation.SetMinimal(minimal)
+		cfg.Translation.Minimal.AutoHide = false
+		a := &application{cfg: cfg}
+		task := a.beginEntry("translateReplace")
+		ctx, ok := a.beginMinimalJob(task)
+		if !ok || ctx.Err() != nil {
+			t.Fatalf("could not start replacement in minimal=%t", minimal)
+		}
+		next := a.beginEntry("selection")
+		if ctx.Err() == nil || next.minimal != minimal {
+			t.Fatalf("stale edit or changed display mode: canceled=%t, minimal=%t", ctx.Err() != nil, next.minimal)
+		}
+		if a.finishMinimalJob(task.ID()) {
+			t.Fatal("canceled edit could still present a stale result")
+		}
+	}
+}
+
+func TestTranslateReplaceOnlyWritesCompleteText(t *testing.T) {
+	// An interrupted stream can leave a nonempty partial translation.
+	for _, tc := range []struct {
+		name        string
+		interrupted bool
+		applyErr    error
+	}{
+		{name: "complete"},
+		{name: "interrupted", interrupted: true},
+		{name: "moved selection", applyErr: selection.ErrSourceChanged},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				io.WriteString(w, `data: {"choices":[{"delta":{"content":"你"}}]}`+"\n\n")
+				if !tc.interrupted {
+					io.WriteString(w, `data: {"choices":[{"delta":{"content":"好"},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n\n")
+				}
+			}))
+			defer server.Close()
+			cfg := config.Default()
+			cfg.Services = cfg.Services.WithEnabled("openai", "dictionary")
+			cfg.Services.Find("openai").BaseURL = server.URL
+			a := &application{cfg: cfg, keys: &serviceTestKeyring{values: map[string]string{keys.OpenAIKey: "test"}}}
+			var writes []string
+			// Replacing a whole line must preserve indentation and its terminator.
+			got := a.translateAndReplace(t.Context(), "\thello\r\n", func(_ context.Context, text string) error {
+				writes = append(writes, text)
+				return tc.applyErr
+			})
+			if got.Text != "" || (got.Err != "") != (tc.interrupted || tc.applyErr != nil) {
+				t.Fatalf("unexpected overlay result: %+v", got)
+			}
+			var want []string
+			if !tc.interrupted {
+				want = []string{"\t你好\r\n"}
+			}
+			if !slices.Equal(writes, want) {
+				t.Fatalf("editor writes = %q, want %q", writes, want)
 			}
 		})
 	}
