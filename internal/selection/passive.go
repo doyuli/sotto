@@ -12,6 +12,7 @@ import (
 type pointerGesture struct {
 	downCursor, upCursor uintptr
 	release              mygo.Point
+	source               uintptr
 	touch                bool
 }
 
@@ -179,4 +180,10 @@ func macControlSurface(role string) selectionSurface {
 		return surfaceObject
 	}
 	return surfaceUnknown
+}
+
+// Cursor suppression can persist after a tap. Reject idle document updates
+// and nearby keyboard or mouse events. Tick counts wrap every 2^32 ms.
+func recentTouchInput(now, input, other uint32) bool {
+	return now-input <= 2000 && (other == 0 || now-other > now-input+250)
 }

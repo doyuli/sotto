@@ -81,7 +81,7 @@ func TestSelectionButtonUsesTheConfirmedTextWhileItIsCurrent(t *testing.T) {
 		t.Fatalf("changed source returned %+v, err = %v", got, err)
 	}
 	sourceErr = nil
-	watch.invalidateThrough(2)
+	advanceSelectionVersion(&watch.lastCancel, 2)
 	if got, err := grab(t.Context()); !errors.Is(err, selection.ErrSourceChanged) || got.Text != "" {
 		t.Fatalf("canceled selection returned %+v, err = %v", got, err)
 	}
@@ -302,4 +302,71 @@ func TestSelectionButtonExpiresAfterContinuousHide(t *testing.T) {
 			t.Fatal("hidden button was not destroyed")
 		}
 	})
+}
+
+func TestSelectionButtonNativeTouchChange(t *testing.T) {
+	// Chromium can consume both mouse edges. A handle drag must also
+	// invalidate the previous text before the UI processes the new event.
+	now := time.Unix(1, 0)
+	change := selection.SelectionPointer{Kind: selection.SelectionTouchChanged, Touch: true, At: now}
+	var g selectionButtonGesture
+	if !g.update(change) {
+		t.Fatal("no probe without promoted mouse events")
+	}
+	sel := selection.Selection{Text: "old", HasRect: true, Rect: selection.Rect{X: -250, Y: 40, W: 100, H: 16}}
+	if got := selectionButtonAnchor(change, sel); got != (mygo.Point{X: -150, Y: 56}) {
+		t.Fatalf("button did not follow the native text on the second display: %v", got)
+	}
+	watch := &selectionButtonWatch{}
+	pending := watch.confirmedSelection(0, sel, func(context.Context) error { return nil })
+	input := make(chan selectionPointerInput, 4)
+	watch.enqueue(input, change)
+	if _, err := pending.grab(t.Context()); !errors.Is(err, selection.ErrSourceChanged) {
+		t.Fatalf("previous selection survived a handle drag: %v", err)
+	}
+	notification := <-input
+	up := selection.SelectionPointer{Kind: selection.SelectionPointerUp, Touch: true, At: now.Add(time.Millisecond)}
+	watch.enqueue(input, up)
+	if len(input) != 0 || notification.version != watch.version.Load() || g.update(up) {
+		t.Fatal("trailing release superseded the native selection")
+	}
+	// A new contact must still work when the browser promotes both edges.
+	down := selection.SelectionPointer{Kind: selection.SelectionPointerDown, Touch: true, At: now}
+	up.Point.X = 50
+	watch.enqueue(input, down)
+	watch.enqueue(input, up)
+	if len(input) != 2 || g.update((<-input).SelectionPointer) || !g.update((<-input).SelectionPointer) {
+		t.Fatal("native selection suppressed the next drag")
+	}
+}
+
+func TestSelectionButtonDropsLateInput(t *testing.T) {
+	// A delayed UIA callback must not hide a newer result.
+	b := selectionButton{watch: &selectionButtonWatch{}}
+	if !b.acceptPointerInput(2) || b.acceptPointerInput(1) || !b.acceptPointerInput(3) {
+		t.Fatal("out-of-order events replaced the latest gesture")
+	}
+}
+
+func TestSelectionButtonTouchPan(t *testing.T) {
+	// Scrolling can leave the old range selected in the document.
+	var g selectionButtonGesture
+	down := selection.SelectionPointer{Kind: selection.SelectionPointerDown, Touch: true, At: time.Unix(1, 0)}
+	const old, extended = "old", "extended"
+	pending := &confirmedButtonSelection{selection: selection.Selection{Text: old}}
+	up := selection.SelectionPointer{Kind: selection.SelectionPointerUp, Touch: true, At: down.At.Add(time.Second / 4), Point: mygo.Point{Y: 100}}
+	for range 2 {
+		g.rememberSelection(down, pending)
+		pending = nil
+		g.update(down)
+		gesture := g
+		if !g.update(up) || !gesture.retainedAfterPan(up, old) || gesture.retainedAfterPan(up, extended) {
+			t.Fatal("pan and selection handle drag were not distinguished")
+		}
+	}
+	up.Point = down.Point
+	up.Hold = true
+	if g.retainedAfterPan(up, old) {
+		t.Fatal("deliberate hold on the same word was suppressed")
+	}
 }

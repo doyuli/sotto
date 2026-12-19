@@ -92,6 +92,7 @@ type windowLeaveWatch struct {
 	hwnd    uintptr
 	changed func(PrimaryPress)
 	pointer func(SelectionPointer)
+	touch   *touchWatch
 }
 
 var watch windowHooks
@@ -144,7 +145,8 @@ func WatchSelectionPointer(pointer func(SelectionPointer)) (func(), error) {
 	if err := procGetCursorInfo.Find(); err != nil {
 		return nil, fmt.Errorf("resolve GetCursorInfo: %w", err)
 	}
-	stop, err := watchWindowEvents(&windowLeaveWatch{pointer: pointer})
+	w := &windowLeaveWatch{pointer: pointer, touch: newTouchWatch()}
+	stop, err := watchWindowEvents(w)
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +157,13 @@ func WatchSelectionPointer(pointer func(SelectionPointer)) (func(), error) {
 		stop()
 		return nil, fmt.Errorf("watch selection button keyboard: %w", err)
 	}
+	if w.touch != nil {
+		go w.touch.run()
+	}
 	return func() {
+		if w.touch != nil {
+			close(w.touch.done)
+		}
 		procUnhookWindowsHookEx.Call(keyboard)
 		stop()
 	}, nil
@@ -170,6 +178,9 @@ func selectionKeyboardHookProc(code int, message, input uintptr) uintptr {
 		if copyInput == nil || key.flags&0x10 == 0 || key.extra != copyInput.marker { // LLKHF_INJECTED
 			watches, _ := watch.outside.Load().([]*windowLeaveWatch)
 			for _, w := range watches {
+				if w.touch != nil {
+					w.touch.lastOtherInput.Store(key.time)
+				}
 				if w.pointer != nil {
 					w.pointer(SelectionPointer{})
 				}
@@ -291,6 +302,12 @@ func foregroundHookProc(hook, event, hwnd, object, child, thread, timestamp uint
 	for _, w := range outside {
 		if w.pointer != nil {
 			w.pointer(SelectionPointer{Kind: SelectionPointerSourceChanged})
+			if w.touch != nil {
+				select {
+				case w.touch.refresh <- struct{}{}:
+				default:
+				}
+			}
 		}
 		// Avoid dispatching internal activation changes. The caller still
 		// rechecks live focus because this event may already be stale.
@@ -366,18 +383,29 @@ func dispatchSelectionPointer(message uintptr, mouse *msllHookStruct) {
 				event.cursor = selectionCursor()
 			}
 		}
+		if !touch && w.touch != nil {
+			w.touch.lastOtherInput.Store(mouse.Time)
+		}
 		w.pointer(event)
 	}
 }
 
-func selectionCursor() uintptr {
-	var info struct {
-		size, flags uint32
-		cursor      uintptr
-		x, y        int32
-	}
+type selectionCursorInfo struct {
+	size, flags uint32
+	cursor      uintptr
+	x, y        int32
+}
+
+func currentSelectionCursor() (info selectionCursorInfo) {
 	info.size = uint32(unsafe.Sizeof(info))
-	if ok, _, _ := procGetCursorInfo.Call(uintptr(unsafe.Pointer(&info))); ok != 0 && info.flags == 1 {
+	if ok, _, _ := procGetCursorInfo.Call(uintptr(unsafe.Pointer(&info))); ok == 0 {
+		return selectionCursorInfo{}
+	}
+	return info
+}
+
+func selectionCursor() uintptr {
+	if info := currentSelectionCursor(); info.flags == 1 {
 		return info.cursor
 	}
 	return 0

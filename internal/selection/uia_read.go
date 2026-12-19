@@ -21,6 +21,27 @@ var (
 	errUIAEmpty          = fmt.Errorf("uia: no selection ranges: %w", errUIAMiss)
 )
 
+// Chromium can notify us before its text range is ready. Retry only an
+// empty native answer, outside the COM slot and before any fallback.
+func readSelectionUIA(ctx context.Context, policy selectionPolicy, current func() bool, read func() (Selection, error)) (Selection, error) {
+	sel, err := read()
+	if policy != touchNativeOnly || sel.Text != "" || sel.uiaOrigin != nil || (err != nil && !errors.Is(err, errUIAMiss)) {
+		return sel, err
+	}
+	select {
+	case <-ctx.Done():
+		return Selection{}, ctx.Err()
+	case <-time.After(150 * time.Millisecond):
+	}
+	if err := ctx.Err(); err != nil {
+		return Selection{}, err
+	}
+	if !current() {
+		return Selection{}, ErrSourceChanged
+	}
+	return read()
+}
+
 type uiaReader struct {
 	slot         nativeSlot
 	breakers     uiaBreakerRegistry

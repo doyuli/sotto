@@ -60,6 +60,26 @@ func TestDispatchSelectionPointer(t *testing.T) {
 	}
 }
 
+func TestMouseSuppressesTouchNotification(t *testing.T) {
+	// Switching to the mouse can race a delayed Chromium selection event.
+	previous, _ := watch.outside.Load().([]*windowLeaveWatch)
+	t.Cleanup(func() { watch.outside.Store(previous) })
+	touch := &touchWatch{}
+	var inputs []SelectionPointer
+	watch.outside.Store([]*windowLeaveWatch{{touch: touch, pointer: func(event SelectionPointer) {
+		inputs = append(inputs, event)
+	}}})
+	dispatchSelectionPointer(wmLButtonDown, &msllHookStruct{Time: 1000})
+	dispatchSelectionPointer(wmLButtonUp, &msllHookStruct{Time: 1100})
+	if len(inputs) != 2 || inputs[0].Touch || inputs[1].Touch || recentTouchInput(1150, 1100, touch.lastOtherInput.Load()) {
+		t.Fatal("mouse selection was also accepted as a touch notification")
+	}
+	dispatchSelectionPointer(wmLButtonDown, &msllHookStruct{Time: 1500, ExtraInfo: 0xff515780})
+	if !recentTouchInput(1550, 1500, touch.lastOtherInput.Load()) {
+		t.Fatal("previous mouse selection suppressed the next finger contact")
+	}
+}
+
 func newHookTestWindow(t *testing.T) func(parent, style uintptr) uintptr {
 	t.Helper()
 	// HWND ownership and destruction belong to the creating OS thread. Hidden
@@ -267,5 +287,26 @@ func TestPassiveCopyWithSystemCursors(t *testing.T) {
 	}
 	if normalSelection.copyReason(surfaceUnknown, beam, hand) != "" || normalSelection.copyReason(surfaceText, hand, hand) != "" {
 		t.Fatal("blocked text across a link")
+	}
+}
+
+func TestTouchHandlerSurvivesUnsubscribe(t *testing.T) {
+	// UIA can hold its own reference and deliver a callback after removal.
+	// Call through the COM vtable to exercise the native callback ABI.
+	handler, err := newTouchHandler(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var retained unsafe.Pointer
+	if err := comCall(unsafe.Pointer(handler), 0, uintptr(unsafe.Pointer(iidAutomationEventHandler)), uintptr(unsafe.Pointer(&retained))); err != nil || retained == nil {
+		touchRelease(handler)
+		t.Fatalf("query event handler: %v", err)
+	}
+	if touchRelease(handler) != 1 {
+		t.Fatal("unsubscribing released the outstanding UIA reference")
+	}
+	defer comCall(retained, vtblRelease)
+	if err := comCall(retained, 3, 0, uiaTextSelectionChanged); err != nil {
+		t.Fatalf("late notification failed: %v", err)
 	}
 }
