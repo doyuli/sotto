@@ -24,15 +24,15 @@ func (Provider) Definition() service.ServiceDefinition {
 	return service.ServiceDefinition{
 		ID: "deeplx", Name: "DeepLX",
 		Credentials: service.CredentialFields{
-			{Name: "token", Label: "Token", Placeholder: "无鉴权可留空", Optional: true,
-				Help: "推荐在此填写，将加密保存在系统密钥环并作为 Bearer Token 发送"},
+			{Name: "token", Label: "Token", Placeholder: "无需认证时可留空", Optional: true,
+				Help: "密钥会作为 Bearer Token 发送"},
 		},
 		Address: service.AddressField{
 			Label: "接口地址", Placeholder: "http://127.0.0.1:1188/translate",
-			Help:     "留空路径时默认补全 /translate，建议将密钥填在下方 Token 中",
+			Help:     "未指定路径时自动补全 /translate",
 			Required: true, Resolve: resolveEndpoint,
 		},
-		Note: "接口地址会明文保存在配置文件并随设置备份，请优先使用上方独立的 Token 字段",
+		Note: "接口地址会以明文保存在配置文件中，并随设置一起备份。建议将密钥填入 Token 栏，由系统密钥环加密保存",
 	}
 }
 

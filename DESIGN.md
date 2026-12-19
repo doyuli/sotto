@@ -51,13 +51,15 @@ Operate. The translation bubble is a frameless desktop panel where the editable 
 
 The settings window adds a navigation rail, a two-column master-detail view for translation services, and recessed fields. The [settings palette](internal/ui/settings/palette.go) owns the colors specific to those surfaces, including the rail, selected list row, modal dialog, field, order badge and warning states. Its primary buttons use the light accent text color and the dark accent color for their backgrounds.
 
-“通用” groups app preferences, history and backups. “翻译行为” covers target language, global translation instructions, result presentation and selection. “翻译服务” owns service order and per-service configuration. “快捷键” manages bindings. “文本处理” groups translation preprocessing and copy formats. The single-column pages remember their own scroll positions while the window is open.
+“通用” groups app preferences, history and backups. “翻译行为” covers target language, global translation instructions, result presentation and selection. “翻译服务” owns service order and per-service configuration. “文字识别” selects the shared engine for both screenshot actions and manages online OCR accounts. “快捷键” manages bindings. “文本处理” groups translation preprocessing and copy formats. The single-column pages remember their own scroll positions while the window is open.
 
 Settings and dialogs share the [text button](internal/ui/shared/button.go). Keep selectors, segmented controls and switch rows in the settings package. A switch row accepts clicks across its label and description while the native switch owns keyboard focus. Keep Chinese hints short, using commas between related clauses and omitting final periods.
 
 Settings pages use 24 DIP top and side insets. Page titles are 18 DIP and section titles are 16 DIP, both semibold. Optional 12 DIP descriptions sit 4 DIP below their title. Page blocks are spaced 16 DIP apart, with 8 DIP between a section heading and its content. Use spacing rather than a rule below the page header.
 
-The left service list has a fixed width, and the detail pane fills the remaining space. The list groups “已启用” (following translation order, with numbered drag handles) above “可启用” (configured and keyless services), plus `+` / `-` actions below the list to open the add-service catalog or remove the selected service's configuration. Unconfigured built-in services and repeatable OpenAI-compatible instances are added through the “添加翻译服务” modal dialog; saved endpoints with missing credentials stay in the left list so credentials can be repaired.
+The left service list has a fixed width, and the detail pane fills the remaining space. “已启用” follows translation order with numbered drag handles. An enabled service that needs repair keeps its switch so users can turn it off. Disabled accounts that need an address or credentials appear under “待配置” without an enable switch. Ready services appear under “可启用”.
+
+The `+` action opens “添加翻译服务” for built-in services and repeatable OpenAI-compatible instances. The `−` action resets a built-in configuration or deletes a custom instance. The separate “添加在线识别服务” dialog tests OCR drafts with a bundled image. Saving a new OCR service leaves engine selection unchanged.
 
 The service list shows the saved mode next to the name for non-translation modes. Configured AI services summarize the model, host and credential status above the mode selector. “编辑连接” expands the fields. Service-specific translation instructions take precedence over the global instructions managed in “翻译行为”.
 

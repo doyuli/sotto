@@ -42,6 +42,17 @@ Repeat on Windows and macOS using the same settings and the [default idle deadli
 - Dismiss the unpinned translation bubble. Translate again before its deadline and verify that the bubble stays visible across the previous deadline. Dismiss it again, wait past the deadline, and verify that the next translation can create a new bubble.
 - Play an utterance longer than the speech idle interval. Let it finish, wait a little past the deadline, and play another. Check for uninterrupted playback and correct voice selection after restart.
 
+## Service setup and repair
+
+Use a disposable OS account, test credentials and endpoints you control. See the [provider guide](../docs/services.md) for protocol tests.
+
+- Enable DeepLX with a URL that has no path, such as `http://127.0.0.1:1188`. Verify that translation reaches `/translate` without an authorization header. Enter a token without the `Bearer` prefix and check the request carries exactly one prefix. Clear it and verify the service stays enabled. Try a full custom path and verify it stays intact.
+- Compare DeepL with the default URL, a proxy ending in `/v2` and a custom path such as `/deepl`. The first two offer usage lookup. The custom path should receive only translation requests.
+- Add two OpenAI-compatible services with distinct endpoints, models and keys. Enable both. Retry one card and check that only its endpoint receives the retry. Check that minimal mode uses the first available automatic translator.
+- With Sotto closed, clear the URL of an enabled custom instance in the test profile. Reopen Settings, disable the instance, clear its key and save. Confirm that the original row remains editable and cannot be enabled until repaired.
+- With a local Magpie gateway running, compare the built-in translator with **使用本机 Magpie** in a new compatible translation or vision draft. Change the draft URL before saving and check that the prefilled client ID clears. Use a vision-capable model for OCR.
+- Test online OCR with the bundled sample and confirm that saving a new service leaves the current engine selected. Select it, edit its URL, and confirm the saved key is never sent to the new endpoint. After saving a valid replacement, check that OCR uses the local engine until the new endpoint is selected.
+
 ## Settings Backup and Restore
 
 On both platforms, use a disposable OS account with test credentials and a temporary history database.
@@ -52,7 +63,8 @@ On both platforms, use a disposable OS account with test credentials and a tempo
 - Export only **翻译服务**. Check that the file excludes global preferences, hotkeys and OCR credentials. Import it twice. Verify that services keep their IDs, backup order comes first, and local-only services remain at the end.
 - Check that **保留本机快捷键** starts unchecked on the same platform and checked across Windows and macOS. On registration failure, keep local shortcuts and retry. A v0.4.0 backup without OCR must leave the local engine unchanged.
 - Merge translation and OCR services with matching IDs. Complete services win over incomplete ones regardless of the enabled flag. Confirm that keeping a service preserves its endpoint, model, prompt and credentials together. Repeat with overwrite and verify that omitted optional fields are cleared. Cancel the conflict prompt and check that nothing changes.
-- Restore an unconfigured custom endpoint whose ID still has a detached key in the test vault. Verify that the old key is cleared, the service remains pending under its original ID, and OCR falls back to the local engine. Repeat after restart and check that probes cannot use the old key.
+- Restore a settings-only backup containing a custom translator and a selected remote vision service. Use valid URLs and IDs with detached keys in the test vault. Verify that the old keys are cleared, both services stay pending under their original IDs, and OCR falls back to the local engine. Repeat after restart and check that probes cannot use the old key.
+- Start with a local custom translator missing its URL and a vision service missing its model. Restore a complete backup for the same IDs. Use **还原自动备份** and verify that the previous incomplete rows and their original credentials return. A portable export of those incomplete rows should fail.
 - After importing new and conflicting services, inspect the local encrypted snapshot for plaintext settings and secrets. Add translation and OCR services with test credentials after the import. Restart and use **还原自动备份**. Cancel once, then confirm. Verify that no password or merge prompt appears, previously detached keys return, both imported and later-added services and their keys disappear, and the original lists, credentials and preferences return. Startup and history preferences stay local.
 - Make the test credential store unavailable. Restore must fail before overwriting settings or credentials. Reopen settings with a corrupted snapshot or a missing snapshot key. Verify that **还原自动备份** is unavailable and no settings or keys change.
 

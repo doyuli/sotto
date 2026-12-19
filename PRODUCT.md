@@ -46,17 +46,19 @@ A local Windows and macOS utility that combines selection capture, OCR, and mult
 
 - The global shortcuts use `Ctrl+Alt` on Windows and `⌥` on Mac. The default keys are `A` for typed input, `S` for OCR, `D` for selection, `F` to toggle Minimal Translation Mode, and `H` for Translation History.
 - The bubble opens near the selection or screen region, hides on blur, and can be pinned.
-- Settings live in a separate window; API keys live in the OS keyring, never in settings JSON.
+- Settings live in a separate window. Credential fields use the OS keyring. URLs and prompts remain ordinary settings and can appear in unencrypted backups.
 - `Enter` translates; `Shift+Enter` inserts a newline.
 - Theme follows the operating system by default. General settings can force light or dark appearance.
 
 ## Capabilities and Constraints
 
-- Services: Bilibili IndexTranslate, SiliconFlow, Zhipu, DeepL, any OpenAI-compatible endpoint, Baidu, Volcengine, Tencent Cloud, Youdao, Youdao Dictionary & Translation, Microsoft Azure, Google (keyless gtx), and Offline Dictionary. Youdao Dictionary & Translation and Offline Dictionary use the dictionary card for English word lookups.
+- Services: Bilibili IndexTranslate, SiliconFlow, Zhipu, DeepL (official or custom URL), DeepLX, Magpie, OpenAI-compatible endpoints, Baidu, Volcengine, Tencent Cloud, Youdao, Youdao Dictionary & Translation, Microsoft Azure, Google (keyless gtx), and Offline Dictionary. Youdao Dictionary & Translation and Offline Dictionary use the dictionary card for English word lookups.
+- DeepLX requires a service URL and accepts an optional bearer token. The built-in Magpie translator discovers its local gateway. New OpenAI-compatible translation and vision instances can copy the gateway settings and use their own saved addresses.
 - OpenAI, SiliconFlow, and Zhipu support custom models with independent API keys. Defaults: `gpt-4o-mini`, `tencent/Hunyuan-MT-7B`, and `glm-4.7-flash`, respectively. Blank models restore defaults; pricing follows the provider. Connection tests require successfully saved settings.
+- [Service settings and backups](docs/services.md#credentials-compatibility-and-recovery) use stable instance IDs. Translation and OCR have separate credentials. Restore merges whole accounts and keeps one encrypted local undo snapshot.
 - Selection translation preserves the clipboard when possible. Optional clipboard protection skips simulated copy when a full backup cannot be prepared. By default Sotto can still translate the selection, and the selected text may remain on the clipboard.
 - Offline OCR defaults to PP-OCR with WinRT fallback on Windows and Apple Vision on macOS. Windows users can select Windows OCR directly in Settings → 文字识别. Screen OCR and both screenshot translation modes use the engine selected when capture starts. See the [runtime resource lifecycle](docs/resource-lifecycle.md) for engine retention and release.
-- Optional online OCR supports multiple OpenAI-compatible vision endpoints and one configuration each for Baidu, Tencent Cloud and Volcengine. Testing uses a bundled sample. Selecting a service takes effect immediately for both screenshot actions. Restore previews the online destination and falls back to the local default if the selected service cannot be used.
+- Optional online OCR supports multiple OpenAI-compatible vision endpoints and one configuration each for Baidu, Tencent Cloud and Volcengine. Testing uses a bundled sample. Selecting a service takes effect immediately for both screenshot actions. Editing the active vision endpoint switches back to local OCR until the user selects the service again. Restore previews the online destination and falls back to the local default if the selected service cannot be used.
 - Screen snip: Sotto takes display snapshots before opening native selection overlays. OCR uses the selected pixels from the same snapshot shown in the preview. Interaction and visual tokens follow `DESIGN.md`.
 - Window presentation: The translation bubble is frameless, fixed-width, skips the taskbar, and sizes dynamically to content within display bounds. Full lifecycle and state contracts follow `docs/translation-state.md`.
 - General chat services can translate, polish, summarize, or run a custom prompt per service instance. Long translations are chunked and merged. Other modes use the full original input. Results stream into individual cards.

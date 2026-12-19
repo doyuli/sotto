@@ -133,9 +133,9 @@ func OCR() recognition.Provider {
 - [CredentialField](../internal/service/credentials.go) is required by default. For an optional field see [Azure](../internal/providers/azure/provider.go) and its `region` header. Declare the field, read its local name and test both values. No key constant or backup branch is required.
 - Keep the stable keyring name `<instance ID>-<field>`. `Service.Definition` returns local names. `config.TranslationDefinition(id)` binds them for the editor. OCR uses `OCRService.CredentialName`. Never rename fields without migration or choose ambiguous suffixes on repeatable providers. Ordinary credentials belong only in the system keyring.
 - The common lifecycle supplies forms, save, enable, delete or reset, credential enumeration, conflict detection, backup, recovery and rollback. A template may be unconfigured. A saved account with missing credentials stays editable. Enabling requires a usable account. Probes can target disabled services. A new account must not inherit detached keys.
-- Settings-only exports omit credentials. Credential exports require encryption. Restore compares whole accounts including addresses, prefers complete accounts, asks about conflicting peers, rechecks pending choices, takes an encrypted local snapshot and clears omitted fields on replacement. The conflict dialog shows names. The separate sending preview warns about destinations. Changing an active OCR endpoint requires explicit reactivation. Test old backups, reset, rollback and undo.
-- Portable backups require usable destinations. The local undo snapshot can preserve a missing required address with no fallback, or a vision draft without a model or address. This lets a restore repair an incomplete account. Both formats validate service identities, explicit addresses and prompt modes.
-- Unknown services retain only safe identity and name data. Discard opaque JSON, skip credential enumeration and never execute unknown providers. New option types, identity rules, native engines, lifecycle policies or special operations such as DeepL usage and Magpie discovery may require explicit changes to storage, validation, scheduling and UI.
+- Settings-only exports omit keyring entries. They include URLs and prompts, so never put credentials in either. Exporting keyring values requires encryption. Restore compares whole accounts including addresses, prefers complete accounts, asks about conflicting peers, rechecks pending choices, takes an encrypted local snapshot and clears omitted fields on replacement. The conflict dialog shows names. The separate sending preview warns about destinations. Editing an active OCR endpoint in Settings requires explicit reactivation. A [restore](../internal/app/backup_services.go) can select a complete online account when the backup explicitly selects it. A list-only restore cannot redirect an active engine to a different endpoint.
+- Portable backups require usable destinations for configured services. An untouched built-in template can omit a required URL. The local undo snapshot can preserve a missing required address with no fallback, or a vision draft without a model or address. This lets a restore repair an incomplete account. Both formats validate service identities, explicit addresses and prompt modes.
+- Unknown services retain only safe identity and name data. Discard opaque JSON, skip credential enumeration and exclude unsupported rows from execution and missing-credential prompts. New option types, identity rules, native engines, lifecycle policies or special operations such as DeepL usage and Magpie discovery may require explicit changes to storage, validation, scheduling and UI.
 - This is a compiled-in Go extension point. Scoped inputs do not sandbox code. Untrusted plugins would need process isolation, permissions and a versioned storage and execution contract.
 
 ## Test ownership
@@ -151,8 +151,10 @@ func OCR() recognition.Provider {
 CGO_ENABLED=0 go test ./internal/providers/deeplx -count=1
 CGO_ENABLED=0 go test ./internal/providers/baidu -run 'TestCloudOCR' -count=1
 CGO_ENABLED=0 go test ./internal/providers/internal/chat -count=1
+CGO_ENABLED=0 go test ./internal/translate ./internal/ocr ./internal/dictionary/... -count=1
+CGO_ENABLED=0 go test ./internal/config ./internal/keys ./internal/app -run 'Backup|Restore|Undo|Credential' -count=1
 CGO_ENABLED=0 go test ./... -count=1
 CGO_ENABLED=0 bunx mygo vet .
 ```
 
-Follow [project checks](../AGENTS.md) and [desktop verification](../e2e/README.md) with the required opt-ins and disposable accounts.
+For manual checks, use the [service setup checklist](../e2e/README.md#service-setup-and-repair) and [backup and restore checklist](../e2e/README.md#settings-backup-and-restore). Follow [project checks](../AGENTS.md) and [desktop verification](../e2e/README.md) with the required opt-ins and disposable accounts.

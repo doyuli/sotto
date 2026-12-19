@@ -43,9 +43,9 @@
 - Pure-Go Native UI: Built with `CGO_ENABLED=0` with no bundled browser runtime—the system WebView (WebView2 on Windows) is loaded only on demand when viewing an imported MDict entry. Runs as a menu-bar accessory with no Dock icon on macOS; non-activating result overlays stay out of your focus and dismiss automatically on blur.
 - Clipboard-Friendly Selection: Reads selected text via OS accessibility APIs (Windows UIA / macOS AX) first, preserving your existing clipboard whenever possible; optional clipboard protection skips simulated copy when a full backup cannot be prepared.
 - Screen OCR runs locally by default. Windows defaults to the bundled PP-OCR and falls back to Windows OCR if initialization fails. You can also select Windows OCR directly in Settings → 文字识别 (Text Recognition). macOS defaults to Apple Vision.
-- Under Settings → 文字识别 (Text Recognition), add an OpenAI-compatible vision model, Baidu OCR, Tencent Cloud OCR, or Volcengine OCR. OCR credentials are separate from translation credentials. Testing sends a bundled sample. Once you select an online service, both Screen OCR and Screenshot Translation send the selected crop to that service. Charges may apply.
+- Under Settings → 文字识别 (Text Recognition), add an OpenAI-compatible vision model, Baidu OCR, Tencent Cloud OCR, or Volcengine OCR. OCR credentials are separate from translation credentials. Testing sends a bundled sample. Once you select an online service, both Screen OCR and Screenshot Translation send the confirmed crop to that service. Charges may apply. Editing the active vision endpoint switches OCR back to the local engine. Enter credentials for the new address if required and select the service again.
 - A bundled offline dictionary gives instant phonetics and Chinese definitions for single English words, and you can import local MDX/MDD dictionaries under Settings → Translation Services → Dictionary to render full entries with companion styles and audio.
-- Zero Telemetry & OS Keyring: Zero analytics or tracking; API keys live securely in Windows Credential Manager or macOS Keychain.
+- Sotto collects no analytics or tracking data. Keys entered in credential fields are stored in Windows Credential Manager or macOS Keychain.
 
 <p align="center">
   <img src="docs/images/dictionary-history-preview.png" width="100%" alt="Sotto Dictionary Lookup and Translation History preview">
@@ -57,9 +57,10 @@ Toggle engines, drag to reorder cards, or configure custom LLM endpoints right i
 
 | Category | Supported Services | Details |
 | :--- | :--- | :--- |
-| Keyless · Ready Out of the Box | Offline Dictionary, Youdao Dictionary & Translation, Bilibili (Index), Google Translate, Magpie | Offline dictionary (bundled + imported MDX/MDD) works without network, while online lookups include UK/US pronunciations and bilingual examples; Magpie auto-discovers local gateway models and routes |
-| AI LLMs | OpenAI-Compatible, SiliconFlow, Zhipu AI | Streaming responses with custom Base URLs, models (DeepSeek, Qwen, GLM, etc.), and global or per-service translation instructions |
+| No separate API key | Offline Dictionary, Youdao Dictionary & Translation, Bilibili (Index), Google Translate, Magpie | Bundled and imported MDX/MDD dictionaries work offline. Online lookups include UK/US pronunciations and bilingual examples. Start the local gateway before using Magpie. |
+| AI LLMs | OpenAI-Compatible, SiliconFlow, Zhipu AI | Streaming responses, custom models and global or per-service translation instructions. OpenAI-compatible services also support custom base URLs. |
 | Machine Translation APIs | DeepL (Free / Pro), Volcengine (ByteDance), Baidu Translate, Tencent Cloud (TMT), Youdao, Microsoft Azure | Bring your own API keys for fast, reliable side-by-side comparison |
+| Self-hosted or third-party endpoints | DeepLX | Requires an endpoint URL. The token is optional. |
 
 ### Translate automatically and summarize on demand
 
@@ -73,7 +74,7 @@ Each supported AI service can **Translate** (default), **Polish**, **Summarize**
 
 In Custom mode, start with a built-in template or write your own prompt, such as `Translate from {{source}} to {{target}} and preserve code blocks: {{text}}`.
 
-Sotto replaces `{{source}}` with the source language (`auto` for automatic detection), `{{target}}` with the target language, and `{{text}}` with the original input. If you omit `{{text}}`, Sotto appends the input to the prompt.
+Sotto replaces `{{source}}` with the source language (`auto` for automatic detection), `{{target}}` with the target language, and `{{text}}` with the original input. If you omit `{{text}}`, Sotto sends the input as a separate user message.
 
 > Polish, Summarize, and Custom send the full input to the service. Backups include prompts, so keep secrets out of them.
 
@@ -105,9 +106,9 @@ If the buttons overlap, turn off Sotto’s selection button in **Settings → Tr
 
 In **Settings → General → Settings Backup**, choose which app preferences, translation services, and OCR settings to back up or restore.
 
-Backups exclude credentials by default. If you select **Include service credentials**, set a password to encrypt the entire file and keep it safe.
+Backups exclude keyring credentials by default. Select **Include service credentials** and set a password to encrypt the entire file. **URLs and prompts are part of the settings.** Secrets embedded in them appear in plain text in local settings and unencrypted backups. Check both before sharing a file.
 
-Restore applies the selected preferences and merges services by ID, favoring complete accounts. If services conflict, choose whether to keep local services or replace their settings and credentials together.
+Restore applies the selected preferences and merges services by ID, favoring complete accounts. If services conflict, choose whether to keep local services or replace their settings and credentials together. Replacing a service clears any of its local credentials omitted from the backup. After restoring, look under **待配置** in Translation Services to supply missing credentials.
 
 Sotto keeps one encrypted snapshot on this device from before the latest restore. **Restore Automatic Backup** restores preferences, translation and OCR services, and their credentials together, overwriting later changes.
 
@@ -130,6 +131,8 @@ Download the package for your platform from [GitHub Releases](https://github.com
 </details>
 
 ## Development & Building
+
+To add a translator or online OCR service, see the [provider guide](docs/services.md) for configuration, credentials, registration and tests.
 
 Requires [Go](https://go.dev/) >= 1.27.3 and [Bun](https://bun.sh/):
 
