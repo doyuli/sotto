@@ -395,12 +395,12 @@ func selectionText(text string) string {
 
 func (a *application) grabSelection(task *entryTask, grab func(context.Context) (selection.Selection, error)) {
 	ctx, cancel := context.WithTimeout(task.Context(), selectionReadTimeout)
-	defer cancel()
 	if !task.minimal {
 		ctx = selection.WithReplacement(ctx)
 	}
 	started := time.Now()
 	sel, err := grab(selection.WithEntry(ctx, task.ID()))
+	cancel()
 	defer func() { sel.Replacement.Close() }()
 	valid := task.Valid()
 	elapsed := time.Since(started).Round(time.Millisecond)
@@ -426,19 +426,25 @@ func (a *application) grabSelection(task *entryTask, grab func(context.Context) 
 			a.showMinimalEntryError(task, source, "当前位置无法替换选中文字")
 			return
 		}
-		mygo.RunOnMain(func() {
-			started := a.startMinimalJob(task, source, func(ctx context.Context, progress func(string)) translate.Result {
-				if target != nil {
-					defer target.Close()
-					return a.translateAndReplace(ctx, sel.Text, target.Apply)
-				}
-				return a.minimalTranslation(ctx, text, progress)
-			})
-			// A rejected job or a stopped main loop leaves cleanup to the grab.
-			if started && target != nil {
-				sel.Replacement = nil
-			}
+		// A button can carry a manual target into minimal mode after a settings change.
+		if target == nil && sel.Replacement != nil {
+			sel.Replacement.Close()
+			sel.Replacement = nil
+		}
+		var jobCtx context.Context
+		mygo.RunOnMain(func() { jobCtx, _ = a.beginMinimalJob(task) })
+		if jobCtx == nil {
+			return
+		}
+		translated := a.runMinimalTask(jobCtx, task, source, func(ctx context.Context, progress func(string)) translate.Result {
+			return a.minimalTranslation(ctx, text, progress)
 		})
+		if target != nil {
+			if err := task.applyTranslation(sel.Text, translated, target.Apply); err != nil && task.Valid() {
+				log.Printf("replace selection: %v", err)
+				a.showMinimalEntryError(task, source, selection.ReplacementErrorMessage(err))
+			}
+		}
 		return
 	}
 	if text != "" {

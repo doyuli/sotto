@@ -73,6 +73,10 @@ func TestReplacementFeedbackAvoidsRetryForUnconfirmedWrite(t *testing.T) {
 	if got := ReplacementErrorMessage(ErrSourceChanged); got != "原选区已变化，请重新划词" {
 		t.Fatalf("changed selection reported %q", got)
 	}
+	// Failed backup prevents dispatch, so the user need not check for a partial write.
+	if got := ReplacementErrorMessage(ErrClipboardUnsafe); got != "无法安全备份剪贴板，已取消替换" {
+		t.Fatalf("failed clipboard backup reported %q", got)
+	}
 	// Clipboard ownership can change while the editor still selects the same word.
 	clipboardErr := errors.Join(ErrClipboardVerification, ErrSourceChanged)
 	if got := ReplacementErrorMessage(clipboardErr); got != "无法核实剪贴板来源或内容，已取消替换" {
@@ -331,8 +335,10 @@ func TestAutomaticReplacementCopyFallback(t *testing.T) {
 	if !wantsReplacement(auto) || explicitSelection.checkCopy(auto, surfaceUnknown, cursorUnknown, cursorUnknown) != nil {
 		t.Fatal("missing native support should allow copy")
 	}
-	if !errors.Is(explicitSelection.checkCopy(auto, surfaceCaret, cursorUnknown, cursorUnknown), ErrNoSelection) {
-		t.Fatal("copied at a known caret")
+	for _, surface := range []selectionSurface{surfaceCaret, surfaceObject} {
+		if !errors.Is(explicitSelection.checkCopy(auto, surface, cursorUnknown, cursorUnknown), ErrNoSelection) {
+			t.Fatalf("attempted to replace a non-text selection: %v", surface)
+		}
 	}
 	copied := Selection{Text: "line", Via: "clipboard"}
 	if copy, err := verifyWindowsPasteSelection(auto, copied, Selection{}, nil); !copy || err != nil {

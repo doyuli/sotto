@@ -50,11 +50,14 @@ func snapshotFailureStatus(err error) bubble.TaskStatus {
 func (a *application) snipDone(shot *snip.Capture) {
 	task := shot.Task
 	if entry, ok := task.(*entryTask); ok && entry.minimal {
-		if !a.startMinimalJob(entry, shot.Region, func(ctx context.Context, progress func(string)) translate.Result {
-			return a.minimalScreenshot(ctx, shot, progress)
-		}) {
+		ctx, ok := a.beginMinimalJob(entry)
+		if !ok {
 			shot.OCR.Cancel()
+			return
 		}
+		go a.runMinimalTask(ctx, entry, shot.Region, func(ctx context.Context, progress func(string)) translate.Result {
+			return a.minimalScreenshot(ctx, shot, progress)
+		})
 		return
 	}
 	anchor := &bubble.Anchor{X: shot.Region.X, Y: shot.Region.Y + shot.Region.Height}

@@ -104,8 +104,8 @@ func (policy selectionPolicy) checkCopy(ctx context.Context, surface selectionSu
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	// Copy at a known caret can return the entire line.
-	if automatic(ctx) && surface == surfaceCaret {
+	// Copy can return a whole line at a caret or a text label for a selected object.
+	if automatic(ctx) && (surface == surfaceCaret || surface == surfaceObject) {
 		return ErrNoSelection
 	}
 	if skip := policy.copyReason(surface, down, up); skip != "" {

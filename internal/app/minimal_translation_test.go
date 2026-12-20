@@ -27,10 +27,11 @@ import (
 func TestMinimalJobLoadingOnlyWhileWaiting(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		// A quick translation must not leave a delayed placeholder behind.
+		var task entryTask
 		updates, complete := make(chan string, 2), make(chan translate.Result, 1)
 		show := func(text string) { updates <- text }
-		done := func(result translate.Result) { complete <- result }
-		runMinimalJob(t.Context(), func(context.Context, func(string)) translate.Result {
+		done := func(result translate.Result) bool { complete <- result; return true }
+		task.runMinimalJob(t.Context(), func(context.Context, func(string)) translate.Result {
 			return translate.Result{Text: "快速译文"}
 		}, show, done)
 		time.Sleep(minimalLoadingDelay)
@@ -41,7 +42,7 @@ func TestMinimalJobLoadingOnlyWhileWaiting(t *testing.T) {
 
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		go runMinimalJob(ctx, func(ctx context.Context, _ func(string)) translate.Result {
+		go task.runMinimalJob(ctx, func(ctx context.Context, _ func(string)) translate.Result {
 			<-ctx.Done()
 			return translate.Result{}
 		}, show, done)
@@ -64,16 +65,17 @@ func TestMinimalJobLoadingOnlyWhileWaiting(t *testing.T) {
 
 func TestMinimalJobFirstChunkSkipsTheLoadingState(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		var task entryTask
 		updates := make(chan string, 2)
 		done := make(chan translate.Result, 1)
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		go runMinimalJob(ctx, func(ctx context.Context, progress func(string)) translate.Result {
+		go task.runMinimalJob(ctx, func(ctx context.Context, progress func(string)) translate.Result {
 			progress("第一段")
 			<-ctx.Done()
 			progress("已经取消")
 			return translate.Result{}
-		}, func(text string) { updates <- text }, func(result translate.Result) { done <- result })
+		}, func(text string) { updates <- text }, func(result translate.Result) bool { done <- result; return true })
 		if got := <-updates; got != "第一段" {
 			t.Fatalf("first update = %q", got)
 		}
@@ -220,15 +222,69 @@ func TestTranslateReplaceCanceledByNextEntry(t *testing.T) {
 	}
 }
 
+func TestTranslateReplaceLoadingEndsBeforePaste(t *testing.T) {
+	// A fast translation used to show "translating" during the clipboard grace period.
+	for _, slow := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			a := &application{}
+			task := a.beginEntry("translateReplace")
+			ctx, ok := a.beginMinimalJob(task)
+			if !ok {
+				t.Fatal("replacement rejected")
+			}
+			updates := make(chan string, 3)
+			run := func(_ context.Context, progress func(string)) translate.Result {
+				progress("你")
+				if slow {
+					time.Sleep(minimalLoadingDelay)
+					synctest.Wait()
+				}
+				return translate.Result{Text: "你好"}
+			}
+			translated := task.runMinimalJob(ctx, run, func(text string) { updates <- text }, func(result translate.Result) bool {
+				if result.Text != "" || result.Err != "" {
+					t.Fatalf("unexpected replacement overlay: %+v", result)
+				}
+				if slow && (len(updates) != 1 || <-updates != "") {
+					t.Fatal("slow translation should show only loading")
+				}
+				return a.finishMinimalJob(task.ID())
+			})
+			if translated != "你好" || ctx.Err() == nil || task.Context().Err() != nil {
+				t.Fatal("loading must finish while the edit is still valid")
+			}
+			wrote := false
+			err := task.applyTranslation("hello", translated, func(writeCtx context.Context, _ string) error {
+				wrote = true
+				time.Sleep(2 * minimalLoadingDelay)
+				synctest.Wait()
+				if len(updates) != 0 || writeCtx.Err() != nil {
+					t.Fatal("late loading, partial text or canceled paste")
+				}
+				a.beginEntry("selection")
+				if writeCtx.Err() == nil {
+					t.Fatal("new entry did not revoke the edit")
+				}
+				return nil
+			})
+			if err != nil || !wrote {
+				t.Fatalf("paste: wrote=%t err=%v", wrote, err)
+			}
+		})
+	}
+}
+
 func TestTranslateReplaceOnlyWritesCompleteText(t *testing.T) {
 	// An interrupted stream can leave a nonempty partial translation.
 	for _, tc := range []struct {
 		name        string
 		interrupted bool
+		dismissed   bool
 		applyErr    error
 	}{
 		{name: "complete"},
 		{name: "interrupted", interrupted: true},
+		{name: "dismissed before write", dismissed: true},
 		{name: "moved selection", applyErr: selection.ErrSourceChanged},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -244,21 +300,26 @@ func TestTranslateReplaceOnlyWritesCompleteText(t *testing.T) {
 			cfg.Services = cfg.Services.WithEnabled("openai", "dictionary")
 			cfg.Services.Find("openai").BaseURL = server.URL
 			a := &application{cfg: cfg, keys: &serviceTestKeyring{values: map[string]string{keys.OpenAIKey: "test"}}}
+			task := a.beginEntry("translateReplace")
+			translated := task.runMinimalJob(task.Context(), func(ctx context.Context, progress func(string)) translate.Result {
+				return a.minimalTranslation(ctx, "hello", progress)
+			}, func(string) {}, func(result translate.Result) bool {
+				if result.Text != "" || (result.Err != "") != tc.interrupted {
+					t.Fatalf("unexpected overlay result: %+v", result)
+				}
+				return !tc.dismissed
+			})
 			var writes []string
-			// Replacing a whole line must preserve indentation and its terminator.
-			got := a.translateAndReplace(t.Context(), "\thello\r\n", func(_ context.Context, text string) error {
+			err := task.applyTranslation("\ufeff\thello\r\n", translated, func(_ context.Context, text string) error {
 				writes = append(writes, text)
 				return tc.applyErr
 			})
-			if got.Text != "" || (got.Err != "") != (tc.interrupted || tc.applyErr != nil) {
-				t.Fatalf("unexpected overlay result: %+v", got)
-			}
 			var want []string
-			if !tc.interrupted {
-				want = []string{"\t你好\r\n"}
+			if !tc.interrupted && !tc.dismissed {
+				want = []string{"\ufeff\t你好\r\n"}
 			}
-			if !slices.Equal(writes, want) {
-				t.Fatalf("editor writes = %q, want %q", writes, want)
+			if !errors.Is(err, tc.applyErr) || !slices.Equal(writes, want) {
+				t.Fatalf("editor writes = %q, want %q, err=%v", writes, want, err)
 			}
 		})
 	}

@@ -77,6 +77,8 @@ func ReplacementErrorMessage(err error) string {
 		return "未能确认替换结果，请检查原应用"
 	case errors.Is(err, ErrPasteUnavailable):
 		return "当前位置无法粘贴译文"
+	case errors.Is(err, ErrClipboardUnsafe):
+		return "无法安全备份剪贴板，已取消替换"
 	case errors.Is(err, ErrClipboardVerification):
 		return "无法核实剪贴板来源或内容，已取消替换"
 	case errors.Is(err, ErrSourceChanged), errors.Is(err, ErrNoSelection):
