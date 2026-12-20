@@ -541,7 +541,8 @@ func readAXElementSelection(ctx context.Context, node uintptr, outcome *string, 
 	if value != 0 {
 		defer cfRelease(value)
 	}
-	if automatic(ctx) && span != nil && value != 0 && r.length == 0 {
+	// A parent can report a caret even though only focus can supply the edit range.
+	if automatic(ctx) && value != 0 && r.length == 0 {
 		return Selection{surface: surfaceCaret}, ErrNoSelection
 	}
 	if text == "" && r.length > 0 {

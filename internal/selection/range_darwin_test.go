@@ -30,12 +30,19 @@ func TestMacRangeFallback(t *testing.T) {
 		length                  int64
 		text, direct            string
 		move, disappear, secure bool
+		parent, automatic       bool
+		emptyText, noRange      bool
 		want                    string
 		wantErr                 error
 	}{
 		{name: "direct text wins", length: 3, direct: "abc", want: "abc"},
 		{name: "range", length: 3, text: "🙂字", want: "🙂字"},
 		{name: "caret", want: "copy"},
+		// Parent reads omit the output span, which used to bypass the caret guard.
+		{name: "parent caret without text attribute", parent: true, automatic: true, wantErr: ErrNoSelection},
+		{name: "parent caret with empty text", parent: true, automatic: true, emptyText: true, wantErr: ErrNoSelection},
+		{name: "parent range unavailable", parent: true, automatic: true, noRange: true, want: "copy"},
+		{name: "parent caret in ordinary translation", parent: true, want: "copy"},
 		{name: "unsupported", length: 3, want: "copy"},
 		{name: "partial", length: 3, text: "🙂", want: "copy"},
 		{name: "moved", length: 3, text: "🙂字", move: true, wantErr: ErrSourceChanged},
@@ -50,7 +57,7 @@ func TestMacRangeFallback(t *testing.T) {
 			axAttribute = func(_ uintptr, key objc.ID, value *uintptr) int32 {
 				switch macnative.GoString(key) {
 				case "AXSelectedText":
-					if tc.direct != "" {
+					if tc.direct != "" || tc.emptyText {
 						*value = cfRetainAX(uintptr(macnative.String(tc.direct)))
 						return 0
 					}
@@ -60,7 +67,7 @@ func TestMacRangeFallback(t *testing.T) {
 						return 0
 					}
 				case "AXSelectedTextRange":
-					if disappeared {
+					if disappeared || tc.noRange {
 						return axNoValue
 					}
 					*value = axCreateValue(axRangeValueType, unsafe.Pointer(&r))
@@ -85,19 +92,27 @@ func TestMacRangeFallback(t *testing.T) {
 				return axAttributeUnsupported
 			}
 			var selected axTextRange
+			span := &selected
+			if tc.parent {
+				span = nil
+			}
+			ctx := t.Context()
+			if tc.automatic {
+				ctx = WithAutomaticReplacement(ctx)
+			}
 			read := func(ctx context.Context) (Selection, error) {
 				var sel Selection
 				var err error
 				macnative.Pool(func() {
 					var outcome string
-					sel, err = readAXElementSelection(ctx, 1, &outcome, &selected)
+					sel, err = readAXElementSelection(ctx, 1, &outcome, span)
 				})
 				if err == errTrySelectionParent {
 					err = ErrNoSelection
 				}
 				return sel, err
 			}
-			sel, err := readMacSelection(t.Context(), explicitSelection, func(ctx context.Context) error { return ctx.Err() }, func() error { return nil }, read, func(context.Context) (Selection, error) {
+			sel, err := readMacSelection(ctx, explicitSelection, func(ctx context.Context) error { return ctx.Err() }, func() error { return nil }, read, func(context.Context) (Selection, error) {
 				return Selection{Text: "copy"}, nil
 			})
 			if sel.Text != tc.want || !errors.Is(err, tc.wantErr) {
