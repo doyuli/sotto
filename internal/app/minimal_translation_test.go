@@ -181,7 +181,7 @@ func TestTranslateReplaceTarget(t *testing.T) {
 		via          string
 		target, want *selection.Replacement
 	}{
-		{"translateReplace", "clipboard", target, nil},
+		{"translateReplace", "clipboard", target, target},
 		{"translateReplace", "", target, nil},
 		{"translateReplace", "uia", target, target},
 		{"selection", "ax", target, nil},

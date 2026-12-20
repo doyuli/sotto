@@ -37,7 +37,8 @@ Build with `bun run build:extensions` on macOS or Linux. Install the matching So
 Bind **翻译并替换** in Settings. Use a disposable document in a macOS AX editor, a Windows Edit control and an editor that exposes selections through IA2. Repeat in bubble and minimal mode.
 
 - Select a phrase, invoke the shortcut and verify the same service as in minimal mode supplies a single complete edit. Undo once and check the original text.
-- Enable copy-current-line in the editor. Invoke the shortcut at a caret, then repeat with a whole line selected and collapse the selection while translation is pending. Neither attempt should change the document. Check that ordinary **划词翻译** still supports editors that require simulated copy.
+- In an editor that exposes the caret through AX or UIA, enable copy-current-line. Invoke the shortcut at a caret, then repeat with a whole line selected and collapse the selection while translation is pending. Neither attempt should change the document. Check that ordinary **划词翻译** still supports editors that require simulated copy.
+- In an editor that requires simulated copy, select a phrase and verify replacement and clipboard restoration. Change the selection to different text during translation and verify no paste occurs. Without a native range, copying the same line twice cannot distinguish a caret from a whole-line selection.
 - With auto-hide off, start another translation while the first is pending. Verify the old result cannot edit the document. Interrupt a streaming translation and verify no partial text reaches the editor.
 - With auto-hide off, try an unsupported selection and a slow service failure. Check that each error disappears after two seconds near the selection, including when it replaces the loading indicator. Ordinary minimal translations should stay open.
 

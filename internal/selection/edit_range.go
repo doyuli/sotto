@@ -17,6 +17,9 @@ type editSelection struct {
 // that still refers to the same UTF-16 offsets after reading the field.
 func readEditRange(ctx context.Context, offsets func() (uint32, uint32, bool), read func() []uint16) (editSelection, []uint16, error) {
 	start, end, ok := offsets()
+	if ok && start == end && automatic(ctx) {
+		return editSelection{}, nil, ErrNoSelection
+	}
 	if !ok || start >= end {
 		return editSelection{}, nil, nil
 	}

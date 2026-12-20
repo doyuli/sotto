@@ -70,12 +70,11 @@ func (t *entryTask) selectionSource(sel selection.Selection) mygo.Rectangle {
 }
 
 // A button can carry a manual target across a display mode change. Only the
-// dedicated shortcut may edit automatically. Copy alone can return a whole
-// line at a caret, even when the editor supports paste.
+// dedicated shortcut may edit automatically.
 func (t *entryTask) automaticTarget(sel selection.Selection) *selection.Replacement {
 	if t.action == "translateReplace" {
 		switch sel.Via {
-		case "ax", "uia", "edit", "msaa":
+		case "ax", "uia", "edit", "msaa", "clipboard":
 			return sel.Replacement
 		}
 	}

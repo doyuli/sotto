@@ -45,6 +45,7 @@ type macReplacementTarget struct {
 	window, focus uintptr
 	span          axTextRange
 	disabled      bool
+	copied        bool
 }
 
 func (target *macReplacementTarget) release() {
@@ -72,11 +73,11 @@ type macAXSelection struct {
 
 // Missing AX attributes leave the copy path available. A known caret or a
 // changed range is evidence that the original selection should not be edited.
-func (current macAXSelection) confirm(ctx context.Context, original string, span axTextRange) (needsCopy bool, err error) {
+func (current macAXSelection) confirm(ctx context.Context, original string, span axTextRange, copied bool) (needsCopy bool, err error) {
 	if current.hasSpan && (current.span.length == 0 || span.length > 0 && current.span != span) {
 		return false, ErrSourceChanged
 	}
-	if automatic(ctx) && (current.text == "" || span.length > 0 && !current.hasSpan) {
+	if automatic(ctx) && (!copied && current.text == "" || span.length > 0 && !current.hasSpan) {
 		return false, ErrSourceChanged
 	}
 	if current.text == "" {
@@ -186,7 +187,7 @@ func (target *macReplacementTarget) replaceSelection(ctx context.Context, source
 	if err != nil {
 		return err
 	}
-	needsCopy, err := current.confirm(ctx, original, target.span)
+	needsCopy, err := current.confirm(ctx, original, target.span, target.copied)
 	if err != nil || original == replacement {
 		return err
 	}
@@ -205,7 +206,7 @@ func (target *macReplacementTarget) replaceSelection(ctx context.Context, source
 		if focus != 0 && node != 0 && !cfEqualAX(focus, node) {
 			return false, ErrSourceChanged
 		}
-		return next.confirm(ctx, original, span)
+		return next.confirm(ctx, original, span, target.copied)
 	}
 	if needsCopy || !current.hasSpan {
 		return pasteMacReplacement(ctx, source, 0, original, replacement, checkSelection, nil)

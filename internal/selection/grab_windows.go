@@ -64,6 +64,9 @@ func prepare(_ string, protectClipboard bool, gesture *pointerGesture) (func(con
 				if style&editStylePassword != 0 {
 					return Selection{}, ErrProtectedSelection
 				}
+				if automatic(ctx) && (!enabled || style&editStyleReadOnly != 0) {
+					return Selection{}, ErrNoSelection
+				}
 				if enabled {
 					edit = source.readEditFallback
 				}
@@ -85,6 +88,9 @@ func prepare(_ string, protectClipboard bool, gesture *pointerGesture) (func(con
 				sel.Replacement = source.replacement(ctx, sel, native)
 			}
 			return sel, nil
+		}
+		if automatic(ctx) && (capture == nil || sel.uiaReplacementBlocked) {
+			return Selection{}, ErrNoSelection
 		}
 		var down, up cursorShape
 		if gesture != nil && policy == normalSelection && sel.surface != surfaceObject {

@@ -92,6 +92,7 @@ You can change or clear each global shortcut in **Settings → Shortcuts**. **Tr
 | Minimal Translation Mode | `Ctrl + Alt + F` | `⌥ Option + F` | Switch future selection/snip results between full Bubble and text-only Overlay |
 | Translation History | `Ctrl + Alt + H` | `⌥ Option + H` | Toggle Translation History to search, copy, or retranslate with another service |
 
+- Select text before using **Translate and Replace** and keep it selected until replacement finishes. Some editors copy the current line when nothing is selected. If Sotto relies on simulated copy, it may translate that line and insert the result at the cursor.
 - Selection Button: Optionally show a floating translation button beside highlighted text in Settings to translate with a click.
 - Bubble Window: Automatically hides on blur, or click the pin icon to keep it visible; press `Esc` to close.
 - Minimal Overlay: Drag anywhere to move, scroll smoothly through long results, and press `Esc` or right-click to dismiss—or enable auto-hide on blur in Settings.

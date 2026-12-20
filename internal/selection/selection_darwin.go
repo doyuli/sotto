@@ -124,11 +124,15 @@ func prepare(shortcut string, protectClipboard bool, gesture *pointerGesture) (f
 			return readAX(ctx, s, target, gesture, policy)
 		}
 		fallback := func(ctx context.Context) (Selection, error) {
+			if automatic(ctx) && target.disabled {
+				return Selection{}, ErrNoSelection
+			}
 			return copyMacSelection(ctx, s, mainKey, protectClipboard)
 		}
 		sel, err := readMacSelection(ctx, policy, s.check, permission, native, fallback)
 		if target != nil {
 			if err == nil && sel.Text != "" && !target.disabled {
+				target.copied = sel.Via == "clipboard"
 				sel.Replacement = target.replacement(s, sel.Text)
 			} else {
 				target.release()
@@ -271,11 +275,12 @@ func readAX(ctx context.Context, s macSource, target *macReplacementTarget, pass
 		// Ancestor text can translate even if it has no editable target.
 		var span axTextRange
 		sel, err = readAXElementSelection(ctx, focus, &outcome, &span)
+		if target != nil && (err == nil || automatic(ctx)) {
+			target.span = span
+		}
 		if err == errTrySelectionParent {
 			hit = "ancestor"
 			sel, err = readAXParents(ctx, focus, s.pid, &outcome)
-		} else if err == nil && target != nil {
-			target.span = span
 		}
 		if err == nil && outcome == "range" {
 			hit = "range"
@@ -535,6 +540,9 @@ func readAXElementSelection(ctx context.Context, node uintptr, outcome *string, 
 	value, r := copyAXSelectedRange(node)
 	if value != 0 {
 		defer cfRelease(value)
+	}
+	if automatic(ctx) && span != nil && value != 0 && r.length == 0 {
+		return Selection{surface: surfaceCaret}, ErrNoSelection
 	}
 	if text == "" && r.length > 0 {
 		var err error

@@ -29,7 +29,7 @@ func TestMacReplacementChecksAvailableSelectionEvidence(t *testing.T) {
 		{name: "changed text", current: macAXSelection{text: "edit", span: original, hasSpan: true}, wantErr: ErrSourceChanged},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			needsCopy, err := tc.current.confirm(WithReplacement(t.Context()), "text", original)
+			needsCopy, err := tc.current.confirm(WithReplacement(t.Context()), "text", original, false)
 			if needsCopy != tc.needsCopy || !errors.Is(err, tc.wantErr) {
 				t.Fatalf("needs copy = %t, error = %v, want %t, %v", needsCopy, err, tc.needsCopy, tc.wantErr)
 			}
@@ -104,8 +104,28 @@ func TestMacAutomaticReplacementRejectsLostSelection(t *testing.T) {
 	// A matching line from Copy cannot prove that an AX selection still exists.
 	span := axTextRange{location: 2, length: 4}
 	for _, current := range []macAXSelection{{}, {text: "line"}, {span: span, hasSpan: true}} {
-		if copy, err := current.confirm(WithAutomaticReplacement(t.Context()), "line", span); copy || !errors.Is(err, ErrSourceChanged) {
+		if copy, err := current.confirm(WithAutomaticReplacement(t.Context()), "line", span, false); copy || !errors.Is(err, ErrSourceChanged) {
 			t.Errorf("lost AX evidence %+v: copy=%t, err=%v", current, copy, err)
+		}
+	}
+}
+
+func TestMacAutomaticClipboardReplacement(t *testing.T) {
+	// A range-only editor can require Copy twice, but a collapsed range must stop it.
+	ctx := WithAutomaticReplacement(t.Context())
+	span := axTextRange{location: 2, length: 4}
+	for _, current := range []macAXSelection{{}, {span: span, hasSpan: true}} {
+		check := func() (bool, error) { return current.confirm(ctx, "line", current.span, true) }
+		if copied, err := confirmMacPasteText("line", check, func() (string, error) { return "line", nil }); !copied || err != nil {
+			t.Fatalf("matching copy: copied=%t err=%v", copied, err)
+		}
+		if _, err := confirmMacPasteText("line", check, func() (string, error) { return "other", nil }); !errors.Is(err, ErrSourceChanged) {
+			t.Fatalf("changed copy: %v", err)
+		}
+	}
+	for _, current := range []macAXSelection{{}, {hasSpan: true}} {
+		if copy, err := current.confirm(ctx, "line", span, true); copy || !errors.Is(err, ErrSourceChanged) {
+			t.Fatalf("lost range: copy=%t err=%v", copy, err)
 		}
 	}
 }

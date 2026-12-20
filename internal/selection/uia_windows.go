@@ -157,7 +157,7 @@ func readUIAFocus(ctx context.Context, pid uint32, selected func(string, string)
 		if err := ctx.Err(); err != nil {
 			return Selection{}, err
 		}
-		sel, err := uiaElementSelection(node, func(text string) { selected(text, hit) }, replacement, capture)
+		sel, err := uiaElementSelection(ctx, node, func(text string) { selected(text, hit) }, replacement, capture)
 		if replacement != nil && missingUIARange(sel, err) {
 			return Selection{}, errTrySelectionParent
 		}
@@ -244,7 +244,7 @@ func uiaSelectionParent(walker, node unsafe.Pointer, pid uint32) unsafe.Pointer 
 	return nil
 }
 
-func uiaElementSelection(elem unsafe.Pointer, selected func(string), replacement *uiaReplacementRead, capture chan<- Selection) (Selection, error) {
+func uiaElementSelection(ctx context.Context, elem unsafe.Pointer, selected func(string), replacement *uiaReplacementRead, capture chan<- Selection) (Selection, error) {
 	var password int32
 	if err := comCall(elem, vtblElementGetIsPassword, uintptr(unsafe.Pointer(&password))); err != nil {
 		return Selection{}, errUIAMiss
@@ -301,6 +301,13 @@ func uiaElementSelection(elem unsafe.Pointer, selected func(string), replacement
 				uiaRuntimeID(elem) == replacement.originalEditor {
 				comCall(r, vtblRelease)
 				return Selection{}, ErrSourceChanged
+			}
+			if compared && order == 0 && automatic(ctx) {
+				comCall(r, vtblRelease)
+				if replacement != nil {
+					return Selection{}, ErrSourceChanged
+				}
+				return Selection{surface: surfaceCaret}, ErrNoSelection
 			}
 			if compared && order < 0 {
 				if uiaReplacementBlocked(elem, r) {

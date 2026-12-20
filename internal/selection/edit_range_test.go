@@ -259,3 +259,11 @@ func TestAccessibleSelectionRechecksFocus(t *testing.T) {
 		})
 	}
 }
+
+func TestAutomaticEditCaretStopsCopy(t *testing.T) {
+	// Copy at a caret may return the current line.
+	_, _, err := readEditRange(WithAutomaticReplacement(t.Context()), func() (uint32, uint32, bool) { return 3, 3, true }, nil)
+	if !errors.Is(err, ErrNoSelection) {
+		t.Fatalf("caret: %v", err)
+	}
+}

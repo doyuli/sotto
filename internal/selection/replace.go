@@ -79,7 +79,7 @@ func ReplacementErrorMessage(err error) string {
 		return "当前位置无法粘贴译文"
 	case errors.Is(err, ErrClipboardVerification):
 		return "无法核实剪贴板来源或内容，已取消替换"
-	case errors.Is(err, ErrSourceChanged):
+	case errors.Is(err, ErrSourceChanged), errors.Is(err, ErrNoSelection):
 		return "原选区已变化，请重新划词"
 	}
 	return "未能确认替换结果，请检查原应用"
@@ -123,8 +123,8 @@ func WithReplacement(ctx context.Context) context.Context {
 	return context.WithValue(ctx, replacementKey{}, manualReplacement)
 }
 
-// WithAutomaticReplacement requires native selection evidence both during
-// acquisition and immediately before editing. Copy can return a line at a caret.
+// WithAutomaticReplacement keeps native selections pinned to their reader.
+// Only a clipboard grab may fall back to a fresh copy before editing.
 func WithAutomaticReplacement(ctx context.Context) context.Context {
 	return context.WithValue(ctx, replacementKey{}, automaticReplacement)
 }
@@ -230,10 +230,10 @@ func verifyWindowsPasteSelection(ctx context.Context, original, current Selectio
 		}
 		return false, nil
 	}
-	if needsCopy {
+	if needsCopy && original.Via != "clipboard" {
 		return false, ErrSourceChanged
 	}
-	return false, nil
+	return needsCopy, nil
 }
 
 // Compare each piece of evidence exposed by UIA. Missing text requires a

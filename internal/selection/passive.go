@@ -28,6 +28,7 @@ type selectionSurface uint8
 const (
 	surfaceUnknown selectionSurface = iota
 	surfaceText
+	surfaceCaret
 	surfaceObject
 	surfaceProbeFailed
 )
@@ -103,7 +104,8 @@ func (policy selectionPolicy) checkCopy(ctx context.Context, surface selectionSu
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if automatic(ctx) {
+	// Copy at a known caret can return the entire line.
+	if automatic(ctx) && surface == surfaceCaret {
 		return ErrNoSelection
 	}
 	if skip := policy.copyReason(surface, down, up); skip != "" {

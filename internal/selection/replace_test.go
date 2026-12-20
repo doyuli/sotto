@@ -324,12 +324,22 @@ func TestWindowsClipboardReplacementRequiresOriginalRangeAndText(t *testing.T) {
 	}
 }
 
-func TestAutomaticReplacementRequiresNativeSelection(t *testing.T) {
+func TestAutomaticReplacementCopyFallback(t *testing.T) {
 	// Some editors copy the current line even after the selection collapses.
 	auto := WithAutomaticReplacement(t.Context())
 	manual := WithReplacement(t.Context())
-	if !wantsReplacement(auto) || !errors.Is(explicitSelection.checkCopy(auto, surfaceUnknown, cursorUnknown, cursorUnknown), ErrNoSelection) {
-		t.Fatal("automatic replacement must capture a native target without simulating copy")
+	if !wantsReplacement(auto) || explicitSelection.checkCopy(auto, surfaceUnknown, cursorUnknown, cursorUnknown) != nil {
+		t.Fatal("missing native support should allow copy")
+	}
+	if !errors.Is(explicitSelection.checkCopy(auto, surfaceCaret, cursorUnknown, cursorUnknown), ErrNoSelection) {
+		t.Fatal("copied at a known caret")
+	}
+	copied := Selection{Text: "line", Via: "clipboard"}
+	if copy, err := verifyWindowsPasteSelection(auto, copied, Selection{}, nil); !copy || err != nil {
+		t.Fatalf("clipboard recheck = %t, %v", copy, err)
+	}
+	if _, err := verifyWindowsPasteSelection(auto, copied, Selection{Text: "other"}, nil); !errors.Is(err, ErrSourceChanged) {
+		t.Fatalf("changed selection = %v", err)
 	}
 	if err := explicitSelection.checkCopy(manual, surfaceUnknown, cursorUnknown, cursorUnknown); err != nil {
 		t.Fatal(err)
