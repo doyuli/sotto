@@ -1,0 +1,155 @@
+{
+  "format": "sotto-settings",
+  "version": 1,
+  "createdAt": "2026-12-20T13:18:47.376983Z",
+  "appVersion": "v0.4.0",
+  "platform": "darwin",
+  "settings": {
+    "schemaVersion": 2,
+    "app": {
+      "openAtLogin": false,
+      "autoUpdate": false,
+      "trayClickAction": "panel"
+    },
+    "appearance": {
+      "theme": "system",
+      "bodyFontSize": 14
+    },
+    "selection": {
+      "showButton": false,
+      "protectClipboard": false
+    },
+    "translation": {
+      "targetLanguage": "ja",
+      "displayMode": "bubble",
+      "instructions": "",
+      "input": {
+        "splitIdentifiers": true,
+        "stripCommentMarkers": false,
+        "stripMarkdown": false,
+        "flattenNewlines": false
+      },
+      "copyFormats": [
+        "lowerCamel",
+        "upperCamel",
+        "snake",
+        "constant",
+        "kebab"
+      ],
+      "bubble": {
+        "autoHide": true
+      },
+      "minimal": {
+        "autoHide": false
+      }
+    },
+    "services": [
+      {
+        "id": "index-translate",
+        "provider": "index-translate",
+        "enabled": true,
+        "manual": false
+      },
+      {
+        "id": "google",
+        "provider": "google",
+        "enabled": true,
+        "manual": false
+      },
+      {
+        "id": "siliconflow",
+        "provider": "siliconflow",
+        "enabled": false,
+        "manual": false,
+        "options": {
+          "model": "tencent/Hunyuan-MT-7B"
+        }
+      },
+      {
+        "id": "zhipu",
+        "provider": "zhipu",
+        "enabled": false,
+        "manual": false,
+        "options": {
+          "model": "glm-4.7-flash"
+        }
+      },
+      {
+        "id": "baidu",
+        "provider": "baidu",
+        "enabled": false,
+        "manual": false
+      },
+      {
+        "id": "volcengine",
+        "provider": "volcengine",
+        "enabled": false,
+        "manual": false
+      },
+      {
+        "id": "deepl",
+        "provider": "deepl",
+        "enabled": true,
+        "manual": false
+      },
+      {
+        "id": "openai",
+        "provider": "openai-compatible",
+        "enabled": false,
+        "manual": false,
+        "options": {
+          "baseURL": "https://api.openai.com/v1",
+          "model": "gpt-4o-mini"
+        }
+      },
+      {
+        "id": "tencent",
+        "provider": "tencent",
+        "enabled": false,
+        "manual": false
+      },
+      {
+        "id": "youdao",
+        "provider": "youdao",
+        "enabled": false,
+        "manual": false
+      },
+      {
+        "id": "youdaoweb",
+        "provider": "youdaoweb",
+        "enabled": true,
+        "manual": false
+      },
+      {
+        "id": "azure",
+        "provider": "azure",
+        "enabled": false,
+        "manual": false
+      },
+      {
+        "id": "dictionary",
+        "provider": "dictionary",
+        "enabled": false,
+        "manual": false
+      },
+      {
+        "id": "magpie",
+        "provider": "magpie",
+        "enabled": false,
+        "manual": false
+      }
+    ],
+    "hotkeys": {
+      "panel": null,
+      "ocr": "Option+S",
+      "ocrText": null,
+      "selection": "Option+D",
+      "minimalTranslation": "Option+F",
+      "history": "Option+H"
+    },
+    "history": {
+      "enabled": true,
+      "retentionDays": 30
+    }
+  }
+}

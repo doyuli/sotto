@@ -458,6 +458,73 @@ func TestRestoreCredentialScope(t *testing.T) {
 	}
 }
 
+func TestRestoreReleasedV1Backups(t *testing.T) {
+	// Keep these SaveBackup exports from the named release tags frozen. Generating
+	// them with today's Settings would hide incompatible changes to the format.
+	for _, tc := range []struct {
+		file, password string
+	}{
+		{"v0.4.0.sotto-backup", ""},
+		{"v0.4.2-encrypted.sotto-backup", "sample"},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			f, err := config.OpenBackup(filepath.Join("..", "config", "testdata", tc.file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := f.Decode(tc.password)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a, store := ocrApp(t)
+			a.cfg.Translation.TargetLanguage = "fr"
+			a.cfg.History.RetentionDays = 0
+			local := config.NewOCRService(config.OCRTencent)
+			a.cfg.OCR = config.OCRSettings{Engine: local.ID, Services: []config.OCRService{local}}
+			for _, name := range keys.ForOCR(local) {
+				store.values[name] = "local"
+			}
+			a.shortcutBackend = testShortcutRegistry{held: make(map[string]bool)}
+			if err := a.applyHotkeys(a.cfg.Hotkeys); err != nil {
+				t.Fatal(err)
+			}
+			sel := data.DefaultRestore(f.Platform, runtime.GOOS)
+			if _, err := a.restoreSettingsBackup(t.Context(), data, sel); err != nil {
+				t.Fatal(err)
+			}
+			got, err := config.Load(a.cfgPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Translation.TargetLanguage != "ja" || got.History.RetentionDays != 0 || !got.Services.IsEnabled("google") {
+				t.Fatal("expected restored language and Google translation with local history retention")
+			}
+			if !sel.KeepHotkeys && got.Hotkeys.Panel != "" {
+				t.Fatal("lost explicitly cleared panel shortcut")
+			}
+			if _, ok := got.OCR.Find(local.ID); !ok {
+				t.Fatal("lost local OCR service")
+			}
+			if tc.password == "" {
+				// v0.4.0 predates OCR and this export has no DeepL credentials.
+				if got.OCR.Engine != local.ID || got.Services.IsEnabled("deepl") {
+					t.Fatal("changed local OCR engine or enabled DeepL without credentials")
+				}
+				return
+			}
+			if !got.Services.IsEnabled("deepl") || store.values[keys.DeeplKey] != "fake-deepl" {
+				t.Fatal("failed to restore DeepL account")
+			}
+			baidu, ok := got.OCR.Find(got.OCR.Engine)
+			if !ok || baidu.Provider != config.OCRBaidu ||
+				store.values[baidu.CredentialName(config.OCRAccess)] != "fake-access" ||
+				store.values[baidu.CredentialName(config.OCRSecret)] != "fake-secret" {
+				t.Fatal("failed to restore active Baidu OCR account")
+			}
+		})
+	}
+}
+
 func TestRestoreOmittedFields(t *testing.T) {
 	// Neither a missing nor an empty list should remove local services.
 	dir := t.TempDir()
