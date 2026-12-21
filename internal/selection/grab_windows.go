@@ -23,6 +23,9 @@ func prepare(_ string, protectClipboard bool, gesture *pointerGesture) (func(con
 		if self {
 			return ErrSelfWindow
 		}
+		if gesture != nil && gesture.source != 0 && gesture.source != hwnd {
+			return ErrSourceChanged
+		}
 		if !sameForeground(hwnd, pid) {
 			return ErrSourceChanged
 		}
@@ -38,6 +41,9 @@ func prepare(_ string, protectClipboard bool, gesture *pointerGesture) (func(con
 			return Selection{}, err
 		}
 		if gesture != nil {
+			if gesture.touch {
+				logSelection(ctx, "touch native_change=%t", gesture.source != 0)
+			}
 			point := gesture.release
 			_, hitPID := windowThread(windowAtPhysicalPoint(int32(point.X), int32(point.Y)))
 			if hitPID != 0 && hitPID != pid && policyForApp(processExecutable(hitPID)) == skipScreenshots {
@@ -72,7 +78,9 @@ func prepare(_ string, protectClipboard bool, gesture *pointerGesture) (func(con
 				}
 			}
 		}
-		sel, err := grabUIAFrom(ctx, pid, capture, policy)
+		sel, err := readSelectionUIA(ctx, policy, source.current, func() (Selection, error) {
+			return grabUIAFrom(ctx, pid, capture, policy)
+		})
 		if sourceErr := check(ctx); sourceErr != nil {
 			return Selection{}, fmt.Errorf("foreground after UIA: %w", sourceErr)
 		}

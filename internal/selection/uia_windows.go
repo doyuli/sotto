@@ -149,7 +149,7 @@ func readUIAFocus(ctx context.Context, pid uint32, selected func(string, string)
 			}
 		}()
 	}
-	if replacement != nil && !uiaOwnedBy(elem, pid) {
+	if (replacement != nil || policy == touchNativeOnly) && !uiaOwnedBy(elem, pid) {
 		return Selection{}, ErrSourceChanged
 	}
 	hit := "focus"
@@ -157,8 +157,10 @@ func readUIAFocus(ctx context.Context, pid uint32, selected func(string, string)
 		if err := ctx.Err(); err != nil {
 			return Selection{}, err
 		}
-		sel, err := uiaElementSelection(ctx, node, func(text string) { selected(text, hit) }, replacement, capture)
-		if replacement != nil && missingUIARange(sel, err) {
+		sel, err := uiaElementSelection(ctx, node, func(text string) { selected(text, hit) }, replacement, capture, policy)
+		// Chromium can expose the selection on a read-only document above
+		// an empty focused leaf. Touch must never seek a clipboard range.
+		if (replacement != nil || policy == touchNativeOnly) && missingUIARange(sel, err) {
 			return Selection{}, errTrySelectionParent
 		}
 		return sel, err
@@ -244,7 +246,7 @@ func uiaSelectionParent(walker, node unsafe.Pointer, pid uint32) unsafe.Pointer 
 	return nil
 }
 
-func uiaElementSelection(ctx context.Context, elem unsafe.Pointer, selected func(string), replacement *uiaReplacementRead, capture chan<- Selection) (Selection, error) {
+func uiaElementSelection(ctx context.Context, elem unsafe.Pointer, selected func(string), replacement *uiaReplacementRead, capture chan<- Selection, policy selectionPolicy) (Selection, error) {
 	var password int32
 	if err := comCall(elem, vtblElementGetIsPassword, uintptr(unsafe.Pointer(&password))); err != nil {
 		return Selection{}, errUIAMiss
@@ -291,7 +293,7 @@ func uiaElementSelection(ctx context.Context, elem unsafe.Pointer, selected func
 				text, ok = rangeText(r)
 			}
 		}
-		captureFallback := capture != nil && length == 1 && ok && text == ""
+		captureFallback := policy != touchNativeOnly && capture != nil && length == 1 && ok && text == ""
 		if captureFallback || (replacement != nil && replacement.allowTextless && (text == "" || replacement.inserted != "")) {
 			var order int32
 			compared := comCall(r, vtblRangeCompareEndpoints, 0, uintptr(r), 1, uintptr(unsafe.Pointer(&order))) == nil

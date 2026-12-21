@@ -119,6 +119,10 @@ On Windows and macOS, assign an available combination to a shortcut. Verify anot
 
 Clear the selection shortcut and verify the tray or menu-bar hint shows **快捷键未绑定**. With **划词后显示翻译按钮** enabled, select text with the mouse and use the button to translate.
 
+On a Windows touchscreen, try a long press, a double tap and dragging a selection handle in Chrome, Edge, an Electron editor, Firefox and Notepad. In Chromium windows, check for `touch subscribed` and `touch native_change=true` in the logs when the browser consumes the mouse events. Tap the button and verify that only the latest selection translates, the source remains active and the clipboard stays unchanged.
+
+Pan with and without selected text, long-press blank space, and select with Shift+Arrow after touching the screen. None should offer the old selection. Switch tabs or windows during a handle drag and check that stale results disappear. Switch back to the mouse and verify that right-click still dismisses the button. Disable and re-enable the selection button while the browser stays active and repeat.
+
 ## Settings Navigation and Drafts
 
 - At the minimum window size, scroll **翻译行为**, switch to **文本处理**, and return. Check that each page keeps its position. Use Tab and Space on a switch, then click its label and verify each interaction toggles it once.

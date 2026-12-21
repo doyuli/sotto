@@ -15,6 +15,7 @@ var (
 	procSetSelectionSubclass     = selectionButtonComctl32.NewProc("SetWindowSubclass")
 	procRemoveSelectionSubclass  = selectionButtonComctl32.NewProc("RemoveWindowSubclass")
 	procDefaultSelectionSubclass = selectionButtonComctl32.NewProc("DefSubclassProc")
+	procSelectionDefWindowProc   = overlayUser32.NewProc("DefWindowProcW")
 	procFindSelectionSurface     = overlayUser32.NewProc("FindWindowExW")
 	procGetSelectionClientRect   = overlayUser32.NewProc("GetClientRect")
 	procSetSelectionCapture      = overlayUser32.NewProc("SetCapture")
@@ -66,23 +67,32 @@ func init() {
 
 func selectionButtonWindowProc(hwnd uintptr, message uint32, wp, lp, id, _ uintptr) uintptr {
 	const (
-		wmMouseActivate  = 0x0021
-		wmNCDestroy      = 0x0082
-		wmLButtonDown    = 0x0201
-		wmLButtonUp      = 0x0202
-		wmLButtonDblClk  = 0x0203
-		wmCaptureChanged = 0x0215
-		maNoActivate     = 3
+		wmMouseActivate   = 0x0021
+		wmPointerActivate = 0x024B
+		wmPointerUpdate   = 0x0245
+		wmPointerDown     = 0x0246
+		wmPointerUp       = 0x0247
+		wmNCDestroy       = 0x0082
+		wmLButtonDown     = 0x0201
+		wmLButtonUp       = 0x0202
+		wmLButtonDblClk   = 0x0203
+		wmCaptureChanged  = 0x0215
+		maNoActivate      = 3
 	)
 	switch message {
-	case wmMouseActivate:
-		return maNoActivate
+	case wmMouseActivate, wmPointerActivate:
+		return maNoActivate // PA_NOACTIVATE is MA_NOACTIVATE.
 	case wmNCDestroy:
 		delete(selectionButtonSurfaces, hwnd)
 		procRemoveSelectionSubclass.Call(hwnd, selectionButtonSubclass, id)
 	}
 	if mouse := selectionButtonSurfaces[hwnd]; mouse != nil {
 		switch message {
+		case wmPointerDown, wmPointerUpdate, wmPointerUp:
+			// MyGo's sendTouch takes keyboard focus on tap. Let Windows
+			// promote the whole gesture to our nonactivating mouse path.
+			result, _, _ := procSelectionDefWindowProc.Call(hwnd, uintptr(message), wp, lp)
+			return result
 		case wmLButtonDown, wmLButtonDblClk:
 			mouse.pressed = true
 			procSetSelectionCapture.Call(hwnd)

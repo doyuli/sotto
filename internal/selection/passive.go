@@ -12,6 +12,8 @@ import (
 type pointerGesture struct {
 	downCursor, upCursor uintptr
 	release              mygo.Point
+	source               uintptr
+	touch                bool
 }
 
 type cursorShape uint8
@@ -43,6 +45,7 @@ const (
 	skipScreenshots
 	remoteNativeOnly
 	designNativeOnly
+	touchNativeOnly
 	documentViewer
 )
 
@@ -91,6 +94,11 @@ func (g *pointerGesture) sourcePolicy(ctx context.Context, lookup func() string)
 		logSelection(ctx, "passive=skipped reason=screenshot_app")
 		return policy, ErrNoSelection
 	}
+	// A pan or a context menu can look like selection. Never synthesize
+	// Copy for a finger gesture when the app exposes no selected text.
+	if g.touch {
+		return touchNativeOnly, nil
+	}
 	return policy, nil
 }
 
@@ -128,6 +136,8 @@ func (policy selectionPolicy) copyReason(surface selectionSurface, down, up curs
 		return "remote_client"
 	case designNativeOnly:
 		return "design_app"
+	case touchNativeOnly:
+		return "touch"
 	}
 	if surface == surfaceObject {
 		return "object_selection"
@@ -175,4 +185,20 @@ func macControlSurface(role string) selectionSurface {
 		return surfaceObject
 	}
 	return surfaceUnknown
+}
+
+// A promoted finger event is direct evidence even when the browser has
+// restored the cursor. Do not reuse it for a later unrelated input.
+func touchChangeEligible(now, input, other, finger, event uint32, suppressed bool) bool {
+	// Out-of-context IA2 notifications can be delivered after newer input.
+	if event != 0 && (now-event > 2000 || other != 0 && int32(event-other) <= 0) {
+		return false
+	}
+	return recentTouchInput(now, input, other) && (suppressed || finger != 0 && finger == input)
+}
+
+// Cursor suppression can persist after a tap. Reject idle document updates
+// and nearby keyboard or mouse events. Tick counts wrap every 2^32 ms.
+func recentTouchInput(now, input, other uint32) bool {
+	return now-input <= 2000 && (other == 0 || now-other > now-input+250)
 }

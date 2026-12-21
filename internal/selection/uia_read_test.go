@@ -213,3 +213,63 @@ func TestUIAMultipleAncestorRangesAllowTranslationOnly(t *testing.T) {
 		t.Fatalf("blocked direct text read: %v", err)
 	}
 }
+
+func TestTouchUIARetry(t *testing.T) {
+	// Retrying the whole button read could cross a screenshot guard or
+	// query a new control after the first provider returned empty.
+	for _, tc := range []struct {
+		name      string
+		policy    selectionPolicy
+		first     error
+		wantReads int
+	}{
+		{"delayed range", touchNativeOnly, errUIAEmpty, 2},
+		{"empty text", touchNativeOnly, nil, 2},
+		{"mouse", normalSelection, errUIAEmpty, 1},
+		{"shortcut", explicitSelection, errUIAEmpty, 1},
+		{"protected", touchNativeOnly, ErrProtectedSelection, 1},
+		{"timeout", touchNativeOnly, errUIATimeout, 1},
+		{"busy", touchNativeOnly, errUIASkipped, 1},
+		{"blocked", touchNativeOnly, ErrNoSelection, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				reads := 0
+				got, err := readSelectionUIA(t.Context(), tc.policy, func() bool { return true }, func() (Selection, error) {
+					reads++
+					if reads == 1 {
+						return Selection{}, tc.first
+					}
+					return Selection{Text: "new"}, nil
+				})
+				wantText, wantErr := "", tc.first
+				if tc.wantReads == 2 {
+					wantText, wantErr = "new", nil
+				}
+				if reads != tc.wantReads || err != wantErr || got.Text != wantText {
+					t.Fatalf("reads=%d text=%q err=%v", reads, got.Text, err)
+				}
+			})
+		})
+	}
+}
+
+func TestTouchUIARetryRequiresCurrentSource(t *testing.T) {
+	for _, want := range []error{ErrSourceChanged, context.Canceled} {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			reads := 0
+			_, err := readSelectionUIA(ctx, touchNativeOnly, func() bool { return false }, func() (Selection, error) {
+				reads++
+				if want == context.Canceled {
+					cancel()
+				}
+				return Selection{}, errUIAMiss
+			})
+			if reads != 1 || !errors.Is(err, want) {
+				t.Fatalf("reads=%d err=%v, want one read and %v", reads, err, want)
+			}
+		})
+	}
+}

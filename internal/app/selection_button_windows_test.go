@@ -27,19 +27,21 @@ func TestMain(m *testing.M) {
 		defer mygo.App.Quit()
 		var a application
 		work := mygo.Screen.PrimaryDisplay().WorkArea
-		for _, point := range []mygo.Point{
+		for i, point := range []mygo.Point{
 			{X: work.X + work.Width/3, Y: work.Y + work.Height/3},
 			{X: work.X + 2*work.Width/3, Y: work.Y + 2*work.Height/3},
+			{X: work.X + work.Width/2, Y: work.Y + work.Height/2},
 		} {
-			a.showSelectionButton(point, nil)
+			touch := i == 1
+			a.showSelectionButton(point, touch, nil)
 			w := a.selectionButton.win
 			if w == nil || !w.IsVisible() {
 				fmt.Fprintln(os.Stderr, "selection button did not appear")
 				return
 			}
-			want := selectionButtonPosition(point, work)
-			if x, y := w.Position(); x != want.X || y != want.Y {
-				fmt.Fprintf(os.Stderr, "selection button appeared at (%d, %d), want %+v\n", x, y, want)
+			want := selectionButtonBounds(point, work, touch)
+			if got := w.Bounds(); got != want {
+				fmt.Fprintf(os.Stderr, "selection button bounds %+v, want %+v\n", got, want)
 				return
 			}
 			a.selectionButton.hide()
