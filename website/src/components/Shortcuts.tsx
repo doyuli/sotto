@@ -18,6 +18,12 @@ const shortcuts = [
     mac: "⌥ A",
   },
   {
+    name: "翻译替换",
+    description: "选中文字，用译文直接替换原文",
+    windows: "未绑定",
+    mac: "未绑定",
+  },
+  {
     name: "截图识字",
     description: "框选文字，按回车复制原文",
     windows: "未绑定",
