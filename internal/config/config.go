@@ -365,8 +365,9 @@ type AppearanceSettings struct {
 }
 
 type SelectionSettings struct {
-	ShowButton       bool `json:"showButton"`
-	ProtectClipboard bool `json:"protectClipboard"`
+	Actions          []SelectionAction `json:"actions"`
+	ShowButton       bool              `json:"showButton"`
+	ProtectClipboard bool              `json:"protectClipboard"`
 }
 
 const (
@@ -419,6 +420,7 @@ func (s *TranslationSettings) SetMinimal(enabled bool) {
 
 // Clone isolates editable slices from other snapshots.
 func (s Settings) Clone() Settings {
+	s.Selection.Actions = slices.Clone(s.Selection.Actions)
 	s.Services = s.Services.Clone()
 	s.OCR.Services = slices.Clone(s.OCR.Services)
 	s.Translation.CopyFormats = slices.Clone(s.Translation.CopyFormats)
@@ -454,6 +456,7 @@ func Default() Settings {
 	}
 	return Settings{
 		SchemaVersion: schemaVersion,
+		Selection:     SelectionSettings{Actions: defaultSelectionActions()},
 		App:           AppSettings{TrayClickAction: TrayActionPanel},
 		Appearance:    AppearanceSettings{Theme: ThemeSystem, BodyFontSize: DefaultBodyFontSize},
 		OCR:           OCRSettings{Engine: ocrEngineFor(runtime.GOOS, "")},
@@ -608,6 +611,7 @@ func (s *Settings) normalizeFields() {
 }
 
 func (s *Settings) normalizePreferences() {
+	s.Selection.normalize()
 	s.Appearance.BodyFontSize = NormalizeBodyFontSize(s.Appearance.BodyFontSize)
 	t := &s.Translation
 	t.Instructions = strings.TrimSpace(t.Instructions)

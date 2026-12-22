@@ -117,7 +117,7 @@ func prepare(shortcut string, protectClipboard bool, gesture *pointerGesture) (f
 		}
 		var target *macReplacementTarget
 		if wantsReplacement(ctx) {
-			target = &macReplacementTarget{}
+			target = &macReplacementTarget{readOnly: gesture != nil}
 		}
 		permission := func() error { return macnative.RequireAccessibility(gesture == nil) }
 		native := func(ctx context.Context) (Selection, error) {
@@ -275,8 +275,16 @@ func readAX(ctx context.Context, s macSource, target *macReplacementTarget, pass
 		// Ancestor text can translate even if it has no editable target.
 		var span axTextRange
 		sel, err = readAXElementSelection(ctx, focus, &outcome, &span)
-		if target != nil && (err == nil || automatic(ctx)) {
-			target.span = span
+		if target != nil {
+			// Keep the focused range even if AX could not supply its text. A
+			// subsequent clipboard read must not authorize editing a different range.
+			toolbar := ctx.Value(replacementKey{}) == toolbarReplacement
+			if err == nil || automatic(ctx) || toolbar {
+				target.span = span
+			}
+			if toolbar && !target.disabled && ctx.Err() == nil && (err == nil || err == ErrNoSelection) {
+				target.readOnly = !macToolbarEditable(focus)
+			}
 		}
 		if err == errTrySelectionParent {
 			hit = "ancestor"
@@ -679,4 +687,20 @@ func WindowOwnsForeground(handle uintptr) bool {
 		owns = macnative.WindowContains(objc.ID(handle), key) || macnative.MenuWindow(key)
 	})
 	return owns
+}
+
+// Web and document views can expose selected text without an editable target.
+func macToolbarEditable(focus uintptr) bool {
+	if editable, code := macAXBoolean(focus, "AXEditable"); code == 0 {
+		return editable
+	}
+	role, _ := axStringAttribute(focus, "AXRole")
+	switch role {
+	case "AXTextField", "AXTextArea", "AXComboBox":
+		return true
+	case "AXStaticText":
+		return false
+	}
+	var writable bool
+	return loadAXReplacement() == nil && axIsSettable(focus, macnative.String("AXSelectedText"), &writable) == 0 && writable
 }

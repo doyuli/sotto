@@ -17,6 +17,7 @@ func TestBackupFeatureCombinations(t *testing.T) {
 	source.App.TrayClickAction = TrayActionHistory
 	source.Appearance.BodyFontSize = 18
 	source.Selection.ProtectClipboard = true
+	source.Selection.Actions = []SelectionAction{{SelectPaste, true}, {SelectTranslate, false}}
 	source.Translation.Instructions = "private prompt"
 	source.Translation.TargetLanguage = "ja"
 	source.Translation.SetMinimal(true)
@@ -181,6 +182,7 @@ func TestBackupApplyIsolatesSelectedSettings(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		got.Selection.Actions[0].Enabled = false
 		got.Translation.CopyFormats[0] = "camel"
 		got.Services[0].Name = "changed"
 		got.OCR.Services[0].ID = "changed"

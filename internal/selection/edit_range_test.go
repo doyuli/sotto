@@ -267,3 +267,16 @@ func TestAutomaticEditCaretStopsCopy(t *testing.T) {
 		t.Fatalf("caret: %v", err)
 	}
 }
+
+func TestEditRejectsUnsupportedReplacement(t *testing.T) {
+	// Known editor limits reject the write before dispatch, unlike failed readback.
+	sel := editSelection{start: 1, end: 3}
+	for _, err := range []error{checkEditLines("a\nb", false), sel.checkEditLength(4, 3, 4)} {
+		if !errors.Is(err, errReplacementUnavailable) || AutomaticReplacementMessage(err) == "" {
+			t.Fatalf("silent rejection: %v", err)
+		}
+	}
+	if checkEditLines("a\nb", true) != nil || checkEditLines("a", false) != nil || sel.checkEditLength(4, 2, 4) != nil {
+		t.Fatal("valid replacement rejected")
+	}
+}

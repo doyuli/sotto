@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -21,32 +22,38 @@ type uiaLocation struct {
 // Replacement owns a captured target until it is used or discarded.
 // A timed-out write may already have reached the editor, so it is single-use.
 type Replacement struct {
-	mu      sync.Mutex
-	focus   func(uintptr) error
-	apply   func(context.Context, string) error
-	release func()
+	mu            sync.Mutex
+	readOnly      bool
+	validatePaste func(context.Context) error
+	focus         func(uintptr) error
+	apply         func(context.Context, string) error
+	release       func()
 }
 
-func (r *Replacement) take() (func(context.Context, string) error, func()) {
+func (r *Replacement) take() (func(context.Context, string) error, func(context.Context) error, func()) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	apply, release := r.apply, r.release
+	apply, validate, release := r.apply, r.validatePaste, r.release
+	r.validatePaste = nil
 	r.focus, r.apply, r.release = nil, nil, nil
-	return apply, release
+	return apply, validate, release
 }
 
 // RequestFocus lets a platform hand off activation before the requesting
 // window hides. The worker still verifies the editor before writing.
 func (r *Replacement) RequestFocus(window uintptr) error {
-	if r.focus != nil {
-		return r.focus(window)
+	r.mu.Lock()
+	focus := r.focus
+	r.mu.Unlock()
+	if focus != nil {
+		return focus(window)
 	}
 	return nil
 }
 
 func (r *Replacement) Close() {
 	if r != nil {
-		if _, release := r.take(); release != nil {
+		if _, _, release := r.take(); release != nil {
 			release()
 		}
 	}
@@ -54,7 +61,7 @@ func (r *Replacement) Close() {
 
 // Apply runs off the UI thread and owns the target until it returns.
 func (r *Replacement) Apply(ctx context.Context, text string) error {
-	apply, release := r.take()
+	apply, _, release := r.take()
 	if release != nil {
 		defer release()
 	}
@@ -70,11 +77,33 @@ func (r *Replacement) Apply(ctx context.Context, text string) error {
 	return apply(ctx, text)
 }
 
-// ReplacementErrorMessage prioritizes uncertain writes over retryable errors.
+var errReplacementUnavailable = errors.New("replacement unavailable")
+
+// Keep restoration errors in the log without changing automatic edit feedback.
+// A newer clipboard owner intentionally prevents restoration.
+func withPasteRestoreError(editErr, restoreErr error) error {
+	if restoreErr == nil || errors.Is(restoreErr, ErrSourceChanged) {
+		return editErr
+	}
+	return errors.Join(editErr, fmt.Errorf("restore clipboard after paste: %w", restoreErr))
+}
+
+// Manual replacement closes the bubble, so retain its fallback feedback.
 func ReplacementErrorMessage(err error) string {
+	if message := AutomaticReplacementMessage(err); message != "" {
+		return message
+	}
+	return "未能确认替换结果，请检查原应用"
+}
+
+// AutomaticReplacementMessage only surfaces actionable failures. An editor
+// may have applied an unconfirmed write, even when readback lost focus.
+func AutomaticReplacementMessage(err error) string {
 	switch {
 	case errors.Is(err, ErrReplacementUnconfirmed):
-		return "未能确认替换结果，请检查原应用"
+		return ""
+	case errors.Is(err, ErrShortcutHeld):
+		return "请松开快捷键和鼠标按键后重试"
 	case errors.Is(err, ErrPasteUnavailable):
 		return "当前位置无法粘贴译文"
 	case errors.Is(err, ErrClipboardUnsafe):
@@ -83,8 +112,10 @@ func ReplacementErrorMessage(err error) string {
 		return "无法核实剪贴板来源或内容，已取消替换"
 	case errors.Is(err, ErrSourceChanged), errors.Is(err, ErrNoSelection):
 		return "原选区已变化，请重新划词"
+	case errors.Is(err, errReplacementUnavailable), errors.Is(err, ErrProtectedSelection):
+		return "当前位置无法替换选中文字"
 	}
-	return "未能确认替换结果，请检查原应用"
+	return ""
 }
 
 // An enqueued paste may still read its payload after cancellation. Keep the
@@ -117,12 +148,19 @@ type replacementMode uint8
 
 const (
 	manualReplacement replacementMode = iota + 1
+	toolbarReplacement
 	automaticReplacement
 )
 
 // WithReplacement asks the grab to capture a target owned by the caller.
 func WithReplacement(ctx context.Context) context.Context {
 	return context.WithValue(ctx, replacementKey{}, manualReplacement)
+}
+
+// WithToolbarReplacement captures edit capabilities without rejecting a
+// read-only selection that can still be translated, copied or spoken.
+func WithToolbarReplacement(ctx context.Context) context.Context {
+	return context.WithValue(ctx, replacementKey{}, toolbarReplacement)
 }
 
 // WithAutomaticReplacement keeps native selections pinned to their reader.
@@ -210,6 +248,24 @@ func windowsCopyBackup(original, copied string, owned bool, sequence uint32, sna
 		return nil, ErrClipboardVerification
 	}
 	return current, nil
+}
+
+// UIA reports a missing text pattern when the editor only supports IA2.
+// Recheck that same IA2 selection, but never simulate Copy over the payload.
+func validateWindowsShortcut(ctx context.Context, original, current Selection, readErr error, readMSAA func(context.Context) (Selection, error)) error {
+	// A generic UIA miss can also mean that there is no focused element.
+	missingPattern := readErr == errUIAPatternMissing || readErr == errUIAEmpty
+	if readErr != nil && !(original.Via == "msaa" && missingPattern) {
+		return readErr
+	}
+	needsCopy, err := verifyWindowsPasteSelection(ctx, original, current, readMSAA)
+	if err != nil {
+		return err
+	}
+	if needsCopy {
+		return ErrSourceChanged
+	}
+	return nil
 }
 
 // IA2 editors may expose no UIA text. Recheck the same native reader before

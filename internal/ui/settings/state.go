@@ -1296,16 +1296,13 @@ func sameServiceSet(a, b []string) bool {
 	return true
 }
 
-func moveSliceItem(items []string, fromSvc, toSvc string) []string {
-	from := slices.Index(items, fromSvc)
-	to := slices.Index(items, toSvc)
+func moveSliceItem[T any](items []T, from, to int) []T {
 	if from < 0 || to < 0 || from == to {
 		return items
 	}
-	out := slices.Clone(items)
-	out = slices.Delete(out, from, from+1)
-	out = slices.Insert(out, to, fromSvc)
-	return out
+	moving := items[from]
+	items = slices.Delete(items, from, from+1)
+	return slices.Insert(items, to, moving)
 }
 
 type settingsDragState struct {

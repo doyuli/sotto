@@ -84,6 +84,10 @@ func prepare(_ string, protectClipboard bool, gesture *pointerGesture) (func(con
 			return Selection{}, ErrSourceChanged
 		}
 		if sel.Text != "" {
+			if gesture != nil {
+				_, canCopy := copyChordFor(class)
+				sel.CopyUnavailable = !canCopy
+			}
 			if capture != nil {
 				sel.Replacement = source.replacement(ctx, sel, native)
 			}

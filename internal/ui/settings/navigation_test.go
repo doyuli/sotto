@@ -51,8 +51,8 @@ func TestSettingsSwitchRowSavesOnce(t *testing.T) {
 	}})
 	defer v.Dispose()
 	tt := ui.NewTester(v.Render, 820, 560)
-	settingsScrollClick(t, tt, "划词后显示翻译按钮", 820, 560)
-	settingsScrollClick(t, tt, "切换划词翻译按钮", 820, 560)
+	settingsScrollClick(t, tt, "划词后显示工具栏", 820, 560)
+	settingsScrollClick(t, tt, "切换划词工具栏", 820, 560)
 	drainSettingsTasks(v)
 	if len(got) != 2 || !got[0] || got[1] {
 		t.Fatalf("row and switch saved %v", got)

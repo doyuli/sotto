@@ -45,6 +45,7 @@ type macReplacementTarget struct {
 	window, focus uintptr
 	span          axTextRange
 	disabled      bool
+	readOnly      bool
 	copied        bool
 }
 
@@ -61,7 +62,9 @@ func (target *macReplacementTarget) replacement(source macSource, original strin
 		apply: func(ctx context.Context, replacement string) error {
 			return target.replace(ctx, source, original, replacement)
 		},
-		release: target.release,
+		release:       target.release,
+		readOnly:      target.readOnly,
+		validatePaste: func(ctx context.Context) error { return target.validatePaste(ctx, source, original) },
 	}
 }
 
@@ -158,28 +161,7 @@ func (target *macReplacementTarget) replaceSelection(ctx context.Context, source
 	if app != 0 {
 		defer cfRelease(app)
 	}
-	readSelection := func() (macAXSelection, uintptr, error) {
-		node, err := target.readFocus(ctx, source, app)
-		if err != nil || node == 0 {
-			return macAXSelection{}, node, err
-		}
-		selected, code := axStringAttribute(node, "AXSelectedText")
-		if code != 0 {
-			selected = ""
-		}
-		value, span := copyAXSelectedRange(node)
-		if value != 0 {
-			defer cfRelease(value)
-		}
-		// Range-only editors need the same native text probe used at acquisition.
-		if automatic(ctx) && selected == "" && span.length > 0 {
-			selected, err = axTextForSelection(ctx, node, value, span)
-			if err != nil {
-				return macAXSelection{}, node, err
-			}
-		}
-		return macAXSelection{text: selected, span: span, hasSpan: value != 0}, node, ctx.Err()
-	}
+	readSelection := func() (macAXSelection, uintptr, error) { return target.readSelection(ctx, source, app) }
 	current, focus, err := readSelection()
 	if focus != 0 {
 		defer cfRelease(focus)
@@ -214,7 +196,7 @@ func (target *macReplacementTarget) replaceSelection(ctx context.Context, source
 
 	value := macnative.String(replacement)
 	if value == 0 {
-		return fmt.Errorf("encode replacement text")
+		return fmt.Errorf("encode replacement text: %w", errReplacementUnavailable)
 	}
 	inserted := axTextRange{location: span.location, length: int64(utf16Length(replacement))}
 	verify := func(ctx context.Context) (bool, error) {
@@ -350,4 +332,27 @@ func macAXValueMatches(contents string, span axTextRange, text string) bool {
 		offset += int64(utf16.RuneLen(r))
 	}
 	return offset == end && start >= 0 && contents[start:] == text
+}
+
+func (target *macReplacementTarget) readSelection(ctx context.Context, source macSource, app uintptr) (macAXSelection, uintptr, error) {
+	node, err := target.readFocus(ctx, source, app)
+	if err != nil || node == 0 {
+		return macAXSelection{}, node, err
+	}
+	selected, code := axStringAttribute(node, "AXSelectedText")
+	if code != 0 {
+		selected = ""
+	}
+	value, span := copyAXSelectedRange(node)
+	if value != 0 {
+		defer cfRelease(value)
+	}
+	// Range-only editors need the same native text probe used at acquisition.
+	if automatic(ctx) && selected == "" && span.length > 0 {
+		selected, err = axTextForSelection(ctx, node, value, span)
+		if err != nil {
+			return macAXSelection{}, node, err
+		}
+	}
+	return macAXSelection{text: selected, span: span, hasSpan: value != 0}, node, ctx.Err()
 }

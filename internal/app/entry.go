@@ -69,10 +69,10 @@ func (t *entryTask) selectionSource(sel selection.Selection) mygo.Rectangle {
 	return t.source()
 }
 
-// A button can carry a manual target across a display mode change. Only the
-// dedicated shortcut may edit automatically.
+// A toolbar translation can carry a manual target across a mode change.
+// Only the explicit replace action may write back to an editable selection.
 func (t *entryTask) automaticTarget(sel selection.Selection) *selection.Replacement {
-	if t.action == "translateReplace" {
+	if t.action == "translateReplace" && sel.CanEdit() {
 		switch sel.Via {
 		case "ax", "uia", "edit", "msaa", "clipboard":
 			return sel.Replacement

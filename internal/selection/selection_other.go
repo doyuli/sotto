@@ -35,3 +35,7 @@ func prepare(_ string, _ bool, _ *pointerGesture) (func(context.Context) (Select
 func SelectionPointerScreenPoint(point mygo.Point) mygo.Point { return point }
 
 func WatchSelectionPointer(func(SelectionPointer)) (func(), error) { return nil, ErrUnsupported }
+
+func (Selection) ClipboardShortcut(context.Context, bool, func(context.Context) error) error {
+	return ErrUnsupported
+}

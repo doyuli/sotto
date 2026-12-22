@@ -41,7 +41,7 @@ func pasteMacReplacement(ctx context.Context, source macSource, menu uintptr, or
 	}
 	watch, stop, err := watchMacCopyInput()
 	if err != nil {
-		return fmt.Errorf("watch replacement input: %w", err)
+		return fmt.Errorf("watch replacement input: %w: %w", errReplacementUnavailable, err)
 	}
 	defer stop()
 	check := func() error {
@@ -75,9 +75,7 @@ func pasteMacReplacement(ctx context.Context, source macSource, menu uintptr, or
 		}
 		pasteboardOnMain(func() {
 			restoreErr := restorePasteboard(pasteboard(), backup, ownership, func() bool { return true })
-			if restoreErr != nil && !errors.Is(restoreErr, ErrSourceChanged) {
-				err = errors.Join(err, fmt.Errorf("restore clipboard after paste: %w", restoreErr))
-			}
+			err = withPasteRestoreError(err, restoreErr)
 		})
 	}()
 
@@ -136,7 +134,7 @@ func pasteMacReplacement(ctx context.Context, source macSource, menu uintptr, or
 			// Paste availability can depend on the staged text.
 			enabled, known := macAXEnabled(menu)
 			if !known {
-				return 0, errors.New("could not read paste menu availability")
+				return 0, fmt.Errorf("could not read paste menu availability: %w", errReplacementUnavailable)
 			}
 			if !enabled {
 				return 0, ErrPasteUnavailable
@@ -159,7 +157,7 @@ func pasteMacReplacement(ctx context.Context, source macSource, menu uintptr, or
 		err := ErrSourceChanged
 		pasteboardOnMain(func() {
 			if err = checkStaged(); err == nil {
-				err = postMacPasteKeys(source.pid, watch.marker)
+				err = postMacCommandKeys(source.pid, macPasteKey, watch.marker)
 			}
 		})
 		return err
@@ -214,8 +212,8 @@ func dispatchMacPaste(press func() (int32, error), shortcut func() error) (dispa
 	return err == nil, err
 }
 
-func postMacPasteKeys(pid int32, marker uintptr) error {
-	down, up := createKey(0, macPasteKey, true), createKey(0, macPasteKey, false)
+func postMacCommandKeys(pid int32, key uint16, marker uintptr) error {
+	down, up := createKey(0, key, true), createKey(0, key, false)
 	for _, event := range []uintptr{down, up} {
 		if event != 0 {
 			defer cfRelease(event)
@@ -224,7 +222,7 @@ func postMacPasteKeys(pid int32, marker uintptr) error {
 		}
 	}
 	if down == 0 || up == 0 {
-		return fmt.Errorf("create paste key events")
+		return fmt.Errorf("create clipboard key events: %w", errReplacementUnavailable)
 	}
 	postPasteToPID(pid, down)
 	postPasteToPID(pid, up)
@@ -234,13 +232,13 @@ func postMacPasteKeys(pid int32, marker uintptr) error {
 func stageMacPaste(board objc.ID, before int64, text string) (ownership int64, staged bool, err error) {
 	item := macnative.Class("NSPasteboardItem").Send(macnative.Sel("new"))
 	if item == 0 {
-		return 0, false, fmt.Errorf("create temporary pasteboard item")
+		return 0, false, fmt.Errorf("create temporary pasteboard item: %w", errReplacementUnavailable)
 	}
 	defer item.Send(macnative.Sel("release"))
 	value := macnative.String(text)
 	if value == 0 || !objc.Send[bool](item, macnative.Sel("setString:forType:"), value, macnative.String("public.utf8-plain-text")) ||
 		!objc.Send[bool](item, macnative.Sel("setData:forType:"), macnative.Data(nil), macnative.String("org.nspasteboard.ConcealedType")) {
-		return 0, false, fmt.Errorf("prepare temporary pasteboard item")
+		return 0, false, fmt.Errorf("prepare temporary pasteboard item: %w", errReplacementUnavailable)
 	}
 	items := macnative.Array()
 	items.Send(macnative.Sel("addObject:"), item)
@@ -253,7 +251,7 @@ func stageMacPaste(board objc.ID, before int64, text string) (ownership int64, s
 		return ownership, true, ErrSourceChanged
 	}
 	if !objc.Send[bool](board, macnative.Sel("writeObjects:"), items) {
-		return ownership, true, fmt.Errorf("write temporary pasteboard item")
+		return ownership, true, fmt.Errorf("write temporary pasteboard item: %w", errReplacementUnavailable)
 	}
 	return ownership, true, nil
 }

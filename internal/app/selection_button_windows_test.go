@@ -31,13 +31,13 @@ func TestMain(m *testing.M) {
 			{X: work.X + work.Width/3, Y: work.Y + work.Height/3},
 			{X: work.X + 2*work.Width/3, Y: work.Y + 2*work.Height/3},
 		} {
-			a.showSelectionButton(point, nil)
+			a.showSelectionButton(point, nil, []string{"translate", "copy"})
 			w := a.selectionButton.win
 			if w == nil || !w.IsVisible() {
 				fmt.Fprintln(os.Stderr, "selection button did not appear")
 				return
 			}
-			want := selectionButtonPosition(point, work)
+			want := selectionButtonPosition(point, work, 2*selectionButtonSize)
 			if x, y := w.Position(); x != want.X || y != want.Y {
 				fmt.Fprintf(os.Stderr, "selection button appeared at (%d, %d), want %+v\n", x, y, want)
 				return

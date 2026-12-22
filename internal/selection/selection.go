@@ -57,6 +57,7 @@ type Selection struct {
 	Via string
 	// ClipboardNotRestored records a skipped or incomplete write-back, even for a non-text copy.
 	ClipboardNotRestored  bool
+	CopyUnavailable       bool // The source has no safe native copy shortcut.
 	Replacement           *Replacement
 	surface               selectionSurface
 	uiaReplacementBlocked bool

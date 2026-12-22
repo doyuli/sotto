@@ -120,6 +120,7 @@ func (b BackupData) applyPreferences(cfg *Settings) error {
 	}
 	prefs := preferencesOf(src)
 	// The JSON decoder may reuse the destination slice during a retry.
+	prefs.Selection.Actions = slices.Clone(prefs.Selection.Actions)
 	prefs.Translation.CopyFormats = slices.Clone(prefs.Translation.CopyFormats)
 	if b.rawSettings != nil {
 		if err := jsonv2.Unmarshal(b.rawSettings, &prefs); err != nil {

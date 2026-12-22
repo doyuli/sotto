@@ -23,10 +23,10 @@ const modes = [
   },
   {
     id: "selection",
-    label: "划词按钮",
+    label: "划词辅助",
     icon: MousePointer2,
     caption:
-      "在「翻译行为」中开启「划词后显示翻译按钮」，选中文字后点「翻译」即可",
+      "在「翻译行为」中开启「划词后显示工具栏」，选中文字后点「翻译」即可",
   },
 ];
 export default function Translation() {

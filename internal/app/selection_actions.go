@@ -1,0 +1,110 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"log"
+	"time"
+
+	"github.com/egoist/mygo"
+
+	"sotto/internal/config"
+	"sotto/internal/langdetect"
+	"sotto/internal/selection"
+	"sotto/internal/ui/shared"
+)
+
+func visibleSelectionActions(cfg config.SelectionSettings, sel selection.Selection) []string {
+	var actions []string
+	for _, a := range cfg.Actions {
+		if _, ok := shared.SelectionToolFor(a.ID); !ok || !a.Enabled {
+			continue
+		}
+		switch a.ID {
+		case config.SelectCopy:
+			if sel.CopyUnavailable {
+				continue
+			}
+		case config.SelectReplace:
+			if !sel.CanEdit() {
+				continue
+			}
+		case config.SelectPaste:
+			if !sel.CanPaste() {
+				continue
+			}
+		}
+		actions = append(actions, a.ID)
+	}
+	return actions
+}
+
+// Keep the toolbar available to stop playback. Dismissing the selection
+// leaves speech running, as in the other system speech entry points.
+func (a *application) toggleSelectionSpeech(pending *confirmedButtonSelection) {
+	b := &a.selectionButton
+	if b.stopSpeech != nil {
+		b.stopSpeech()
+		return
+	}
+	text := pending.selection.Text
+	go func() {
+		lang, _ := langdetect.Detect(text)
+		mygo.RunOnMain(func() {
+			if b.pending != pending || b.stopSpeech != nil || a.isQuitting() || pending.check(context.Background()) != nil {
+				return
+			}
+			win := b.win
+			b.stopSpeech = a.speaker.Speak(text, lang, func(err error) {
+				if err != nil {
+					log.Printf("speak selection: %v", err)
+				}
+				// The speaker worker must be able to finish while the UI shuts down.
+				win.Update(func() {
+					if b.pending == pending {
+						b.stopSpeech = nil
+					}
+				})
+			})
+			b.win.Invalidate()
+		})
+	}()
+}
+
+func (a *application) runSelectionAction(id string) {
+	b := &a.selectionButton
+	pending := b.pending
+	if id == config.SelectSpeak {
+		a.toggleSelectionSpeech(pending)
+		return
+	}
+	// Transfer ownership before hiding the toolbar.
+	b.pending = nil
+	switch id {
+	case config.SelectTranslate:
+		a.startEntryWithSelection("selection", pending.grab)
+	case config.SelectReplace:
+		a.startEntryWithSelection("translateReplace", pending.grab)
+	case config.SelectCopy, config.SelectPaste:
+		watch := b.watch
+		version := watch.version.Load()
+		b.dismiss()
+		go func() {
+			defer pending.release()
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			check := func(ctx context.Context) error {
+				if watch.version.Load() != version || a.isQuitting() {
+					return selection.ErrSourceChanged
+				}
+				return pending.check(ctx)
+			}
+			if err := pending.selection.ClipboardShortcut(ctx, id == config.SelectPaste, check); err != nil && !errors.Is(err, selection.ErrSourceChanged) {
+				log.Printf("selection shortcut: %v", err)
+			}
+		}()
+	default:
+		pending.release()
+		b.dismiss()
+	}
+}

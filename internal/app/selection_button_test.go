@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"sotto/internal/config"
 	"sotto/internal/selection"
 )
 
@@ -166,7 +168,7 @@ func TestSelectionButtonDragCanFocusItsSource(t *testing.T) {
 func TestSelectionButtonClick(t *testing.T) {
 	clicks := 0
 	tester := ui.NewTester(func(c *ui.Context) {
-		renderSelectionButton(c, func() { clicks++ })
+		renderSelectionButton(c, []string{"translate"}, false, func(int) { clicks++ })
 	}, selectionButtonSize, selectionButtonSize)
 	tester.Frame()
 	// A native theme background would bring back the square around the mark.
@@ -177,7 +179,7 @@ func TestSelectionButtonClick(t *testing.T) {
 	if clicks != 0 {
 		t.Fatal("showing the button started translation")
 	}
-	if err := tester.Click("翻译选中文字"); err != nil {
+	if err := tester.Click("翻译"); err != nil {
 		t.Fatal(err)
 	}
 	if clicks != 1 {
@@ -188,7 +190,10 @@ func TestSelectionButtonClick(t *testing.T) {
 func TestSelectionButtonPositionFitsDisplay(t *testing.T) {
 	work := mygo.Rectangle{X: -500, Y: 30, Width: 500, Height: 400}
 	point := mygo.Point{X: -2, Y: 428}
-	got := selectionButtonPosition(point, work)
+	if got := selectionButtonPosition(point, work, 5*selectionButtonSize); got != (mygo.Point{X: -160, Y: 390}) {
+		t.Fatalf("toolbar off screen: %+v", got)
+	}
+	got := selectionButtonPosition(point, work, selectionButtonSize)
 	if got != (mygo.Point{X: -40, Y: 390}) {
 		t.Fatalf("button position = %+v, want it flipped away from both display edges", got)
 	}
@@ -226,4 +231,83 @@ func TestSelectionButtonExpiresAfterContinuousHide(t *testing.T) {
 			t.Fatal("hidden button was not destroyed")
 		}
 	})
+}
+
+func TestSelectionToolbarClick(t *testing.T) {
+	// Filtering an unavailable action must not change the meaning of the next button.
+	cfg := config.SelectionSettings{Actions: []config.SelectionAction{
+		{ID: config.SelectPaste, Enabled: true},
+		{ID: config.SelectCopy, Enabled: true},
+		{ID: config.SelectReplace, Enabled: true},
+		{ID: "unknown", Enabled: true},
+		{ID: config.SelectTranslate, Enabled: true},
+	}}
+	ids := visibleSelectionActions(cfg, selection.Selection{})
+	if !slices.Equal(ids, []string{"copy", "translate"}) {
+		t.Fatal(ids)
+	}
+	var got []string
+	tt := ui.NewTester(func(c *ui.Context) {
+		renderSelectionButton(c, ids, false, func(i int) { got = append(got, ids[i]) })
+	}, len(ids)*selectionButtonSize, selectionButtonSize)
+	tt.Frame()
+	tt.Press(15, 15)
+	tt.Move(45, 15)
+	tt.Release(45, 15)
+	for _, label := range []string{"翻译", "复制"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !slices.Equal(got, []string{"translate", "copy"}) {
+		t.Fatal(got)
+	}
+	sel := selection.Selection{Replacement: &selection.Replacement{}}
+	if got := visibleSelectionActions(cfg, sel); !slices.Equal(got, []string{"paste", "copy", "translateReplace", "translate"}) {
+		t.Fatal(got)
+	}
+	sel.ClipboardNotRestored = true
+	if slices.Contains(visibleSelectionActions(cfg, sel), "paste") {
+		t.Fatal("paste offered with a failed clipboard restore")
+	}
+}
+
+func TestSelectionToolbarPlayback(t *testing.T) {
+	// Stopping speech should remain possible after other actions change its position.
+	actions := []string{"translate", "translateReplace", "speak", "copy", "paste"}
+	var speaking bool
+	tt := ui.NewTester(func(c *ui.Context) {
+		renderSelectionButton(c, actions, speaking, func(index int) {
+			if actions[index] == "speak" {
+				speaking = !speaking
+			}
+		})
+	}, selectionButtonSize*len(actions), selectionButtonSize)
+	tt.Frame()
+	if err := tt.Click("朗读"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("停止朗读"); err != nil {
+		t.Fatal(err)
+	}
+	if speaking {
+		t.Fatal("playback did not stop")
+	}
+}
+
+func TestSelectionToolbarUnavailableActions(t *testing.T) {
+	// A terminal with no safe Copy chord must not show an empty toolbar.
+	cfg := config.SelectionSettings{Actions: []config.SelectionAction{
+		{ID: config.SelectReplace, Enabled: true},
+		{ID: config.SelectPaste, Enabled: true},
+		{ID: config.SelectCopy, Enabled: true},
+	}}
+	sel := selection.Selection{CopyUnavailable: true}
+	if got := visibleSelectionActions(cfg, sel); len(got) != 0 {
+		t.Fatalf("offered unavailable actions %v", got)
+	}
+	cfg.Actions = append(cfg.Actions, config.SelectionAction{ID: config.SelectSpeak, Enabled: true})
+	if got := visibleSelectionActions(cfg, sel); !slices.Equal(got, []string{config.SelectSpeak}) {
+		t.Fatalf("lost available actions %v", got)
+	}
 }

@@ -9,7 +9,7 @@ import (
 	"sotto/internal/macnative"
 )
 
-func ConfigureSelectionButtonWindow(w *mygo.Window, _ func()) error {
+func ConfigureSelectionButtonWindow(w *mygo.Window, _ *SelectionToolbar) error {
 	panel := objc.ID(w.NativeHandle())
 	panel.Send(macnative.Sel("setBecomesKeyOnlyIfNeeded:"), true)
 	return nil

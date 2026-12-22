@@ -4,4 +4,4 @@ package platform
 
 import "github.com/egoist/mygo"
 
-func ConfigureSelectionButtonWindow(*mygo.Window, func()) error { return nil }
+func ConfigureSelectionButtonWindow(*mygo.Window, *SelectionToolbar) error { return nil }

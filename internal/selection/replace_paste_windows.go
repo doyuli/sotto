@@ -19,7 +19,7 @@ func (e winEdit) paste(ctx context.Context, original Selection, text string) (er
 	}
 	encoded, err := windows.UTF16FromString(text)
 	if err != nil {
-		return fmt.Errorf("encode replacement: %w", err)
+		return fmt.Errorf("encode replacement: %w: %w", errReplacementUnavailable, err)
 	}
 	data := make([]byte, 0, 2*len(encoded))
 	for _, char := range encoded {
@@ -37,7 +37,7 @@ func (e winEdit) paste(ctx context.Context, original Selection, text string) (er
 	}
 	watch, err := watchCopyInput()
 	if err != nil {
-		return fmt.Errorf("watch replacement input: %w", err)
+		return fmt.Errorf("watch replacement input: %w: %w", errReplacementUnavailable, err)
 	}
 	defer watch.stop()
 	sourceValid := func() bool { return e.focusedControl() && sameForeground(e.window, e.pid) }
@@ -56,12 +56,12 @@ func (e winEdit) paste(ctx context.Context, original Selection, text string) (er
 	}
 	saved, err := prepareClipboardRestore(snapshot)
 	if err != nil {
-		return fmt.Errorf("prepare clipboard backup: %w", err)
+		return fmt.Errorf("prepare clipboard backup: %w: %w", ErrClipboardUnsafe, err)
 	}
 	defer func() { saved.free() }()
 	staged, err := prepareClipboardRestore(&clipboardSnapshot{formats: []clipboardFormat{{id: cfUnicodeText, data: data}}})
 	if err != nil {
-		return fmt.Errorf("prepare clipboard text: %w", err)
+		return fmt.Errorf("prepare clipboard text: %w: %w", errReplacementUnavailable, err)
 	}
 	defer staged.free()
 
@@ -87,9 +87,7 @@ func (e winEdit) paste(ctx context.Context, original Selection, text string) (er
 			return
 		}
 		restoreErr := saved.restore(restoreGuard)
-		if restoreErr != nil && !errors.Is(restoreErr, ErrSourceChanged) {
-			err = errors.Join(err, fmt.Errorf("restore clipboard after paste: %w", restoreErr))
-		}
+		err = withPasteRestoreError(err, restoreErr)
 	}()
 
 	var copyOwned bool
@@ -138,7 +136,10 @@ func (e winEdit) paste(ctx context.Context, original Selection, text string) (er
 		return nil
 	})
 	if !changed {
-		return writeErr
+		if writeErr != nil {
+			return fmt.Errorf("stage clipboard text: %w: %w", errReplacementUnavailable, writeErr)
+		}
+		return errReplacementUnavailable
 	}
 	sequence, err = settleWindowsPaste(ctx, before, sequence, writeErr, staged.ownedSequence)
 	ownsClipboard := func() bool {

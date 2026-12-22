@@ -305,8 +305,11 @@ func (a *application) applySettings(s config.Settings) {
 	if s.Translation.IsMinimal() != old.Translation.IsMinimal() && mygo.App.IsReady() {
 		mygo.RunOnMain(a.refreshTrayMode)
 	}
-	if s.Selection.ShowButton != old.Selection.ShowButton && mygo.App.IsReady() {
-		mygo.RunOnMain(a.updateSelectionButton)
+	if mygo.App.IsReady() && !s.Selection.Equal(old.Selection) {
+		mygo.RunOnMain(func() {
+			a.selectionButton.dismiss()
+			a.updateSelectionButton()
+		})
 	}
 	// Publish only after registration and persistence have succeeded.
 	a.broadcastSettings(a.settings())
@@ -442,7 +445,9 @@ func (a *application) grabSelection(task *entryTask, grab func(context.Context) 
 		if target != nil {
 			if err := task.applyTranslation(sel.Text, translated, target.Apply); err != nil && task.Valid() {
 				log.Printf("replace selection: %v", err)
-				a.showMinimalEntryError(task, source, selection.ReplacementErrorMessage(err))
+				if message := selection.AutomaticReplacementMessage(err); message != "" {
+					a.showMinimalEntryError(task, source, message)
+				}
 			}
 		}
 		return

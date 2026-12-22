@@ -22,14 +22,16 @@ var (
 )
 
 type selectionButtonMouse struct {
+	toolbar *SelectionToolbar
+	post    func(func())
+	pressed int
 	click   func()
-	pressed bool
 }
 
 // The window and all subclass messages run on the UI thread.
 var selectionButtonSurfaces = map[uintptr]*selectionButtonMouse{}
 
-func ConfigureSelectionButtonWindow(w *mygo.Window, click func()) error {
+func ConfigureSelectionButtonWindow(w *mygo.Window, toolbar *SelectionToolbar) error {
 	ConfigureOverlayWindow(w)
 	const wsExNoActivate = 0x08000000
 	index := int32(-20) // GWL_EXSTYLE
@@ -42,13 +44,13 @@ func ConfigureSelectionButtonWindow(w *mygo.Window, click func()) error {
 	}
 
 	// MyGo's native surface calls SetFocus on mouse-down. Handle this
-	// one button's mouse click before that path so the source stays active.
+	// toolbar's clicks before that path so the source stays active.
 	class, _ := windows.UTF16PtrFromString("MyGoSurface")
 	surface, _, err := procFindSelectionSurface.Call(hwnd, 0, uintptr(unsafe.Pointer(class)), 0)
 	if surface == 0 {
 		return fmt.Errorf("find selection button surface: %w", err)
 	}
-	selectionButtonSurfaces[surface] = &selectionButtonMouse{click: func() { w.Update(click) }}
+	selectionButtonSurfaces[surface] = &selectionButtonMouse{toolbar: toolbar, post: w.Update}
 	for _, handle := range []uintptr{hwnd, surface} {
 		if ok, _, err := procSetSelectionSubclass.Call(handle, selectionButtonSubclass, 1, 0); ok == 0 {
 			delete(selectionButtonSurfaces, surface)
@@ -84,25 +86,36 @@ func selectionButtonWindowProc(hwnd uintptr, message uint32, wp, lp, id, _ uintp
 	if mouse := selectionButtonSurfaces[hwnd]; mouse != nil {
 		switch message {
 		case wmLButtonDown, wmLButtonDblClk:
-			mouse.pressed = true
-			procSetSelectionCapture.Call(hwnd)
+			mouse.pressed = mouse.index(hwnd, lp)
+			mouse.click = mouse.toolbar.bind(mouse.pressed)
+			if mouse.click != nil {
+				procSetSelectionCapture.Call(hwnd)
+			}
 			return 0
 		case wmLButtonUp:
-			if mouse.pressed {
-				mouse.pressed = false
+			if click := mouse.click; click != nil {
+				mouse.click = nil
+				pressed := mouse.pressed
 				procReleaseSelectionCapture.Call()
-				x, y := int32(int16(lp)), int32(int16(lp>>16))
-				var rect struct{ Left, Top, Right, Bottom int32 }
-				if ok, _, _ := procGetSelectionClientRect.Call(hwnd, uintptr(unsafe.Pointer(&rect))); ok != 0 &&
-					x >= rect.Left && x < rect.Right && y >= rect.Top && y < rect.Bottom {
-					mouse.click()
+				if mouse.index(hwnd, lp) == pressed {
+					mouse.post(click)
 				}
 			}
 			return 0
 		case wmCaptureChanged:
-			mouse.pressed = false
+			mouse.click = nil
 		}
 	}
 	result, _, _ := procDefaultSelectionSubclass.Call(hwnd, uintptr(message), wp, lp)
 	return result
+}
+
+// Use client pixels for both dimensions so mixed DPI needs no rounding to DIPs.
+func (m *selectionButtonMouse) index(hwnd, lp uintptr) int {
+	x, y := int32(int16(lp)), int32(int16(lp>>16))
+	var rect struct{ Left, Top, Right, Bottom int32 }
+	if ok, _, _ := procGetSelectionClientRect.Call(hwnd, uintptr(unsafe.Pointer(&rect))); ok == 0 || y < 0 || y >= rect.Bottom {
+		return -1
+	}
+	return m.toolbar.index(int(x), int(rect.Right))
 }

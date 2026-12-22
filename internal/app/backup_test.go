@@ -795,6 +795,9 @@ func TestBackupEncryptionChoice(t *testing.T) {
 // Repeating it after restart must leave the first undo point intact.
 func TestBackupMergeAndUndoAfterRestart(t *testing.T) {
 	a, store := ocrApp(t)
+	a.cfg.Selection.Actions[0], a.cfg.Selection.Actions[3] = a.cfg.Selection.Actions[3], a.cfg.Selection.Actions[0]
+	a.cfg.Selection.Actions[0].Enabled = true
+	previousActions := slices.Clone(a.cfg.Selection.Actions)
 	local := config.NewOpenAICompatibleService("openai-local")
 	local.BaseURL, local.Model, local.Name = "https://relay.example/v1", "model", "Work"
 	a.cfg.Services = append(a.cfg.Services, local)
@@ -823,6 +826,9 @@ func TestBackupMergeAndUndoAfterRestart(t *testing.T) {
 		if !slices.Equal(saved.Services.OpenAICompatibleIDs(), []string{other.ID, local.ID}) || !slices.Equal(saved.OCR.Services, []config.OCRService{vision, cloud}) || saved.OCR.Engine != vision.ID || saved.Translation.TargetLanguage != "ja" {
 			t.Fatal("merge lost a service, changed IDs or chose the wrong engine")
 		}
+		if !slices.Equal(saved.Selection.Actions, incoming.Selection.Actions) {
+			t.Fatal("restore skipped toolbar actions")
+		}
 		a.cfg = saved
 	}
 	path := filepath.Join(filepath.Dir(a.cfgPath), previousSettingsBackup)
@@ -843,6 +849,9 @@ func TestBackupMergeAndUndoAfterRestart(t *testing.T) {
 	got := a.settings()
 	if !slices.Equal(got.Services.OpenAICompatibleIDs(), []string{local.ID}) || !slices.Equal(got.OCR.Services, []config.OCRService{cloud}) || got.Translation.TargetLanguage == "ja" || store.values[keys.OpenAIKeyFor(local.ID)] != "local-secret" {
 		t.Fatal("undo did not restore local state")
+	}
+	if !slices.Equal(got.Selection.Actions, previousActions) {
+		t.Fatal("undo lost toolbar actions")
 	}
 	for name := range values {
 		if store.values[name] != "" {

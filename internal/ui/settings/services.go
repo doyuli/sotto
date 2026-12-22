@@ -322,7 +322,7 @@ func (v *View) renderLeftServiceRow(c *ui.Context, p settingsPalette, cfg config
 				if crossed && (v.drag.target != svc || moved) {
 					v.drag.target = svc
 					v.drag.pointerY = pointerY
-					nextPreview := moveSliceItem(displayEnabled, overSvc, svc)
+					nextPreview := moveSliceItem(slices.Clone(displayEnabled), from, to)
 					if !slices.Equal(v.drag.preview, nextPreview) {
 						v.drag.preview = nextPreview
 						c.AnimationFrame()

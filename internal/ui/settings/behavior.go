@@ -70,11 +70,14 @@ func (v *View) renderBehavior(c *ui.Context, p settingsPalette) {
 			v.changeSetting(func(next *config.Settings) { next.Translation.Minimal.AutoHide = on })
 		})
 	})
-	renderSettingsSection(c, p, "划词", "", func() {
-		renderSwitchRow(c, p, "划词后显示翻译按钮", "用鼠标选中文字后，点击选区旁的按钮翻译", "切换划词翻译按钮", cfg.Selection.ShowButton, true, false, func(on bool) {
+	renderSettingsSection(c, p, "划词辅助", "", func() {
+		renderSwitchRow(c, p, "划词后显示工具栏", "用鼠标选中文字后，在选区附近显示快捷操作", "切换划词工具栏", cfg.Selection.ShowButton, true, false, func(on bool) {
 			v.changeSetting(func(next *config.Settings) { next.Selection.ShowButton = on })
 		})
-		renderSwitchRow(c, p, "划词时保护剪贴板", "需要模拟复制时，若无法备份剪贴板，将跳过本次取词", "切换划词剪贴板保护", cfg.Selection.ProtectClipboard, false, false, func(on bool) {
+		if cfg.Selection.ShowButton {
+			v.renderSelectionActions(c.Key("selection-actions"), p, cfg.Selection)
+		}
+		renderSwitchRow(c, p, "取词时保护剪贴板", "需要模拟复制时，若无法备份剪贴板，将跳过本次取词", "切换取词剪贴板保护", cfg.Selection.ProtectClipboard, false, false, func(on bool) {
 			v.changeSetting(func(next *config.Settings) { next.Selection.ProtectClipboard = on })
 		})
 	})

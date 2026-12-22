@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"sotto/internal/config"
 	"sotto/internal/design"
 	"sotto/internal/hotkey"
 )
@@ -14,6 +15,7 @@ func (v *View) renderHotkeys(c *ui.Context, p settingsPalette) {
 	v.mu.Lock()
 	cfg := v.settings.Hotkeys
 	selectionButton := v.settings.Selection.ShowButton
+	translateEnabled := v.settings.Selection.Enabled(config.SelectTranslate)
 	listening, pending, editor := v.hotkeyListening, v.hotkeyPending, v.hotkeyEditor
 	conflicts := maps.Clone(v.hotkeyConflicts)
 	draft := v.hotkeyDraft
@@ -93,8 +95,12 @@ func (v *View) renderHotkeys(c *ui.Context, p settingsPalette) {
 					if message := conflicts[item.id]; message != "" {
 						ui.Text(c, message).FillWidth().FontSize(12).LineHeight(1.6).TextColor(p.error)
 					}
-					if item.id == "selection" && current == "" && !selectionButton {
-						ui.Text(c, "可在「翻译行为」中开启「划词后显示翻译按钮」").FillWidth().FontSize(12).LineHeight(1.6).TextColor(p.muted)
+					if item.id == "selection" && current == "" && (!selectionButton || !translateEnabled) {
+						hint := "可在「翻译行为」中开启「划词后显示工具栏」"
+						if selectionButton && !translateEnabled {
+							hint = "可在「翻译行为」的划词工具栏中启用「翻译」"
+						}
+						ui.Text(c, hint).FillWidth().FontSize(12).LineHeight(1.6).TextColor(p.muted)
 					}
 					if recording {
 						ui.Text(c, "按住修饰键，再按主键，没有反应时可改用手动设置").FontSize(12).TextColor(p.muted)

@@ -11,17 +11,17 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"sotto/internal/config"
+	"sotto/internal/design"
 	"sotto/internal/platform"
 	"sotto/internal/selection"
-	"sotto/resources"
+	"sotto/internal/ui/shared"
 )
 
 const (
 	selectionButtonSize        = 30
 	selectionButtonIdleTimeout = 30 * time.Second
 )
-
-var selectionButtonIcon = ui.MustParseSVG(resources.SelectionButtonMark)
 
 // The selection button and its pending probe belong to the main thread.
 type selectionButton struct {
@@ -30,6 +30,8 @@ type selectionButton struct {
 	watch         *selectionButtonWatch
 	cancel        context.CancelFunc
 	pending       *confirmedButtonSelection
+	toolbar       platform.SelectionToolbar
+	stopSpeech    func()
 	gesture       selectionButtonGesture
 	ignoreThrough uint64
 }
@@ -137,6 +139,8 @@ func (b *selectionButton) hide() {
 }
 
 func (b *selectionButton) discardSelection() {
+	b.stopSpeech = nil
+	b.toolbar = platform.SelectionToolbar{}
 	b.pending.release()
 	b.pending = nil
 }
@@ -208,7 +212,10 @@ func (a *application) handleSelectionPointer(watch *selectionButtonWatch, event 
 	b.cancel = cancel
 	cfg := a.settings()
 	read, checkSource := selection.PreparePassive(cfg.Selection.ProtectClipboard, down, release)
-	if !cfg.Translation.IsMinimal() {
+	switch {
+	case cfg.Selection.Enabled(config.SelectReplace) || cfg.Selection.Enabled(config.SelectPaste):
+		ctx = selection.WithToolbarReplacement(ctx)
+	case !cfg.Translation.IsMinimal() && cfg.Selection.Enabled(config.SelectTranslate):
 		ctx = selection.WithReplacement(ctx)
 	}
 	go func() {
@@ -219,7 +226,7 @@ func (a *application) handleSelectionPointer(watch *selectionButtonWatch, event 
 		}
 		mygo.RunOnMain(func() {
 			if b.watch == watch && !a.isQuitting() && checkSource(ctx) == nil && event.version == watch.version.Load() {
-				a.showSelectionButton(event.Point, watch.confirmedSelection(event.version, sel, checkSource))
+				a.showSelectionButton(event.Point, watch.confirmedSelection(event.version, sel, checkSource), visibleSelectionActions(cfg.Selection, sel))
 				sel.Replacement = nil
 			}
 		})
@@ -295,29 +302,27 @@ func (s *confirmedButtonSelection) release() {
 	}
 }
 
-func (a *application) showSelectionButton(point mygo.Point, pending *confirmedButtonSelection) {
+func (a *application) showSelectionButton(point mygo.Point, pending *confirmedButtonSelection, actions []string) {
 	b := &a.selectionButton
+	if len(actions) == 0 {
+		pending.release()
+		return
+	}
+	width := len(actions) * selectionButtonSize
 	if b.win == nil {
-		var w *mygo.Window
-		translate := func() {
-			if b.win == w && w.IsVisible() && b.pending != nil && a.settings().Selection.ShowButton && !a.isQuitting() {
-				// Transfer ownership before the entry dismisses the button.
-				pending := b.pending
-				b.pending = nil
-				a.startEntryWithSelection("selection", pending.grab)
-			}
-		}
-		w = mygo.NewWindow(mygo.WindowOptions{
-			Title: "划词翻译", Hidden: true, Panel: true,
-			Width: selectionButtonSize, Height: selectionButtonSize, UseContentSize: true,
+		w := mygo.NewWindow(mygo.WindowOptions{
+			Title: "划词辅助", Hidden: true, Panel: true,
+			Width: width, Height: selectionButtonSize, UseContentSize: true,
 			Frameless: true, DisableResize: true, Transparent: true,
 			// MyGo's internal/windows/window.go adds SWP_NOMOVE in wmWindowPosChanging
-			// for immovable windows, which also blocks our SetPosition call.
+			// for immovable windows, which also blocks the position in SetBounds.
 			DisableMove:   runtime.GOOS == "darwin",
 			DisableShadow: true,
-			Content:       ui.View(func(c *ui.Context) { renderSelectionButton(c, translate) }),
+			Content: ui.View(func(c *ui.Context) {
+				renderSelectionButton(c, b.toolbar.Actions, b.stopSpeech != nil, b.toolbar.Click)
+			}),
 		})
-		if err := platform.ConfigureSelectionButtonWindow(w, translate); err != nil {
+		if err := platform.ConfigureSelectionButtonWindow(w, &b.toolbar); err != nil {
 			log.Printf("configure selection button window: %v", err)
 			pending.release()
 			w.Destroy()
@@ -335,24 +340,62 @@ func (a *application) showSelectionButton(point mygo.Point, pending *confirmedBu
 		})
 	}
 	work := mygo.Screen.DisplayNearestPoint(point).WorkArea
-	position := selectionButtonPosition(point, work)
+	position := selectionButtonPosition(point, work, width)
 	b.discardSelection()
 	b.pending = pending
-	b.win.SetPosition(position.X, position.Y)
+	b.toolbar = platform.SelectionToolbar{Actions: actions, Click: func(index int) {
+		// The window is reused. A posted click must never act on a new selection.
+		if pending == nil || b.pending != pending || b.win == nil || !b.win.IsVisible() || a.isQuitting() {
+			return
+		}
+		id := actions[index]
+		cfg := a.settings().Selection
+		if !cfg.ShowButton || !cfg.Enabled(id) {
+			b.dismiss()
+			return
+		}
+		a.runSelectionAction(id)
+	}}
+	b.win.SetBounds(mygo.Rectangle{X: position.X, Y: position.Y, Width: width, Height: selectionButtonSize})
+	b.win.Invalidate()
 	b.win.ShowInactive()
 }
 
-func renderSelectionButton(c *ui.Context, translate func()) {
+func renderSelectionButton(c *ui.Context, actions []string, speaking bool, click func(int)) {
 	c.Root().Background(ui.Transparent)
 	theme := c.Theme()
-	button := ui.ButtonBase(c).Fill().Center().Label("翻译选中文字").OnClick(translate)
-	background := theme.Surface
-	if button.Hovered() {
-		background = theme.SurfaceHover
-	}
-	button.Children(func() {
-		ui.Box(c).Size(20, 20).Center().Radius(5).Background(background).Border(1, theme.Border).Children(func() {
-			ui.Icon(c, selectionButtonIcon).Size(14, 14).TextColor(theme.Text)
+	ui.Row(c).Fill().Center().Children(func() {
+		row := ui.Row(c).AlignItems(ui.Center)
+		if len(actions) > 1 {
+			row.Height(28).Radius(7).Background(theme.Surface).Border(1, theme.Border)
+		}
+		row.Children(func() {
+			for i, id := range actions {
+				tool, _ := shared.SelectionToolFor(id)
+				if id == config.SelectSpeak && speaking {
+					tool.Label = "停止朗读"
+					tool.Icon = shared.StopIcon
+				}
+				key := c.Key(id)
+				button := ui.ButtonBase(key).Size(selectionButtonSize, 28).Center().Label(tool.Label).OnClick(func() { click(i) })
+				background := theme.Surface
+				if button.Hovered() {
+					background = theme.SurfaceHover
+				}
+				button.Children(func() {
+					size := float32(24)
+					if len(actions) == 1 {
+						size = 20
+					}
+					mark := ui.Box(key).Size(size, size).Center().Radius(5).Background(background)
+					if len(actions) == 1 {
+						mark.Border(1, theme.Border)
+					}
+					mark.Children(func() {
+						ui.Icon(key, tool.Icon).Size(design.ActionIconSize, design.ActionIconSize).TextColor(theme.Text)
+					})
+				})
+			}
 		})
 	})
 }
@@ -397,17 +440,17 @@ func selectionButtonContains(bounds mygo.Rectangle, point mygo.Point) bool {
 		point.Y >= bounds.Y && point.Y < bounds.Y+bounds.Height
 }
 
-func selectionButtonPosition(point mygo.Point, work mygo.Rectangle) mygo.Point {
+func selectionButtonPosition(point mygo.Point, work mygo.Rectangle, width int) mygo.Point {
 	const gap = 8
 	x, y := point.X+gap, point.Y+gap
-	if x+selectionButtonSize > work.X+work.Width {
-		x = point.X - gap - selectionButtonSize
+	if x+width > work.X+work.Width {
+		x = point.X - gap - width
 	}
 	if y+selectionButtonSize > work.Y+work.Height {
 		y = point.Y - gap - selectionButtonSize
 	}
 	if work.Width > 0 && work.Height > 0 {
-		x = max(work.X, min(x, work.X+work.Width-selectionButtonSize))
+		x = max(work.X, min(x, work.X+work.Width-width))
 		y = max(work.Y, min(y, work.Y+work.Height-selectionButtonSize))
 	}
 	return mygo.Point{X: x, Y: y}

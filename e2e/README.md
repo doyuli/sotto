@@ -10,17 +10,29 @@ For subsystem architectures and platform integration details, see [Windows Archi
 
 Tester does not create native windows; symbol loading does not prove actual selection capture or screen capture. Cross-compilation is not platform test execution. Default tests do not synthesize input, modify the general pasteboard, or capture the actual screen.
 
+## Selection toolbar
+
+On each platform, use a disposable rich-text document and a read-only page.
+
+1. Enable **划词后显示工具栏** in **翻译行为**. Check that **翻译** follows the selected display mode and **翻译并替换** matches its shortcut in the editor. Verify the toolbar does not steal focus or offer edits on known read-only text.
+2. Enable the other actions and drag **复制** to the front. Check the order after restarting, restoring preferences and undoing the restore. Repeat with a single action enabled.
+3. Compare **复制** and **粘贴** with native shortcuts using formatted text. Switch windows or change the selected range before dispatch and verify no text is pasted into the new target. Start and stop **朗读** on the selected original.
+4. Near each display edge, alternate between short and long toolbars. Verify every icon on mixed-DPI displays. Press one icon and release over another without triggering either action.
+5. On Windows, click **复制** and immediately select another phrase. Repeat with two toolbars of equal width that show different actions. The first click must never act on the second selection. Check **粘贴** in an IA2 editor without a UIA text pattern, then repeat after moving the selection to another occurrence of the same word.
+6. On macOS, start **翻译并替换** in an editor that uses simulated paste. While it is pending, select a different phrase and click **粘贴**. Check that only the intended selection changes, the original clipboard survives and the next paste responds normally.
+7. Enable only **翻译并替换** and **粘贴**. Select read-only text and check that no empty toolbar appears. Enable **朗读**, start playback and quit Sotto while speech is active. Verify the app exits promptly.
+
 ## Remote desktop selection
 
-- Enable the selection button on both computers. Connect with Windows Remote Desktop or Windows App on macOS. Drag and double-click in a remote editor. Verify the remote button stays visible and translates the selection. On a native miss the viewer should log `fallback=skipped reason=remote_client` without sending copy. Repeat with UU Remote and Sunlogin.
-- Use the explicit translation shortcut in the viewer. Check the usual copy fallback remains available when the shortcut is handled locally. Keep the viewer open in the background and repeat automatic selection in local Sublime Text. Verify the local button appears and clipboard protection still applies.
+- Enable the selection toolbar on both computers. Connect with Windows Remote Desktop or Windows App on macOS. Drag and double-click in a remote editor. Verify the remote toolbar stays visible and translates the selection. On a native miss the viewer should log `fallback=skipped reason=remote_client` without sending copy. Repeat with UU Remote and Sunlogin.
+- Use the explicit translation shortcut in the viewer. Check the usual copy fallback remains available when the shortcut is handled locally. Keep the viewer open in the background and repeat automatic selection in local Sublime Text. Verify the local toolbar appears and clipboard protection still applies.
 - The [client policy](../internal/selection/passive.go) matches the foreground executable or bundle ID. Check the process owning the session window when testing another client version. Browser tabs and renamed executables may be unidentified.
 
 ## SnipDo and PopClip
 
 Build with `bun run build:extensions` on macOS or Linux. Install the matching Sotto build and open `build/extensions/Sotto.pbar` in SnipDo or `build/extensions/Sotto.popclipextz` in PopClip. Also check a custom Windows installation directory.
 
-1. Disable Sotto's selection button, select bubble mode, and quit Sotto. Select a multiline passage with Chinese, emoji, quotes and shell punctuation, then click Sotto in the toolbar. Verify one resident instance starts and shows the selection once, without the input panel or an option to replace the original.
+1. Disable Sotto's selection toolbar, select bubble mode, and quit Sotto. Select a multiline passage with Chinese, emoji, quotes and shell punctuation, then click Sotto in the toolbar. Verify one resident instance starts and shows the selection once, without the input panel or an option to replace the original.
 2. Keep Sotto running and enable bubble auto-hide. Repeat the action a few times. Check the source app keeps focus, the bubble stays visible after the toolbar closes, and a click outside dismisses it. Check that the input hotkey still opens a focused editor.
 3. Switch to minimal mode and select `--settings`. Verify the overlay translates the literal text without opening Settings. Submit another selection while translation is in progress and check that the earlier request cannot overwrite it.
 4. Send 18,001 non-whitespace characters through `--translate-stdin` in each mode. Check for the size warning and no partial translation. Confirm the clipboard is unchanged and an ordinary relaunch does not replay the request.
@@ -37,6 +49,7 @@ Build with `bun run build:extensions` on macOS or Linux. Install the matching So
 Bind **翻译并替换** in Settings. Use a disposable document in a macOS AX editor, a Windows Edit control and an editor that exposes selections through IA2. Repeat in bubble and minimal mode.
 
 - Select a phrase, invoke the shortcut and verify the same service as in minimal mode supplies a single complete edit. Undo once and check the original text.
+- Repeat with **翻译并替换** on the toolbar. If an editor accepts the edit but cannot confirm it, verify there is no retry prompt or second write. A clipboard restoration failure alone should appear only in the log.
 - Try a fast translation in an editor that requires simulated paste. No loading overlay should appear after the edit, even while the clipboard is being restored. With a slow service, the loading overlay should disappear before the edit. Dismiss it while still translating and verify that no edit occurs.
 - In an editor that exposes the caret through AX or UIA, enable copy-current-line. Invoke the shortcut at a caret, then repeat with a whole line selected and collapse the selection while translation is pending. Neither attempt should change the document. Check that ordinary **划词翻译** still supports editors that require simulated copy.
 - In an editor that requires simulated copy, select a phrase and verify replacement and clipboard restoration. Change the selection to different text during translation and verify no paste occurs. Without a native range, copying the same line twice cannot distinguish a caret from a whole-line selection.
@@ -49,7 +62,7 @@ Repeat on Windows and macOS using the same settings and the [default idle deadli
 
 - Enable the offline dictionary and look up an English word. Look up an unlisted English word before the first deadline, wait past the renewed dictionary deadline measured from that miss, then look up the original word again and compare the pronunciation and definitions. The [dictionary regression test](../internal/dictionary/ecdict/index_test.go) checks expiry and index rebuild directly.
 - Import two MDX files matching the same headword. Scroll over a long entry with a mouse wheel or touchpad and continue past its copy button into the next card without moving the pointer. Check that a short entry fits its text and that an image loaded after layout expands the card. Follow an entry link, then go back and check the reading position. Switch to the second card, pin and hide the bubble, then restore it. Check the selected book reopens and that collapsing it releases its preview. Move one MDX and use **重新定位** in Settings to restore it in the same position.
-- Enable the selection button. Show it, hide it, and wait for its deadline. Select new text and click the button. Verify the pointer placement and the translated selection. Repeat with the button visible across the previous deadline.
+- Enable the selection toolbar. Show it, hide it, and wait for its deadline. Select new text and click the button. Verify the pointer placement and the translated selection. Repeat with the toolbar visible across the previous deadline.
 - Dismiss the unpinned translation bubble. Translate again before its deadline and verify that the bubble stays visible across the previous deadline. Dismiss it again, wait past the deadline, and verify that the next translation can create a new bubble.
 - Play an utterance longer than the speech idle interval. Let it finish, wait a little past the deadline, and play another. Check for uninterrupted playback and correct voice selection after restart.
 
@@ -117,7 +130,7 @@ On Windows, verify the architecture-specific package includes `Sqlitecore.dll` b
 
 On Windows and macOS, assign an available combination to a shortcut. Verify another application cannot register it as an exclusive global shortcut while Sotto holds it. Click **清除** in **设置 → 快捷键** and verify the row shows **未绑定**. While Sotto is still running, register the same combination in the other application and confirm it receives the shortcut. Restart Sotto with the other application still holding it. Verify the row stays unbound without a registration error. Release the combination in the other application and rebind it in Sotto.
 
-Clear the selection shortcut and verify the tray or menu-bar hint shows **快捷键未绑定**. With **划词后显示翻译按钮** enabled, select text with the mouse and use the button to translate.
+Clear the selection shortcut and verify the tray or menu-bar hint shows **快捷键未绑定**. With **划词后显示工具栏** enabled, select text with the mouse and use the button to translate.
 
 ## Settings Navigation and Drafts
 
