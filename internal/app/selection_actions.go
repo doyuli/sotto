@@ -49,7 +49,7 @@ func (a *application) toggleSelectionSpeech(pending *confirmedButtonSelection) {
 	}
 	text := pending.selection.Text
 	go func() {
-		lang, _ := langdetect.Detect(text)
+		lang := langdetect.SpeechLanguage(text, "")
 		mygo.RunOnMain(func() {
 			if b.pending != pending || b.stopSpeech != nil || a.isQuitting() || pending.check(context.Background()) != nil {
 				return

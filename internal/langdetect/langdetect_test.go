@@ -2,6 +2,24 @@ package langdetect
 
 import "testing"
 
+func TestSpeechLanguage(t *testing.T) {
+	// The selection toolbar passed "latin" and "unknown" to macOS as voice languages.
+	for _, tc := range []struct{ text, hint, want string }{
+		{"Hello, world!", "", "en"},
+		{"getUserName", "", "en"},
+		{"12345", "", "auto"},
+		{"?!", "fr", "auto"},
+		{"Bonjour", "fr", "fr"},
+		{"Hello", "zh-HANS", "en"},
+		{"使用 Go 编写", "", "zh"},
+		{"こんにちは", "de", "ja"},
+	} {
+		if got := SpeechLanguage(tc.text, tc.hint); got != tc.want {
+			t.Errorf("SpeechLanguage(%q, %q) = %q, want %q", tc.text, tc.hint, got, tc.want)
+		}
+	}
+}
+
 func TestDetect(t *testing.T) {
 	tests := []struct {
 		name string

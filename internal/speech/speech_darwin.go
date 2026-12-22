@@ -32,7 +32,7 @@ func newEngine() (engine, error) {
 		return nil, fmt.Errorf("load system speech: %w", err)
 	}
 	if macnative.Class("AVSpeechSynthesizer") == 0 {
-		return nil, ErrUnavailable
+		return nil, fmt.Errorf("load AVSpeechSynthesizer: %w", ErrUnavailable)
 	}
 	e := &macSpeaker{post: macnative.PostMain}
 	e.play = e.playNative
@@ -98,7 +98,7 @@ func (e *macSpeaker) playNative(text, lang string) error {
 		e.synth = macnative.Class("AVSpeechSynthesizer").Send(macnative.Sel("alloc")).Send(macnative.Sel("init"))
 	}
 	if e.synth == 0 {
-		return ErrUnavailable
+		return fmt.Errorf("initialize AVSpeechSynthesizer: %w", ErrUnavailable)
 	}
 	e.watchQuit()
 	utterance := macnative.Class("AVSpeechUtterance").Send(macnative.Sel("speechUtteranceWithString:"), macnative.String(text))
@@ -112,7 +112,7 @@ func (e *macSpeaker) playNative(text, lang string) error {
 	if language != "" && language != "auto" {
 		voice := macnative.Class("AVSpeechSynthesisVoice").Send(macnative.Sel("voiceWithLanguage:"), macnative.String(language))
 		if voice == 0 {
-			return ErrUnavailable
+			return fmt.Errorf("select voice for %q: %w", language, ErrUnavailable)
 		}
 		utterance.Send(macnative.Sel("setVoice:"), voice)
 	}

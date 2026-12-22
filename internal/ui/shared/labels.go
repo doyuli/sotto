@@ -73,15 +73,5 @@ func ResultLanguage(mode config.PromptMode, source, target, text string) string 
 	if mode == config.Translate {
 		return target
 	}
-	script, _ := langdetect.Detect(text)
-	if script == "latin" {
-		if source == "fr" || source == "de" || source == "es" || source == "pt" || source == "it" {
-			return source
-		}
-		return "en"
-	}
-	if script == "unknown" {
-		return "auto"
-	}
-	return script
+	return langdetect.SpeechLanguage(text, source)
 }

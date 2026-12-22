@@ -682,13 +682,7 @@ func (v *View) renderResultSpeakButton(c *ui.Context, p palette, entry history.E
 		text, _, _ = strings.Cut(text, "\n")
 		label, tip, lang = "朗读单词 · "+speechName, "朗读词头", entry.SourceLang
 		if lang == "" || lang == "auto" {
-			lang, _ = langdetect.Detect(text)
-			switch lang {
-			case "latin":
-				lang = "en"
-			case "unknown":
-				lang = "auto"
-			}
+			lang = langdetect.SpeechLanguage(text, "")
 		}
 	}
 	v.renderSpeakButton(c, p, entry.ID, key, label, tip, text, func() string { return shared.ResultLanguage(result.Mode, entry.SourceLang, lang, text) })

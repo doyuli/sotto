@@ -52,6 +52,24 @@ func Detect(text string) (script, dominant string) {
 	return script, script
 }
 
+// SpeechLanguage maps script labels to voice languages. Latin script alone
+// cannot distinguish English from other languages with the same alphabet.
+func SpeechLanguage(text, latinHint string) string {
+	script, _ := Detect(text)
+	switch script {
+	case "latin":
+		switch latinHint {
+		case "fr", "de", "es", "pt", "it":
+			return latinHint
+		}
+		return "en"
+	case "unknown":
+		return "auto"
+	default:
+		return script
+	}
+}
+
 // Combining marks, digits and joiners keep identifiers and hyphenated words together.
 func continuesLatinWord(r rune) bool {
 	return unicode.IsMark(r) || unicode.IsDigit(r) || strings.ContainsRune("-_'’\u2010\u2011", r)
