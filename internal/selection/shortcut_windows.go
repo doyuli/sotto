@@ -1,9 +1,6 @@
 package selection
 
-import (
-	"context"
-	"errors"
-)
+import "context"
 
 func (s Selection) ClipboardShortcut(ctx context.Context, paste bool, check func(context.Context) error) error {
 	hwnd, pid, class := foregroundWindow()
@@ -14,14 +11,11 @@ func (s Selection) ClipboardShortcut(ctx context.Context, paste bool, check func
 	if paste {
 		chord = copyChord{modifiers: []uint16{vkControl}, key: vkV}
 	}
-	return s.runClipboardShortcut(ctx, paste, check, func() error {
+	return s.runClipboardShortcut(ctx, paste, check, clipboardSeq, func() (bool, error) {
 		if copyControlsDown(keyDown) || !sameForeground(hwnd, pid) {
-			return ErrSourceChanged
+			return false, ErrSourceChanged
 		}
-		if !sendCopy(chord, 0) {
-			return errors.New("send clipboard shortcut: input rejected")
-		}
-		return nil
+		return sendKeys(copyKeyEvents(chord, 0, keyDown)...)
 	})
 }
 

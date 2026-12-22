@@ -47,6 +47,7 @@ type macReplacementTarget struct {
 	disabled      bool
 	readOnly      bool
 	copied        bool
+	toolbar       bool
 }
 
 func (target *macReplacementTarget) release() {
@@ -354,8 +355,15 @@ func macAXValueMatches(contents string, span axTextRange, text string) bool {
 
 func (target *macReplacementTarget) readSelection(ctx context.Context, source macSource, app uintptr) (macAXSelection, uintptr, error) {
 	node, err := target.readFocus(ctx, source, app)
-	if err != nil || node == 0 {
+	if err != nil {
 		return macAXSelection{}, node, err
+	}
+	// Both Paste and delayed translation must still have an editable target.
+	if target.toolbar && automatic(ctx) && !target.toolbarEditable(node, target.copied) {
+		return macAXSelection{}, node, ErrSourceChanged
+	}
+	if node == 0 {
+		return macAXSelection{}, 0, nil
 	}
 	selected, code := axStringAttribute(node, "AXSelectedText")
 	if code != 0 {

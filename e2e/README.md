@@ -22,6 +22,8 @@ On each platform, use a disposable rich-text document and a read-only page.
 6. On macOS, start **翻译并替换** in an editor that uses simulated paste. While it is pending, select a different phrase and click **粘贴**. Check that only the intended selection changes, the original clipboard survives and the next paste responds normally.
 7. Enable only **翻译并替换** and **粘贴**. Select read-only text and check that no empty toolbar appears. Enable **朗读**, start playback and quit Sotto while speech is active. Verify the app exits promptly.
 8. In a disposable Sublime Text file on each platform, enable **粘贴** and **翻译并替换**. Select a word using the Copy fallback and verify both actions appear. Paste once and compare with the current system clipboard, which may contain the selection after an ownerless copy on Windows. Verify no extra Copy occurs on click. Repeat with a different selection for translation replacement and verify one undo restores the original.
+9. On macOS, verify both edit actions appear in Sublime Text 4 (which exposes only the focused standard window) and an editable Chrome textarea. Check that static text, a read-only textarea and a PDF in Preview offer no edits. Switch focus before the translation finishes and verify the new target stays unchanged.
+10. In an editor that handles clipboard shortcuts slowly, queue a selection replacement immediately after clicking **复制** or **粘贴**. Check that the copy finishes before the next clipboard snapshot and the paste consumes the intended content. Repeat after canceling the original operation.
 
 ## Remote desktop selection
 

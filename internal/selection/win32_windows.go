@@ -79,14 +79,17 @@ type keyboardInput struct {
 	pad3    [8]byte
 }
 
-// sendKeys sends a batch of key events in one SendInput call, which
-// keeps them from interleaving with anything else.
-func sendKeys(events ...keyboardInput) bool {
+// Send the entire chord as one batch. Even an incomplete batch may
+// include the key-down, so distinguish it from a rejected dispatch.
+func sendKeys(events ...keyboardInput) (dispatched bool, err error) {
 	if len(events) == 0 {
-		return true
+		return false, nil
 	}
 	n, _, _ := procSendInput.Call(uintptr(len(events)), uintptr(unsafe.Pointer(&events[0])), unsafe.Sizeof(events[0]))
-	return n == uintptr(len(events))
+	if n != uintptr(len(events)) {
+		return n != 0, fmt.Errorf("SendInput queued %d of %d events", n, len(events))
+	}
+	return true, nil
 }
 
 func keyEvent(vk uint16, up bool) keyboardInput {
@@ -138,7 +141,8 @@ func copyChordFor(class string) (copyChord, bool) {
 
 // sendCopy sends one copy chord.
 func sendCopy(chord copyChord, marker uintptr) bool {
-	return sendKeys(copyKeyEvents(chord, marker, keyDown)...)
+	_, err := sendKeys(copyKeyEvents(chord, marker, keyDown)...)
+	return err == nil
 }
 
 func copyKeyEvents(chord copyChord, marker uintptr, down func(uint16) bool) []keyboardInput {

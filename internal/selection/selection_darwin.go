@@ -117,7 +117,10 @@ func prepare(shortcut string, protectClipboard bool, gesture *pointerGesture) (f
 		}
 		var target *macReplacementTarget
 		if wantsReplacement(ctx) {
-			target = &macReplacementTarget{readOnly: gesture != nil}
+			target = &macReplacementTarget{
+				readOnly: gesture != nil,
+				toolbar:  ctx.Value(replacementKey{}) == toolbarReplacement,
+			}
 		}
 		permission := func() error { return macnative.RequireAccessibility(gesture == nil) }
 		native := func(ctx context.Context) (Selection, error) {
@@ -254,16 +257,11 @@ func readAX(ctx context.Context, s macSource, target *macReplacementTarget, pass
 		if err = setAXSelectionTimeout(ctx, app); err != nil {
 			return
 		}
-		toolbar := target != nil && ctx.Value(replacementKey{}) == toolbarReplacement
-		focus, focusCode := copyAXElementAttribute(app, "AXFocusedUIElement")
+		focus, _ := copyAXElementAttribute(app, "AXFocusedUIElement")
 		if target != nil {
 			target.window, _ = copyAXElementAttribute(app, "AXFocusedWindow")
 		}
 		if focus == 0 {
-			// Some custom editors expose only their window and support Copy.
-			if toolbar && target.window != 0 && axAttributeMissing(focusCode) {
-				target.readOnly = false
-			}
 			err = ErrNoSelection
 			return
 		}
@@ -279,7 +277,7 @@ func readAX(ctx context.Context, s macSource, target *macReplacementTarget, pass
 		var span axTextRange
 		sel, err = readAXElementSelection(ctx, focus, &outcome, &span)
 		// A subsequent clipboard read must not authorize editing a different range.
-		if target != nil && (err == nil || automatic(ctx) || toolbar) {
+		if target != nil && (err == nil || automatic(ctx) || target.toolbar) {
 			target.span = span
 		}
 		// Ancestor text can be translated but does not identify the focused
@@ -289,8 +287,8 @@ func readAX(ctx context.Context, s macSource, target *macReplacementTarget, pass
 			hit = "ancestor"
 			sel, err = readAXParents(ctx, focus, s.pid, &outcome)
 		}
-		if toolbar && !target.disabled && ctx.Err() == nil && (focusedText || err == ErrNoSelection) {
-			target.readOnly = !macToolbarEditable(focus)
+		if target != nil && target.toolbar && !target.disabled && ctx.Err() == nil && (focusedText || err == ErrNoSelection) {
+			target.readOnly = !target.toolbarEditable(focus, err == ErrNoSelection)
 		}
 		if err == nil && outcome == "range" {
 			hit = "range"
@@ -695,22 +693,40 @@ func WindowOwnsForeground(handle uintptr) bool {
 	return owns
 }
 
-// Web and document views can expose selected text without an editable target.
-func macToolbarEditable(focus uintptr) bool {
+// A successful Copy proves that text is readable, not that it can be edited.
+func (target *macReplacementTarget) toolbarEditable(focus uintptr, copyFallback bool) bool {
+	if focus == 0 {
+		return false
+	}
 	if editable, code := macAXBoolean(focus, "AXEditable"); code == 0 {
 		return editable
 	} else if !axAttributeMissing(code) {
 		return false
 	}
 	role, code := axStringAttribute(focus, "AXRole")
-	if code != 0 && !axAttributeMissing(code) {
+	if code != 0 || role == "" || macControlSurface(role) == surfaceObject {
 		return false
 	}
-	// Custom editors can paste without an AX setter. A web page still
-	// needs positive evidence that the selected text is writable.
-	if role == "AXWebArea" {
-		var writable bool
-		return loadAXReplacement() == nil && axIsSettable(focus, macnative.String("AXSelectedText"), &writable) == 0 && writable
+	if role == "AXStaticText" || role == "AXLink" || loadAXReplacement() != nil {
+		return false
 	}
-	return role != "AXStaticText" && macControlSurface(role) != surfaceObject
+	// A read-only textarea can have the same role as an editable one.
+	var writable bool
+	if code := axIsSettable(focus, macnative.String("AXSelectedText"), &writable); code == 0 {
+		return writable
+	} else if !axAttributeMissing(code) {
+		return false
+	}
+	switch role {
+	case "AXTextField", "AXTextArea", "AXComboBox":
+		return true
+	case "AXWindow":
+		// Some custom editors expose only the window and rely on keyboard Copy.
+		if !copyFallback || target.window == 0 || !cfEqualAX(target.window, focus) {
+			return false
+		}
+		subrole, code := axStringAttribute(focus, "AXSubrole")
+		return code == 0 && subrole == "AXStandardWindow"
+	}
+	return false
 }

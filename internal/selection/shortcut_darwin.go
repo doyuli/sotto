@@ -2,6 +2,7 @@ package selection
 
 import (
 	"context"
+	"sync"
 
 	"sotto/internal/macnative"
 )
@@ -11,6 +12,7 @@ func (s Selection) ClipboardShortcut(ctx context.Context, paste bool, check func
 		return err
 	}
 	key := uint16(macCopyKey)
+	var releaseAX func()
 	if paste {
 		key = macPasteKey
 		// Translation replacement also takes AX before the clipboard. Taking
@@ -18,14 +20,22 @@ func (s Selection) ClipboardShortcut(ctx context.Context, paste bool, check func
 		if err := axAdmission.acquire(ctx, 0); err != nil {
 			return err
 		}
-		defer axAdmission.release()
+		releaseAX = sync.OnceFunc(axAdmission.release)
+		defer releaseAX()
 	}
 	pid := macnative.FrontmostPID()
-	return s.runClipboardShortcut(ctx, paste, check, func() error {
-		if pid <= 0 || pid != macnative.FrontmostPID() || secureInput() || copyControlsHeld(int(key)) {
-			return ErrSourceChanged
+	// Only changes matter during the short wait, including a counter wrap.
+	sequence := func() uint32 { return uint32(pasteboardChange()) }
+	return s.runClipboardShortcut(ctx, paste, check, sequence, func() (bool, error) {
+		if paste {
+			// The clipboard grace period must not stall unrelated AX reads.
+			defer releaseAX()
 		}
-		return postMacCommandKeys(pid, key, 0)
+		if pid <= 0 || pid != macnative.FrontmostPID() || secureInput() || copyControlsHeld(int(key)) {
+			return false, ErrSourceChanged
+		}
+		err := postMacCommandKeys(pid, key, 0)
+		return err == nil, err
 	})
 }
 
@@ -47,10 +57,6 @@ func (target *macReplacementTarget) validatePaste(ctx context.Context, source ma
 		}
 		if readErr != nil {
 			err = readErr
-			return
-		}
-		if node == 0 && target.window == 0 || node != 0 && !macToolbarEditable(node) {
-			err = ErrSourceChanged
 			return
 		}
 		// Paste must never issue another Copy over the user's clipboard.

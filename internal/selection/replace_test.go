@@ -3,6 +3,7 @@ package selection
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -399,7 +400,7 @@ func TestToolbarPasteRejectsChangedSelection(t *testing.T) {
 	}, release: func() { released++ }}}
 	check := func(ctx context.Context) error { return ctx.Err() }
 	for range 2 {
-		if err := sel.runClipboardShortcut(t.Context(), true, check, func() error { t.Fatal("dispatched stale paste"); return nil }); !errors.Is(err, ErrSourceChanged) {
+		if err := sel.runClipboardShortcut(t.Context(), true, check, nil, func() (bool, error) { t.Fatal("dispatched stale paste"); return false, nil }); !errors.Is(err, ErrSourceChanged) {
 			t.Fatal(err)
 		}
 	}
@@ -523,31 +524,116 @@ func TestToolbarClipboardDispatch(t *testing.T) {
 		{name: "canceled", paste: true, canceled: true, wantErr: context.Canceled},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			changed := false
-			sent, released := 0, 0
-			sel := Selection{ClipboardRestore: tc.restore, Replacement: &Replacement{
-				readOnly: tc.readOnly,
-				validatePaste: func(context.Context) error {
-					changed = tc.changed
-					if tc.canceled {
-						cancel()
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				changed := false
+				sent, released := 0, 0
+				sel := Selection{ClipboardRestore: tc.restore, Replacement: &Replacement{
+					readOnly: tc.readOnly,
+					validatePaste: func(context.Context) error {
+						changed = tc.changed
+						if tc.canceled {
+							cancel()
+						}
+						return nil
+					},
+					release: func() { released++ },
+				}}
+				err := sel.runClipboardShortcut(ctx, tc.paste, func(ctx context.Context) error {
+					if changed {
+						return ErrSourceChanged
 					}
-					return nil
-				},
-				release: func() { released++ },
-			}}
-			err := sel.runClipboardShortcut(ctx, tc.paste, func(ctx context.Context) error {
-				if changed {
-					return ErrSourceChanged
+					return ctx.Err()
+				}, func() uint32 { return uint32(sent) }, func() (bool, error) { sent++; return true, nil })
+				sel.Replacement.Close()
+				if released != 1 || !errors.Is(err, tc.wantErr) || (tc.wantErr == nil && sent != 1) || (tc.wantErr != nil && sent != 0) {
+					t.Fatalf("sent %d, released %d, err %v", sent, released, err)
 				}
-				return ctx.Err()
-			}, func() error { sent++; return nil })
-			sel.Replacement.Close()
-			if released != 1 || !errors.Is(err, tc.wantErr) || (tc.wantErr == nil && sent != 1) || (tc.wantErr != nil && sent != 0) {
-				t.Fatalf("sent %d, released %d, err %v", sent, released, err)
-			}
+			})
 		})
 	}
+}
+
+// A queued key used to release the clipboard before the editor handled it.
+// Model the next replacement taking a snapshot and staging its own payload.
+func TestToolbarClipboardDelayedConsumption(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		paste        bool
+		wantSnapshot uint32
+	}{
+		{"paste", true, 1},
+		{"copy in two batches", false, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				// Both contenders must block on a channel owned by this virtual clock.
+				old := clipboardMu
+				t.Cleanup(func() { clipboardMu = old })
+				clipboardMu = make(chan struct{}, 1)
+				clipboardMu <- struct{}{}
+				var board atomic.Uint32
+				board.Store(1)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				sel := Selection{Replacement: &Replacement{validatePaste: func(context.Context) error { return nil }}}
+				defer sel.Replacement.Close()
+				snapshot := make(chan uint32, 1)
+				consumed := make(chan uint32, 1)
+				send := func() (bool, error) {
+					go func() {
+						<-clipboardMu
+						snapshot <- board.Swap(4)
+						clipboardMu <- struct{}{}
+					}()
+					if tc.paste {
+						time.AfterFunc(100*time.Millisecond, func() { consumed <- board.Load() })
+					} else {
+						time.AfterFunc(50*time.Millisecond, func() { board.Store(2) })
+						time.AfterFunc(75*time.Millisecond, func() { board.Store(3) })
+					}
+					cancel() // Queued input outlives the requesting task.
+					return true, nil
+				}
+				if err := sel.runClipboardShortcut(ctx, tc.paste, func(ctx context.Context) error { return ctx.Err() }, board.Load, send); err != nil {
+					t.Fatal(err)
+				}
+				if got := <-snapshot; got != tc.wantSnapshot {
+					t.Fatalf("next transaction backed up %d, want %d", got, tc.wantSnapshot)
+				}
+				if tc.paste {
+					if got := <-consumed; got != 1 {
+						t.Fatalf("pasted staged payload %d", got)
+					}
+				}
+			})
+		})
+	}
+}
+
+func TestToolbarClipboardWaitBounds(t *testing.T) {
+	// A rejected dispatch needs no grace period. An ignored Copy must eventually
+	// let subsequent transactions proceed even if the clipboard never changes.
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		shortcut := func(sent bool, err error) error {
+			return (Selection{}).runClipboardShortcut(t.Context(), false,
+				func(context.Context) error { return nil },
+				func() uint32 { return 1 },
+				func() (bool, error) { return sent, err },
+			)
+		}
+		if err := shortcut(false, ErrSourceChanged); err != ErrSourceChanged || time.Since(start) != 0 {
+			t.Fatal("waited for rejected input", err)
+		}
+		if err := shortcut(true, nil); !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != time.Second {
+			t.Fatal("unbounded copy wait", err)
+		}
+		partial := errors.New("partial input batch")
+		start = time.Now()
+		if err := shortcut(true, partial); !errors.Is(err, partial) || time.Since(start) != time.Second {
+			t.Fatal("lost the dispatch error or released a partially queued copy early", err)
+		}
+	})
 }

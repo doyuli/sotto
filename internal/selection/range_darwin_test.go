@@ -321,38 +321,60 @@ func TestMacPointerHitTestBudget(t *testing.T) {
 }
 
 func TestMacToolbarCustomEditor(t *testing.T) {
-	// Custom editors used to lose both actions when AX omitted editability.
+	// Unknown AX roles used to allow edits everywhere, even on links and PDFs.
 	if err := loadAX(); err != nil {
 		t.Fatal(err)
 	}
 	if err := loadAXReplacement(); err != nil {
 		t.Fatal(err)
 	}
-	attribute, settable := axAttribute, axIsSettable
-	t.Cleanup(func() { axAttribute, axIsSettable = attribute, settable })
+	attribute, settable, equal := axAttribute, axIsSettable, cfEqualAX
+	t.Cleanup(func() { axAttribute, axIsSettable, cfEqualAX = attribute, settable, equal })
+	cfEqualAX = func(a, b uintptr) bool { return a == b }
 	for _, tc := range []struct {
-		role           string
-		editableCode   int32
-		writable, want bool
+		role, subrole                                              string
+		setterCode                                                 int32
+		readOnly, timeout, writable, copied, differentWindow, want bool
 	}{
-		{"AXGroup", axAttributeUnsupported, false, true},
-		{"AXTextArea", axNoValue, false, true},
-		{"AXTextArea", 0, false, false},
-		{"AXGroup", axCannotComplete, false, false},
-		{"AXStaticText", axAttributeUnsupported, false, false},
-		{"AXWebArea", axAttributeUnsupported, false, false},
-		{"AXWebArea", axAttributeUnsupported, true, true},
-		{"AXButton", axAttributeUnsupported, false, false},
+		{role: "AXGroup", subrole: "AXSharedDocumentContainer"},
+		{role: "AXGroup", writable: true, want: true},
+		{role: "AXTextArea", writable: true, want: true},
+		{role: "AXTextArea"},
+		{role: "AXTextArea", setterCode: axAttributeUnsupported, want: true},
+		{role: "AXTextArea", setterCode: axCannotComplete},
+		{role: "AXTextArea", readOnly: true, writable: true},
+		{role: "AXTextField", timeout: true},
+		{role: "AXStaticText"},
+		{role: "AXLink"},
+		{role: "AXWebArea"},
+		{role: "AXWebArea", writable: true, want: true},
+		{role: "AXButton"},
+		{role: "AXCustomView", copied: true, setterCode: axAttributeUnsupported},
+		{copied: true},
+		{role: "AXWindow", subrole: "AXStandardWindow", setterCode: axAttributeUnsupported, copied: true, want: true},
+		{role: "AXWindow", subrole: "AXStandardWindow", setterCode: axAttributeUnsupported},
+		{role: "AXWindow", subrole: "AXStandardWindow", copied: true},
+		{role: "AXWindow", subrole: "AXStandardWindow", setterCode: axAttributeUnsupported, copied: true, readOnly: true},
+		{role: "AXWindow", subrole: "AXStandardWindow", setterCode: axAttributeUnsupported, copied: true, differentWindow: true},
+		{role: "AXWindow", subrole: "AXDialog", setterCode: axAttributeUnsupported, copied: true},
 	} {
 		axAttribute = func(_ uintptr, key objc.ID, value *uintptr) int32 {
 			switch macnative.GoString(key) {
 			case "AXEditable":
-				if tc.editableCode != 0 {
-					return tc.editableCode
+				if tc.timeout {
+					return axCannotComplete
+				}
+				if !tc.readOnly {
+					return axAttributeUnsupported
 				}
 				*value = cfRetainAX(uintptr(macnative.Class("NSNumber").Send(macnative.Sel("numberWithBool:"), false)))
 			case "AXRole":
+				if tc.role == "" {
+					return axNoValue
+				}
 				*value = cfRetainAX(uintptr(macnative.String(tc.role)))
+			case "AXSubrole":
+				*value = cfRetainAX(uintptr(macnative.String(tc.subrole)))
 			default:
 				return axAttributeUnsupported
 			}
@@ -360,10 +382,14 @@ func TestMacToolbarCustomEditor(t *testing.T) {
 		}
 		axIsSettable = func(_ uintptr, _ objc.ID, writable *bool) int32 {
 			*writable = tc.writable
-			return 0
+			return tc.setterCode
 		}
 		macnative.Pool(func() {
-			if macToolbarEditable(1) != tc.want {
+			target := macReplacementTarget{window: 1}
+			if tc.differentWindow {
+				target.window = 2
+			}
+			if target.toolbarEditable(1, tc.copied) != tc.want || target.toolbarEditable(0, tc.copied) {
 				t.Errorf("unexpected edit actions for %+v", tc)
 			}
 		})
