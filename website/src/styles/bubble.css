@@ -12,9 +12,6 @@
   --bubble-edge: light-dark(#edeff1, #35373c);
   --bubble-tooltip-bg: light-dark(#252932, #35373c);
   --bubble-tooltip-fg: light-dark(#ffffff, #f1f3f5);
-  --bubble-reopen-shadow:
-    0 4px 20px light-dark(#19334b24, #00000066),
-    0 0 0 1px light-dark(#00000000, #ffffff1f);
 }
 
 .scene .popup {
@@ -23,7 +20,7 @@
   top: 32px;
   right: 8%;
   width: min(45%, 424px);
-  max-height: calc(100% - 52px);
+  max-height: calc(100% - 32px - var(--popup-bottom, 20px));
   overflow: auto;
   scrollbar-width: thin;
   border-radius: 12px;
@@ -32,6 +29,9 @@
   font-size: 14px;
   line-height: 1.65;
   padding: 6px 14px 14px;
+}
+.scene:has(.demo-undo) {
+  --popup-bottom: 64px;
 }
 .popup
   :is(
@@ -198,16 +198,6 @@
 .restore {
   margin-top: 12px;
 }
-.reopen {
-  position: absolute;
-  bottom: 8%;
-  right: 8%;
-  border-radius: 24px;
-  background: var(--bubble-bg);
-  color: var(--bubble-fg);
-  padding: 8px 16px;
-  box-shadow: var(--bubble-reopen-shadow);
-}
 @media (max-width: 960px) {
   .scene .popup {
     right: 4%;
@@ -218,17 +208,15 @@
   .scene .popup {
     top: 190px;
     width: min(94%, 410px);
-    right: 3%;
-    max-height: 430px;
+    inset-inline: 0;
+    margin-inline: auto;
+    max-height: calc(100% - 190px - var(--popup-bottom, 20px));
   }
 }
 @media (max-width: 390px) {
   .popup .composer {
     gap: 4px;
     font-size: 11px;
-  }
-  .scene .popup {
-    padding-inline: 10px;
   }
 }
 @media (max-width: 350px) {

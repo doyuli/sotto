@@ -1010,11 +1010,15 @@ header .icon {
 .repo svg {
   width: 15px;
 }
-.demo-undo {
+.demo-actions {
   position: absolute;
   right: 18px;
   bottom: 18px;
-  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.demo-actions button {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -1027,12 +1031,11 @@ header .icon {
   border-radius: 8px;
   box-shadow: var(--pick-shadow);
 }
-.demo-undo:hover,
-.demo-undo:focus-visible {
+.demo-actions button:is(:hover, :focus-visible) {
   color: var(--bubble-fg);
   background: var(--bubble-hover-bg);
 }
-.demo-undo svg {
+.demo-actions svg {
   width: 14px;
   height: 14px;
 }

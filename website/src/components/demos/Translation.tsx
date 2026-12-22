@@ -148,22 +148,23 @@ export default function Translation() {
             close={() => setClosed(true)}
           />
         </Show>
-        <Show when={closed()}>
-          <button class="reopen" onClick={() => setClosed(false)}>
-            重新打开气泡
-          </button>
-        </Show>
+        <div class="demo-actions">
+          <Show when={closed()}>
+            <button onClick={() => setClosed(false)}>
+              <PanelTop aria-hidden="true" />
+              重新打开气泡
+            </button>
+          </Show>
+          <Show when={mode().id === "selection" && !showToolbar()}>
+            <button class="demo-undo" onClick={() => reset(mode())}>
+              <Undo2 aria-hidden="true" />
+              撤回操作
+            </button>
+          </Show>
+        </div>
         <div class="minimal" hidden={mode().id !== "minimal"}>
           {results[0].text}
         </div>
-        <button
-          class="demo-undo"
-          hidden={mode().id !== "selection" || showToolbar()}
-          onClick={() => reset(mode())}
-        >
-          <Undo2 aria-hidden="true" />
-          撤回操作
-        </button>
       </div>
       <div class="explain">
         <span class="caption" aria-live="polite">
