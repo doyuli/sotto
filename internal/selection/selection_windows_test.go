@@ -3,9 +3,12 @@
 package selection
 
 import (
+	"context"
 	"errors"
 	"os"
 	"testing"
+	"testing/synctest"
+	"time"
 	"unsafe"
 )
 
@@ -50,6 +53,15 @@ func TestCopyKeyEventsTagEveryEventAndPreserveHeldModifiers(t *testing.T) {
 				t.Fatal("released a physically held modifier")
 			}
 		}
+	}
+}
+
+// Without the extended flag, editors can mistake Insert for a keypad key.
+func TestCopyUsesExtendedInsert(t *testing.T) {
+	chord, _ := copyChordFor("mintty")
+	events := copyKeyEvents(chord, 123, func(uint16) bool { return false })
+	if len(events) != 4 || events[1].DwFlags != keyeventfExtended || events[2].DwFlags != keyeventfExtended|keyeventfKeyUp {
+		t.Fatalf("unexpected Insert key events: %+v", events)
 	}
 }
 
@@ -133,22 +145,110 @@ func TestUIAParentSearchStopsAtProtectedOrCapturedRange(t *testing.T) {
 	}
 }
 
-// Some foreground apps publish usable text without assigning an owner window.
-func TestCopyWithMissingOwnerCannotRestoreEarlierClipboard(t *testing.T) {
+func TestWindowsCopyOwnerGuards(t *testing.T) {
+	stamp := windowsCopyStamp{sequence: 18, owner: 42}
+	if !stamp.canRestore() || stamp.verify(18, 42) != nil {
+		t.Fatal("stable copy from a helper window was rejected")
+	}
+	if !errors.Is(stamp.verify(19, 42), ErrClipboardVerification) || !errors.Is(stamp.verify(18, 43), ErrClipboardVerification) {
+		t.Fatal("new publication or changed owner authorized a write")
+	}
+	ownerless := windowsCopyStamp{sequence: 18}
+	if ownerless.canRestore() || ownerless.verify(18, 0) != nil || ownerless.verify(18, 42) == nil {
+		t.Fatal("ownerless copy must only allow verification of the same publication")
+	}
+	unknown := windowsCopyStamp{owner: 42}
+	if unknown.canRestore() || unknown.verify(0, 42) == nil {
+		t.Fatal("unavailable clipboard sequence authorized a write")
+	}
+}
+
+// Editors that ignore Ctrl+Insert need a second chord, but a pending publication or
+// an interrupted gesture must never cause another copy.
+func TestWindowsCopyFallback(t *testing.T) {
 	for _, tc := range []struct {
-		hwnd       uintptr
-		pid        uint32
-		canRestore bool
+		name      string
+		class     string
+		publish   time.Duration
+		interrupt error
+		attempts  int
+		wantErr   error
+	}{
+		{"alternate shortcut", "Edit", -1, nil, 2, nil},
+		{"fast copy", "Edit", 0, nil, 1, nil},
+		{"settling at retry", "Edit", 90 * time.Millisecond, nil, 1, nil},
+		{"published at retry", "Edit", 100 * time.Millisecond, nil, 1, nil},
+		{"focus changed", "Edit", -1, ErrSourceChanged, 1, ErrSourceChanged},
+		{"console", "ConsoleWindowClass", -1, nil, 1, context.DeadlineExceeded},
+		{"mintty", "mintty", -1, nil, 1, context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				chord, _ := copyChordFor(tc.class)
+				started := time.Now()
+				attempts := 0
+				seq, err := dispatchWindowsCopy(t.Context(), chord, 10, func() error { return nil }, func(keys copyChord) error {
+					attempts++
+					wantKey := uint16(vkInsert)
+					if attempts > 1 {
+						wantKey = vkC
+						if elapsed := time.Since(started); elapsed != 100*time.Millisecond {
+							t.Fatalf("retried after %v", elapsed)
+						}
+					}
+					if keys.key != wantKey || len(keys.modifiers) != 1 || keys.modifiers[0] != vkControl {
+						t.Fatalf("unexpected shortcut on attempt %d: %v", attempts, keys)
+					}
+					return nil
+				}, func() (uint32, error) {
+					if attempts == 0 {
+						return 10, nil
+					}
+					if attempts > 1 || (tc.publish >= 0 && time.Since(started) >= tc.publish) {
+						return 11, nil
+					}
+					return 10, tc.interrupt
+				})
+				if !errors.Is(err, tc.wantErr) || attempts != tc.attempts || (err == nil && seq != 11) {
+					t.Fatalf("attempts=%d sequence=%d err=%v", attempts, seq, err)
+				}
+			})
+		})
+	}
+}
+
+// A copy that completes during the key-state scan must suppress the retry.
+func TestWindowsCopyPreflight(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		before     uint32
+		changeAt   int
+		wantCopies int
 		wantErr    error
 	}{
-		{0, 0, false, nil},
-		{1, 7, true, nil},
-		{1, 8, false, ErrSourceChanged},
-		{1, 0, false, ErrSourceChanged},
+		{"unknown baseline", 0, 0, 0, ErrClipboardVerification},
+		{"changed before first send", 10, 1, 0, ErrSourceChanged},
+		{"first copy arrived during retry", 10, 2, 1, nil},
 	} {
-		restore, err := classifyClipboardOwner(7, tc.hwnd, tc.pid)
-		if restore != tc.canRestore || !errors.Is(err, tc.wantErr) || errors.Is(err, ErrClipboardVerification) != (tc.wantErr != nil) {
-			t.Errorf("owner (%d, %d): restore=%t err=%v", tc.hwnd, tc.pid, restore, err)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				chord, _ := copyChordFor("Edit")
+				current := tc.before
+				checks, sent := 0, 0
+				seq, err := dispatchWindowsCopy(t.Context(), chord, tc.before, func() error {
+					checks++
+					if checks == tc.changeAt {
+						current++
+					}
+					return nil
+				}, func(copyChord) error {
+					sent++
+					return nil
+				}, func() (uint32, error) { return current, nil })
+				if sent != tc.wantCopies || !errors.Is(err, tc.wantErr) || (err == nil && seq != current) {
+					t.Fatalf("sent=%d seq=%d err=%v", sent, seq, err)
+				}
+			})
+		})
 	}
 }

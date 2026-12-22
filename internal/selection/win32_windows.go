@@ -57,10 +57,11 @@ const (
 	vkV       = 0x56
 	vkInsert  = 0x2D
 
-	inputKeyboard  = 1
-	keyeventfKeyUp = 0x0002
-	gmemMoveable   = 0x0002
-	cfUnicodeText  = 13
+	inputKeyboard     = 1
+	keyeventfExtended = 0x0001
+	keyeventfKeyUp    = 0x0002
+	gmemMoveable      = 0x0002
+	cfUnicodeText     = 13
 )
 
 // keyboardInput is SendInput's INPUT struct for a keyboard event, 40
@@ -94,8 +95,11 @@ func sendKeys(events ...keyboardInput) (dispatched bool, err error) {
 
 func keyEvent(vk uint16, up bool) keyboardInput {
 	flags := uint32(0)
+	if vk == vkInsert {
+		flags |= keyeventfExtended
+	}
 	if up {
-		flags = keyeventfKeyUp
+		flags |= keyeventfKeyUp
 	}
 	return keyboardInput{Type: inputKeyboard, WVk: vk, DwFlags: flags}
 }
@@ -189,44 +193,39 @@ func clipboardSeq() uint32 {
 	return uint32(seq)
 }
 
-// A missing owner window permits reading a stable copy, but cannot authorize restoration.
-func checkClipboardOwner(sourcePID uint32) (bool, error) {
+func clipboardOwnerWindow() (uintptr, error) {
 	// A null HWND can also signal an API error. Callers hold the OS thread.
 	procSetLastError.Call(0)
 	hwnd, _, callErr := procGetClipboardOwner.Call()
 	if hwnd == 0 && callErr != syscall.Errno(0) {
-		return false, fmt.Errorf("get clipboard owner: %w: %w", ErrClipboardVerification, callErr)
+		return 0, fmt.Errorf("get clipboard owner: %w: %w", ErrClipboardVerification, callErr)
 	}
-	var pid uint32
-	if hwnd != 0 {
-		procGetWindowThreadProcessId.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
-	}
-	return classifyClipboardOwner(sourcePID, hwnd, pid)
+	return hwnd, nil
 }
 
-func classifyClipboardOwner(sourcePID uint32, hwnd uintptr, pid uint32) (bool, error) {
-	if hwnd == 0 {
-		return false, nil
-	}
-	if pid == 0 || pid != sourcePID {
-		return false, fmt.Errorf("clipboard owner hwnd=%x pid=%d source_pid=%d: %w: %w", hwnd, pid, sourcePID, ErrClipboardVerification, ErrSourceChanged)
-	}
-	return true, nil
+type windowsCopyStamp struct {
+	sequence uint32
+	owner    uintptr
 }
 
-// Called with the clipboard open immediately before replacing its contents.
-func checkCopiedClipboard(pid uint32, sequence uint32, wasOwned bool) error {
-	if clipboardSeq() != sequence {
-		return ErrClipboardVerification
-	}
-	owned, err := checkClipboardOwner(pid)
-	if err != nil {
-		return err
-	}
-	if owned != wasOwned {
+func (stamp windowsCopyStamp) canRestore() bool {
+	return stamp.sequence != 0 && stamp.owner != 0
+}
+
+func (stamp windowsCopyStamp) verify(sequence uint32, owner uintptr) error {
+	if sequence == 0 || sequence != stamp.sequence || owner != stamp.owner {
 		return ErrClipboardVerification
 	}
 	return nil
+}
+
+// Check under the same clipboard lock as the read or write it protects.
+func (stamp windowsCopyStamp) check() error {
+	owner, err := clipboardOwnerWindow()
+	if err != nil {
+		return err
+	}
+	return stamp.verify(clipboardSeq(), owner)
 }
 
 // openClipboard opens the clipboard, retrying: another process can hold
@@ -321,8 +320,14 @@ func (p *preparedClipboard) free() {
 // while the window created for this transaction still owns the clipboard.
 func (p *preparedClipboard) ownedSequence() (uint32, error) {
 	seq := clipboardSeq()
-	owner, _, _ := procGetClipboardOwner.Call()
-	if owner != p.owner {
+	if seq == 0 {
+		return 0, ErrClipboardVerification
+	}
+	owner, err := clipboardOwnerWindow()
+	if err != nil {
+		return 0, err
+	}
+	if owner == 0 || owner != p.owner {
 		return 0, ErrSourceChanged
 	}
 	return seq, nil

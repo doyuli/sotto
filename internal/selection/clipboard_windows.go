@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"time"
 )
 
 func grabClipboard(ctx context.Context) (Selection, error) {
@@ -65,11 +66,7 @@ func (e winEdit) grabClipboard(ctx context.Context, class string, protectClipboa
 	if prepared != nil {
 		defer prepared.free()
 	}
-	// A delayed clipboard provider can take time. Recheck the source before injecting copy.
-	if copyControlsDown(keyDown) {
-		return Selection{}, fmt.Errorf("key or button held before copy injection: %w", ErrSourceChanged)
-	}
-	if clipboardSeq() != before || !e.current() {
+	if !e.current() || clipboardSeq() != before {
 		return Selection{}, fmt.Errorf("clipboard or foreground before copy injection: %w", ErrSourceChanged)
 	}
 	if err := watch.check("preparing to send copy"); err != nil {
@@ -78,39 +75,40 @@ func (e winEdit) grabClipboard(ctx context.Context, class string, protectClipboa
 	if err := checkClipboardBackup(ctx, protectClipboard, stage, err); err != nil {
 		return Selection{}, err
 	}
-	text, seq, owned, err := readWindowsCopy(ctx, e.pid, chord, before, watch, e.current, &stage)
+	text, stamp, err := readWindowsCopy(ctx, chord, before, watch, e.current, &stage)
 	if err != nil {
 		return Selection{}, err
 	}
-	if !owned || prepared == nil {
+	if !stamp.canRestore() || prepared == nil {
 		stage = "read_without_restore"
 		return finishClipboardCopy(ctx, text, errRestoreSkipped)
 	}
 	stage = "restore"
 	err = prepared.restore(func() bool {
-		return e.current() && watch.unchanged() && checkCopiedClipboard(e.pid, seq, true) == nil
+		return e.current() && watch.unchanged() && stamp.check() == nil
 	})
 	return watch.finishAfterRestore(ctx, text, err, e.current())
 }
 
 // The caller holds the clipboard slot and the input watch until any
 // restoration or paste that follows this copy is complete.
-func readWindowsCopy(ctx context.Context, pid uint32, chord copyChord, before uint32, watch *copyInputWatch, sourceValid func() bool, stage *string) (text string, seq uint32, owned bool, err error) {
-	*stage = "send_copy"
-	if err := ctx.Err(); err != nil {
-		return "", 0, false, err
+func readWindowsCopy(ctx context.Context, chord copyChord, before uint32, watch *copyInputWatch, sourceValid func() bool, stage *string) (string, windowsCopyStamp, error) {
+	prepare := func() error {
+		if copyControlsDown(keyDown) {
+			return ErrSourceChanged
+		}
+		return ctx.Err()
 	}
-	if clipboardSeq() != before {
-		return "", 0, false, errors.Join(ErrClipboardVerification, ErrSourceChanged)
+	send := func(keys copyChord) error {
+		*stage = "send_copy"
+		if !sendCopy(keys, watch.marker) {
+			return ErrNoSelection
+		}
+		*stage = "wait_copy"
+		return nil
 	}
-	if !sourceValid() || !watch.unchanged() || copyControlsDown(keyDown) {
-		return "", 0, false, ErrSourceChanged
-	}
-	if !sendCopy(chord, watch.marker) {
-		return "", 0, false, ErrNoSelection
-	}
-	*stage = "wait_copy"
-	seq, err = waitForStableCopy(ctx, before, func() (uint32, error) {
+	var stamp windowsCopyStamp
+	_, err := dispatchWindowsCopy(ctx, chord, before, prepare, send, func() (uint32, error) {
 		if err := watch.check("waiting for copy"); err != nil {
 			return 0, err
 		}
@@ -118,30 +116,80 @@ func readWindowsCopy(ctx context.Context, pid uint32, chord copyChord, before ui
 			return 0, fmt.Errorf("foreground while waiting for copy: %w", ErrSourceChanged)
 		}
 		seq := clipboardSeq()
-		if seq != before {
-			_, err := checkClipboardOwner(pid)
-			return seq, err
+		if seq == 0 {
+			return 0, ErrClipboardVerification
+		}
+		if seq != before && seq != stamp.sequence {
+			owner, err := clipboardOwnerWindow()
+			if err != nil {
+				return 0, err
+			}
+			if stamp.sequence != 0 && stamp.owner != owner {
+				return 0, errors.Join(ErrClipboardVerification, ErrSourceChanged)
+			}
+			stamp = windowsCopyStamp{sequence: seq, owner: owner}
 		}
 		return seq, nil
 	})
 	if err != nil {
-		return "", 0, false, err
+		return "", windowsCopyStamp{}, err
 	}
 	*stage = "read_copy"
-	owned, err = checkClipboardOwner(pid)
-	if err != nil {
-		return "", 0, false, err
+	if !openClipboard() {
+		return "", windowsCopyStamp{}, ErrClipboardVerification
 	}
-	text = readClipboardText()
+	defer closeClipboard()
+	if err := stamp.check(); err != nil {
+		return "", windowsCopyStamp{}, errors.Join(err, ErrSourceChanged)
+	}
+	text := readOpenClipboardText()
+	if err := stamp.check(); err != nil {
+		return "", windowsCopyStamp{}, errors.Join(err, ErrSourceChanged)
+	}
 	if err := watch.check("reading copy"); err != nil {
-		return "", 0, false, err
-	}
-	if clipboardSeq() != seq {
-		return "", 0, false, errors.Join(ErrClipboardVerification, ErrSourceChanged)
+		return "", windowsCopyStamp{}, err
 	}
 	if !sourceValid() {
-		return "", 0, false, fmt.Errorf("foreground while reading: %w", ErrSourceChanged)
+		return "", windowsCopyStamp{}, fmt.Errorf("foreground while reading: %w", ErrSourceChanged)
 	}
-	stillOwned, err := checkClipboardOwner(pid)
-	return text, seq, owned && stillOwned, err
+	return text, stamp, nil
+}
+
+func dispatchWindowsCopy(ctx context.Context, chord copyChord, before uint32, prepare func() error, send func(copyChord) error, sample func() (uint32, error)) (uint32, error) {
+	if before == 0 {
+		return 0, ErrClipboardVerification
+	}
+	if err := prepare(); err != nil {
+		return 0, err
+	}
+	if seq, err := sample(); err != nil {
+		return 0, err
+	} else if seq != before {
+		return 0, errors.Join(ErrClipboardVerification, ErrSourceChanged)
+	}
+	first := chord
+	first.key = vkInsert
+	if err := send(first); err != nil {
+		return 0, err
+	}
+	retry := chord.key == vkC
+	retryAt := time.Now().Add(100 * time.Millisecond)
+	return waitForStableCopy(ctx, before, func() (uint32, error) {
+		due := retry && !time.Now().Before(retryAt)
+		if due {
+			if err := prepare(); err != nil {
+				return 0, err
+			}
+		}
+		seq, err := sample()
+		if err != nil || seq != before {
+			retry = false
+			return seq, err
+		}
+		if due {
+			retry = false
+			return seq, send(chord)
+		}
+		return seq, nil
+	})
 }
