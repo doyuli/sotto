@@ -1,9 +1,9 @@
-import Bubble from "./Bubble";
+import Bubble, { CopyButton, SpeechButton } from "./Bubble";
 import { createSignal, Show } from "solid-js";
-import { PanelTop, Type, MousePointer2 } from "@lucide/solid";
-import mark from "../../../../resources/icons/app/app-icon-windows.svg?url";
+import { PanelTop, Type, MousePointer2, Undo2 } from "@lucide/solid";
 
 const original = "The lake was still as glass.";
+const samplePaste = "The lake reflected the sky.";
 const results = [
   { provider: "DeepL", text: "湖面平静如镜。" },
   { provider: "OpenAI", text: "湖水像玻璃一样平静。" },
@@ -26,28 +26,64 @@ const modes = [
     label: "划词辅助",
     icon: MousePointer2,
     caption:
-      "在「翻译行为」中开启「划词后显示工具栏」，选中文字后点「翻译」即可",
+      "选中文字后，试试翻译、翻译并替换、朗读、复制或粘贴。可在「翻译行为」中开启工具栏并调整顺序。",
   },
 ];
+
+function SelectionToolbar(props: {
+  translate: () => void;
+  replace: (text: string) => void;
+}) {
+  return (
+    <div
+      class="selection-toolbar"
+      role="group"
+      aria-label="划词工具栏"
+      lang="zh-CN"
+    >
+      <button aria-label="翻译" onClick={props.translate}>
+        <span class="selection-mark" aria-hidden="true" />
+      </button>
+      <button
+        aria-label="翻译并替换"
+        onClick={() => props.replace(results[0].text)}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M2 13 7 2l5 11M4 9h6M15 6h1a6 6 0 0 1 0 12H4m4-4-4 4 4 4" />
+        </svg>
+      </button>
+      <SpeechButton text={original} lang="en" toolbar />
+      <CopyButton text={original} label="复制" toolbar />
+      <button aria-label="粘贴" onClick={() => props.replace(samplePaste)}>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M8 5H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3M10 2h4a2 2 0 0 1 0 4h-4a2 2 0 0 1 0-4z" />
+        </svg>
+      </button>
+    </div>
+  );
+}
+
 export default function Translation() {
   const [mode, setMode] = createSignal(modes[0]);
   const [picked, setPicked] = createSignal(false);
   const [closed, setClosed] = createSignal(false);
   const [replacement, setReplacement] = createSignal<string>();
+  const showToolbar = () =>
+    mode().id === "selection" && !picked() && !replacement();
   function reset(next: (typeof modes)[number]) {
     setMode(next);
     setPicked(false);
     setClosed(false);
     setReplacement(undefined);
   }
-  const caption = () =>
-    closed()
-      ? "示例气泡已关闭"
-      : replacement()
-        ? "示例原文已替换，实际使用时需确保原文可编辑"
-        : picked()
-          ? "选中文字后，点一下就能翻译，无需按快捷键"
-          : mode().caption;
+  function caption() {
+    if (closed()) return "示例气泡已关闭";
+    if (replacement() === samplePaste)
+      return "已粘贴示例句子，网页不会读取你的剪贴板";
+    if (replacement()) return "示例原文已替换，实际使用时需确保原文可编辑";
+    if (picked()) return "选中文字后，点一下就能翻译，无需按快捷键";
+    return mode().caption;
+  }
   return (
     <>
       <div class="controls" id="preview">
@@ -73,7 +109,7 @@ export default function Translation() {
           <div class="page">
             <h3>A quiet morning</h3>
             <p>I woke before the sun had risen.</p>
-            <p>
+            <div class="selection-line">
               <span class="quote">
                 <span
                   id="excerpt"
@@ -89,7 +125,13 @@ export default function Translation() {
                   <path d="M3 2v24l6-6 5 10 5-3-5-9h10Z" />
                 </svg>
               </span>
-            </p>
+              <Show when={showToolbar()}>
+                <SelectionToolbar
+                  translate={() => setPicked(true)}
+                  replace={setReplacement}
+                />
+              </Show>
+            </div>
             <p>
               A little white sail appeared on the horizon,
               <br />
@@ -115,24 +157,22 @@ export default function Translation() {
           {results[0].text}
         </div>
         <button
-          id="pick"
-          hidden={mode().id !== "selection" || picked()}
-          onClick={() => setPicked(true)}
+          class="demo-undo"
+          hidden={mode().id !== "selection" || showToolbar()}
+          onClick={() => reset(mode())}
         >
-          <img src={mark} alt="" />
-          翻译
+          <Undo2 aria-hidden="true" />
+          撤回操作
         </button>
       </div>
       <div class="explain">
         <span class="caption" aria-live="polite">
           {caption()}
         </span>
-        <button id="repeat" hidden={!picked()} onClick={() => reset(mode())}>
-          再试一次
-        </button>
         <Show when={mode().id === "selection"}>
           <p>
-            用 SnipDo 或 PopClip 划词？<a href="#download-area">安装 Sotto 扩展</a>
+            用 SnipDo 或 PopClip 划词？
+            <a href="#download-area">安装 Sotto 扩展</a>
             ，直接从工具栏翻译。
           </p>
         </Show>

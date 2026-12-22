@@ -1,12 +1,5 @@
 import { createSignal, onSettled, Show } from "solid-js";
-import {
-  ArrowRightLeft,
-  Check,
-  ChevronDown,
-  Play,
-  Square,
-  Undo2,
-} from "@lucide/solid";
+import { ArrowRightLeft, Check, ChevronDown, Play, Undo2 } from "@lucide/solid";
 import mark from "../../../../resources/icons/app/app-icon-windows.svg?url";
 import "../../styles/bubble.css";
 
@@ -18,7 +11,11 @@ type BubbleProps = {
   close: () => void;
 };
 
-function CopyButton(props: { label: string; text: string }) {
+export function CopyButton(props: {
+  label: string;
+  text: string;
+  toolbar?: boolean;
+}) {
   const [state, setState] = createSignal<"idle" | "done" | "error">("idle");
   let timer: number;
   onSettled(() => () => window.clearTimeout(timer));
@@ -33,11 +30,15 @@ function CopyButton(props: { label: string; text: string }) {
     timer = window.setTimeout(() => setState("idle"), 1600);
   }
   return (
-    <button title={props.label} aria-label={props.label} onClick={copy}>
+    <button
+      title={props.toolbar ? undefined : props.label}
+      aria-label={props.label}
+      onClick={copy}
+    >
       <Show when={state() !== "done"} fallback={<Check />}>
         <svg viewBox="0 0 24 24" aria-hidden="true">
-          <rect x="9" y="9" width="12" height="12" rx="2.5" />
-          <path d="M5.5 15A2.5 2.5 0 0 1 3 12.5v-7A2.5 2.5 0 0 1 5.5 3h7A2.5 2.5 0 0 1 15 5.5" />
+          <rect x="8" y="8" width="14" height="14" rx="2" />
+          <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
         </svg>
       </Show>
       <span role="status" class="bubble-message">
@@ -52,7 +53,11 @@ function CopyButton(props: { label: string; text: string }) {
 }
 
 // The demo only reads its preset sentences using a local system voice.
-function SpeechButton(props: { text: string; lang: string }) {
+export function SpeechButton(props: {
+  text: string;
+  lang: string;
+  toolbar?: boolean;
+}) {
   const [playing, setPlaying] = createSignal(false);
   const [message, setMessage] = createSignal("");
   let timeout: number;
@@ -92,16 +97,22 @@ function SpeechButton(props: { text: string; lang: string }) {
   }
   const label = () => (playing() ? "停止朗读" : "朗读");
   return (
-    <button title={label()} aria-label={label()} onClick={speak}>
+    <button
+      title={props.toolbar ? undefined : label()}
+      aria-label={label()}
+      onClick={speak}
+    >
       <Show
         when={playing()}
         fallback={
           <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M12 4 6.5 8.5H4A1 1 0 0 0 3 9.5v5a1 1 0 0 0 1 1h2.5L12 20Z M17 8a6 6 0 0 1 0 8" />
+            <path d="M11 3 5.5 8H2v8h3.5l5.5 5zM15 8a6 6 0 0 1 0 8M18.5 4.5a11 11 0 0 1 0 15" />
           </svg>
         }
       >
-        <Square />
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="5" y="5" width="14" height="14" rx="2" />
+        </svg>
       </Show>
       <span role="status" class="bubble-message">
         {message()}

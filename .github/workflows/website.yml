@@ -7,6 +7,7 @@ on:
     paths:
       - 'website/**'
       - 'resources/icons/app/**'
+      - 'resources/icons/ui/selection-button.svg'
       - package.json
       - bun.lock
       - '.github/workflows/website.yml'

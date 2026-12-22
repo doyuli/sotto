@@ -331,6 +331,87 @@ header p {
 .page p {
   margin: 6px 0;
 }
+.selection-line {
+  position: relative;
+  width: fit-content;
+}
+.selection-toolbar {
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 12px);
+  transform: translateY(-50%);
+  z-index: 2;
+  display: flex;
+  border-radius: 7px;
+  background: var(--bubble-bg);
+  color: var(--bubble-fg);
+  box-shadow:
+    inset 0 0 0 1px var(--edge),
+    var(--pick-shadow);
+  font:
+    12px/1.5 system-ui,
+    sans-serif;
+}
+@media (max-width: 730px) {
+  .selection-toolbar {
+    top: auto;
+    bottom: calc(100% + 8px);
+    left: 0;
+    transform: none;
+  }
+}
+.selection-toolbar button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 28px;
+  border-radius: 5px;
+  color: inherit;
+}
+.selection-toolbar button:is(:hover, :focus-visible)::before {
+  content: "";
+  position: absolute;
+  inset: 2px 3px;
+  border-radius: 5px;
+  background: var(--bubble-hover-bg);
+}
+.selection-toolbar svg,
+.selection-mark {
+  position: relative;
+  width: 14px;
+  height: 14px;
+  stroke-width: 2;
+}
+.selection-mark {
+  background: currentColor;
+  mask: url("../../../resources/icons/ui/selection-button.svg?inline") center /
+    contain no-repeat;
+}
+.selection-toolbar button:hover::after,
+.selection-toolbar:not(:hover) button:focus-visible::after {
+  content: attr(aria-label);
+}
+.selection-toolbar button::after,
+.selection-toolbar .bubble-message:not(:empty) {
+  position: absolute;
+  top: calc(100% + 5px);
+  bottom: auto;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: var(--bubble-tooltip-bg);
+  color: var(--bubble-tooltip-fg);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.selection-toolbar button:has(.bubble-message:not(:empty))::after {
+  content: none;
+}
+.selection-toolbar:hover button:not(:hover) .bubble-message {
+  visibility: hidden;
+}
 .quote {
   color: var(--selection-fg);
   background: var(--selection-bg);
@@ -338,6 +419,7 @@ header p {
   position: relative;
 }
 .quote svg {
+  pointer-events: none;
   position: absolute;
   right: -15px;
   bottom: -15px;
@@ -928,27 +1010,31 @@ header .icon {
 .repo svg {
   width: 15px;
 }
-#pick {
+.demo-undo {
   position: absolute;
-  left: 17%;
-  top: 58%;
-  display: flex;
+  right: 18px;
+  bottom: 18px;
+  z-index: 3;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  background: var(--surface-bg);
-  color: var(--text);
+  gap: 5px;
+  min-height: 32px;
+  padding: 0 11px;
+  font-size: 13px;
+  color: var(--bubble-fg);
+  background: var(--bubble-bg);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
   box-shadow: var(--pick-shadow);
-  border-radius: 9px;
-  padding: 7px 12px;
-  font-size: 13px;
 }
-#pick img {
-  width: 22px;
+.demo-undo:hover,
+.demo-undo:focus-visible {
+  color: var(--bubble-fg);
+  background: var(--bubble-hover-bg);
 }
-#repeat {
-  font-size: 13px;
-  color: var(--accent-text);
-  margin-left: 10px;
+.demo-undo svg {
+  width: 14px;
+  height: 14px;
 }
 .explain {
   text-align: center;
@@ -1484,10 +1570,6 @@ nav > .actions:last-child {
   .controls button {
     font-size: 12px;
     gap: 5px;
-  }
-  #pick {
-    left: 10%;
-    top: 200px;
   }
   .explain {
     max-width: 95%;
