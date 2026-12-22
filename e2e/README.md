@@ -21,6 +21,7 @@ On each platform, use a disposable rich-text document and a read-only page.
 5. On Windows, click **复制** and immediately select another phrase. Repeat with two toolbars of equal width that show different actions. The first click must never act on the second selection. Check **粘贴** in an IA2 editor without a UIA text pattern, then repeat after moving the selection to another occurrence of the same word.
 6. On macOS, start **翻译并替换** in an editor that uses simulated paste. While it is pending, select a different phrase and click **粘贴**. Check that only the intended selection changes, the original clipboard survives and the next paste responds normally.
 7. Enable only **翻译并替换** and **粘贴**. Select read-only text and check that no empty toolbar appears. Enable **朗读**, start playback and quit Sotto while speech is active. Verify the app exits promptly.
+8. In a disposable Sublime Text file on each platform, enable **粘贴** and **翻译并替换**. Select a word using the Copy fallback and verify both actions appear. Paste once and compare with the current system clipboard, which may contain the selection after an ownerless copy on Windows. Verify no extra Copy occurs on click. Repeat with a different selection for translation replacement and verify one undo restores the original.
 
 ## Remote desktop selection
 

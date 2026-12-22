@@ -68,6 +68,15 @@ func checkClipboardBackup(ctx context.Context, protect bool, stage string, backu
 	return nil
 }
 
+// ClipboardRestoreState also applies to copies that yielded no usable text.
+type ClipboardRestoreState uint8
+
+const (
+	ClipboardRestoreOK      ClipboardRestoreState = iota // Unchanged or restored.
+	ClipboardRestoreSkipped                              // The source application's copy remains intact.
+	ClipboardRestoreFailed                               // A write-back may have left partial data.
+)
+
 var errRestoreSkipped = errors.New("clipboard restoration skipped")
 
 // A failed write-back does not invalidate text already read from a stable copy.
@@ -79,8 +88,11 @@ func finishClipboardCopy(ctx context.Context, text string, restoreErr error) (Se
 	if errors.Is(restoreErr, ErrSourceChanged) {
 		return Selection{}, restoreErr
 	}
-	sel := Selection{Text: text, Via: "clipboard", ClipboardNotRestored: restoreErr != nil}
-	if restoreErr != nil && restoreErr != errRestoreSkipped {
+	sel := Selection{Text: text, Via: "clipboard"}
+	if restoreErr == errRestoreSkipped {
+		sel.ClipboardRestore = ClipboardRestoreSkipped
+	} else if restoreErr != nil {
+		sel.ClipboardRestore = ClipboardRestoreFailed
 		logSelection(ctx, "clipboard restore incomplete: %v", restoreErr)
 		if text == "" {
 			return sel, fmt.Errorf("%w: restore clipboard: %w", ErrNoSelection, restoreErr)

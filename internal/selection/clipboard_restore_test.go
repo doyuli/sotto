@@ -120,19 +120,19 @@ func TestFinishClipboardCopy(t *testing.T) {
 	for _, tc := range []struct {
 		name, text          string
 		restoreErr, wantErr error
+		wantRestore         ClipboardRestoreState
 	}{
-		{"ordinary copy", "selected", nil, nil},
-		{"skipped restoration", "selected", errRestoreSkipped, nil},
-		{"empty without restoration", "", errRestoreSkipped, ErrNoSelection},
-		{"write failed after reading", "selected", writeFailure, nil},
-		{"empty copy", "", nil, ErrNoSelection},
-		{"empty and write failed", "", writeFailure, writeFailure},
-		{"source changed", "stale", ErrSourceChanged, ErrSourceChanged},
+		{"ordinary copy", "selected", nil, nil, ClipboardRestoreOK},
+		{"skipped restoration", "selected", errRestoreSkipped, nil, ClipboardRestoreSkipped},
+		{"empty without restoration", "", errRestoreSkipped, ErrNoSelection, ClipboardRestoreSkipped},
+		{"write failed after reading", "selected", writeFailure, nil, ClipboardRestoreFailed},
+		{"empty copy", "", nil, ErrNoSelection, ClipboardRestoreOK},
+		{"empty and write failed", "", writeFailure, writeFailure, ClipboardRestoreFailed},
+		{"source changed", "stale", ErrSourceChanged, ErrSourceChanged, ClipboardRestoreOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := finishClipboardCopy(t.Context(), tc.text, tc.restoreErr)
-			wantWarning := tc.restoreErr != nil && !errors.Is(tc.restoreErr, ErrSourceChanged)
-			if !errors.Is(err, tc.wantErr) || got.ClipboardNotRestored != wantWarning ||
+			if !errors.Is(err, tc.wantErr) || got.ClipboardRestore != tc.wantRestore ||
 				(err != nil && got.Text != "") || (err == nil && (got.Text != tc.text || got.Via != "clipboard")) {
 				t.Errorf("selection=%+v err=%v", got, err)
 			}

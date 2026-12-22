@@ -319,3 +319,53 @@ func TestMacPointerHitTestBudget(t *testing.T) {
 		})
 	})
 }
+
+func TestMacToolbarCustomEditor(t *testing.T) {
+	// Custom editors used to lose both actions when AX omitted editability.
+	if err := loadAX(); err != nil {
+		t.Fatal(err)
+	}
+	if err := loadAXReplacement(); err != nil {
+		t.Fatal(err)
+	}
+	attribute, settable := axAttribute, axIsSettable
+	t.Cleanup(func() { axAttribute, axIsSettable = attribute, settable })
+	for _, tc := range []struct {
+		role           string
+		editableCode   int32
+		writable, want bool
+	}{
+		{"AXGroup", axAttributeUnsupported, false, true},
+		{"AXTextArea", axNoValue, false, true},
+		{"AXTextArea", 0, false, false},
+		{"AXGroup", axCannotComplete, false, false},
+		{"AXStaticText", axAttributeUnsupported, false, false},
+		{"AXWebArea", axAttributeUnsupported, false, false},
+		{"AXWebArea", axAttributeUnsupported, true, true},
+		{"AXButton", axAttributeUnsupported, false, false},
+	} {
+		axAttribute = func(_ uintptr, key objc.ID, value *uintptr) int32 {
+			switch macnative.GoString(key) {
+			case "AXEditable":
+				if tc.editableCode != 0 {
+					return tc.editableCode
+				}
+				*value = cfRetainAX(uintptr(macnative.Class("NSNumber").Send(macnative.Sel("numberWithBool:"), false)))
+			case "AXRole":
+				*value = cfRetainAX(uintptr(macnative.String(tc.role)))
+			default:
+				return axAttributeUnsupported
+			}
+			return 0
+		}
+		axIsSettable = func(_ uintptr, _ objc.ID, writable *bool) int32 {
+			*writable = tc.writable
+			return 0
+		}
+		macnative.Pool(func() {
+			if macToolbarEditable(1) != tc.want {
+				t.Errorf("unexpected edit actions for %+v", tc)
+			}
+		})
+	}
+}

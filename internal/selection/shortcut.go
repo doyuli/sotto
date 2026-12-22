@@ -9,7 +9,8 @@ func (s Selection) CanEdit() bool {
 }
 
 func (s Selection) CanPaste() bool {
-	return s.CanEdit() && !s.ClipboardNotRestored
+	// Explicit Paste uses the current clipboard, including an intact ownerless copy.
+	return s.CanEdit() && s.ClipboardRestore != ClipboardRestoreFailed
 }
 
 // runClipboardShortcut leaves format negotiation and clipboard ownership to the

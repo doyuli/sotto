@@ -54,9 +54,8 @@ type Selection struct {
 	Rect    Rect
 	HasRect bool
 	// Via is the path that produced it: "uia", "edit", "msaa", "ax", "clipboard", or "stdin".
-	Via string
-	// ClipboardNotRestored records a skipped or incomplete write-back, even for a non-text copy.
-	ClipboardNotRestored  bool
+	Via                   string
+	ClipboardRestore      ClipboardRestoreState
 	CopyUnavailable       bool // The source has no safe native copy shortcut.
 	Replacement           *Replacement
 	surface               selectionSurface

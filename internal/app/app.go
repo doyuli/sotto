@@ -486,7 +486,7 @@ func selectionContent(sel selection.Selection, err error, minimal bool, services
 	if status.Message != "" {
 		text = ""
 	}
-	if sel.ClipboardNotRestored && !minimal {
+	if sel.ClipboardRestore != selection.ClipboardRestoreOK && !minimal {
 		// Keep the reason translation stopped alongside the clipboard notice.
 		if status.Message != "" {
 			status.Message += "\n"

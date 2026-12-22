@@ -105,6 +105,12 @@ func (e winEdit) editStyle() (style uintptr, enabled, known bool) {
 const editStylePassword = 0x0020
 const editStyleReadOnly = 0x0800
 
+// Unknown control styles are common in custom editors that support Ctrl+V.
+func (e winEdit) editBlocked() bool {
+	style, enabled, known := e.editStyle()
+	return known && (!enabled || style&(editStyleReadOnly|editStylePassword) != 0)
+}
+
 func (e winEdit) style() (uintptr, bool) {
 	style, enabled, known := e.editStyle()
 	unicode, _, _ := procEditWindowUnicode.Call(e.control)
@@ -190,10 +196,7 @@ func (e winEdit) readReplacementRange(ctx context.Context) (editSelection, []uin
 }
 
 func (e winEdit) replacement(ctx context.Context, original Selection, native editSelection) *Replacement {
-	if e.thread == 0 || original.Text == "" || original.uiaReplacementBlocked {
-		return nil
-	}
-	if style, enabled, known := e.editStyle(); known && (!enabled || style&(editStyleReadOnly|editStylePassword) != 0) {
+	if e.thread == 0 || original.Text == "" || original.uiaReplacementBlocked || e.editBlocked() {
 		return nil
 	}
 	if native.text == "" {
@@ -224,7 +227,7 @@ func (e winEdit) replacement(ctx context.Context, original Selection, native edi
 					return ErrSourceChanged
 				}
 			}
-			if style, enabled, known := e.editStyle(); known && (!enabled || style&(editStyleReadOnly|editStylePassword) != 0) {
+			if e.editBlocked() {
 				return ErrSourceChanged
 			}
 			if sameWindowsText(native.text, original.Text) {

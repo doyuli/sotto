@@ -71,7 +71,7 @@ func TestSelectionButtonDropsTextFromCanceledRead(t *testing.T) {
 func TestSelectionButtonUsesTheConfirmedTextWhileItIsCurrent(t *testing.T) {
 	// The click reuses the selection already read before the button was shown.
 	watch := &selectionButtonWatch{}
-	want := selection.Selection{Text: "selected editor text", Via: "clipboard", ClipboardNotRestored: true, Replacement: &selection.Replacement{}}
+	want := selection.Selection{Text: "selected editor text", Via: "clipboard", ClipboardRestore: selection.ClipboardRestoreSkipped, Replacement: &selection.Replacement{}}
 	defer want.Replacement.Close()
 	var sourceErr error
 	grab := watch.confirmedSelection(1, want, func(context.Context) error { return sourceErr }).grab
@@ -266,7 +266,12 @@ func TestSelectionToolbarClick(t *testing.T) {
 	if got := visibleSelectionActions(cfg, sel); !slices.Equal(got, []string{"paste", "copy", "translateReplace", "translate"}) {
 		t.Fatal(got)
 	}
-	sel.ClipboardNotRestored = true
+	// An ownerless copy leaves a usable clipboard. An incomplete write may not.
+	sel.ClipboardRestore = selection.ClipboardRestoreSkipped
+	if !slices.Contains(visibleSelectionActions(cfg, sel), "paste") {
+		t.Fatal("paste hidden after a skipped restore")
+	}
+	sel.ClipboardRestore = selection.ClipboardRestoreFailed
 	if slices.Contains(visibleSelectionActions(cfg, sel), "paste") {
 		t.Fatal("paste offered with a failed clipboard restore")
 	}

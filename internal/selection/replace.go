@@ -250,19 +250,20 @@ func windowsCopyBackup(original, copied string, owned bool, sequence uint32, sna
 	return current, nil
 }
 
-// UIA reports a missing text pattern when the editor only supports IA2.
-// Recheck that same IA2 selection, but never simulate Copy over the payload.
+// Recheck the native selection when available. A clipboard-only editor
+// can handle Ctrl+V in the pinned control without copying over the payload.
 func validateWindowsShortcut(ctx context.Context, original, current Selection, readErr error, readMSAA func(context.Context) (Selection, error)) error {
 	// A generic UIA miss can also mean that there is no focused element.
 	missingPattern := readErr == errUIAPatternMissing || readErr == errUIAEmpty
-	if readErr != nil && !(original.Via == "msaa" && missingPattern) {
+	clipboardOnly := original.Via == "clipboard" && original.uiaLocation.editor == "" && original.uiaOrigin == nil
+	if readErr != nil && !(missingPattern && (original.Via == "msaa" || clipboardOnly)) {
 		return readErr
 	}
 	needsCopy, err := verifyWindowsPasteSelection(ctx, original, current, readMSAA)
 	if err != nil {
 		return err
 	}
-	if needsCopy {
+	if needsCopy && !clipboardOnly {
 		return ErrSourceChanged
 	}
 	return nil

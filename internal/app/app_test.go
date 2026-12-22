@@ -365,9 +365,9 @@ func TestSelectionFeedbackByMode(t *testing.T) {
 	const skipped = "为保留剪贴板内容，已跳过本次划词"
 	const warning = "剪贴板未能完整还原，粘贴时请留意内容"
 	const noSelection = "请先选中文字再试"
-	current := selection.Selection{Text: "word", ClipboardNotRestored: true}
+	current := selection.Selection{Text: "word", ClipboardRestore: selection.ClipboardRestoreFailed}
 	empty := selection.Selection{}
-	unrestored := selection.Selection{ClipboardNotRestored: true}
+	unrestored := selection.Selection{ClipboardRestore: selection.ClipboardRestoreFailed}
 	for _, tc := range []struct {
 		name                  string
 		sel                   selection.Selection
@@ -377,6 +377,7 @@ func TestSelectionFeedbackByMode(t *testing.T) {
 		wantScreenshot        bool
 	}{
 		{"bubble continues", current, nil, false, "word", warning, false},
+		{"skipped restoration", selection.Selection{Text: "word", ClipboardRestore: selection.ClipboardRestoreSkipped}, nil, false, "word", warning, false},
 		{"minimal continues", current, nil, true, "word", "", false},
 		{"bubble blocked", empty, selection.ErrClipboardCopySkipped, false, "", skipped, true},
 		{"minimal blocked", empty, selection.ErrClipboardCopySkipped, true, "", skipped, false},
@@ -392,7 +393,7 @@ func TestSelectionFeedbackByMode(t *testing.T) {
 		{"empty unrestored copy", unrestored, selection.ErrNoSelection, false, "", noSelection + "\n" + warning, false},
 		{"unrestored with read error", unrestored, errors.New("read failed"), false, "", "未能读取选中的文字\n" + warning, true},
 		{"minimal empty copy", unrestored, selection.ErrNoSelection, true, "", noSelection, false},
-		{"oversized unrestored copy", selection.Selection{Text: strings.Repeat("字", translate.MaxInputRunes+1), ClipboardNotRestored: true}, nil, false, "", translate.UserMessage(translate.ErrInputLimit) + "\n" + warning, false},
+		{"oversized unrestored copy", selection.Selection{Text: strings.Repeat("字", translate.MaxInputRunes+1), ClipboardRestore: selection.ClipboardRestoreFailed}, nil, false, "", translate.UserMessage(translate.ErrInputLimit) + "\n" + warning, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			text, status := selectionContent(tc.sel, tc.err, tc.minimal, nil)

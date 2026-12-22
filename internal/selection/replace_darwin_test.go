@@ -129,3 +129,20 @@ func TestMacAutomaticClipboardReplacement(t *testing.T) {
 		}
 	}
 }
+
+func TestMacWindowOnlyEditor(t *testing.T) {
+	// A delayed translation used to accept a new control in the same window
+	// even though the toolbar's Paste would have rejected it.
+	ctx := WithAutomaticReplacement(t.Context())
+	target := macReplacementTarget{window: 1, copied: true}
+	if !target.matchesFocus(ctx, 0, axNoValue) || !target.matchesFocus(ctx, 0, axAttributeUnsupported) {
+		t.Fatal("window-only editor lost its paste target")
+	}
+	if target.matchesFocus(ctx, 2, 0) || target.matchesFocus(ctx, 0, axCannotComplete) {
+		t.Fatal("accepted a new focus or a timeout")
+	}
+	target.focus = 2
+	if target.matchesFocus(ctx, 0, axNoValue) {
+		t.Fatal("lost the original focus")
+	}
+}

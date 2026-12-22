@@ -49,14 +49,12 @@ func (target *macReplacementTarget) validatePaste(ctx context.Context, source ma
 			err = readErr
 			return
 		}
-		needsCopy, confirmErr := current.confirm(ctx, original, target.span, target.copied)
-		if confirmErr != nil {
-			err = confirmErr
+		if node == 0 && target.window == 0 || node != 0 && !macToolbarEditable(node) {
+			err = ErrSourceChanged
 			return
 		}
-		if needsCopy || node == 0 || target.focus == 0 {
-			err = ErrSourceChanged
-		}
+		// Paste must never issue another Copy over the user's clipboard.
+		_, err = current.confirm(ctx, original, target.span, target.copied)
 	})
 	return err
 }

@@ -473,22 +473,52 @@ func TestToolbarPasteIA2Fallback(t *testing.T) {
 	if err := validateWindowsShortcut(ctx, original, Selection{}, errUIAPatternMissing, read); !errors.Is(err, ErrSourceChanged) {
 		t.Fatal("accepted a moved IA2 selection")
 	}
-	if err := validateWindowsShortcut(ctx, Selection{Via: "clipboard", Text: "word"}, Selection{}, nil, nil); !errors.Is(err, ErrSourceChanged) {
-		t.Fatal("allowed copy-based recheck to overwrite paste data")
+}
+
+func TestToolbarPasteClipboardEditor(t *testing.T) {
+	// Sublime may expose neither a native range nor a clipboard owner.
+	ctx := WithAutomaticReplacement(t.Context())
+	original := Selection{Text: "word", Via: "clipboard"}
+	for _, readErr := range []error{nil, errUIAPatternMissing, errUIAEmpty} {
+		if err := validateWindowsShortcut(ctx, original, Selection{}, readErr, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, readErr := range []error{errUIAMiss, errUIATimeout, ErrProtectedSelection, ErrSourceChanged} {
+		if err := validateWindowsShortcut(ctx, original, Selection{}, readErr, nil); !errors.Is(err, readErr) {
+			t.Fatalf("ignored %v", readErr)
+		}
+	}
+	for _, current := range []Selection{{Text: "different"}, {uiaReplacementBlocked: true}} {
+		if err := validateWindowsShortcut(ctx, original, current, nil, nil); !errors.Is(err, ErrSourceChanged) {
+			t.Fatal("accepted conflicting selection evidence")
+		}
+	}
+	// UIA can publish the existence of a range before its location arrives.
+	original.uiaOrigin = make(chan uiaLocation, 1)
+	if err := validateWindowsShortcut(ctx, original, Selection{}, nil, nil); !errors.Is(err, ErrSourceChanged) {
+		t.Fatal("treated a pending native range as a clipboard-only selection")
+	}
+	original.uiaOrigin = nil
+	original.uiaLocation.editor = "editor"
+	if err := validateWindowsShortcut(ctx, original, Selection{}, nil, nil); !errors.Is(err, ErrSourceChanged) {
+		t.Fatal("lost the original native range")
 	}
 }
 
 func TestToolbarClipboardDispatch(t *testing.T) {
 	// Focus can change while a native provider is verifying the range.
 	for _, tc := range []struct {
-		name                                           string
-		paste, changed, unrestored, readOnly, canceled bool
-		wantErr                                        error
+		name                               string
+		paste, changed, readOnly, canceled bool
+		restore                            ClipboardRestoreState
+		wantErr                            error
 	}{
 		{name: "copy", readOnly: true},
 		{name: "paste", paste: true},
 		{name: "focus changed", paste: true, changed: true, wantErr: ErrSourceChanged},
-		{name: "unsafe paste", paste: true, unrestored: true, wantErr: ErrPasteUnavailable},
+		{name: "ownerless copy", paste: true, restore: ClipboardRestoreSkipped},
+		{name: "unsafe paste", paste: true, restore: ClipboardRestoreFailed, wantErr: ErrPasteUnavailable},
 		{name: "read-only", paste: true, readOnly: true, wantErr: ErrPasteUnavailable},
 		{name: "canceled", paste: true, canceled: true, wantErr: context.Canceled},
 	} {
@@ -497,7 +527,7 @@ func TestToolbarClipboardDispatch(t *testing.T) {
 			defer cancel()
 			changed := false
 			sent, released := 0, 0
-			sel := Selection{ClipboardNotRestored: tc.unrestored, Replacement: &Replacement{
+			sel := Selection{ClipboardRestore: tc.restore, Replacement: &Replacement{
 				readOnly: tc.readOnly,
 				validatePaste: func(context.Context) error {
 					changed = tc.changed
