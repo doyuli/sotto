@@ -133,10 +133,46 @@ func OCR() recognition.Provider {
 - [CredentialField](../internal/service/credentials.go) is required by default. For an optional field see [Azure](../internal/providers/azure/provider.go) and its `region` header. Declare the field, read its local name and test both values. No key constant or backup branch is required.
 - Keep the stable keyring name `<instance ID>-<field>`. `Service.Definition` returns local names. `config.TranslationDefinition(id)` binds them for the editor. OCR uses `OCRService.CredentialName`. Never rename fields without migration or choose ambiguous suffixes on repeatable providers. Ordinary credentials belong only in the system keyring.
 - The common lifecycle supplies forms, save, enable, delete or reset, credential enumeration, conflict detection, backup, recovery and rollback. A template may be unconfigured. A restored account with missing credentials remains editable. Saving an OCR account requires all mandatory settings and credentials to be complete. Enabling requires a usable account. Probes can target disabled services. A new account must not inherit detached keys.
-- Settings-only exports omit keyring entries. They include URLs and prompts, so never put credentials in either. Exporting keyring values requires encryption. Restore compares whole accounts including addresses, prefers complete accounts, asks about conflicting peers, rechecks pending choices, takes an encrypted local snapshot and clears omitted fields on replacement. The conflict dialog shows names. The separate sending preview warns about destinations. Editing an active OCR endpoint in Settings requires explicit reactivation. A [restore](../internal/app/backup_services.go) can select a complete online account when the backup explicitly selects it. A list-only restore cannot redirect an active engine to a different endpoint.
+- Settings-only exports omit keyring entries. They include URLs and prompts, so never put credentials in either. Exporting keyring values requires encryption. See [Backup and restore decisions](#backup-and-restore-decisions) for merge rules.
 - Portable backups require usable destinations for configured services. An untouched built-in template can omit a required URL. The local undo snapshot can preserve a missing required address with no fallback, or a vision draft without a model or address. This lets a restore repair an incomplete account. Both formats validate service identities, explicit addresses and prompt modes.
 - Unknown services retain only safe identity and name data. Discard opaque JSON, skip credential enumeration and exclude unsupported rows from execution and missing-credential prompts. New option types, identity rules, native engines, lifecycle policies or special operations such as DeepL usage and Magpie discovery may require explicit changes to storage, validation, scheduling and UI.
 - This is a compiled-in Go extension point. Scoped inputs do not sandbox code. Untrusted plugins would need process isolation, permissions and a versioned storage and execution contract.
+
+## Backup and restore decisions
+
+A file restore applies only [selected sections present in the backup](../internal/config/backup_sections.go). Imported preferences take precedence. Open at login and history settings stay local. When the file includes hotkeys, **保留本机快捷键** defaults to off on the same platform and on across platforms.
+
+### Which account wins?
+
+[Merge translation and online OCR lists](../internal/app/backup_services.go) by service instance ID within each list. Keep backup order even when the local account wins, then append local-only entries in their original order.
+
+Check each side independently using its own settings and credentials. A [translator](../internal/config/services.go) must be supported and pass endpoint validation. An [OCR account](../internal/config/ocr.go) must pass service validation, including any required model. Both need nonblank values for every [required credential](../internal/service/credentials.go). Optional fields, activation and live connection tests do not determine completeness. A settings-only backup can therefore contain a complete account if the service requires no credentials.
+
+For built-in translation services with account settings, handle untouched templates first. A backup template without credentials or without a valid destination leaves the local entry alone. If absent locally, it stays a template. A local template without credentials counts as absent when importing an account.
+
+| Local account | Backup account | Decision |
+| --- | --- | --- |
+| Absent | Present | Add the backup account, even if incomplete |
+| Present | Absent | Keep local |
+| Same settings and credentials | Same account | No conflict. Apply a translation enable/disable change automatically if that is the only change |
+| Complete | Incomplete | Keep local automatically |
+| Incomplete | Complete | Replace local automatically |
+| Complete | Complete, different | Ask |
+| Incomplete | Incomplete, different | Ask |
+
+An imported incomplete translator stays disabled. Supported incomplete accounts remain editable. Even a model change or an optional credential difference can trigger a conflict when both sides have equal completeness.
+
+The [conflict dialog](../internal/app/backup.go) lists names and applies one choice to all conflicts. **保留本机** keeps those local accounts, **覆盖服务** takes those backup accounts, and **取消恢复** cancels the entire restore. Automatic decisions stand for either of the first two choices. If local settings or credentials change while the dialog is open, restart the restore.
+
+Keep the endpoint, model, prompts and credentials together. When adding or replacing an account, clear every credential the backup omits, including optional fields and leftover keys for a previously removed ID. This prevents sending a local key to an imported address.
+
+### OCR destination and undo
+
+The sending preview shows destinations. Editing an active OCR endpoint in Settings requires reactivation. A backup can explicitly select a complete online account. If the local account wins for that ID and its provider or address differs, keep the previous engine selection. A service list alone cannot redirect an active online engine. Fall back to the local default if a list-only restore changes its destination or the selected online account is incomplete.
+
+Before writing changes, [save an encrypted local snapshot](../internal/app/backup.go). Abort if credentials cannot be read or the snapshot cannot be saved. A no-op leaves the previous snapshot intact. **还原自动备份** restores all backed-up sections and credentials from the latest snapshot without merging. It removes services added since the snapshot and clears their keys, restoring any previously detached credentials recorded there. Open at login and history settings still stay local.
+
+See the [restore regression tests](../internal/app/backup_test.go) and [desktop checklist](../e2e/README.md#settings-backup-and-restore).
 
 ## Test ownership
 
