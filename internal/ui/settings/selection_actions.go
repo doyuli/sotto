@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/config"
+	"sotto/internal/design"
 	"sotto/internal/ui/shared"
 )
 
@@ -49,7 +50,7 @@ func (v *View) renderSelectionActions(c *ui.Context, p settingsPalette, sel conf
 				}
 				grip.Children(func() {
 					ui.Text(key, "⠿").FontSize(14).TextColor(p.muted)
-					ui.Icon(key, tool.Icon).Size(15, 15).TextColor(p.fg)
+					ui.Icon(key, tool.Icon).Size(design.ActionIconSize, design.ActionIconSize).TextColor(p.fg)
 					ui.Text(key, tool.Label).FontSize(13).TextColor(p.fg)
 				})
 				on := a.Enabled
