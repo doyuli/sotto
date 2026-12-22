@@ -107,6 +107,7 @@ func TestSelectionToolbarActions(t *testing.T) {
 func TestSelectionAppPicker(t *testing.T) {
 	// A file can also be in the running list. Search should retain selections across both sources.
 	cfg := config.Default()
+	firstLoad := make(chan struct{})
 	loaded := make(chan struct{}, 8)
 	v := NewView(TabSelection, cfg, Actions{
 		Invalidate:   func() { loaded <- struct{}{} },
@@ -115,6 +116,7 @@ func TestSelectionAppPicker(t *testing.T) {
 			if files {
 				return []config.SelectionApp{{ID: "editor.exe", Name: "Editor"}, {ID: "com.example.notes", Name: "Notes"}}, nil
 			}
+			<-firstLoad
 			return []config.SelectionApp{{ID: "Editor.exe", Name: "Editor"}, {ID: "browser.exe", Name: "Browser"}}, nil
 		},
 	})
@@ -131,8 +133,19 @@ func TestSelectionAppPicker(t *testing.T) {
 			t.Fatal("picker did not refresh")
 		}
 	}
-	click("添加应用")
+	// The first open must show the result on the loader's redraw without another click.
+	settingsClick(t, tt, "添加应用")
+	loading, visible := tt.Access("从文件选择…")
+	close(firstLoad)
+	if !visible || !loading.Disabled {
+		t.Fatal("picker did not open in the loading state")
+	}
 	wait()
+	if browser, ok := tt.Access("Browser"); !ok || browser.Disabled {
+		t.Fatal("first load did not show a selectable application")
+	}
+	click("搜索应用")
+	tt.Type("BROW")
 	click("Browser")
 	click("取消")
 	if _, ok := tt.Find("移除Browser"); ok {
@@ -140,6 +153,9 @@ func TestSelectionAppPicker(t *testing.T) {
 	}
 	click("添加应用")
 	wait()
+	if _, ok := tt.Find("Editor"); !ok {
+		t.Fatal("reopened picker retained the previous search")
+	}
 	if output := os.Getenv("SOTTO_SETTINGS_PREVIEW"); output != "" {
 		if err := os.MkdirAll(output, 0755); err != nil {
 			t.Fatal(err)

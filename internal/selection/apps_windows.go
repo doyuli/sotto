@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"unsafe"
 
@@ -24,6 +25,10 @@ var collectVisiblePID = windows.NewCallback(func(hwnd windows.HWND, pids *map[ui
 
 func RunningExecutables() ([]string, error) {
 	pids := map[uint32]bool{}
+	// EnumWindows retains the original address across callbacks that can grow the Go stack.
+	var pin runtime.Pinner
+	pin.Pin(&pids)
+	defer pin.Unpin()
 	if err := windows.EnumWindows(collectVisiblePID, unsafe.Pointer(&pids)); err != nil {
 		return nil, fmt.Errorf("enumerate windows: %w", err)
 	}

@@ -68,6 +68,7 @@ func (v *View) renderAppFilter(c *ui.Context, p settingsPalette, s config.Select
 type appPicker struct {
 	apps     []config.SelectionApp
 	selected map[string]bool
+	query    string
 	busy     bool
 	problem  string
 }
@@ -148,9 +149,8 @@ func (v *View) renderAppPicker(c *ui.Context, p settingsPalette) {
 
 	renderServiceDialog(c.Key("app-picker"), p, "选择应用", false, closePicker, func(_, h float32) {
 		settingsTitle(c, p, "添加应用", 16)
-		query := ui.Local(c.Root(), d, func() string { return "" })
-		settingsTextInput(c.Key("search"), query).FillWidth().Label("搜索应用").Placeholder("搜索应用名称或标识").AutoFocus()
-		term := strings.ToLower(strings.TrimSpace(*query))
+		settingsTextInput(c.Key("search"), &d.query).FillWidth().Label("搜索应用").Placeholder("搜索应用名称或标识").AutoFocus()
+		term := strings.ToLower(strings.TrimSpace(d.query))
 		count := 0
 		ui.Scroll(c.Key("apps")).FillWidth().Height(min(float32(260), max(float32(72), h-205))).Children(func() {
 			ui.Column(c).FillWidth().Gap(4).Children(func() {
