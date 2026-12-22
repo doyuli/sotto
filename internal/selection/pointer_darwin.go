@@ -43,6 +43,9 @@ func WatchSelectionPointer(receive func(SelectionPointer)) (func(), error) {
 				pointer.Kind = SelectionPointerUp
 			}
 		}
+		if kind == rightDown {
+			pointer.Kind = SelectionPointerContext
+		}
 		receive(pointer)
 	}
 	global, err := macnative.Monitor(mask, false, observe)

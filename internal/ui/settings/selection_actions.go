@@ -10,6 +10,27 @@ import (
 	"sotto/internal/ui/shared"
 )
 
+func (v *View) renderSelection(c *ui.Context, p settingsPalette) {
+	v.mu.Lock()
+	cfg := v.settings
+	v.mu.Unlock()
+	renderSettingsHeading(c, p, "划词辅助", "", settingsPageTitleSize)
+	renderSettingsSection(c, p, "划词工具栏", "", func() {
+		renderSwitchRow(c, p, "划词后显示工具栏", "用鼠标选中文字后，在选区附近显示快捷操作", "切换划词工具栏", cfg.Selection.ShowButton, cfg.Selection.ShowButton, false, func(on bool) {
+			v.changeSetting(func(next *config.Settings) { next.Selection.ShowButton = on })
+		})
+		if cfg.Selection.ShowButton {
+			v.renderSelectionActions(c.Key("selection-actions"), p, cfg.Selection)
+		}
+	})
+	v.renderAppFilter(c, p, cfg.Selection.AppFilter)
+	renderSettingsSection(c, p, "取词保护", "", func() {
+		renderSwitchRow(c, p, "取词时保护剪贴板", "需要模拟复制时，若无法备份剪贴板，将跳过本次取词", "切换取词剪贴板保护", cfg.Selection.ProtectClipboard, false, false, func(on bool) {
+			v.changeSetting(func(next *config.Settings) { next.Selection.ProtectClipboard = on })
+		})
+	})
+}
+
 type selectionDrag string
 
 func (v *View) renderSelectionActions(c *ui.Context, p settingsPalette, sel config.SelectionSettings) {
@@ -69,7 +90,6 @@ func (v *View) renderSelectionActions(c *ui.Context, p settingsPalette, sel conf
 			})
 		}
 	})
-	ui.Box(c).FillWidth().Height(1).Background(p.border)
 }
 
 func selectionActionIndex(actions []config.SelectionAction, id string) int {

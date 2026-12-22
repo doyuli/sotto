@@ -29,6 +29,7 @@ const (
 	SelectionPointerCancel SelectionPointerKind = iota
 	SelectionPointerDown
 	SelectionPointerUp
+	SelectionPointerContext
 	SelectionPointerSourceChanged
 )
 
@@ -168,6 +169,6 @@ func Prepare(shortcut string, protectClipboard bool) func(context.Context) (Sele
 
 // PreparePassive never prompts for permission or simulates copy in known
 // remote desktop clients. Keep the release point in native screen coordinates.
-func PreparePassive(protectClipboard bool, down, up SelectionPointer) (read func(context.Context) (Selection, error), check func(context.Context) error) {
-	return prepare("", protectClipboard, &pointerGesture{downCursor: down.cursor, upCursor: up.cursor, release: up.Point})
+func PreparePassive(protectClipboard bool, down, up SelectionPointer, allowApp func(string) bool) (read func(context.Context) (Selection, error), check func(context.Context) error) {
+	return prepare("", protectClipboard, &pointerGesture{allowApp: allowApp, downCursor: down.cursor, upCursor: up.cursor, release: up.Point})
 }

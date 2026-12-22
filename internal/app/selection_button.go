@@ -15,6 +15,7 @@ import (
 	"sotto/internal/design"
 	"sotto/internal/platform"
 	"sotto/internal/selection"
+	"sotto/internal/ui/settings"
 	"sotto/internal/ui/shared"
 )
 
@@ -196,7 +197,16 @@ func (a *application) handleSelectionPointer(watch *selectionButtonWatch, event 
 	// original release point for native hit testing on mixed-DPI displays.
 	down, release := b.gesture.down, event.SelectionPointer
 	event.Point = selection.SelectionPointerScreenPoint(event.Point)
-	if b.win != nil && b.win.IsVisible() && selectionButtonContains(b.win.Bounds(), event.Point) {
+	inside := b.win != nil && b.win.IsVisible() && selectionButtonContains(b.win.Bounds(), event.Point)
+	if event.Kind == selection.SelectionPointerContext {
+		if inside && b.pending != nil && event.version == watch.version.Load() {
+			a.selectionMenu(b.pending.source)
+		} else {
+			b.resetGesture()
+		}
+		return
+	}
+	if inside {
 		return
 	}
 	if event.Kind == selection.SelectionPointerDown {
@@ -211,7 +221,11 @@ func (a *application) handleSelectionPointer(watch *selectionButtonWatch, event 
 	ctx, cancel := context.WithDeadline(context.Background(), event.At.Add(selectionReadTimeout))
 	b.cancel = cancel
 	cfg := a.settings()
-	read, checkSource := selection.PreparePassive(cfg.Selection.ProtectClipboard, down, release)
+	var source string
+	read, checkSource := selection.PreparePassive(cfg.Selection.ProtectClipboard, down, release, func(id string) bool {
+		source = id
+		return cfg.Selection.AppFilter.AllowsApp(id)
+	})
 	switch {
 	case cfg.Selection.Enabled(config.SelectReplace) || cfg.Selection.Enabled(config.SelectPaste):
 		ctx = selection.WithToolbarReplacement(ctx)
@@ -226,7 +240,9 @@ func (a *application) handleSelectionPointer(watch *selectionButtonWatch, event 
 		}
 		mygo.RunOnMain(func() {
 			if b.watch == watch && !a.isQuitting() && checkSource(ctx) == nil && event.version == watch.version.Load() {
-				a.showSelectionButton(event.Point, watch.confirmedSelection(event.version, sel, checkSource), visibleSelectionActions(cfg.Selection, sel))
+				pending := watch.confirmedSelection(event.version, sel, checkSource)
+				pending.source = source
+				a.showSelectionButton(event.Point, pending, visibleSelectionActions(cfg.Selection, sel))
 				sel.Replacement = nil
 			}
 		})
@@ -266,7 +282,24 @@ func readSelectionForButton(ctx context.Context, read func(context.Context) (sel
 	return sel, true
 }
 
+func (a *application) selectionMenu(id string) {
+	b := &a.selectionButton
+	var items []*mygo.MenuItem
+	if id != "" {
+		app := config.SelectionApp{ID: id, Name: selectionAppName(id)}
+		items = append(items, &mygo.MenuItem{Label: "在 " + app.Name + " 中停用划词", Click: func(*mygo.MenuItem, *mygo.Window) {
+			if !a.isQuitting() {
+				a.settingsController().DisableSelectionApp(app)
+			}
+		}})
+	}
+	items = append(items, &mygo.MenuItem{Label: "划词辅助设置…", Click: func(*mygo.MenuItem, *mygo.Window) { a.showSettingsWindow(nil, settings.TabSelection) }})
+	mygo.NewMenu(items).Popup(b.win)
+	b.dismiss()
+}
+
 type confirmedButtonSelection struct {
+	source    string
 	selection selection.Selection
 	check     func(context.Context) error
 }

@@ -340,6 +340,8 @@ func dispatchSelectionPointer(message uintptr, mouse *msllHookStruct) {
 		}
 		event := SelectionPointer{At: time.Now(), Point: mygo.Point{X: int(mouse.X), Y: int(mouse.Y)}}
 		switch message {
+		case wmRButtonDown:
+			event.Kind = SelectionPointerContext
 		case wmLButtonDown:
 			event.Kind = SelectionPointerDown
 		case wmLButtonUp:

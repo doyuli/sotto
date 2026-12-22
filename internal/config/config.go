@@ -365,9 +365,10 @@ type AppearanceSettings struct {
 }
 
 type SelectionSettings struct {
-	Actions          []SelectionAction `json:"actions"`
-	ShowButton       bool              `json:"showButton"`
-	ProtectClipboard bool              `json:"protectClipboard"`
+	AppFilter        SelectionAppFilter `json:"appFilter"`
+	Actions          []SelectionAction  `json:"actions"`
+	ShowButton       bool               `json:"showButton"`
+	ProtectClipboard bool               `json:"protectClipboard"`
 }
 
 const (
@@ -420,7 +421,7 @@ func (s *TranslationSettings) SetMinimal(enabled bool) {
 
 // Clone isolates editable slices from other snapshots.
 func (s Settings) Clone() Settings {
-	s.Selection.Actions = slices.Clone(s.Selection.Actions)
+	s.Selection = s.Selection.Clone()
 	s.Services = s.Services.Clone()
 	s.OCR.Services = slices.Clone(s.OCR.Services)
 	s.Translation.CopyFormats = slices.Clone(s.Translation.CopyFormats)
@@ -456,7 +457,7 @@ func Default() Settings {
 	}
 	return Settings{
 		SchemaVersion: schemaVersion,
-		Selection:     SelectionSettings{Actions: defaultSelectionActions()},
+		Selection:     SelectionSettings{Actions: defaultSelectionActions(), AppFilter: SelectionAppFilter{Mode: FilterExclude}},
 		App:           AppSettings{TrayClickAction: TrayActionPanel},
 		Appearance:    AppearanceSettings{Theme: ThemeSystem, BodyFontSize: DefaultBodyFontSize},
 		OCR:           OCRSettings{Engine: ocrEngineFor(runtime.GOOS, "")},

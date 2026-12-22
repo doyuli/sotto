@@ -33,6 +33,7 @@ type DeeplUsage struct {
 }
 
 type Actions struct {
+	SelectionApps          func(bool) ([]config.SelectionApp, error)
 	GetSettings            func() config.Settings
 	SaveSettings           func(config.Settings) error
 	SaveMinimalTranslation func(bool) error
@@ -120,6 +121,7 @@ type View struct {
 	mu      sync.Mutex
 	actions Actions
 
+	picker           *appPicker
 	activeTab        Tab
 	settings         config.Settings
 	pendingWrites    int
@@ -262,6 +264,9 @@ func (v *View) SetActiveTab(tab Tab) {
 	if tab != v.activeTab && ((v.addingMode && v.addingService != "") || (v.ocrEditor != nil && v.ocrEditor.edit.Service.ID != "")) {
 		v.mu.Unlock()
 		return
+	}
+	if tab != TabSelection {
+		v.picker = nil
 	}
 	if tab != TabHotkeys {
 		v.hotkeyListening = ""
@@ -553,6 +558,7 @@ func (v *View) DetachWindow() {
 	v.mu.Lock()
 	v.windowGeneration++
 	v.windowAttached = false
+	v.picker = nil
 	v.ocrIssues = nil
 	v.editingGlobal = false
 	v.cancelBackupLocked()

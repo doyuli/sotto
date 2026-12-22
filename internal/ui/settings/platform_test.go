@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -87,7 +88,7 @@ func TestSettingsPlatformPreferencesPreview(t *testing.T) {
 	if err := os.MkdirAll(output, 0755); err != nil {
 		t.Fatal(err)
 	}
-	for _, tab := range []Tab{TabGeneral, TabBehavior, TabOCR, TabText} {
+	for _, tab := range []Tab{TabGeneral, TabBehavior, TabSelection, TabOCR, TabText} {
 		for _, dark := range []bool{false, true} {
 			for _, width := range []int{820, 980} {
 				name := fmt.Sprintf("%s-%d-dark-%t", tab, width, dark)
@@ -111,6 +112,23 @@ func TestSettingsPlatformPreferencesPreview(t *testing.T) {
 					tt.SetDark(dark)
 					tt.Frame()
 					writeSettingsPreview(t, tt, filepath.Join(output, name+".png"))
+					if tab == TabSelection {
+						cfg := config.Default()
+						cfg.Selection.ShowButton = width == 980
+						cfg.Selection.AppFilter.Exclude = []config.SelectionApp{
+							{ID: "com.microsoft.VSCode", Name: "Visual Studio Code"},
+							{ID: "com.tencent.xinWeChat", Name: "微信"},
+							{ID: "com.figma.Desktop", Name: "Figma"},
+							{ID: "com.apple.Terminal", Name: "终端"},
+							{ID: "com.google.Chrome", Name: "Google Chrome"},
+							{ID: "com.apple.Preview", Name: "预览"},
+						}
+						v.ApplyExternalSettings(cfg)
+						tt.Frame()
+						tt.Advance(time.Second)
+						tt.Frame()
+						writeSettingsPreview(t, tt, filepath.Join(output, name+"-apps.png"))
+					}
 					if tab == TabOCR {
 						// Exercise both platform layouts regardless of the host running the preview.
 						cfg := config.Default()

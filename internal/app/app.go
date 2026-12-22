@@ -900,6 +900,7 @@ func (a *application) settingsController() *settings.View {
 	actions := settings.Actions{
 		GetSettings:            svc.Get,
 		SaveSettings:           svc.Set,
+		SelectionApps:          a.selectionApps,
 		SaveMinimalTranslation: a.setMinimalTranslation,
 		SaveBodyFontSize:       a.setBodyFontSize,
 		SaveGlobalInstructions: svc.SaveGlobalTranslationInstructions,

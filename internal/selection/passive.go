@@ -10,6 +10,7 @@ import (
 // The button is offered only after reading text. A mouse gesture alone
 // doesn't authorize a copy in a drawing surface or an object selection.
 type pointerGesture struct {
+	allowApp             func(string) bool
 	downCursor, upCursor uintptr
 	release              mygo.Point
 }
@@ -83,12 +84,16 @@ func (g *pointerGesture) sourcePolicy(ctx context.Context, lookup func() string)
 	if g == nil {
 		return explicitSelection, nil
 	}
-	policy := policyForApp(lookup())
+	id := lookup()
+	policy := policyForApp(id)
 	if err := ctx.Err(); err != nil {
 		return normalSelection, err
 	}
 	if policy == skipScreenshots {
 		logSelection(ctx, "passive=skipped reason=screenshot_app")
+		return policy, ErrNoSelection
+	}
+	if g.allowApp != nil && !g.allowApp(id) {
 		return policy, ErrNoSelection
 	}
 	return policy, nil

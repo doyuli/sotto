@@ -93,7 +93,7 @@ You can change or clear each global shortcut in **Settings → Shortcuts**. **Tr
 | Translation History | `Ctrl + Alt + H` | `⌥ Option + H` | Toggle Translation History to search, copy, or retranslate with another service |
 
 - Select text before using **Translate and Replace** and keep it selected until replacement finishes. Some editors copy the current line when nothing is selected. If Sotto relies on simulated copy, it may translate that line and insert the result at the cursor.
-- Selection toolbar — Enable it under **Settings → Translation Behavior** and drag actions to reorder them. Translate and Translate & Replace are selected by default. You can also enable Read Aloud, Copy and Paste. Copy and Paste use the source app’s shortcuts. Replacement and paste appear only for editable selections.
+- Selection toolbar — Enable it under **Settings → Selection Assistance** and drag actions to reorder them. Translate and Translate & Replace are selected by default. You can also enable Read Aloud, Copy and Paste. Copy and Paste use the source app’s shortcuts. Replacement and paste appear only for editable selections. Exclude apps or enable the toolbar only in selected apps. Right-click the toolbar to disable it for the current app. Manual shortcuts remain available.
 - Bubble Window: Automatically hides on blur, or click the pin icon to keep it visible; press `Esc` to close.
 - Minimal Overlay: Drag anywhere to move, scroll smoothly through long results, and press `Esc` or right-click to dismiss—or enable auto-hide on blur in Settings.
 
@@ -102,7 +102,7 @@ You can change or clear each global shortcut in **Settings → Shortcuts**. **Tr
 1. Download `Sotto.pbar` for SnipDo (Windows) or `Sotto.popclipextz` for PopClip (macOS) from [Sotto Releases](https://github.com/doyuli/sotto/releases/latest). Double-click to install and enable the extension.
 2. Select text and click **Sotto** in the toolbar. Sotto starts if needed and shows your preferred bubble or minimal overlay. The extension can’t replace the selected text.
 
-If the toolbars overlap, turn off Sotto’s selection toolbar in **Settings → Translation Behavior**.
+If the toolbars overlap, turn off Sotto’s selection toolbar in **Settings → Selection Assistance**.
 
 ## Back up and restore settings
 

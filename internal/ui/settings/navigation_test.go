@@ -45,7 +45,7 @@ func TestPreferencesKeepScrollPerPage(t *testing.T) {
 func TestSettingsSwitchRowSavesOnce(t *testing.T) {
 	// Extending the pointer target must not double-commit clicks on the switch.
 	var got []bool
-	v := NewView(TabBehavior, config.Default(), Actions{SaveSettings: func(cfg config.Settings) error {
+	v := NewView(TabSelection, config.Default(), Actions{SaveSettings: func(cfg config.Settings) error {
 		got = append(got, cfg.Selection.ShowButton)
 		return nil
 	}})

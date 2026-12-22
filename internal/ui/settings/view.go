@@ -9,12 +9,13 @@ import (
 type Tab string
 
 const (
-	TabGeneral  Tab = "general"
-	TabBehavior Tab = "behavior"
-	TabServices Tab = "services"
-	TabOCR      Tab = "ocr"
-	TabHotkeys  Tab = "hotkeys"
-	TabText     Tab = "text"
+	TabGeneral   Tab = "general"
+	TabSelection Tab = "selection"
+	TabBehavior  Tab = "behavior"
+	TabServices  Tab = "services"
+	TabOCR       Tab = "ocr"
+	TabHotkeys   Tab = "hotkeys"
+	TabText      Tab = "text"
 )
 
 type settingsNavItem struct {
@@ -25,6 +26,7 @@ type settingsNavItem struct {
 var settingsNavItems = []settingsNavItem{
 	{id: TabGeneral, label: "通用"},
 	{id: TabBehavior, label: "翻译行为"},
+	{id: TabSelection, label: "划词辅助"},
 	{id: TabServices, label: "翻译服务"},
 	{id: TabOCR, label: "文字识别"},
 	{id: TabHotkeys, label: "快捷键"},
@@ -74,6 +76,8 @@ func (v *View) render(c *ui.Context, goos string) {
 						switch active {
 						case TabGeneral:
 							v.renderGeneral(c, p)
+						case TabSelection:
+							v.renderSelection(c, p)
 						case TabBehavior:
 							v.renderBehavior(c, p)
 						case TabOCR:
@@ -89,6 +93,9 @@ func (v *View) render(c *ui.Context, goos string) {
 		})
 		if active == TabOCR {
 			v.renderOCRDialog(c, p)
+		}
+		if active == TabSelection {
+			v.renderAppPicker(c, p)
 		}
 		v.renderHistoryConfirmation(c, p)
 		v.renderAddServiceDialog(c, p)

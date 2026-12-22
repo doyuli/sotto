@@ -151,7 +151,7 @@ var backupGroups = []struct {
 	scope      config.BackupScope
 	name, help string
 }{
-	{config.BackupPreferences, "应用偏好", "通用设置、翻译行为、文本处理和快捷键"},
+	{config.BackupPreferences, "应用偏好", "通用设置、翻译行为、划词辅助、文本处理和快捷键"},
 	{config.BackupServices, "翻译服务", "服务配置、模型、提示词和排序"},
 	{config.BackupOCR, "文字识别", "识别引擎和在线服务配置"},
 }

@@ -96,9 +96,9 @@ func (v *View) renderHotkeys(c *ui.Context, p settingsPalette) {
 						ui.Text(c, message).FillWidth().FontSize(12).LineHeight(1.6).TextColor(p.error)
 					}
 					if item.id == "selection" && current == "" && (!selectionButton || !translateEnabled) {
-						hint := "可在「翻译行为」中开启「划词后显示工具栏」"
+						hint := "可在「划词辅助」中开启「划词后显示工具栏」"
 						if selectionButton && !translateEnabled {
-							hint = "可在「翻译行为」的划词工具栏中启用「翻译」"
+							hint = "可在「划词辅助」的划词工具栏中启用「翻译」"
 						}
 						ui.Text(c, hint).FillWidth().FontSize(12).LineHeight(1.6).TextColor(p.muted)
 					}

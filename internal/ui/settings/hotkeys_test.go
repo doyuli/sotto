@@ -245,7 +245,7 @@ func TestClearShortcutKeepsBindingOnFailureAndCanBeRecordedAgain(t *testing.T) {
 	if clear, ok := tt.Access(clearButton); !ok || !clear.Disabled {
 		t.Fatal("clear should be disabled for an unbound shortcut")
 	}
-	const hint = "可在「翻译行为」中开启「划词后显示工具栏」"
+	const hint = "可在「划词辅助」中开启「划词后显示工具栏」"
 	if !tt.HasText("未绑定") || !tt.HasText(hint) || v.settings.Hotkeys.Selection != "" {
 		t.Fatal(tt.Texts())
 	}
@@ -604,14 +604,14 @@ func TestUnboundHotkeyWithCopyOnlyToolbar(t *testing.T) {
 	defer v.Dispose()
 	tt := ui.NewTester(v.Render, 780, 600)
 	tt.Frame()
-	const hint = "可在「翻译行为」的划词工具栏中启用「翻译」"
+	const hint = "可在「划词辅助」的划词工具栏中启用「翻译」"
 	if !tt.HasText(hint) {
 		t.Fatal(tt.Texts())
 	}
 	cfg.Selection.ShowButton = false
 	v.ApplyExternalSettings(cfg)
 	tt.Frame()
-	if !tt.HasText("可在「翻译行为」中开启「划词后显示工具栏」") || tt.HasText(hint) {
+	if !tt.HasText("可在「划词辅助」中开启「划词后显示工具栏」") || tt.HasText(hint) {
 		t.Fatal("prompted for a hidden action before enabling the toolbar")
 	}
 	cfg.Selection.ShowButton = true
