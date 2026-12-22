@@ -3,6 +3,7 @@ package selection
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 )
@@ -68,6 +69,69 @@ func TestClipboardSnapshotRequiresSavedDIBBeforeOmittingBitmap(t *testing.T) {
 		}
 		if len(ids) > 1 && ids[1] != 13 && !errors.Is(err, failure) {
 			t.Fatalf("lost image read failure: %v", err)
+		}
+	}
+}
+
+func TestClipboardSnapshotUsesReadableDIBWhenPeerCannotRender(t *testing.T) {
+	// A missing delayed image format used to block replacement even when
+	// the other DIB was readable. Enumeration order depends on the owner.
+	for _, tc := range []struct {
+		name       string
+		unreadable uint16
+		readable   uint16
+	}{
+		{name: "DIBV5", unreadable: cfDIBV5, readable: cfDIB},
+		{name: "DIB", unreadable: cfDIB, readable: cfDIBV5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			unavailable := fmt.Errorf("%w: delayed rendering failed", errClipboardFormatUnavailable)
+			ids := []uint16{cfBitmap, cfDIBV5, cfDIB, 13}
+			snap, err := snapshotClipboardFormats(clipboardFormatsForTest(ids), func(id uint16, _ uintptr) ([]byte, error) {
+				if id == tc.unreadable {
+					return nil, unavailable
+				}
+				return []byte{byte(id), byte(id >> 8), 42}, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(snap.formats) != 2 || snap.formats[0].id != tc.readable || snap.formats[1].id != 13 {
+				t.Fatalf("formats=%v, want text and readable DIB %d", snap.formats, tc.readable)
+			}
+		})
+	}
+
+	for _, ids := range [][]uint16{{cfDIBV5, 13}, {cfDIB, cfDIBV5, 13}, {cfBitmap, cfDIB, cfDIBV5}} {
+		snap, err := snapshotClipboardFormats(clipboardFormatsForTest(ids), func(id uint16, _ uintptr) ([]byte, error) {
+			if id == 13 {
+				return []byte{1}, nil
+			}
+			return nil, errClipboardFormatUnavailable
+		})
+		if snap != nil || !errors.Is(err, errClipboardFormatUnavailable) {
+			t.Fatalf("unreadable image accepted: ids=%v snap=%v err=%v", ids, snap, err)
+		}
+	}
+}
+
+func TestClipboardSnapshotReadableDIBDoesNotMaskOtherFailures(t *testing.T) {
+	for _, tc := range []struct {
+		id      uint16
+		failure error
+	}{
+		{cfDIBV5, errors.New("cannot lock image data")},
+		{13, errClipboardFormatUnavailable},
+		{0xC001, errClipboardFormatUnavailable},
+	} {
+		snap, err := snapshotClipboardFormats(clipboardFormatsForTest([]uint16{cfDIB, tc.id}), func(id uint16, _ uintptr) ([]byte, error) {
+			if id == cfDIB {
+				return []byte{1}, nil
+			}
+			return nil, tc.failure
+		})
+		if snap != nil || !errors.Is(err, tc.failure) {
+			t.Fatalf("format %d: snap=%v err=%v, want %v", tc.id, snap, err, tc.failure)
 		}
 	}
 }

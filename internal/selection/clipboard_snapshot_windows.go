@@ -95,10 +95,18 @@ func clipboardFormatName(id uint16) string {
 	return "unknown"
 }
 
+func clipboardDataError(err error) error {
+	if err == nil || err == syscall.Errno(0) {
+		return errClipboardFormatUnavailable
+	}
+	return fmt.Errorf("GetClipboardData returned no handle: %w", err)
+}
+
 func readClipboardFormat(id uint16, remaining uintptr) ([]byte, error) {
+	procSetLastError.Call(0)
 	h, _, err := procGetClipboardData.Call(uintptr(id))
 	if h == 0 {
-		return nil, clipboardCallError("GetClipboardData returned no handle", err)
+		return nil, clipboardDataError(err)
 	}
 	if id == cfPalette {
 		return readClipboardPalette(h, remaining)

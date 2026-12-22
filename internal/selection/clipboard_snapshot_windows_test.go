@@ -4,9 +4,30 @@ package selection
 
 import (
 	"bytes"
+	"errors"
 	"runtime"
+	"syscall"
 	"testing"
 )
+
+func TestClipboardSnapshotRejectsReportedWin32Errors(t *testing.T) {
+	// A null handle alone cannot distinguish a missing DIB from a system failure.
+	for _, cause := range []error{nil, syscall.Errno(0), syscall.ERROR_ACCESS_DENIED, syscall.Errno(8)} {
+		snap, err := snapshotClipboardFormats(clipboardFormatsForTest([]uint16{cfDIB, cfDIBV5}), func(id uint16, _ uintptr) ([]byte, error) {
+			if id == cfDIB {
+				return []byte{1}, nil
+			}
+			return nil, clipboardDataError(cause)
+		})
+		if cause == nil || cause == syscall.Errno(0) {
+			if err != nil || snap == nil || len(snap.formats) != 1 || snap.formats[0].id != cfDIB {
+				t.Fatalf("missing peer: snap=%v err=%v", snap, err)
+			}
+		} else if snap != nil || !errors.Is(err, cause) {
+			t.Fatalf("lost Win32 error %v: snap=%v err=%v", cause, snap, err)
+		}
+	}
+}
 
 // Exercise GDI handle cloning without replacing the user's clipboard.
 func TestClipboardPaletteHandleRoundTrip(t *testing.T) {

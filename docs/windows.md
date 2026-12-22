@@ -127,6 +127,7 @@ When native reads cannot supply text, Sotto can simulate `Ctrl+C`:
    - Total snapshot budget: 128 MiB (up to 128 MiB for `CF_DIB` and `CF_DIBV5`; non-DIB formats limited to 32 MiB combined).
    - Palettes (`CF_PALETTE`) are backed up via `LOGPALETTE` (`GetObjectW`, `GetPaletteEntries`) and restored with `CreatePalette`.
    - Synthesizable `CF_BITMAP` is omitted during backup only after DIB data is securely captured.
+   - Sotto keeps both `CF_DIB` and `CF_DIBV5` when readable. If `GetClipboardData` returns no handle and reports no Win32 error for one, backup can proceed only if the other was saved. Alpha or color profile data unique to the missing format may be lost. Explicit errors, unreadable private formats, and budget failures still block backup.
    - If a full backup, restoration handles, or a clipboard owner window cannot be prepared, Sotto skips simulated copy when clipboard protection is enabled. By default it still sends the shortcut once. After a sequence change, an ownerless copy can supply stable text while the source remains foreground and input is undisturbed. Automatic restoration requires a matching owner process and sequence. A failed write is logged and the captured selection can still be translated.
 
 ---
