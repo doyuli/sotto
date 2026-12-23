@@ -86,8 +86,7 @@ func prepare(_ string, protectClipboard bool, gesture *pointerGesture) (func(con
 		if sel.Text != "" {
 			sel.SourceAppID = appID
 			if gesture != nil {
-				_, canCopy := copyChordFor(class)
-				sel.CopyUnavailable = !canCopy
+				sel.CopyUnavailable = windowsCopyKey(class) == 0
 			}
 			if capture != nil {
 				sel.Replacement = source.replacement(ctx, sel, native)

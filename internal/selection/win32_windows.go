@@ -53,9 +53,7 @@ var (
 // Virtual-key codes and SendInput constants.
 const (
 	vkControl = 0x11
-	vkC       = 0x43
 	vkV       = 0x56
-	vkInsert  = 0x2D
 
 	inputKeyboard     = 1
 	keyeventfExtended = 0x0001
@@ -82,10 +80,8 @@ type keyboardInput struct {
 
 // Send the entire chord as one batch. Even an incomplete batch may
 // include the key-down, so distinguish it from a rejected dispatch.
-func sendKeys(events ...keyboardInput) (dispatched bool, err error) {
-	if len(events) == 0 {
-		return false, nil
-	}
+func sendClipboardKey(key uint16, marker uintptr) (dispatched bool, err error) {
+	events := clipboardKeyEvents(key, marker, keyDown(vkControl))
 	n, _, _ := procSendInput.Call(uintptr(len(events)), uintptr(unsafe.Pointer(&events[0])), unsafe.Sizeof(events[0]))
 	if n != uintptr(len(events)) {
 		return n != 0, fmt.Errorf("SendInput queued %d of %d events", n, len(events))
@@ -119,47 +115,15 @@ func keyDown(vk uint16) bool {
 	return int16(state) < 0
 }
 
-// copyChord is the key sequence a simulated copy sends. The modifiers go
-// down in order and up in reverse.
-type copyChord struct {
-	modifiers []uint16
-	key       uint16
-}
-
-// copyChordFor picks the copy chord for a window class, and reports whether
-// a simulated copy is safe there at all. Ctrl+C is the copy in almost every
-// app; the classic consoles use Ctrl+Insert. Windows Terminal has no safe
-// chord: its Ctrl+Shift+C copies a selection but, with none, reaches the
-// terminal as Ctrl+C and interrupts the running program. Its UIA answers a
-// selection reliably, so skipping the copy costs nothing.
-func copyChordFor(class string) (copyChord, bool) {
-	switch class {
-	case "ConsoleWindowClass", "mintty": // legacy conhost, Git Bash
-		return copyChord{modifiers: []uint16{vkControl}, key: vkInsert}, true
-	case "CASCADIA_HOSTING_WINDOW_CLASS": // Windows Terminal
-		return copyChord{}, false
-	default:
-		return copyChord{modifiers: []uint16{vkControl}, key: vkC}, true
+func clipboardKeyEvents(key uint16, marker uintptr, ctrlHeld bool) []keyboardInput {
+	// Never release a modifier the user is physically holding.
+	events := make([]keyboardInput, 0, 4)
+	if !ctrlHeld {
+		events = append(events, keyEvent(vkControl, false))
 	}
-}
-
-// sendCopy sends one copy chord.
-func sendCopy(chord copyChord, marker uintptr) bool {
-	_, err := sendKeys(copyKeyEvents(chord, marker, keyDown)...)
-	return err == nil
-}
-
-func copyKeyEvents(chord copyChord, marker uintptr, down func(uint16) bool) []keyboardInput {
-	events := []keyboardInput{}
-	// Do not release a modifier the user is physically holding.
-	for _, mod := range chord.modifiers {
-		if !down(mod) {
-			events = append(events, keyEvent(mod, false))
-		}
-	}
-	events = append(events, keyEvent(chord.key, false), keyEvent(chord.key, true))
-	for i := len(events) - 3; i >= 0; i-- {
-		events = append(events, keyEvent(events[i].WVk, true))
+	events = append(events, keyEvent(key, false), keyEvent(key, true))
+	if !ctrlHeld {
+		events = append(events, keyEvent(vkControl, true))
 	}
 	for i := range events {
 		events[i].Extra = marker
@@ -284,6 +248,9 @@ func prepareClipboardRestore(snap *clipboardSnapshot) (*preparedClipboard, error
 }
 
 func (p *preparedClipboard) free() {
+	if p == nil {
+		return
+	}
 	if p.owner != 0 {
 		procDestroyWindow.Call(p.owner)
 		p.owner = 0

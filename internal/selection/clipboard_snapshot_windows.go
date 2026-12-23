@@ -3,6 +3,7 @@
 package selection
 
 import (
+	"context"
 	"encoding/binary"
 	"fmt"
 	"syscall"
@@ -20,6 +21,26 @@ var (
 	procGetClipboardFormatName = modUser32.NewProc("GetClipboardFormatNameW")
 	procSetLastError           = modKernel32.NewProc("SetLastError")
 )
+
+// A zero expected sequence starts a new transaction. After an ownerless
+// copy, only that exact publication can become the replacement backup.
+func backupWindowsClipboard(ctx context.Context, protect bool, expected uint32) (*preparedClipboard, uint32, error) {
+	snapshot, seq, err := saveClipboard()
+	if !validBackupSequence(expected, seq) {
+		return nil, seq, ErrClipboardVerification
+	}
+	stage := "snapshot"
+	var saved *preparedClipboard
+	if err == nil {
+		stage = "prepare_restore"
+		saved, err = prepareClipboardRestore(snapshot)
+	}
+	if err := checkClipboardBackup(ctx, protect, stage, err); err != nil {
+		saved.free()
+		return nil, seq, err
+	}
+	return saved, seq, nil
+}
 
 // The caller pins the OS thread. Read delayed formats and record the final
 // sequence under one open, before copy can replace any original content.

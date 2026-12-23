@@ -4,18 +4,18 @@ import "context"
 
 func (s Selection) ClipboardShortcut(ctx context.Context, paste bool, check func(context.Context) error) error {
 	hwnd, pid, class := foregroundWindow()
-	chord, ok := copyChordFor(class)
-	if !ok {
+	key := windowsCopyKey(class)
+	if key == 0 {
 		return ErrSourceChanged
 	}
 	if paste {
-		chord = copyChord{modifiers: []uint16{vkControl}, key: vkV}
+		key = vkV
 	}
 	return s.runClipboardShortcut(ctx, paste, check, clipboardSeq, func() (bool, error) {
 		if copyControlsDown(keyDown) || !sameForeground(hwnd, pid) {
 			return false, ErrSourceChanged
 		}
-		return sendKeys(copyKeyEvents(chord, 0, keyDown)...)
+		return sendClipboardKey(key, 0)
 	})
 }
 

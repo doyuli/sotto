@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
-	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -220,32 +219,6 @@ func settleWindowsPaste(ctx context.Context, before, written uint32, writeErr er
 		return written, errors.Join(writeErr, err)
 	}
 	return stable, writeErr
-}
-
-// A fresh, stable copy can confirm the selected text even when the editor
-// publishes no owner HWND. In that case preserve the verified copy itself:
-// its publication cannot authorize rolling back to the pre-copy clipboard.
-func windowsCopyBackup(original, copied string, owned bool, sequence uint32, snapshot func() (*clipboardSnapshot, uint32, error)) (*clipboardSnapshot, error) {
-	if copied == "" {
-		return nil, ErrClipboardVerification
-	}
-	if !sameWindowsText(original, copied) {
-		return nil, ErrSourceChanged
-	}
-	if owned {
-		return nil, nil
-	}
-	if sequence == 0 {
-		return nil, ErrClipboardVerification
-	}
-	current, seq, err := snapshot()
-	if seq != sequence {
-		return nil, ErrClipboardVerification
-	}
-	if err != nil {
-		return nil, fmt.Errorf("preserve verified copy: %w", err)
-	}
-	return current, nil
 }
 
 // Recheck the native selection when available. A clipboard-only editor

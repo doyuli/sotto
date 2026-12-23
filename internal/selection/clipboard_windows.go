@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
-	"time"
 )
 
 func grabClipboard(ctx context.Context) (Selection, error) {
@@ -33,8 +32,8 @@ func (e winEdit) grabClipboard(ctx context.Context, class string, protectClipboa
 	}
 	defer func() { clipboardMu <- struct{}{} }()
 	stage = "check_source"
-	chord, ok := copyChordFor(class)
-	if !ok {
+	key := windowsCopyKey(class)
+	if key == 0 {
 		return Selection{}, ErrNoSelection
 	}
 	stage = "wait_input_release"
@@ -57,25 +56,18 @@ func (e winEdit) grabClipboard(ctx context.Context, class string, protectClipboa
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	stage = "snapshot"
-	saved, before, err := saveClipboard()
-	var prepared *preparedClipboard
-	if err == nil {
-		stage = "prepare_restore"
-		prepared, err = prepareClipboardRestore(saved)
-	}
-	if prepared != nil {
-		defer prepared.free()
-	}
+	prepared, before, backupErr := backupWindowsClipboard(ctx, protectClipboard, 0)
+	defer prepared.free()
 	if !e.current() || clipboardSeq() != before {
 		return Selection{}, fmt.Errorf("clipboard or foreground before copy injection: %w", ErrSourceChanged)
 	}
 	if err := watch.check("preparing to send copy"); err != nil {
 		return Selection{}, err
 	}
-	if err := checkClipboardBackup(ctx, protectClipboard, stage, err); err != nil {
-		return Selection{}, err
+	if backupErr != nil {
+		return Selection{}, backupErr
 	}
-	text, stamp, err := readWindowsCopy(ctx, chord, before, watch, e.current, &stage)
+	text, stamp, err := readWindowsCopy(ctx, key, before, watch, e.current, &stage)
 	if err != nil {
 		return Selection{}, err
 	}
@@ -92,23 +84,23 @@ func (e winEdit) grabClipboard(ctx context.Context, class string, protectClipboa
 
 // The caller holds the clipboard slot and the input watch until any
 // restoration or paste that follows this copy is complete.
-func readWindowsCopy(ctx context.Context, chord copyChord, before uint32, watch *copyInputWatch, sourceValid func() bool, stage *string) (string, windowsCopyStamp, error) {
+func readWindowsCopy(ctx context.Context, key uint16, before uint32, watch *copyInputWatch, sourceValid func() bool, stage *string) (string, windowsCopyStamp, error) {
 	prepare := func() error {
 		if copyControlsDown(keyDown) {
 			return ErrSourceChanged
 		}
-		return ctx.Err()
+		return nil
 	}
-	send := func(keys copyChord) error {
+	send := func(key uint16) error {
 		*stage = "send_copy"
-		if !sendCopy(keys, watch.marker) {
-			return ErrNoSelection
+		if _, err := sendClipboardKey(key, watch.marker); err != nil {
+			return fmt.Errorf("send copy: %w: %w", ErrNoSelection, err)
 		}
 		*stage = "wait_copy"
 		return nil
 	}
 	var stamp windowsCopyStamp
-	_, err := dispatchWindowsCopy(ctx, chord, before, prepare, send, func() (uint32, error) {
+	_, err := dispatchWindowsCopy(ctx, key, before, prepare, send, func() (uint32, error) {
 		if err := watch.check("waiting for copy"); err != nil {
 			return 0, err
 		}
@@ -153,43 +145,4 @@ func readWindowsCopy(ctx context.Context, chord copyChord, before uint32, watch 
 		return "", windowsCopyStamp{}, fmt.Errorf("foreground while reading: %w", ErrSourceChanged)
 	}
 	return text, stamp, nil
-}
-
-func dispatchWindowsCopy(ctx context.Context, chord copyChord, before uint32, prepare func() error, send func(copyChord) error, sample func() (uint32, error)) (uint32, error) {
-	if before == 0 {
-		return 0, ErrClipboardVerification
-	}
-	if err := prepare(); err != nil {
-		return 0, err
-	}
-	if seq, err := sample(); err != nil {
-		return 0, err
-	} else if seq != before {
-		return 0, errors.Join(ErrClipboardVerification, ErrSourceChanged)
-	}
-	first := chord
-	first.key = vkInsert
-	if err := send(first); err != nil {
-		return 0, err
-	}
-	retry := chord.key == vkC
-	retryAt := time.Now().Add(100 * time.Millisecond)
-	return waitForStableCopy(ctx, before, func() (uint32, error) {
-		due := retry && !time.Now().Before(retryAt)
-		if due {
-			if err := prepare(); err != nil {
-				return 0, err
-			}
-		}
-		seq, err := sample()
-		if err != nil || seq != before {
-			retry = false
-			return seq, err
-		}
-		if due {
-			retry = false
-			return seq, send(chord)
-		}
-		return seq, nil
-	})
 }

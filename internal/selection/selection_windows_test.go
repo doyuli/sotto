@@ -3,12 +3,8 @@
 package selection
 
 import (
-	"context"
-	"errors"
 	"os"
 	"testing"
-	"testing/synctest"
-	"time"
 	"unsafe"
 )
 
@@ -37,10 +33,13 @@ func TestKeyboardInputLayout(t *testing.T) {
 
 func TestCopyKeyEventsTagEveryEventAndPreserveHeldModifiers(t *testing.T) {
 	for _, held := range []bool{false, true} {
-		events := copyKeyEvents(copyChord{modifiers: []uint16{vkControl}, key: vkC}, 123, func(uint16) bool { return held })
+		events := clipboardKeyEvents(vkC, 123, held)
 		want := 4
 		if held {
 			want = 2
+		}
+		if !held && (len(events) != 4 || events[0].WVk != vkControl || events[3].WVk != vkControl || events[3].DwFlags != keyeventfKeyUp) {
+			t.Fatal("missing Ctrl down/up around clipboard shortcut")
 		}
 		if len(events) != want {
 			t.Fatalf("got %d events, want %d", len(events), want)
@@ -58,8 +57,7 @@ func TestCopyKeyEventsTagEveryEventAndPreserveHeldModifiers(t *testing.T) {
 
 // Without the extended flag, editors can mistake Insert for a keypad key.
 func TestCopyUsesExtendedInsert(t *testing.T) {
-	chord, _ := copyChordFor("mintty")
-	events := copyKeyEvents(chord, 123, func(uint16) bool { return false })
+	events := clipboardKeyEvents(windowsCopyKey("mintty"), 123, false)
 	if len(events) != 4 || events[1].DwFlags != keyeventfExtended || events[2].DwFlags != keyeventfExtended|keyeventfKeyUp {
 		t.Fatalf("unexpected Insert key events: %+v", events)
 	}
@@ -69,45 +67,6 @@ func TestKeyboardHookLayout(t *testing.T) {
 	var input keyboardHookInput
 	if unsafe.Sizeof(input) != 24 || unsafe.Offsetof(input.extra) != 16 {
 		t.Fatal("KBDLLHOOKSTRUCT layout does not match 64-bit Windows")
-	}
-}
-
-func TestCopyChordFor(t *testing.T) {
-	// Ctrl+C is the copy in nearly every app, but not in a terminal. In
-	// Windows Terminal even Ctrl+Shift+C reaches the shell as an interrupt
-	// when nothing is selected, so there is no safe chord to send.
-	tests := []struct {
-		class string
-		key   uint16
-		mods  []uint16
-		safe  bool
-	}{
-		{"ConsoleWindowClass", vkInsert, []uint16{vkControl}, true},
-		{"mintty", vkInsert, []uint16{vkControl}, true},
-		{"CASCADIA_HOSTING_WINDOW_CLASS", 0, nil, false},
-		{"Chrome_WidgetWin_1", vkC, []uint16{vkControl}, true},
-	}
-	for _, tt := range tests {
-		got, safe := copyChordFor(tt.class)
-		if safe != tt.safe {
-			t.Errorf("copyChordFor(%q) safe = %v, want %v", tt.class, safe, tt.safe)
-		}
-		if !tt.safe {
-			continue
-		}
-		if got.key != tt.key {
-			t.Errorf("copyChordFor(%q).key = 0x%X, want 0x%X", tt.class, got.key, tt.key)
-		}
-		if len(got.modifiers) != len(tt.mods) {
-			t.Errorf("copyChordFor(%q) modifiers = %v, want %v", tt.class, got.modifiers, tt.mods)
-			continue
-		}
-		for i := range tt.mods {
-			if got.modifiers[i] != tt.mods[i] {
-				t.Errorf("copyChordFor(%q) modifiers = %v, want %v", tt.class, got.modifiers, tt.mods)
-				break
-			}
-		}
 	}
 }
 
@@ -142,95 +101,5 @@ func TestUIAParentSearchStopsAtProtectedOrCapturedRange(t *testing.T) {
 	sel.publishUIARange(make(chan Selection, 1))
 	if missingUIARange(sel, nil) {
 		t.Fatal("substituted another provider after starting clipboard copy")
-	}
-}
-
-// Editors that ignore Ctrl+Insert need a second chord, but a pending publication or
-// an interrupted gesture must never cause another copy.
-func TestWindowsCopyFallback(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		class     string
-		publish   time.Duration
-		interrupt error
-		attempts  int
-		wantErr   error
-	}{
-		{"alternate shortcut", "Edit", -1, nil, 2, nil},
-		{"fast copy", "Edit", 0, nil, 1, nil},
-		{"settling at retry", "Edit", 90 * time.Millisecond, nil, 1, nil},
-		{"published at retry", "Edit", 100 * time.Millisecond, nil, 1, nil},
-		{"focus changed", "Edit", -1, ErrSourceChanged, 1, ErrSourceChanged},
-		{"console", "ConsoleWindowClass", -1, nil, 1, context.DeadlineExceeded},
-		{"mintty", "mintty", -1, nil, 1, context.DeadlineExceeded},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				chord, _ := copyChordFor(tc.class)
-				started := time.Now()
-				attempts := 0
-				seq, err := dispatchWindowsCopy(t.Context(), chord, 10, func() error { return nil }, func(keys copyChord) error {
-					attempts++
-					wantKey := uint16(vkInsert)
-					if attempts > 1 {
-						wantKey = vkC
-						if elapsed := time.Since(started); elapsed != 100*time.Millisecond {
-							t.Fatalf("retried after %v", elapsed)
-						}
-					}
-					if keys.key != wantKey || len(keys.modifiers) != 1 || keys.modifiers[0] != vkControl {
-						t.Fatalf("unexpected shortcut on attempt %d: %v", attempts, keys)
-					}
-					return nil
-				}, func() (uint32, error) {
-					if attempts == 0 {
-						return 10, nil
-					}
-					if attempts > 1 || (tc.publish >= 0 && time.Since(started) >= tc.publish) {
-						return 11, nil
-					}
-					return 10, tc.interrupt
-				})
-				if !errors.Is(err, tc.wantErr) || attempts != tc.attempts || (err == nil && seq != 11) {
-					t.Fatalf("attempts=%d sequence=%d err=%v", attempts, seq, err)
-				}
-			})
-		})
-	}
-}
-
-// A copy that completes during the key-state scan must suppress the retry.
-func TestWindowsCopyPreflight(t *testing.T) {
-	for _, tc := range []struct {
-		name       string
-		before     uint32
-		changeAt   int
-		wantCopies int
-		wantErr    error
-	}{
-		{"unknown baseline", 0, 0, 0, ErrClipboardVerification},
-		{"changed before first send", 10, 1, 0, ErrSourceChanged},
-		{"first copy arrived during retry", 10, 2, 1, nil},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				chord, _ := copyChordFor("Edit")
-				current := tc.before
-				checks, sent := 0, 0
-				seq, err := dispatchWindowsCopy(t.Context(), chord, tc.before, func() error {
-					checks++
-					if checks == tc.changeAt {
-						current++
-					}
-					return nil
-				}, func(copyChord) error {
-					sent++
-					return nil
-				}, func() (uint32, error) { return current, nil })
-				if sent != tc.wantCopies || !errors.Is(err, tc.wantErr) || (err == nil && seq != current) {
-					t.Fatalf("sent=%d seq=%d err=%v", sent, seq, err)
-				}
-			})
-		})
 	}
 }

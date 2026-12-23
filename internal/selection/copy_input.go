@@ -138,25 +138,3 @@ func waitForStableCopy(ctx context.Context, before uint32, sample func() (uint32
 		}
 	}
 }
-
-type windowsCopyStamp struct {
-	sequence uint32
-	owner    uintptr
-}
-
-func (stamp windowsCopyStamp) canRestore() bool {
-	return stamp.sequence != 0 && stamp.owner != 0
-}
-
-// A verification copy with different text may be an unrelated background
-// publication. Only the editor itself can authorize rollback in that case.
-func (stamp windowsCopyStamp) canUndoVerification(matched bool, sourcePID, ownerPID uint32) bool {
-	return stamp.canRestore() && (matched || sourcePID != 0 && sourcePID == ownerPID)
-}
-
-func (stamp windowsCopyStamp) verify(sequence uint32, owner uintptr) error {
-	if sequence == 0 || sequence != stamp.sequence || owner != stamp.owner {
-		return ErrClipboardVerification
-	}
-	return nil
-}

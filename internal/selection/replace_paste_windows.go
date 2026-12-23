@@ -50,19 +50,11 @@ func (e winEdit) paste(ctx context.Context, original Selection, text string, pro
 
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	snapshot, before, err := saveClipboard()
-	if before == 0 {
-		return ErrClipboardVerification
-	}
-	saved, err := preparePasteBackup(ctx, protectClipboard, snapshot, err)
+	saved, before, err := backupWindowsClipboard(ctx, protectClipboard, 0)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if saved != nil {
-			saved.free()
-		}
-	}()
+	defer func() { saved.free() }()
 	staged, err := prepareClipboardRestore(&clipboardSnapshot{formats: []clipboardFormat{{id: cfUnicodeText, data: data}}})
 	if err != nil {
 		return fmt.Errorf("prepare clipboard text: %w: %w", errReplacementUnavailable, err)
@@ -100,12 +92,12 @@ func (e winEdit) paste(ctx context.Context, original Selection, text string, pro
 		return nil
 	}
 	if needsCopy {
-		chord, ok := copyChordFor(windowClass(e.window))
-		if !ok {
+		key := windowsCopyKey(windowClass(e.window))
+		if key == 0 {
 			return ErrSourceChanged
 		}
 		var stage string
-		copied, stamp, err := readWindowsCopy(ctx, chord, before, watch, sourceValid, &stage)
+		copied, stamp, err := readWindowsCopy(ctx, key, before, watch, sourceValid, &stage)
 		if err != nil {
 			if !errors.Is(err, ErrSourceChanged) {
 				err = errors.Join(ErrClipboardVerification, err)
@@ -114,25 +106,23 @@ func (e winEdit) paste(ctx context.Context, original Selection, text string, pro
 		}
 		before = stamp.sequence
 		verifyClipboard = stamp.check
-		backup, backupErr := windowsCopyBackup(original.Text, copied, stamp.canRestore(), before, saveClipboard)
+		verifyErr := stamp.verifyText(original.Text, copied)
 		if stamp.canRestore() {
 			restoreGuard = func() bool {
 				if !check() || stamp.check() != nil {
 					return false
 				}
 				_, pid := windowThread(stamp.owner)
-				return stamp.canUndoVerification(backupErr == nil, e.pid, pid)
+				return stamp.canUndoVerification(verifyErr == nil, e.pid, pid)
 			}
-			if backupErr != nil {
-				return fmt.Errorf("verify copied selection: %w", backupErr)
-			}
-		} else {
-			// An ownerless copy supersedes the original backup even when the
-			// verified copy cannot itself be preserved.
-			if saved != nil {
-				saved.free()
-			}
-			saved, err = preparePasteBackup(ctx, protectClipboard, backup, backupErr)
+		}
+		if verifyErr != nil {
+			return fmt.Errorf("verify copied selection: %w", verifyErr)
+		}
+		if !stamp.canRestore() {
+			// The earlier clipboard must never replace an ownerless copy.
+			saved.free()
+			saved, _, err = backupWindowsClipboard(ctx, protectClipboard, before)
 			if err != nil {
 				return err
 			}
@@ -174,10 +164,7 @@ func (e winEdit) paste(ctx context.Context, original Selection, text string, pro
 		return ErrClipboardVerification
 	}
 
-	var dispatchErr error
-	if !sendCopy(copyChord{modifiers: []uint16{vkControl}, key: vkV}, watch.marker) {
-		dispatchErr = fmt.Errorf("paste key batch was not fully queued")
-	}
+	_, dispatchErr := sendClipboardKey(vkV, watch.marker)
 
 	if current.uiaLocation.editor == "" {
 		return awaitPastedText(ctx, dispatchErr, nil)
@@ -192,19 +179,4 @@ func (e winEdit) paste(ctx context.Context, original Selection, text string, pro
 		// at the original start, including when the original came from copy.
 		return err == nil && verifiesWindowsPaste(original, current, text)
 	})
-}
-
-// The translated payload is prepared independently and must always succeed.
-func preparePasteBackup(ctx context.Context, protect bool, snapshot *clipboardSnapshot, err error) (*preparedClipboard, error) {
-	var saved *preparedClipboard
-	if err == nil {
-		saved, err = prepareClipboardRestore(snapshot)
-	}
-	if err := checkClipboardBackup(ctx, protect, "paste", err); err != nil {
-		if saved != nil {
-			saved.free()
-		}
-		return nil, err
-	}
-	return saved, nil
 }

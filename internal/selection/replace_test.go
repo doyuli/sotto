@@ -212,61 +212,6 @@ func TestWindowsPasteKeepsOwnedSequenceForRollback(t *testing.T) {
 	}
 }
 
-func TestWindowsReplacementWithOwnerlessCopy(t *testing.T) {
-	// Sublime can publish the selected text without a clipboard owner HWND.
-	// Only the exact verified publication may be saved for a later restore.
-	saved := &clipboardSnapshot{}
-	unreadable := errors.New("unsupported format")
-	for _, tc := range []struct {
-		name         string
-		text         string
-		owned        bool
-		copySequence uint32
-		saveSequence uint32
-		saveErr      error
-		wantSnapshot bool
-		wantErr      error
-	}{
-		{name: "matching ownerless copy", text: "hello\r\nworld", copySequence: 8, saveSequence: 8, wantSnapshot: true},
-		{name: "editor owns copy", text: "hello\nworld", owned: true, copySequence: 8},
-		{name: "different text", text: "different", copySequence: 8, wantErr: ErrSourceChanged},
-		{name: "unreadable text", copySequence: 8, wantErr: ErrClipboardVerification},
-		{name: "sequence unavailable", text: "hello\nworld", wantErr: ErrClipboardVerification},
-		{name: "newer publication", text: "hello\nworld", copySequence: 8, saveSequence: 9, wantSnapshot: true, wantErr: ErrClipboardVerification},
-		{name: "unreadable formats", text: "hello\nworld", copySequence: 8, saveSequence: 8, saveErr: unreadable, wantSnapshot: true, wantErr: unreadable},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			called := false
-			got, err := windowsCopyBackup("hello\nworld", tc.text, tc.owned, tc.copySequence, func() (*clipboardSnapshot, uint32, error) {
-				called = true
-				return saved, tc.saveSequence, tc.saveErr
-			})
-			if called != tc.wantSnapshot || !errors.Is(err, tc.wantErr) {
-				t.Fatalf("snapshot called=%t, err=%v", called, err)
-			}
-			if !tc.owned {
-				for _, protect := range []bool{false, true} {
-					decision := checkClipboardBackup(t.Context(), protect, "paste", err)
-					if errors.Is(err, unreadable) {
-						if protect != errors.Is(decision, ErrClipboardBackupRequired) || (!protect && decision != nil) {
-							t.Fatal(decision)
-						}
-					} else if !errors.Is(decision, tc.wantErr) {
-						t.Fatalf("protection=%t changed verification result to %v", protect, decision)
-					}
-				}
-			}
-			if tc.wantSnapshot && tc.wantErr == nil {
-				if got != saved {
-					t.Fatal("ownerless paste lost the verified clipboard contents")
-				}
-			} else if got != nil {
-				t.Fatal("unexpected backup")
-			}
-		})
-	}
-}
-
 func TestWindowsPasteCanConfirmWithoutUIARange(t *testing.T) {
 	// A custom editor can accept paste even without a readable UIA range.
 	original := Selection{Text: "original\r\ntext", uiaLocation: uiaLocation{editor: "edit", offset: 12}}
