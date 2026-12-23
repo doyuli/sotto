@@ -7,8 +7,8 @@ import (
 	"github.com/egoist/mygo"
 )
 
-// The button is offered only after reading text. A mouse gesture alone
-// doesn't authorize a copy in a drawing surface or an object selection.
+// A gesture can offer deferred actions in Writer, but never authorizes
+// automatic copy on a drawing surface or an object selection.
 type pointerGesture struct {
 	allowApp             func(string) bool
 	downCursor, upCursor cursorSample
@@ -41,6 +41,7 @@ type selectionPolicy struct {
 	skipReason        string
 	nativeOnlyReason  string
 	allowCustomCursor bool
+	deferCopy         bool
 }
 
 var (
@@ -70,6 +71,8 @@ func policyForApp(id string) selectionPolicy {
 	case "photoshop.exe", "illustrator.exe", "blender.exe", "acad.exe",
 		"com.adobe.photoshop", "com.adobe.illustrator", "org.blenderfoundation.blender":
 		return selectionPolicy{nativeOnlyReason: "design_app"}
+	case "com.kingsoft.wpsoffice.mac":
+		return selectionPolicy{deferCopy: true}
 	case "acrobat.exe", "acrord32.exe", "wps.exe", "cajviewer.exe":
 		return selectionPolicy{allowCustomCursor: true}
 	}
@@ -108,8 +111,7 @@ func (policy selectionPolicy) skipRead(ctx context.Context) bool {
 	return true
 }
 
-// Only these policies can reach copy after a native miss. Avoid probing
-// additional control attributes when an app already forbids automatic copy.
+// Both guarded copy and deferred toolbar actions need to reject objects.
 func (policy selectionPolicy) needsSurface() bool {
 	return !policy.explicit && policy.skipReason == "" && policy.nativeOnlyReason == ""
 }
@@ -141,6 +143,9 @@ func (policy selectionPolicy) copyReason(surface selectionSurface, down, up curs
 	}
 	if policy.nativeOnlyReason != "" {
 		return policy.nativeOnlyReason
+	}
+	if policy.deferCopy {
+		return "deferred"
 	}
 	if surface == surfaceObject {
 		return "object_selection"

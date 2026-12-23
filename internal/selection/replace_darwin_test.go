@@ -146,3 +146,16 @@ func TestMacWindowOnlyEditor(t *testing.T) {
 		t.Fatal("lost the original focus")
 	}
 }
+
+func TestMacToolbarRequiresCapturedWindow(t *testing.T) {
+	// A custom editor can reuse the same focused element across windows.
+	ctx := WithAutomaticReplacement(t.Context())
+	target := macReplacementTarget{toolbar: true, window: 1, focus: 2}
+	if target.matchesWindow(ctx, 0, axNoValue) || target.matchesWindow(ctx, 0, axCannotComplete) {
+		t.Fatal("toolbar accepted a missing window")
+	}
+	target.toolbar = false
+	if !target.matchesWindow(ctx, 0, axNoValue) || target.matchesWindow(ctx, 0, axCannotComplete) {
+		t.Fatal("shortcut lost its focused-element fallback or accepted a timeout")
+	}
+}

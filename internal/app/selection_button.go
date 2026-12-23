@@ -270,7 +270,7 @@ func readSelectionForButton(ctx context.Context, read func(context.Context) (sel
 		sel.Replacement.Close()
 		return selection.Selection{}, false
 	}
-	if selectionText(sel.Text) == "" {
+	if sel.Deferred == nil && selectionText(sel.Text) == "" {
 		sel.Replacement.Close()
 		return selection.Selection{}, false
 	}
@@ -295,6 +295,7 @@ func (a *application) selectionMenu(id string) {
 
 type confirmedButtonSelection struct {
 	selection selection.Selection
+	reading   bool // Only the UI thread starts or completes a speech read.
 	check     func(context.Context) error
 }
 
@@ -313,12 +314,32 @@ func (watch *selectionButtonWatch) confirmedSelection(version uint64, sel select
 }
 
 func (s *confirmedButtonSelection) grab(ctx context.Context) (selection.Selection, error) {
+	if deferred := s.selection.Deferred; deferred != nil {
+		defer s.release()
+		return s.readDeferred(ctx, deferred)
+	}
 	if err := s.check(ctx); err != nil {
 		s.release()
 		return selection.Selection{}, err
 	}
 	sel := s.selection
 	s.selection.Replacement = nil
+	return sel, nil
+}
+
+func (s *confirmedButtonSelection) readDeferred(ctx context.Context, deferred *selection.DeferredSelection) (selection.Selection, error) {
+	if err := s.check(ctx); err != nil {
+		return selection.Selection{}, err
+	}
+	sel, err := deferred.Read(ctx)
+	if err == nil {
+		err = s.check(ctx)
+	}
+	if err != nil {
+		sel.Replacement.Close()
+		return selection.Selection{ClipboardRestore: sel.ClipboardRestore}, err
+	}
+	sel.SourceAppID = s.selection.SourceAppID
 	return sel, nil
 }
 

@@ -48,6 +48,7 @@ type macReplacementTarget struct {
 	readOnly      bool
 	copied        bool
 	toolbar       bool
+	writer        bool
 }
 
 func (target *macReplacementTarget) release() {
@@ -75,19 +76,27 @@ type macAXSelection struct {
 	hasSpan bool
 }
 
+func (current macAXSelection) matchesRange(original axTextRange, requireRange bool) bool {
+	if !current.hasSpan {
+		return !requireRange || original.length == 0
+	}
+	return current.span.length > 0 && (original.length == 0 || current.span == original)
+}
+
 // Missing AX attributes leave the copy path available. A known caret or a
 // changed range is evidence that the original selection should not be edited.
 func (current macAXSelection) confirm(ctx context.Context, original string, span axTextRange, copied bool) (needsCopy bool, err error) {
-	if current.hasSpan && (current.span.length == 0 || span.length > 0 && current.span != span) {
+	if !current.matchesRange(span, automatic(ctx)) {
 		return false, ErrSourceChanged
 	}
-	if automatic(ctx) && (!copied && current.text == "" || span.length > 0 && !current.hasSpan) {
-		return false, ErrSourceChanged
-	}
-	if current.text == "" {
+	return current.confirmText(original, copied || !automatic(ctx))
+}
+
+func (current macAXSelection) confirmText(original string, allowMissing bool) (bool, error) {
+	if current.text == "" && allowMissing {
 		return true, nil
 	}
-	if current.text != original {
+	if current.text == "" || current.text != original {
 		return false, ErrSourceChanged
 	}
 	return false, nil
@@ -99,10 +108,21 @@ func (target *macReplacementTarget) matchesFocus(ctx context.Context, focus uint
 	if focus != 0 && target.focus != 0 {
 		return cfEqualAX(target.focus, focus)
 	}
-	if !automatic(ctx) {
+	if !automatic(ctx) && !target.writer {
 		return true
 	}
 	return focus == 0 && target.focus == 0 && axAttributeMissing(code)
+}
+
+func (target *macReplacementTarget) matchesWindow(ctx context.Context, window uintptr, code int32) bool {
+	if window != 0 {
+		return cfEqualAX(target.window, window)
+	}
+	// Toolbar actions must retain the window identified at capture.
+	if target.writer {
+		return false
+	}
+	return !automatic(ctx) || (!target.toolbar && target.focus != 0 && axAttributeMissing(code))
 }
 
 func (target *macReplacementTarget) readFocus(ctx context.Context, source macSource, app uintptr) (uintptr, error) {
@@ -110,7 +130,7 @@ func (target *macReplacementTarget) readFocus(ctx context.Context, source macSou
 		return 0, err
 	}
 	if app == 0 {
-		if automatic(ctx) && (target.window != 0 || target.focus != 0) {
+		if target.writer || automatic(ctx) && (target.window != 0 || target.focus != 0) {
 			return 0, ErrSourceChanged
 		}
 		return 0, nil
@@ -119,15 +139,13 @@ func (target *macReplacementTarget) readFocus(ctx context.Context, source macSou
 		return 0, err
 	}
 	if target.window != 0 {
-		if window, code := copyAXElementAttribute(app, "AXFocusedWindow"); window != 0 {
-			same := cfEqualAX(target.window, window)
+		window, code := copyAXElementAttribute(app, "AXFocusedWindow")
+		same := target.matchesWindow(ctx, window, code)
+		if window != 0 {
 			cfRelease(window)
-			if !same {
-				return 0, fmt.Errorf("focused window changed: %w", ErrSourceChanged)
-			}
-		} else if automatic(ctx) && (target.focus == 0 || !axAttributeMissing(code)) {
-			// Only the original focus can compensate for a missing window.
-			return 0, ErrSourceChanged
+		}
+		if !same {
+			return 0, fmt.Errorf("focused window changed: %w", ErrSourceChanged)
 		}
 	}
 	focus, code := copyAXElementAttribute(app, "AXFocusedUIElement")
@@ -339,6 +357,11 @@ func macAXRangeMatches(node uintptr, span axTextRange, expected objc.ID, text st
 }
 
 func macAXValueMatches(contents string, span axTextRange, text string) bool {
+	selected, ok := macAXValueRange(contents, span)
+	return ok && selected == text
+}
+
+func macAXValueRange(contents string, span axTextRange) (string, bool) {
 	start, end := -1, span.location+span.length
 	var offset int64
 	for i, r := range contents {
@@ -346,11 +369,17 @@ func macAXValueMatches(contents string, span axTextRange, text string) bool {
 			start = i
 		}
 		if offset >= end {
-			return offset == end && start >= 0 && contents[start:i] == text
+			if offset == end && start >= 0 {
+				return contents[start:i], true
+			}
+			return "", false
 		}
 		offset += int64(utf16.RuneLen(r))
 	}
-	return offset == end && start >= 0 && contents[start:] == text
+	if offset == end && start >= 0 {
+		return contents[start:], true
+	}
+	return "", false
 }
 
 func (target *macReplacementTarget) readSelection(ctx context.Context, source macSource, app uintptr) (macAXSelection, uintptr, error) {
@@ -358,8 +387,8 @@ func (target *macReplacementTarget) readSelection(ctx context.Context, source ma
 	if err != nil {
 		return macAXSelection{}, node, err
 	}
-	// Both Paste and delayed translation must still have an editable target.
-	if target.toolbar && automatic(ctx) && !target.toolbarEditable(node, target.copied) {
+	// Reject a newly read-only target for both Paste and delayed translation.
+	if target.toolbar && automatic(ctx) && !target.toolbarEditable(node) {
 		return macAXSelection{}, node, ErrSourceChanged
 	}
 	if node == 0 {
@@ -372,13 +401,13 @@ func (target *macReplacementTarget) readSelection(ctx context.Context, source ma
 		}
 		selected = ""
 	}
-	value, span := copyAXSelectedRange(node)
+	value, span := copyEditorRange(node, target.writer)
 	if value != 0 {
 		defer cfRelease(value)
 	}
 	// Range-only editors need the same native text probe used at acquisition.
-	if automatic(ctx) && selected == "" && span.length > 0 {
-		selected, err = axTextForSelection(ctx, node, value, span)
+	if (automatic(ctx) || target.writer) && selected == "" && span.length > 0 {
+		selected, err = axTextForSelection(ctx, node, value, span, target.writer)
 		if err != nil {
 			return macAXSelection{}, node, err
 		}

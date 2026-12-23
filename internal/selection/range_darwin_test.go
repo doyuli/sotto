@@ -26,14 +26,14 @@ func TestMacRangeFallback(t *testing.T) {
 	attribute, parameter := axAttribute, axParameter
 	t.Cleanup(func() { axAttribute, axParameter = attribute, parameter })
 	for _, tc := range []struct {
-		name                    string
-		length                  int64
-		text, direct            string
-		move, disappear, secure bool
-		parent, automatic       bool
-		emptyText, noRange      bool
-		want                    string
-		wantErr                 error
+		name, role                string
+		length                    int64
+		text, direct              string
+		move, disappear, secure   bool
+		parent, automatic, writer bool
+		emptyText, noRange        bool
+		want                      string
+		wantErr                   error
 	}{
 		{name: "direct text wins", length: 3, direct: "abc", want: "abc"},
 		{name: "range", length: 3, text: "🙂字", want: "🙂字"},
@@ -44,6 +44,14 @@ func TestMacRangeFallback(t *testing.T) {
 		{name: "parent range unavailable", parent: true, automatic: true, noRange: true, want: "copy"},
 		{name: "parent caret in ordinary translation", parent: true, want: "copy"},
 		{name: "unsupported", length: 3, want: "copy"},
+		// Writer reports an empty split-container range even during a real text drag.
+		{name: "Writer split container", role: "AXSplitGroup", writer: true, automatic: true, want: "copy"},
+		{name: "Writer split container native range", role: "AXSplitGroup", writer: true, length: 3, text: "abc", want: "abc"},
+		{name: "other split container", role: "AXSplitGroup", automatic: true, wantErr: ErrNoSelection},
+		{name: "Writer caret", role: "AXTextArea", writer: true, automatic: true, wantErr: ErrNoSelection},
+		{name: "Writer value", writer: true, length: 3, want: "🙂字"},
+		{name: "Writer moved", writer: true, length: 3, move: true, wantErr: ErrSourceChanged},
+		{name: "Writer partial surrogate", writer: true, length: 1, want: "copy"},
 		{name: "partial", length: 3, text: "🙂", want: "copy"},
 		{name: "moved", length: 3, text: "🙂字", move: true, wantErr: ErrSourceChanged},
 		{name: "moved and partial", length: 3, text: "🙂", move: true, wantErr: ErrSourceChanged},
@@ -56,6 +64,12 @@ func TestMacRangeFallback(t *testing.T) {
 			disappeared := false
 			axAttribute = func(_ uintptr, key objc.ID, value *uintptr) int32 {
 				switch macnative.GoString(key) {
+				case "AXRole":
+					*value = cfRetainAX(uintptr(macnative.String(tc.role)))
+					return 0
+				case "AXValue":
+					*value = cfRetainAX(uintptr(macnative.String("12345🙂字abc")))
+					return 0
 				case "AXSelectedText":
 					if tc.direct != "" || tc.emptyText {
 						*value = cfRetainAX(uintptr(macnative.String(tc.direct)))
@@ -100,12 +114,12 @@ func TestMacRangeFallback(t *testing.T) {
 			if tc.automatic {
 				ctx = WithAutomaticReplacement(ctx)
 			}
-			read := func(ctx context.Context) (Selection, error) {
+			read := func(ctx context.Context, _ *selectionPolicy) (Selection, error) {
 				var sel Selection
 				var err error
 				macnative.Pool(func() {
 					var outcome string
-					sel, err = readAXElementSelection(ctx, 1, &outcome, span)
+					sel, err = readAXElementSelection(ctx, 1, &outcome, span, tc.writer)
 				})
 				if err == errTrySelectionParent {
 					err = ErrNoSelection
@@ -175,7 +189,7 @@ func TestMacPassiveObjectSelection(t *testing.T) {
 			macnative.Pool(func() {
 				var span axTextRange
 				var outcome string
-				_, err := readAXElementSelection(t.Context(), 1, &outcome, &span)
+				_, err := readAXElementSelection(t.Context(), 1, &outcome, &span, false)
 				if err != errTrySelectionParent {
 					t.Fatalf("unexpected text result: %v", err)
 				}
@@ -323,42 +337,36 @@ func TestMacPointerHitTestBudget(t *testing.T) {
 }
 
 func TestMacToolbarCustomEditor(t *testing.T) {
-	// Unknown AX roles used to allow edits everywhere, even on links and PDFs.
+	// Custom editors can report a document or static role while accepting Paste.
 	if err := loadAX(); err != nil {
 		t.Fatal(err)
 	}
 	if err := loadAXReplacement(); err != nil {
 		t.Fatal(err)
 	}
-	attribute, settable, equal := axAttribute, axIsSettable, cfEqualAX
-	t.Cleanup(func() { axAttribute, axIsSettable, cfEqualAX = attribute, settable, equal })
+	attribute, equal := axAttribute, cfEqualAX
+	t.Cleanup(func() { axAttribute, cfEqualAX = attribute, equal })
 	cfEqualAX = func(a, b uintptr) bool { return a == b }
 	for _, tc := range []struct {
-		role, subrole                                              string
-		setterCode                                                 int32
-		readOnly, timeout, writable, copied, differentWindow, want bool
+		role                                                     string
+		readOnly, timeout, disabled, differentWindow, windowOnly bool
+		want                                                     bool
 	}{
-		{role: "AXGroup", subrole: "AXSharedDocumentContainer"},
-		{role: "AXGroup", writable: true, want: true},
-		{role: "AXTextArea", writable: true, want: true},
-		{role: "AXTextArea"},
-		{role: "AXTextArea", setterCode: axAttributeUnsupported, want: true},
-		{role: "AXTextArea", setterCode: axCannotComplete},
-		{role: "AXTextArea", readOnly: true, writable: true},
-		{role: "AXTextField", timeout: true},
-		{role: "AXStaticText"},
-		{role: "AXLink"},
-		{role: "AXWebArea"},
-		{role: "AXWebArea", writable: true, want: true},
-		{role: "AXButton"},
-		{role: "AXCustomView", copied: true, setterCode: axAttributeUnsupported},
-		{copied: true},
-		{role: "AXWindow", subrole: "AXStandardWindow", setterCode: axAttributeUnsupported, copied: true, want: true},
-		{role: "AXWindow", subrole: "AXStandardWindow", setterCode: axAttributeUnsupported},
-		{role: "AXWindow", subrole: "AXStandardWindow", copied: true},
-		{role: "AXWindow", subrole: "AXStandardWindow", setterCode: axAttributeUnsupported, copied: true, readOnly: true},
-		{role: "AXWindow", subrole: "AXStandardWindow", setterCode: axAttributeUnsupported, copied: true, differentWindow: true},
-		{role: "AXWindow", subrole: "AXDialog", setterCode: axAttributeUnsupported, copied: true},
+		{role: "AXGroup", want: true},
+		{role: "AXTextArea", readOnly: true},
+		{role: "AXTextField", timeout: true, want: true},
+		{role: "AXCustomView", want: true},
+		{role: "AXCustomView", readOnly: true},
+		{role: "AXStaticText", want: true},
+		{role: "AXLink", want: true},
+		{role: "AXWebArea", want: true},
+		{role: "AXWebArea", readOnly: true},
+		{want: true},
+		{role: "AXWindow", want: true},
+		{role: "AXWindow", differentWindow: true},
+		{windowOnly: true, want: true},
+		{windowOnly: true, disabled: true},
+		{windowOnly: true, readOnly: true},
 	} {
 		axAttribute = func(_ uintptr, key objc.ID, value *uintptr) int32 {
 			switch macnative.GoString(key) {
@@ -369,29 +377,30 @@ func TestMacToolbarCustomEditor(t *testing.T) {
 				if !tc.readOnly {
 					return axAttributeUnsupported
 				}
-				*value = cfRetainAX(uintptr(macnative.Class("NSNumber").Send(macnative.Sel("numberWithBool:"), false)))
-			case "AXRole":
-				if tc.role == "" {
-					return axNoValue
+			case "AXEnabled":
+				if !tc.disabled {
+					return axAttributeUnsupported
 				}
+			case "AXRole":
 				*value = cfRetainAX(uintptr(macnative.String(tc.role)))
-			case "AXSubrole":
-				*value = cfRetainAX(uintptr(macnative.String(tc.subrole)))
+				return 0
 			default:
 				return axAttributeUnsupported
 			}
+			*value = cfRetainAX(uintptr(macnative.Class("NSNumber").Send(macnative.Sel("numberWithBool:"), false)))
 			return 0
 		}
-		axIsSettable = func(_ uintptr, _ objc.ID, writable *bool) int32 {
-			*writable = tc.writable
-			return tc.setterCode
-		}
 		macnative.Pool(func() {
-			target := macReplacementTarget{window: 1}
+			target := macReplacementTarget{window: 1, focus: 1}
+			if tc.windowOnly {
+				target.focus = 0
+			}
 			if tc.differentWindow {
 				target.window = 2
 			}
-			if target.toolbarEditable(1, tc.copied) != tc.want || target.toolbarEditable(0, tc.copied) {
+			target.readOnly = !target.toolbarEditable(target.focus)
+			sel := Selection{Replacement: target.replacement(macSource{}, "selected")}
+			if sel.CanEdit() != tc.want || sel.CanPaste() != tc.want || (!tc.windowOnly && target.toolbarEditable(0)) {
 				t.Errorf("unexpected edit actions for %+v", tc)
 			}
 		})

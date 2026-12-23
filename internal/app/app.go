@@ -330,8 +330,8 @@ func (a *application) startEntry(action string) {
 	a.startEntryWithSelection(action, nil)
 }
 
-// The selection button and external tools already have the text. Reuse
-// the hotkey's entry task without reading the foreground app a second time.
+// Toolbar and external entries supply their own reader. It can reuse
+// confirmed text or resolve a deferred selection after an explicit click.
 func (a *application) startEntryWithSelection(action string, grab func(context.Context) (selection.Selection, error)) {
 	if a.isQuitting() {
 		return

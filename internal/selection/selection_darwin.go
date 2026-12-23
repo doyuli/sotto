@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"strings"
 	"sync"
 	"time"
 	"unsafe"
@@ -115,46 +116,57 @@ func prepare(shortcut string, protectClipboard bool, gesture *pointerGesture) (f
 		if err != nil {
 			return Selection{}, err
 		}
+		// Writer also needs a pinned source for deferred translation and speech.
 		var target *macReplacementTarget
-		if wantsReplacement(ctx) {
+		if wantsReplacement(ctx) || policy.deferCopy {
 			target = &macReplacementTarget{
 				readOnly: gesture != nil,
 				toolbar:  ctx.Value(replacementKey{}) == toolbarReplacement,
 			}
 		}
 		permission := func() error { return macnative.RequireAccessibility(gesture == nil) }
-		native := func(ctx context.Context) (Selection, error) {
+		native := func(ctx context.Context, policy *selectionPolicy) (Selection, error) {
 			return readAX(ctx, s, target, gesture, policy)
 		}
 		fallback := func(ctx context.Context) (Selection, error) {
-			if automatic(ctx) && target.disabled {
+			if automatic(ctx) && (target.disabled || target.readOnly) {
 				return Selection{}, ErrNoSelection
 			}
 			return copyMacSelection(ctx, s, mainKey, protectClipboard)
 		}
 		sel, err := readMacSelection(ctx, policy, gesture, s.check, permission, native, fallback)
-		if target != nil {
-			if err == nil && sel.Text != "" && !target.disabled {
-				target.copied = sel.Via == "clipboard"
-				sel.Replacement = target.replacement(s, sel.Text)
-			} else {
-				target.release()
-			}
-		}
 		sel.SourceAppID = appID
+		if target == nil {
+			return sel, err
+		}
+		switch {
+		case sel.Deferred != nil && (target.disabled || target.focus == 0 && target.window == 0):
+			target.release()
+			return Selection{}, ErrNoSelection
+		case sel.Deferred != nil:
+			sel.Replacement = target.deferWordSelection(s, sel.Deferred)
+		case err == nil && sel.Text != "" && wantsReplacement(ctx) && !target.disabled:
+			target.copied = sel.Via == "clipboard"
+			sel.Replacement = target.replacement(s, sel.Text)
+		default:
+			target.release()
+		}
 		return sel, err
 	}
 	return read, s.check
 }
 
-func readMacSelection(ctx context.Context, policy selectionPolicy, gesture *pointerGesture, check func(context.Context) error, permission func() error, read, copy func(context.Context) (Selection, error)) (Selection, error) {
+func readMacSelection(ctx context.Context, policy selectionPolicy, gesture *pointerGesture,
+	check func(context.Context) error, permission func() error,
+	read func(context.Context, *selectionPolicy) (Selection, error), copy func(context.Context) (Selection, error),
+) (Selection, error) {
 	if err := check(ctx); err != nil {
 		return Selection{}, err
 	}
 	if err := permission(); err != nil {
 		return Selection{}, err
 	}
-	sel, err := read(ctx)
+	sel, err := read(ctx, &policy)
 	if err == nil && sel.Text != "" {
 		if err := check(ctx); err != nil {
 			sel.Replacement.Close()
@@ -172,6 +184,12 @@ func readMacSelection(ctx context.Context, policy selectionPolicy, gesture *poin
 	if gesture != nil {
 		down, up = gesture.downCursor, gesture.upCursor
 	}
+	// WPS dismisses its floating toolbar on Copy. A text gesture may
+	// offer actions without reading or changing the pasteboard yet.
+	if policy.deferCopy && gesture != nil && macWordGesture(sel.surface, down, up) {
+		logSelection(ctx, "fallback=deferred reason=document")
+		return Selection{Deferred: &DeferredSelection{Read: copy}}, nil
+	}
 	if err := policy.checkCopy(ctx, sel.surface, down, up); err != nil {
 		return Selection{}, err
 	}
@@ -184,7 +202,8 @@ func grabUIA(ctx context.Context) (Selection, error) {
 	if err := macnative.RequireAccessibility(true); err != nil {
 		return Selection{}, err
 	}
-	return readAX(ctx, s, nil, nil, explicitSelection)
+	policy := explicitSelection
+	return readAX(ctx, s, nil, nil, &policy)
 }
 
 func grabClipboard(ctx context.Context) (Selection, error) {
@@ -204,7 +223,7 @@ const (
 
 var axAdmission = make(nativeSlot, 1)
 
-func readAX(ctx context.Context, s macSource, target *macReplacementTarget, passive *pointerGesture, policy selectionPolicy) (sel Selection, err error) {
+func readAX(ctx context.Context, s macSource, target *macReplacementTarget, passive *pointerGesture, policy *selectionPolicy) (sel Selection, err error) {
 	started, outcome, hit := time.Now(), "miss", "focus"
 	defer func() {
 		switch {
@@ -261,11 +280,23 @@ func readAX(ctx context.Context, s macSource, target *macReplacementTarget, pass
 		if err = setAXSelectionTimeout(ctx, app); err != nil {
 			return
 		}
-		focus, _ := copyAXElementAttribute(app, "AXFocusedUIElement")
+		focus, focusCode := copyAXElementAttribute(app, "AXFocusedUIElement")
 		if target != nil {
 			target.window, _ = copyAXElementAttribute(app, "AXFocusedWindow")
+			if policy.deferCopy {
+				if target.window != 0 && setAXSelectionTimeout(ctx, target.window) == nil {
+					policy.deferCopy = macWordDocument(target.window)
+				}
+				target.writer = policy.deferCopy
+			}
 		}
 		if focus == 0 {
+			// Some keyboard-only editors expose a window but no focused child.
+			// Keep the original window pinned for clipboard actions.
+			if target != nil && target.toolbar && target.window != 0 && axAttributeMissing(focusCode) &&
+				setAXSelectionTimeout(ctx, target.window) == nil {
+				target.readOnly = !target.toolbarEditable(0)
+			}
 			err = ErrNoSelection
 			return
 		}
@@ -279,9 +310,9 @@ func readAX(ctx context.Context, s macSource, target *macReplacementTarget, pass
 			target.disabled = known && !enabled
 		}
 		var span axTextRange
-		sel, err = readAXElementSelection(ctx, focus, &outcome, &span)
+		sel, err = readAXElementSelection(ctx, focus, &outcome, &span, policy.deferCopy)
 		// A subsequent clipboard read must not authorize editing a different range.
-		if target != nil && (err == nil || automatic(ctx) || target.toolbar) {
+		if target != nil && (err == nil || automatic(ctx) || target.toolbar || target.writer) {
 			target.span = span
 		}
 		// Ancestor text can be translated but does not identify the focused
@@ -292,12 +323,12 @@ func readAX(ctx context.Context, s macSource, target *macReplacementTarget, pass
 			sel, err = readAXParents(ctx, focus, s.pid, &outcome)
 		}
 		if target != nil && target.toolbar && !target.disabled && ctx.Err() == nil && (focusedText || err == ErrNoSelection) {
-			target.readOnly = !target.toolbarEditable(focus, err == ErrNoSelection)
+			target.readOnly = !target.toolbarEditable(focus)
 		}
 		if err == nil && outcome == "range" {
 			hit = "range"
 		}
-		if policy.needsSurface() && errors.Is(err, ErrNoSelection) && ctx.Err() == nil {
+		if policy.needsSurface() && sel.surface != surfaceCaret && errors.Is(err, ErrNoSelection) && ctx.Err() == nil {
 			sel.surface = macSelectionSurface(ctx, focus, span, hitSurface)
 		}
 	})
@@ -312,7 +343,7 @@ func readAXParents(ctx context.Context, focus uintptr, pid int32, outcome *strin
 	ctx, cancel := context.WithTimeout(ctx, axSelectionTimeout)
 	defer cancel()
 	sel, err := readSelectionParents(ctx, focus, 16, func(ctx context.Context, node uintptr) (Selection, error) {
-		return readAXElementSelection(ctx, node, outcome, nil)
+		return readAXElementSelection(ctx, node, outcome, nil, false)
 	}, func(node uintptr) uintptr {
 		return axSelectionParent(ctx, node, pid)
 	}, cfRelease)
@@ -536,7 +567,7 @@ func axSelectedRange(node uintptr) (axTextRange, bool) {
 	return span, value != 0
 }
 
-func readAXElementSelection(ctx context.Context, node uintptr, outcome *string, span *axTextRange) (Selection, error) {
+func readAXElementSelection(ctx context.Context, node uintptr, outcome *string, span *axTextRange, writer bool) (Selection, error) {
 	if err := ctx.Err(); err != nil {
 		return Selection{}, err
 	}
@@ -554,17 +585,17 @@ func readAXElementSelection(ctx context.Context, node uintptr, outcome *string, 
 		*outcome = "miss"
 		return Selection{}, ErrNoSelection
 	}
-	value, r := copyAXSelectedRange(node)
+	value, r := copyEditorRange(node, writer)
 	if value != 0 {
 		defer cfRelease(value)
 	}
 	// A parent can report a caret even though only focus can supply the edit range.
-	if automatic(ctx) && value != 0 && r.length == 0 {
+	if (automatic(ctx) || (writer && text == "")) && value != 0 && r.length == 0 {
 		return Selection{surface: surfaceCaret}, ErrNoSelection
 	}
 	if text == "" && r.length > 0 {
 		var err error
-		text, err = axTextForSelection(ctx, node, value, r)
+		text, err = axTextForSelection(ctx, node, value, r, writer)
 		if err != nil {
 			return Selection{}, err
 		}
@@ -594,7 +625,7 @@ func readAXElementSelection(ctx context.Context, node uintptr, outcome *string, 
 
 // AXStringForRange reads the requested offsets even if they are no longer
 // selected. Check for a changed range before accepting text or trying copy.
-func axTextForSelection(ctx context.Context, node, span uintptr, expected axTextRange) (string, error) {
+func axTextForSelection(ctx context.Context, node, span uintptr, expected axTextRange, writer bool) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -606,16 +637,23 @@ func axTextForSelection(ctx context.Context, node, span uintptr, expected axText
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
+	var text string
+	if code == 0 && value != 0 && cfTypeID(value) == cfStringID() {
+		text = macnative.GoString(objc.ID(value))
+	} else if writer && axAttributeMissing(code) {
+		// Writer can expose the backing string without AXStringForRange.
+		if contents, code := axStringAttribute(node, "AXValue"); code == 0 {
+			// Do not retain the document in the selection or translation history.
+			selected, _ := macAXValueRange(contents, expected)
+			text = strings.Clone(selected)
+		}
+	}
 	current, ok := axSelectedRange(node)
 	// Losing a previously observed range cannot authorize copying the
 	// newly focused element, even when the PID has not changed.
 	if !ok || current != expected {
 		return "", ErrSourceChanged
 	}
-	if code != 0 || value == 0 || cfTypeID(value) != cfStringID() {
-		return "", nil
-	}
-	text := macnative.GoString(objc.ID(value))
 	if int64(utf16Length(text)) != expected.length {
 		return "", nil
 	}
@@ -698,40 +736,23 @@ func WindowOwnsForeground(handle uintptr) bool {
 	return owns
 }
 
-// A successful Copy proves that text is readable, not that it can be edited.
-func (target *macReplacementTarget) toolbarEditable(focus uintptr, copyFallback bool) bool {
+// Like Windows UIA, only an explicit read-only result rules out editing.
+// Neither the role nor a missing AX setter tells us whether Paste works.
+func (target *macReplacementTarget) toolbarEditable(focus uintptr) bool {
 	if focus == 0 {
-		return false
-	}
-	if editable, code := macAXBoolean(focus, "AXEditable"); code == 0 {
-		return editable
-	} else if !axAttributeMissing(code) {
-		return false
-	}
-	role, code := axStringAttribute(focus, "AXRole")
-	if code != 0 || role == "" || macControlSurface(role) == surfaceObject {
-		return false
-	}
-	if role == "AXStaticText" || role == "AXLink" || loadAXReplacement() != nil {
-		return false
-	}
-	// A read-only textarea can have the same role as an editable one.
-	var writable bool
-	if code := axIsSettable(focus, macnative.String("AXSelectedText"), &writable); code == 0 {
-		return writable
-	} else if !axAttributeMissing(code) {
-		return false
-	}
-	switch role {
-	case "AXTextField", "AXTextArea", "AXComboBox":
-		return true
-	case "AXWindow":
-		// Some custom editors expose only the window and rely on keyboard Copy.
-		if !copyFallback || target.window == 0 || !cfEqualAX(target.window, focus) {
+		if target.focus != 0 || target.window == 0 {
 			return false
 		}
-		subrole, code := axStringAttribute(focus, "AXSubrole")
-		return code == 0 && subrole == "AXStandardWindow"
+		focus = target.window
+		if enabled, known := macAXEnabled(focus); known && !enabled {
+			return false
+		}
+	} else if role, _ := axStringAttribute(focus, "AXRole"); role == "AXWindow" {
+		// A window standing in for a control must be the captured window.
+		if target.window == 0 || loadAXReplacement() != nil || !cfEqualAX(target.window, focus) {
+			return false
+		}
 	}
-	return false
+	editable, code := macAXBoolean(focus, "AXEditable")
+	return code != 0 || editable
 }

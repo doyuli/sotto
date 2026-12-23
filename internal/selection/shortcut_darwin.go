@@ -39,10 +39,20 @@ func (s Selection) ClipboardShortcut(ctx context.Context, paste bool, check func
 	})
 }
 
-// The caller owns axAdmission until dispatch.
-func (target *macReplacementTarget) validatePaste(ctx context.Context, source macSource, original string) (err error) {
-	if err := loadAXReplacement(); err != nil {
+func (target *macReplacementTarget) validatePaste(ctx context.Context, source macSource, original string) error {
+	current, err := target.currentSelection(ctx, source)
+	if err != nil {
 		return err
+	}
+	// Paste must never issue another Copy over the user's clipboard.
+	_, err = current.confirmText(original, target.copied)
+	return err
+}
+
+// The caller owns axAdmission. No AX handles escape this read.
+func (target *macReplacementTarget) currentSelection(ctx context.Context, source macSource) (current macAXSelection, err error) {
+	if err := loadAXReplacement(); err != nil {
+		return current, err
 	}
 	macnative.Pool(func() {
 		app := axApplication(source.pid)
@@ -51,16 +61,14 @@ func (target *macReplacementTarget) validatePaste(ctx context.Context, source ma
 			return
 		}
 		defer cfRelease(app)
-		current, node, readErr := target.readSelection(ctx, source, app)
+		var node uintptr
+		current, node, err = target.readSelection(ctx, source, app)
 		if node != 0 {
-			defer cfRelease(node)
+			cfRelease(node)
 		}
-		if readErr != nil {
-			err = readErr
-			return
-		}
-		// Paste must never issue another Copy over the user's clipboard.
-		_, err = current.confirm(ctx, original, target.span, target.copied)
 	})
-	return err
+	if err == nil && !current.matchesRange(target.span, true) {
+		err = ErrSourceChanged
+	}
+	return current, err
 }

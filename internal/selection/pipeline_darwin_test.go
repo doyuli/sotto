@@ -28,7 +28,9 @@ func TestMacSelectionFallbackAndPermission(t *testing.T) {
 		{readErr: ErrProtectedSelection, wantErr: ErrProtectedSelection},
 	} {
 		copied := false
-		_, err := readMacSelection(context.Background(), explicitSelection, nil, func(ctx context.Context) error { return ctx.Err() }, func() error { return tc.permissionErr }, func(context.Context) (Selection, error) { return Selection{Text: tc.text}, tc.readErr }, func(context.Context) (Selection, error) { copied = true; return Selection{Text: "copy"}, nil })
+		_, err := readMacSelection(context.Background(), explicitSelection, nil, func(ctx context.Context) error { return ctx.Err() }, func() error { return tc.permissionErr }, func(context.Context, *selectionPolicy) (Selection, error) {
+			return Selection{Text: tc.text}, tc.readErr
+		}, func(context.Context) (Selection, error) { copied = true; return Selection{Text: "copy"}, nil })
 		if copied != tc.copied || !errors.Is(err, tc.wantErr) {
 			t.Fatalf("%+v: copied=%t err=%v", tc, copied, err)
 		}
@@ -46,7 +48,7 @@ func TestMacSelectionDropsTextWhenSourceChangesAfterAX(t *testing.T) {
 	var sourceErr error
 	sel, err := readMacSelection(t.Context(), explicitSelection, nil, func(context.Context) error { return sourceErr },
 		func() error { return nil },
-		func(context.Context) (Selection, error) {
+		func(context.Context, *selectionPolicy) (Selection, error) {
 			sourceErr = ErrSourceChanged
 			return Selection{Text: "previous window", HasRect: true}, nil
 		}, func(context.Context) (Selection, error) {
@@ -128,7 +130,7 @@ func TestMacSelectionCopyPolicy(t *testing.T) {
 			}
 			copied := false
 			got, err := readMacSelection(t.Context(), tc.policy, gesture, func(ctx context.Context) error { return ctx.Err() }, func() error { return nil },
-				func(context.Context) (Selection, error) {
+				func(context.Context, *selectionPolicy) (Selection, error) {
 					if tc.text == "" {
 						return Selection{surface: tc.surface}, ErrNoSelection
 					}

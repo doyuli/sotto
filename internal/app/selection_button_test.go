@@ -316,3 +316,75 @@ func TestSelectionToolbarUnavailableActions(t *testing.T) {
 		t.Fatalf("lost available actions %v", got)
 	}
 }
+
+func TestSelectionButtonDeferredText(t *testing.T) {
+	// WPS can hide its own toolbar on Copy. Read only after a text action,
+	// and discard the result if the user changed sources in the meantime.
+	synctest.Test(t, func(t *testing.T) {
+		watch := &selectionButtonWatch{}
+		reads := 0
+		deferred := &selection.DeferredSelection{Read: func(context.Context) (selection.Selection, error) {
+			reads++
+			return selection.Selection{Text: "selected", Via: "clipboard"}, nil
+		}}
+		sel, show := readSelectionForButton(t.Context(), func(context.Context) (selection.Selection, error) {
+			return selection.Selection{Deferred: deferred}, nil
+		})
+		if !show || reads != 0 {
+			t.Fatalf("show=%t, reads=%d", show, reads)
+		}
+		check := func(ctx context.Context) error { return ctx.Err() }
+		pending := watch.confirmedSelection(1, sel, check)
+		if got, err := pending.grab(t.Context()); err != nil || got.Text != "selected" || reads != 1 {
+			t.Fatalf("grab=%+v, %v, reads=%d", got, err, reads)
+		}
+		watch.invalidateThrough(2)
+		if _, err := watch.confirmedSelection(1, sel, check).grab(t.Context()); !errors.Is(err, selection.ErrSourceChanged) || reads != 1 {
+			t.Fatal("read after cancellation")
+		}
+		deferred.Read = func(context.Context) (selection.Selection, error) {
+			watch.invalidateThrough(3)
+			return selection.Selection{Text: "stale"}, nil
+		}
+		if got, err := watch.confirmedSelection(2, sel, check).grab(t.Context()); !errors.Is(err, selection.ErrSourceChanged) || got.Text != "" {
+			t.Fatal("returned stale text")
+		}
+	})
+}
+
+func TestDeferredSelectionSpeech(t *testing.T) {
+	// Repeated speech clicks used to queue multiple copies of the same selection.
+	for _, dismiss := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			var a application
+			b := &a.selectionButton
+			reads, plays := 0, 0
+			started, resume := make(chan struct{}), make(chan struct{})
+			sel := selection.Selection{SourceAppID: "editor", Deferred: &selection.DeferredSelection{Read: func(ctx context.Context) (selection.Selection, error) {
+				reads++
+				close(started)
+				<-resume
+				return selection.Selection{Text: "selected", Replacement: &selection.Replacement{}}, ctx.Err()
+			}}}
+			b.pending = (&selectionButtonWatch{}).confirmedSelection(1, sel, func(ctx context.Context) error { return ctx.Err() })
+			b.readForSpeech(b.pending, func(f func()) { f() }, func() { plays++ })
+			<-started
+			a.runSelectionAction(config.SelectSpeak)
+			if dismiss {
+				b.dismiss()
+			}
+			close(resume)
+			synctest.Wait()
+			if reads != 1 || dismiss && (plays != 0 || b.pending != nil) {
+				t.Fatalf("reads=%d plays=%d pending=%v", reads, plays, b.pending)
+			}
+			if !dismiss {
+				got, err := b.pending.grab(t.Context())
+				defer got.Replacement.Close()
+				if err != nil || plays != 1 || reads != 1 || got.Text != "selected" || !got.CanEdit() || got.SourceAppID != sel.SourceAppID {
+					t.Fatalf("after speech: selection=%+v err=%v plays=%d reads=%d", got, err, plays, reads)
+				}
+			}
+		})
+	}
+}

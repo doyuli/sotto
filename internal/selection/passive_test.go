@@ -40,7 +40,7 @@ func TestPassiveSelectionCopy(t *testing.T) {
 		{"browser document", "chrome.exe", windowsControlSurface(50030), cursorArrow, cursorArrow, true},
 		{"PDF custom cursor", "Acrobat.EXE", surfaceUnknown, cursorOther, cursorOther, true},
 		{"WPS PDF custom cursor", "wps.exe", surfaceUnknown, cursorOther, cursorOther, true},
-		{"Mac WPS editor", "com.kingsoft.wpsoffice.mac", surfaceText, cursorText, cursorText, true},
+		{"Mac WPS editor", "com.kingsoft.wpsoffice.mac", surfaceText, cursorText, cursorText, false},
 		{"Mac WPS custom cursor", "com.kingsoft.wpsoffice.mac", surfaceUnknown, cursorOther, cursorOther, false},
 		{"PDF toolbar", "Acrobat.EXE", windowsControlSurface(50000), cursorOther, cursorOther, false},
 		{"unknown AX provider", "", macControlSurface("AXGroup"), cursorUnknown, cursorUnknown, true},

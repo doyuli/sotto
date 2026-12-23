@@ -48,6 +48,12 @@ func WindowHasFocus(w *mygo.Window) bool {
 	return w.IsFocused() || WindowOwnsForeground(w.NativeHandle())
 }
 
+// DeferredSelection reads once from the captured source after a text
+// action. The result owns the replacement. Copy and Paste bypass this read.
+type DeferredSelection struct {
+	Read func(context.Context) (Selection, error)
+}
+
 // Selection is what a grab found. Rect is the selection's on-screen
 // bounds, when the path could see them, for placing the bubble.
 type Selection struct {
@@ -60,6 +66,7 @@ type Selection struct {
 	ClipboardRestore      ClipboardRestoreState
 	CopyUnavailable       bool // The source has no safe native copy shortcut.
 	Replacement           *Replacement
+	Deferred              *DeferredSelection
 	surface               selectionSurface
 	uiaReplacementBlocked bool
 	uiaOrigin             chan uiaLocation

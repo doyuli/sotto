@@ -47,6 +47,10 @@ func (a *application) toggleSelectionSpeech(pending *confirmedButtonSelection) {
 		b.stopSpeech()
 		return
 	}
+	if pending.selection.Deferred != nil {
+		b.readForSpeech(pending, mygo.RunOnMain, func() { a.toggleSelectionSpeech(pending) })
+		return
+	}
 	text := pending.selection.Text
 	go func() {
 		lang := langdetect.SpeechLanguage(text, "")
@@ -71,9 +75,41 @@ func (a *application) toggleSelectionSpeech(pending *confirmedButtonSelection) {
 	}()
 }
 
+// Speech keeps the toolbar open. Cache the resolved text and its target
+// so another action on this gesture doesn't issue a second Copy.
+func (b *selectionButton) readForSpeech(pending *confirmedButtonSelection, runOnMain func(func()), speak func()) {
+	ctx, cancel := context.WithTimeout(context.Background(), selectionReadTimeout)
+	b.cancel = cancel
+	pending.reading = true
+	deferred := pending.selection.Deferred
+	go func() {
+		defer cancel()
+		sel, err := pending.readDeferred(ctx, deferred)
+		defer func() { sel.Replacement.Close() }()
+		valid := err == nil && selectionText(sel.Text) != ""
+		runOnMain(func() {
+			if b.pending != pending {
+				return
+			}
+			if !valid || pending.check(ctx) != nil {
+				b.dismiss()
+				return
+			}
+			pending.reading = false
+			pending.release()
+			pending.selection = sel
+			sel.Replacement = nil
+			speak()
+		})
+	}()
+}
+
 func (a *application) runSelectionAction(id string) {
 	b := &a.selectionButton
 	pending := b.pending
+	if pending.reading {
+		return
+	}
 	if id == config.SelectSpeak {
 		a.toggleSelectionSpeech(pending)
 		return
