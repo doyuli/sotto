@@ -33,7 +33,7 @@ func prepare(_ string, protectClipboard bool, gesture *pointerGesture) (func(con
 		if err := check(ctx); err != nil {
 			return Selection{}, fmt.Errorf("foreground before UIA: %w", err)
 		}
-		policy, err := gesture.sourcePolicy(ctx, func() string { return processExecutable(pid) })
+		policy, appID, err := gesture.sourcePolicy(ctx, func() string { return processExecutable(pid) })
 		if err != nil {
 			return Selection{}, err
 		}
@@ -84,6 +84,7 @@ func prepare(_ string, protectClipboard bool, gesture *pointerGesture) (func(con
 			return Selection{}, ErrSourceChanged
 		}
 		if sel.Text != "" {
+			sel.SourceAppID = appID
 			if gesture != nil {
 				_, canCopy := copyChordFor(class)
 				sel.CopyUnavailable = !canCopy
@@ -110,6 +111,7 @@ func prepare(_ string, protectClipboard bool, gesture *pointerGesture) (func(con
 			copied.Replacement = source.replacement(ctx, copied, editSelection{})
 			logSelection(ctx, "clipboard replacement pending=%t", copied.Replacement != nil)
 		}
+		copied.SourceAppID = appID
 		return copied, err
 	}
 	return read, check

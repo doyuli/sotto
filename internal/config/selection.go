@@ -3,6 +3,7 @@ package config
 import (
 	"slices"
 	"strings"
+	"unicode"
 )
 
 type AppFilterMode string
@@ -23,6 +24,20 @@ type SelectionApp struct {
 	Name string `json:"name"`
 }
 
+// Key uses the first rune in each EqualFold cycle so map keys agree with
+// runtime matching even for executable names containing e.g. Greek sigma.
+func (a SelectionApp) Key() string {
+	return strings.Map(func(r rune) rune {
+		for {
+			next := unicode.SimpleFold(r)
+			if next <= r {
+				return next
+			}
+			r = next
+		}
+	}, a.ID)
+}
+
 func (s SelectionSettings) Clone() SelectionSettings {
 	s.Actions = slices.Clone(s.Actions)
 	s.AppFilter.Include = slices.Clone(s.AppFilter.Include)
@@ -38,7 +53,7 @@ func (s SelectionAppFilter) Apps() []SelectionApp {
 }
 
 func (s SelectionAppFilter) ListsApp(id string) bool {
-	return slices.ContainsFunc(s.Apps(), func(a SelectionApp) bool { return id != "" && strings.EqualFold(a.ID, id) })
+	return id != "" && slices.ContainsFunc(s.Apps(), func(a SelectionApp) bool { return strings.EqualFold(a.ID, id) })
 }
 
 func (s SelectionAppFilter) AllowsApp(id string) bool {
@@ -138,7 +153,7 @@ func normalizeSelectionApps(apps []SelectionApp) []SelectionApp {
 	out := make([]SelectionApp, 0, len(apps))
 	for _, app := range apps {
 		app.ID = strings.TrimSpace(app.ID)
-		key := strings.ToLower(app.ID)
+		key := app.Key()
 		if key == "" || seen[key] {
 			continue
 		}

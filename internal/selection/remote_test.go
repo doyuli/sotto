@@ -10,7 +10,7 @@ func TestSelectionSourcePolicy(t *testing.T) {
 	// A shortcut must not look up a capture overlay or inherit restrictions
 	// from an earlier automatic selection.
 	var shortcut *pointerGesture
-	policy, err := shortcut.sourcePolicy(t.Context(), func() string {
+	policy, _, err := shortcut.sourcePolicy(t.Context(), func() string {
 		t.Fatal("application lookup on explicit shortcut")
 		return ""
 	})
@@ -27,7 +27,7 @@ func TestSelectionSourcePolicy(t *testing.T) {
 		{"com.adobe.Photoshop", true, false},
 		{"", true, true},
 	} {
-		policy, err := (&pointerGesture{}).sourcePolicy(t.Context(), func() string { return tc.app })
+		policy, _, err := (&pointerGesture{}).sourcePolicy(t.Context(), func() string { return tc.app })
 		if (err == nil) != tc.read || (policy.checkCopy(t.Context(), surfaceUnknown, cursorText, cursorText) == nil) != tc.copy {
 			t.Errorf("unexpected read/copy behavior for %q: policy=%v err=%v", tc.app, policy, err)
 		}
@@ -38,14 +38,14 @@ func TestRemoteClientLookupCancellation(t *testing.T) {
 	// A new gesture can cancel the old one while evaluating the fallback.
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	_, err := (&pointerGesture{}).sourcePolicy(ctx, func() string {
+	_, _, err := (&pointerGesture{}).sourcePolicy(ctx, func() string {
 		cancel()
 		return "mstsc.exe"
 	})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled lookup returned %v", err)
 	}
-	_, err = (&pointerGesture{}).sourcePolicy(ctx, func() string {
+	_, _, err = (&pointerGesture{}).sourcePolicy(ctx, func() string {
 		t.Fatal("resolved client for a canceled gesture")
 		return ""
 	})

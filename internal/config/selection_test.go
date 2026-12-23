@@ -136,3 +136,19 @@ func TestSelectionFilterOverlay(t *testing.T) {
 		t.Fatal(f, err)
 	}
 }
+
+func TestSelectionAppCaseFolding(t *testing.T) {
+	// Lowercasing alone kept both forms of Greek sigma even though the filter matched both.
+	first := SelectionApp{ID: "ΟΣ.exe", Name: "Editor"}
+	other := SelectionApp{ID: "ος.EXE", Name: "Editor"}
+	cfg := Default()
+	cfg.Selection.AppFilter.Exclude = []SelectionApp{first, other}
+	filter := Normalize(cfg).Selection.AppFilter
+	if len(filter.Apps()) != 1 || filter.AllowsApp(other.ID) {
+		t.Fatal(filter)
+	}
+	filter.SetAppListed(other, false)
+	if !filter.AllowsApp(first.ID) {
+		t.Fatal("removal left a matching executable")
+	}
+}

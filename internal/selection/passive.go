@@ -77,26 +77,26 @@ func policyForApp(id string) selectionPolicy {
 
 // A nil gesture is an explicit shortcut. Avoid all passive lookups in
 // that path, including cross-thread bundle resolution.
-func (g *pointerGesture) sourcePolicy(ctx context.Context, lookup func() string) (selectionPolicy, error) {
+func (g *pointerGesture) sourcePolicy(ctx context.Context, lookup func() string) (selectionPolicy, string, error) {
 	if err := ctx.Err(); err != nil {
-		return normalSelection, err
+		return normalSelection, "", err
 	}
 	if g == nil {
-		return explicitSelection, nil
+		return explicitSelection, "", nil
 	}
 	id := lookup()
 	policy := policyForApp(id)
 	if err := ctx.Err(); err != nil {
-		return normalSelection, err
+		return normalSelection, "", err
 	}
 	if policy == skipScreenshots {
 		logSelection(ctx, "passive=skipped reason=screenshot_app")
-		return policy, ErrNoSelection
+		return policy, "", ErrNoSelection
 	}
 	if g.allowApp != nil && !g.allowApp(id) {
-		return policy, ErrNoSelection
+		return policy, "", ErrNoSelection
 	}
-	return policy, nil
+	return policy, id, nil
 }
 
 // Only these policies can reach copy after a native miss. Avoid probing

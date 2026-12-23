@@ -62,12 +62,12 @@ func TestPassiveAppFilter(t *testing.T) {
 	// App filters must stop native reads and must never relax built-in copy protections.
 	g := &pointerGesture{allowApp: func(id string) bool { return id != "editor.exe" }}
 	for _, id := range []string{"editor.exe", "Snipaste.exe"} {
-		if _, err := g.sourcePolicy(t.Context(), func() string { return id }); !errors.Is(err, ErrNoSelection) {
+		if _, _, err := g.sourcePolicy(t.Context(), func() string { return id }); !errors.Is(err, ErrNoSelection) {
 			t.Fatal(id, err)
 		}
 	}
-	policy, err := g.sourcePolicy(t.Context(), func() string { return "com.adobe.Photoshop" })
-	if err != nil || policy.checkCopy(t.Context(), surfaceText, cursorText, cursorText) == nil {
-		t.Fatal(policy, err)
+	policy, appID, err := g.sourcePolicy(t.Context(), func() string { return "com.adobe.Photoshop" })
+	if err != nil || appID != "com.adobe.Photoshop" || policy.checkCopy(t.Context(), surfaceText, cursorText, cursorText) == nil {
+		t.Fatal(policy, appID, err)
 	}
 }

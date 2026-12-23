@@ -112,8 +112,8 @@ func TestSelectionAppPicker(t *testing.T) {
 	v := NewView(TabSelection, cfg, Actions{
 		Invalidate:   func() { loaded <- struct{}{} },
 		SaveSettings: func(next config.Settings) error { cfg = next; return nil },
-		SelectionApps: func(files bool) ([]config.SelectionApp, error) {
-			if files {
+		SelectionApps: func(source SelectionAppSource) ([]config.SelectionApp, error) {
+			if source == AppFiles {
 				return []config.SelectionApp{{ID: "editor.exe", Name: "Editor"}, {ID: "com.example.notes", Name: "Notes"}}, nil
 			}
 			<-firstLoad
@@ -218,7 +218,7 @@ func TestSelectionPickerCancel(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		first := make(chan struct{})
 		calls := 0
-		v := NewView(TabSelection, config.Default(), Actions{SelectionApps: func(bool) ([]config.SelectionApp, error) {
+		v := NewView(TabSelection, config.Default(), Actions{SelectionApps: func(SelectionAppSource) ([]config.SelectionApp, error) {
 			calls++
 			if calls == 1 {
 				<-first
@@ -227,11 +227,11 @@ func TestSelectionPickerCancel(t *testing.T) {
 			return []config.SelectionApp{{ID: "new", Name: "New"}}, nil
 		}})
 		defer v.Dispose()
-		v.loadSelectionApps(false)
+		v.loadSelectionApps(RunningApps)
 		synctest.Wait()
 		v.SetActiveTab(TabGeneral)
 		v.SetActiveTab(TabSelection)
-		v.loadSelectionApps(false)
+		v.loadSelectionApps(RunningApps)
 		synctest.Wait()
 		close(first)
 		synctest.Wait()

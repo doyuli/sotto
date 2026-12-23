@@ -9,10 +9,11 @@ import (
 	"github.com/egoist/mygo"
 
 	"sotto/internal/config"
+	"sotto/internal/ui/settings"
 )
 
-func (a *application) selectionApps(fromFile bool) ([]config.SelectionApp, error) {
-	if !fromFile {
+func (a *application) selectionApps(source settings.SelectionAppSource) ([]config.SelectionApp, error) {
+	if source == settings.RunningApps {
 		return runningSelectionApps()
 	}
 	a.mu.Lock()

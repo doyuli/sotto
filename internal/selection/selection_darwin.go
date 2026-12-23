@@ -111,7 +111,7 @@ func prepare(shortcut string, protectClipboard bool, gesture *pointerGesture) (f
 	mainKey := hotkey.MacMainKeyCode(shortcut)
 	read := func(ctx context.Context) (Selection, error) {
 		logSelection(ctx, "event=source pid=%d self=%t", s.pid, s.self)
-		policy, err := gesture.sourcePolicy(ctx, func() string { return macSelectionBundle(s.pid) })
+		policy, appID, err := gesture.sourcePolicy(ctx, func() string { return macSelectionBundle(s.pid) })
 		if err != nil {
 			return Selection{}, err
 		}
@@ -141,6 +141,7 @@ func prepare(shortcut string, protectClipboard bool, gesture *pointerGesture) (f
 				target.release()
 			}
 		}
+		sel.SourceAppID = appID
 		return sel, err
 	}
 	return read, s.check

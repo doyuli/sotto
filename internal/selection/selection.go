@@ -51,9 +51,10 @@ func WindowHasFocus(w *mygo.Window) bool {
 // Selection is what a grab found. Rect is the selection's on-screen
 // bounds, when the path could see them, for placing the bubble.
 type Selection struct {
-	Text    string
-	Rect    Rect
-	HasRect bool
+	SourceAppID string // Foreground executable or bundle ID for passive selections.
+	Text        string
+	Rect        Rect
+	HasRect     bool
 	// Via is the path that produced it: "uia", "edit", "msaa", "ax", "clipboard", or "stdin".
 	Via                   string
 	ClipboardRestore      ClipboardRestoreState

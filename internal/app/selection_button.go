@@ -200,7 +200,7 @@ func (a *application) handleSelectionPointer(watch *selectionButtonWatch, event 
 	inside := b.win != nil && b.win.IsVisible() && selectionButtonContains(b.win.Bounds(), event.Point)
 	if event.Kind == selection.SelectionPointerContext {
 		if inside && b.pending != nil && event.version == watch.version.Load() {
-			a.selectionMenu(b.pending.source)
+			a.selectionMenu(b.pending.selection.SourceAppID)
 		} else {
 			b.resetGesture()
 		}
@@ -221,11 +221,7 @@ func (a *application) handleSelectionPointer(watch *selectionButtonWatch, event 
 	ctx, cancel := context.WithDeadline(context.Background(), event.At.Add(selectionReadTimeout))
 	b.cancel = cancel
 	cfg := a.settings()
-	var source string
-	read, checkSource := selection.PreparePassive(cfg.Selection.ProtectClipboard, down, release, func(id string) bool {
-		source = id
-		return cfg.Selection.AppFilter.AllowsApp(id)
-	})
+	read, checkSource := selection.PreparePassive(cfg.Selection.ProtectClipboard, down, release, cfg.Selection.AppFilter.AllowsApp)
 	switch {
 	case cfg.Selection.Enabled(config.SelectReplace) || cfg.Selection.Enabled(config.SelectPaste):
 		ctx = selection.WithToolbarReplacement(ctx)
@@ -241,7 +237,6 @@ func (a *application) handleSelectionPointer(watch *selectionButtonWatch, event 
 		mygo.RunOnMain(func() {
 			if b.watch == watch && !a.isQuitting() && checkSource(ctx) == nil && event.version == watch.version.Load() {
 				pending := watch.confirmedSelection(event.version, sel, checkSource)
-				pending.source = source
 				a.showSelectionButton(event.Point, pending, visibleSelectionActions(cfg.Selection, sel))
 				sel.Replacement = nil
 			}
@@ -299,7 +294,6 @@ func (a *application) selectionMenu(id string) {
 }
 
 type confirmedButtonSelection struct {
-	source    string
 	selection selection.Selection
 	check     func(context.Context) error
 }

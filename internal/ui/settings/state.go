@@ -33,7 +33,7 @@ type DeeplUsage struct {
 }
 
 type Actions struct {
-	SelectionApps          func(bool) ([]config.SelectionApp, error)
+	SelectionApps          func(SelectionAppSource) ([]config.SelectionApp, error)
 	GetSettings            func() config.Settings
 	SaveSettings           func(config.Settings) error
 	SaveMinimalTranslation func(bool) error

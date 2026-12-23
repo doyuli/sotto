@@ -55,7 +55,7 @@ func (v *View) renderAppFilter(c *ui.Context, p settingsPalette, s config.Select
 			if add.Hovered() {
 				add.Background(p.btnHover)
 			}
-			add.OnClick(func() { v.loadSelectionApps(false) }).Children(func() {
+			add.OnClick(func() { v.loadSelectionApps(RunningApps) }).Children(func() {
 				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 					ui.Icon(c, shared.PlusIcon).Size(14, 14).TextColor(p.fg)
 					ui.Text(c, "添加应用").FontSize(13).TextColor(p.fg)
@@ -65,6 +65,13 @@ func (v *View) renderAppFilter(c *ui.Context, p settingsPalette, s config.Select
 	})
 }
 
+type SelectionAppSource uint8
+
+const (
+	RunningApps SelectionAppSource = iota
+	AppFiles
+)
+
 type appPicker struct {
 	apps     []config.SelectionApp
 	selected map[string]bool
@@ -73,9 +80,9 @@ type appPicker struct {
 	problem  string
 }
 
-func (v *View) loadSelectionApps(files bool) {
+func (v *View) loadSelectionApps(source SelectionAppSource) {
 	v.mu.Lock()
-	if !files {
+	if source == RunningApps {
 		v.picker = &appPicker{selected: map[string]bool{}}
 	}
 	d := v.picker
@@ -90,7 +97,7 @@ func (v *View) loadSelectionApps(files bool) {
 		var apps []config.SelectionApp
 		var err error
 		if v.actions.SelectionApps != nil {
-			apps, err = v.actions.SelectionApps(files)
+			apps, err = v.actions.SelectionApps(source)
 		}
 		v.mu.Lock()
 		if v.disposed || v.picker != d {
@@ -100,12 +107,12 @@ func (v *View) loadSelectionApps(files bool) {
 		d.busy = false
 		if err != nil {
 			d.problem = "无法获取正在运行的应用，请从文件选择"
-			if files {
+			if source == AppFiles {
 				d.problem = "无法读取应用，请重新选择"
 			}
 		}
 		for _, app := range apps {
-			id := strings.ToLower(app.ID)
+			id := app.Key()
 			if id == "" {
 				continue
 			}
@@ -116,7 +123,7 @@ func (v *View) loadSelectionApps(files bool) {
 				d.apps = append(d.apps, app)
 				d.selected[id] = false
 			}
-			if files {
+			if source == AppFiles {
 				d.selected[id] = true
 			}
 		}
@@ -156,13 +163,13 @@ func (v *View) renderAppPicker(c *ui.Context, p settingsPalette) {
 			ui.Column(c).FillWidth().Gap(4).Children(func() {
 				found := false
 				for _, app := range apps {
-					id := strings.ToLower(app.ID)
-					added := s.ListsApp(id)
+					id := app.Key()
+					added := s.ListsApp(app.ID)
 					on := added || selected[id]
 					if on && !added {
 						count++
 					}
-					if !strings.Contains(strings.ToLower(app.Name), term) && !strings.Contains(id, term) {
+					if !strings.Contains(strings.ToLower(app.Name), term) && !strings.Contains(strings.ToLower(app.ID), term) {
 						continue
 					}
 					found = true
@@ -185,7 +192,7 @@ func (v *View) renderAppPicker(c *ui.Context, p settingsPalette) {
 			ui.Text(c, problem).FontSize(12).TextColor(p.error)
 		}
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			p.button(c, "从文件选择…", busy, func() { v.loadSelectionApps(true) })
+			p.button(c, "从文件选择…", busy, func() { v.loadSelectionApps(AppFiles) })
 			if count > 0 {
 				settingsDescription(c, fmt.Sprintf("已选 %d 个应用", count), p.muted)
 			}
@@ -199,7 +206,7 @@ func (v *View) renderAppPicker(c *ui.Context, p settingsPalette) {
 				}
 				next := v.settings.Clone()
 				for _, app := range d.apps {
-					if d.selected[strings.ToLower(app.ID)] {
+					if d.selected[app.Key()] {
 						next.Selection.AppFilter.SetAppListed(app, true)
 					}
 				}
