@@ -300,7 +300,7 @@ func TestAutomaticReplacementCopyFallback(t *testing.T) {
 		}
 	}
 	copied := Selection{Text: "line", Via: "clipboard"}
-	if copy, err := verifyWindowsPasteSelection(auto, copied, Selection{}, nil); !copy || err != nil {
+	if copy, err := verifyWindowsPasteSelection(auto, copied, Selection{}, nil); copy || !errors.Is(err, ErrSourceChanged) {
 		t.Fatalf("clipboard recheck = %t, %v", copy, err)
 	}
 	if _, err := verifyWindowsPasteSelection(auto, copied, Selection{Text: "other"}, nil); !errors.Is(err, ErrSourceChanged) {
@@ -310,7 +310,7 @@ func TestAutomaticReplacementCopyFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	original := Selection{Text: "line", Via: "uia"}
-	if copy, err := verifyWindowsPasteSelection(manual, original, Selection{}, nil); !copy || err != nil {
+	if copy, err := verifyWindowsPasteSelection(manual, original, Selection{}, nil); copy || !errors.Is(err, ErrSourceChanged) {
 		t.Fatalf("manual fallback = %t, %v", copy, err)
 	}
 	if copy, err := verifyWindowsPasteSelection(auto, original, Selection{}, nil); copy || !errors.Is(err, ErrSourceChanged) {
@@ -348,22 +348,12 @@ func TestAutomaticReplacementRechecksIA2(t *testing.T) {
 }
 
 func TestToolbarPasteRejectsChangedSelection(t *testing.T) {
-	// A clipboard shortcut must not write to a different range or reuse an old target.
-	released := 0
-	sel := Selection{Replacement: &Replacement{validatePaste: func(ctx context.Context) error {
-		if !automatic(ctx) {
-			t.Fatal("missing strict selection check")
-		}
-		return ErrSourceChanged
-	}, release: func() { released++ }}}
+	sel := Selection{Text: "word", shortcut: &shortcutTarget{check: func(context.Context, bool) error { return ErrSourceChanged }}}
 	check := func(ctx context.Context) error { return ctx.Err() }
 	for range 2 {
 		if err := sel.runClipboardShortcut(t.Context(), true, check, nil, func() (bool, error) { t.Fatal("dispatched stale paste"); return false, nil }); !errors.Is(err, ErrSourceChanged) {
 			t.Fatal(err)
 		}
-	}
-	if released != 1 {
-		t.Fatal(released)
 	}
 }
 
@@ -413,60 +403,6 @@ func TestReplacementRejectedBeforeWrite(t *testing.T) {
 	}
 }
 
-func TestToolbarPasteIA2Fallback(t *testing.T) {
-	// IA2-only editors return a missing UIA pattern on both capture and paste.
-	ctx := WithAutomaticReplacement(t.Context())
-	original := Selection{Via: "msaa", Text: "word", rangeStart: 4}
-	current := original
-	read := func(context.Context) (Selection, error) { return current, nil }
-	if err := validateWindowsShortcut(ctx, original, Selection{}, errUIAPatternMissing, read); err != nil {
-		t.Fatal(err)
-	}
-	for _, err := range []error{
-		ErrSourceChanged, ErrProtectedSelection, ErrNoSelection, errUIATimeout, errUIAMiss,
-		errors.Join(errUIAPatternMissing, ErrProtectedSelection),
-	} {
-		if got := validateWindowsShortcut(ctx, original, Selection{}, err, read); !errors.Is(got, err) {
-			t.Fatalf("overrode %v with %v", err, got)
-		}
-	}
-	current.rangeStart++
-	if err := validateWindowsShortcut(ctx, original, Selection{}, errUIAPatternMissing, read); !errors.Is(err, ErrSourceChanged) {
-		t.Fatal("accepted a moved IA2 selection")
-	}
-}
-
-func TestToolbarPasteClipboardEditor(t *testing.T) {
-	// Sublime may expose neither a native range nor a clipboard owner.
-	ctx := WithAutomaticReplacement(t.Context())
-	original := Selection{Text: "word", Via: "clipboard"}
-	for _, readErr := range []error{nil, errUIAPatternMissing, errUIAEmpty} {
-		if err := validateWindowsShortcut(ctx, original, Selection{}, readErr, nil); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, readErr := range []error{errUIAMiss, errUIATimeout, ErrProtectedSelection, ErrSourceChanged} {
-		if err := validateWindowsShortcut(ctx, original, Selection{}, readErr, nil); !errors.Is(err, readErr) {
-			t.Fatalf("ignored %v", readErr)
-		}
-	}
-	for _, current := range []Selection{{Text: "different"}, {uiaReplacementBlocked: true}} {
-		if err := validateWindowsShortcut(ctx, original, current, nil, nil); !errors.Is(err, ErrSourceChanged) {
-			t.Fatal("accepted conflicting selection evidence")
-		}
-	}
-	// UIA can publish the existence of a range before its location arrives.
-	original.uiaOrigin = make(chan uiaLocation, 1)
-	if err := validateWindowsShortcut(ctx, original, Selection{}, nil, nil); !errors.Is(err, ErrSourceChanged) {
-		t.Fatal("treated a pending native range as a clipboard-only selection")
-	}
-	original.uiaOrigin = nil
-	original.uiaLocation.editor = "editor"
-	if err := validateWindowsShortcut(ctx, original, Selection{}, nil, nil); !errors.Is(err, ErrSourceChanged) {
-		t.Fatal("lost the original native range")
-	}
-}
-
 func TestToolbarClipboardDispatch(t *testing.T) {
 	// Focus can change while a native provider is verifying the range.
 	for _, tc := range []struct {
@@ -488,27 +424,28 @@ func TestToolbarClipboardDispatch(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				changed := false
-				sent, released := 0, 0
-				sel := Selection{ClipboardRestore: tc.restore, Replacement: &Replacement{
-					readOnly: tc.readOnly,
-					validatePaste: func(context.Context) error {
-						changed = tc.changed
-						if tc.canceled {
-							cancel()
-						}
-						return nil
-					},
-					release: func() { released++ },
-				}}
+				sent := 0
+				sel := Selection{ClipboardRestore: tc.restore, Deferred: &DeferredSelection{Read: func(context.Context) (Selection, error) {
+					t.Fatal("immediate action attempted to copy the selection")
+					return Selection{}, nil
+				}}, shortcut: &shortcutTarget{check: func(context.Context, bool) error {
+					changed = tc.changed
+					if tc.canceled {
+						cancel()
+					}
+					return nil
+				}}}
+				if tc.readOnly {
+					sel.Editable = Denied
+				}
 				err := sel.runClipboardShortcut(ctx, tc.paste, func(ctx context.Context) error {
 					if changed {
 						return ErrSourceChanged
 					}
 					return ctx.Err()
 				}, func() uint32 { return uint32(sent) }, func() (bool, error) { sent++; return true, nil })
-				sel.Replacement.Close()
-				if released != 1 || !errors.Is(err, tc.wantErr) || (tc.wantErr == nil && sent != 1) || (tc.wantErr != nil && sent != 0) {
-					t.Fatalf("sent %d, released %d, err %v", sent, released, err)
+				if !errors.Is(err, tc.wantErr) || (tc.wantErr == nil && sent != 1) || (tc.wantErr != nil && sent != 0) {
+					t.Fatalf("sent %d, err %v", sent, err)
 				}
 			})
 		})
@@ -537,8 +474,7 @@ func TestToolbarClipboardDelayedConsumption(t *testing.T) {
 				board.Store(1)
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
-				sel := Selection{Replacement: &Replacement{validatePaste: func(context.Context) error { return nil }}}
-				defer sel.Replacement.Close()
+				sel := Selection{Text: "word"}
 				snapshot := make(chan uint32, 1)
 				consumed := make(chan uint32, 1)
 				send := func() (bool, error) {

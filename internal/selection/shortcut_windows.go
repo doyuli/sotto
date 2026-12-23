@@ -19,48 +19,17 @@ func (s Selection) ClipboardShortcut(ctx context.Context, paste bool, check func
 	})
 }
 
-func (e winEdit) validatePaste(ctx context.Context, original Selection, native editSelection) error {
-	// A fully identified UIA range can establish the editor even if Win32
-	// could not report the focus during capture. Pin it through the recheck.
-	select {
-	case original.uiaLocation = <-original.uiaOrigin:
-	default:
-	}
-	if e.control == 0 && original.uiaLocation.editor != "" {
-		e.control = threadFocus(e.thread)
-	}
-	if e.control == 0 || !e.focusedControl() || !sameForeground(e.window, e.pid) {
+func (e winEdit) checkShortcut(ctx context.Context, paste bool) error {
+	if !e.current() || (e.control != 0 && !e.focusedControl()) {
 		return ErrSourceChanged
 	}
-	if native.text != "" {
-		if _, writable := e.style(); !writable {
-			return ErrSourceChanged
+	if style, enabled, known := e.editStyle(); known {
+		if style&editStylePassword != 0 {
+			return ErrProtectedSelection
 		}
-		current, _, err := readEditRange(ctx, e.selectionOffsets, e.readText)
-		if err != nil {
-			return err
-		}
-		if !native.matchesPaste(current, original.Text) {
-			return ErrSourceChanged
-		}
-	} else {
-		if e.editBlocked() {
-			return ErrSourceChanged
-		}
-		if err := e.verifyShortcutSelection(ctx, original); err != nil {
-			return err
+		if !enabled || paste && style&editStyleReadOnly != 0 {
+			return ErrPasteUnavailable
 		}
 	}
-	if !e.focusedControl() {
-		return ErrSourceChanged
-	}
-	return nil
-}
-
-func (source winEdit) verifyShortcutSelection(ctx context.Context, original Selection) error {
-	if source.readRange != nil {
-		return source.readRange.recheck(ctx, original)
-	}
-	current, err := readUIAReplacement(ctx, source.pid, uiaReplacementRead{originalEditor: original.uiaLocation.editor, allowTextless: true})
-	return validateWindowsShortcut(ctx, original, current, err, source.readMSAA)
+	return ctx.Err()
 }

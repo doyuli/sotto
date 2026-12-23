@@ -49,35 +49,34 @@ func copyEditorRange(node uintptr, writer bool) (uintptr, axTextRange) {
 
 // Paste, a text action and dismissal compete for the same captured AX
 // references. The first action claims them with Replacement.take.
-func (target *macReplacementTarget) deferWordSelection(source macSource, deferred *DeferredSelection) *Replacement {
+func (target *macReplacementTarget) deferSelection(source macSource, deferred *DeferredSelection) *Replacement {
 	pending := &Replacement{
 		readOnly: target.readOnly,
 		release:  target.release,
-		// Paste already owns axAdmission and must never issue a Copy.
-		validatePaste: func(ctx context.Context) error {
-			_, err := target.currentSelection(ctx, source)
-			return err
-		},
 	}
 	copyText := deferred.Read
 	deferred.Read = func(ctx context.Context) (Selection, error) {
-		_, _, release := pending.take()
+		_, release := pending.take()
 		if release == nil {
 			return Selection{}, ErrSourceChanged
 		}
-		sel, err := target.readWordSelection(ctx, source, copyText)
+		sel, err := target.readDeferredSelection(ctx, source, copyText)
 		if err != nil || sel.Text == "" {
 			release()
 			return sel, err
 		}
 		target.copied = sel.Via == "clipboard"
 		sel.Replacement = target.replacement(source, sel.Text)
+		sel.shortcut = &shortcutTarget{check: target.shortcutCheck(source)}
+		if target.readOnly {
+			sel.Editable = Denied
+		}
 		return sel, nil
 	}
 	return pending
 }
 
-func (target *macReplacementTarget) readWordSelection(ctx context.Context, source macSource, copyText func(context.Context) (Selection, error)) (Selection, error) {
+func (target *macReplacementTarget) readDeferredSelection(ctx context.Context, source macSource, copyText func(context.Context) (Selection, error)) (Selection, error) {
 	if err := axAdmission.acquire(ctx, 0); err != nil {
 		return Selection{}, err
 	}

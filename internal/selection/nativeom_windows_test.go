@@ -24,9 +24,6 @@ func TestDocumentPasteRechecksOriginalRange(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			source := winEdit{readRange: func(context.Context) (Selection, error) { return test.current, test.readErr }}
-			if err := source.verifyShortcutSelection(WithAutomaticReplacement(t.Context()), original); !errors.Is(err, test.wantErr) {
-				t.Fatalf("paste: %v, want %v", err, test.wantErr)
-			}
 			if _, copy, err := source.verifyPasteTarget(t.Context(), original); copy || !errors.Is(err, test.wantErr) {
 				t.Fatalf("replacement: copy=%t, err=%v, want %v", copy, err, test.wantErr)
 			}

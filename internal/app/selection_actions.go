@@ -26,7 +26,7 @@ func visibleSelectionActions(cfg config.SelectionSettings, sel selection.Selecti
 				continue
 			}
 		case config.SelectReplace:
-			if !sel.CanEdit() {
+			if !sel.OffersEditing() {
 				continue
 			}
 		case config.SelectPaste:

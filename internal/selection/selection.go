@@ -36,10 +36,12 @@ const (
 // SelectionPointer reports an input edge without consuming the original event.
 // Point uses the same platform coordinates as PrimaryPress.
 type SelectionPointer struct {
-	cursor cursorSample
-	Kind   SelectionPointerKind
-	At     time.Time
-	Point  mygo.Point
+	cursor        cursorSample
+	Shift         bool
+	ClickInterval time.Duration
+	Kind          SelectionPointerKind
+	At            time.Time
+	Point         mygo.Point
 }
 
 // WindowHasFocus includes owned popups that can hold focus after the window
@@ -54,6 +56,18 @@ type DeferredSelection struct {
 	Read func(context.Context) (Selection, error)
 }
 
+type Availability uint8
+
+type shortcutTarget struct {
+	check func(context.Context, bool) error
+}
+
+const (
+	Unknown Availability = iota
+	Allowed
+	Denied
+)
+
 // Selection is what a grab found. Rect is the selection's on-screen
 // bounds, when the path could see them, for placing the bubble.
 type Selection struct {
@@ -65,6 +79,9 @@ type Selection struct {
 	Via                   string
 	ClipboardRestore      ClipboardRestoreState
 	CopyUnavailable       bool // The source has no safe native copy shortcut.
+	Editable              Availability
+	Paste                 Availability
+	shortcut              *shortcutTarget
 	Replacement           *Replacement
 	Deferred              *DeferredSelection
 	surface               selectionSurface

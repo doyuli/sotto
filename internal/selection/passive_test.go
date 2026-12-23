@@ -5,6 +5,20 @@ import (
 	"testing"
 )
 
+func TestDeferredGestureEvidence(t *testing.T) {
+	for _, surface := range []selectionSurface{surfaceObject, surfaceCaret, surfaceProbeFailed} {
+		if normalSelection.canDefer(surface, cursorText, cursorText) {
+			t.Fatalf("cursor overrode negative evidence %d", surface)
+		}
+	}
+	if normalSelection.canDefer(surfaceUnknown, cursorArrow, cursorArrow) ||
+		!normalSelection.canDefer(surfaceUnknown, cursorText, cursorArrow) ||
+		!normalSelection.canDefer(surfaceText, cursorArrow, cursorArrow) ||
+		policyForApp("mstsc.exe").canDefer(surfaceText, cursorText, cursorText) {
+		t.Fatal("unexpected deferred action availability")
+	}
+}
+
 func TestPassiveScreenshotSource(t *testing.T) {
 	// Copy can finish a screenshot before the user adjusts the marquee.
 	for _, id := range []string{"Snow-Shot.EXE", "ScreenClippingHost.exe", "com.apple.screencaptureui", "com.snowshot.snow_shot"} {

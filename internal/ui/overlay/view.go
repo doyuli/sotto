@@ -21,6 +21,7 @@ const (
 
 type resultView struct {
 	text          string
+	unapplied     string
 	pending       bool
 	animate       bool
 	measuring     bool
@@ -76,6 +77,10 @@ func (v *resultView) render(c *ui.Context) {
 	fontSize := float32(config.NormalizeBodyFontSize(v.bodyFontSize))
 	resultLineHeight := float32(math.Round(float64(lineHeight * shared.BodyFontScale(v.bodyFontSize))))
 	boxWidth := v.limit.width
+	footerHeight := 0
+	if v.unapplied != "" {
+		footerHeight = 28
+	}
 	switch {
 	case loading:
 		width, _ := c.MeasureText(0, ui.Span{Text: loadingLabel, Size: loadingFontSize})
@@ -84,6 +89,9 @@ func (v *resultView) render(c *ui.Context) {
 	case !v.pending:
 		width, _ := c.MeasureText(0, ui.Span{Text: v.text, Size: fontSize})
 		boxWidth = min(boxWidth, int(math.Ceil(float64(width)))+2*paddingX)
+		if footerHeight != 0 {
+			boxWidth = min(v.limit.width, max(boxWidth, 120))
+		}
 	}
 	height := v.measured.height
 	if height == 0 {
@@ -112,25 +120,42 @@ func (v *resultView) render(c *ui.Context) {
 	}
 	ui.Column(c).Absolute().Left(float32(bounds.X)).Top(float32(bounds.Y)).
 		Size(float32(bounds.Width), float32(bounds.Height)).Radius(6).Clip().Background(background).Padding(paddingY, paddingX).
-		Cursor(cursor).Focusable().Bind(&v.card).HandleInput(func(ev ui.InputEvent) bool { return v.input(c, ev) }).Children(func() {
+		Cursor(cursor).Focusable().Bind(&v.card).HandleInput(func(ev ui.InputEvent) bool {
+		if footerHeight > 0 && ev.Button == 0 && !v.pressed && ev.Y >= float32(bounds.Height-paddingY-footerHeight) {
+			return false
+		}
+		return v.input(c, ev)
+	}).Children(func() {
 		if loading {
 			v.renderLoading(c, ink)
 			return
 		}
 		// The animated clip reveals the text without reflowing it or changing its scroll range.
 		textWidth := float32(max(1, boxWidth-2*paddingX))
-		scrollHeight := max(1, min(viewHeight, float32(v.limit.height))-2*paddingY)
+		scrollHeight := max(1, min(viewHeight, float32(v.limit.height))-2*paddingY-float32(footerHeight))
+		if footerHeight > 0 {
+			scrollHeight = max(1, float32(bounds.Height-footerHeight-2*paddingY))
+		}
 		ui.Scroll(c).Size(textWidth, scrollHeight).Shrink(0).Scrollbars(false).TrackScroll(&v.scroll).Children(func() {
 			ui.Text(c, v.text).Width(textWidth).Shrink(0).
 				FontSize(fontSize).FixedLineHeight(resultLineHeight).TextColor(ink).Draw(func(_ *ui.Painter, r ui.Rect) {
 				if r.H > 0 {
-					v.reportSize(boxWidth, int(math.Ceil(float64(r.H)))+2*paddingY)
+					v.reportSize(boxWidth, int(math.Ceil(float64(r.H)))+2*paddingY+footerHeight)
 					if v.readingScroll.Restore(&v.scroll) {
 						v.measure()
 					}
 				}
 			})
 		})
+		if footerHeight != 0 {
+			services := c.Services()
+			ui.ButtonBase(c).Label("复制译文").Size(textWidth, float32(footerHeight)).Shrink(0).Center().Cursor(ui.CursorPointer).OnClick(func() {
+				services.WriteClipboard(v.unapplied)
+				v.dismiss()
+			}).Children(func() {
+				ui.Text(c, "复制译文").FontSize(13).TextColor(ink)
+			})
+		}
 	})
 }
 

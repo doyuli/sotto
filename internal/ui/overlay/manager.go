@@ -54,6 +54,13 @@ func (m *Manager) Show(source Source, text, message string) {
 	m.show(source, resultText(text, message), nil)
 }
 
+func (m *Manager) ShowUnapplied(source Source, translation, message string) {
+	source.DismissAfter = 0
+	if panel := m.show(source, message+"\n"+translation, nil); panel != nil {
+		panel.view.unapplied = translation
+	}
+}
+
 // ShowPending creates a cancellable window with either a loading state or
 // the first cumulative snapshot from the provider.
 func (m *Manager) ShowPending(source Source, text string, onCancel func()) *Result {

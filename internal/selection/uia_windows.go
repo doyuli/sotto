@@ -144,7 +144,7 @@ func readUIAFocus(ctx context.Context, pid uint32, selected func(string, string)
 		// Keep the provider on the MTA thread. An ancestor may supply real
 		// text even when focus is on an image or a list item.
 		defer func() {
-			if result.Text == "" && result.uiaOrigin == nil && ctx.Err() == nil && !errors.Is(readErr, ErrProtectedSelection) {
+			if result.Text == "" && result.surface == surfaceUnknown && result.uiaOrigin == nil && ctx.Err() == nil && !errors.Is(readErr, ErrProtectedSelection) {
 				result.surface = uiaFocusedSurface(elem)
 			}
 		}()
@@ -227,7 +227,20 @@ func missingUIARange(sel Selection, err error) bool {
 
 func uiaOwnedBy(elem unsafe.Pointer, pid uint32) bool {
 	var owner int32
-	return pid != 0 && comCall(elem, vtblElementGetProcessID, uintptr(unsafe.Pointer(&owner))) == nil && uint32(owner) == pid
+	if pid == 0 || comCall(elem, vtblElementGetProcessID, uintptr(unsafe.Pointer(&owner))) != nil || owner <= 0 {
+		return false
+	}
+	if uint32(owner) == pid {
+		return true
+	}
+	window, foreground, _ := foregroundWindow()
+	if foreground != pid {
+		return false
+	}
+	thread, _ := windowThread(window)
+	focus := threadFocus(thread)
+	_, focusedPID := windowThread(focus)
+	return focusedPID == uint32(owner) && windowContains(window, focus)
 }
 
 func uiaSelectionParent(walker, node unsafe.Pointer, pid uint32) unsafe.Pointer {
@@ -302,7 +315,7 @@ func uiaElementSelection(ctx context.Context, elem unsafe.Pointer, selected func
 				comCall(r, vtblRelease)
 				return Selection{}, ErrSourceChanged
 			}
-			if compared && order == 0 && automatic(ctx) {
+			if compared && order == 0 && (automatic(ctx) || captureFallback) {
 				comCall(r, vtblRelease)
 				if replacement != nil {
 					return Selection{}, ErrSourceChanged
@@ -327,6 +340,10 @@ func uiaElementSelection(ctx context.Context, elem unsafe.Pointer, selected func
 					return sel, nil
 				}
 			}
+		}
+		if ok && text != "" && strings.TrimSpace(text) == "" && capture != nil {
+			comCall(r, vtblRelease)
+			return Selection{surface: surfaceCaret}, ErrNoSelection
 		}
 		if ok && strings.TrimSpace(text) != "" {
 			sel.Text = text

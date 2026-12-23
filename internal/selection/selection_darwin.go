@@ -116,20 +116,29 @@ func prepare(shortcut string, protectClipboard bool, gesture *pointerGesture) (f
 		if err != nil {
 			return Selection{}, err
 		}
-		// Writer also needs a pinned source for deferred translation and speech.
 		var target *macReplacementTarget
-		if wantsReplacement(ctx) || policy.deferCopy {
+		if wantsReplacement(ctx) || gesture != nil {
 			target = &macReplacementTarget{
-				readOnly: gesture != nil,
-				toolbar:  ctx.Value(replacementKey{}) == toolbarReplacement,
+				toolbar: gesture != nil,
 			}
 		}
-		permission := func() error { return macnative.RequireAccessibility(gesture == nil) }
+		permission := func() error {
+			if err := macnative.RequireAccessibility(gesture == nil); err != nil {
+				return err
+			}
+			if err := loadCopy(); err != nil {
+				return err
+			}
+			if secureInput() {
+				return ErrProtectedSelection
+			}
+			return nil
+		}
 		native := func(ctx context.Context, policy *selectionPolicy) (Selection, error) {
 			return readAX(ctx, s, target, gesture, policy)
 		}
 		fallback := func(ctx context.Context) (Selection, error) {
-			if automatic(ctx) && (target.disabled || target.readOnly) {
+			if automatic(ctx) && (target == nil || target.disabled || target.readOnly) {
 				return Selection{}, ErrNoSelection
 			}
 			return copyMacSelection(ctx, s, mainKey, protectClipboard)
@@ -139,15 +148,20 @@ func prepare(shortcut string, protectClipboard bool, gesture *pointerGesture) (f
 		if target == nil {
 			return sel, err
 		}
+		if target.disabled || target.readOnly {
+			sel.Editable = Denied
+		}
 		switch {
 		case sel.Deferred != nil && (target.disabled || target.focus == 0 && target.window == 0):
 			target.release()
 			return Selection{}, ErrNoSelection
 		case sel.Deferred != nil:
-			sel.Replacement = target.deferWordSelection(s, sel.Deferred)
-		case err == nil && sel.Text != "" && wantsReplacement(ctx) && !target.disabled:
+			sel.Replacement = target.deferSelection(s, sel.Deferred)
+			sel.shortcut = &shortcutTarget{check: target.shortcutCheck(s)}
+		case err == nil && sel.Text != "" && !target.disabled:
 			target.copied = sel.Via == "clipboard"
 			sel.Replacement = target.replacement(s, sel.Text)
+			sel.shortcut = &shortcutTarget{check: target.shortcutCheck(s)}
 		default:
 			target.release()
 		}
@@ -180,17 +194,15 @@ func readMacSelection(ctx context.Context, policy selectionPolicy, gesture *poin
 	if err := check(ctx); err != nil {
 		return Selection{}, err
 	}
-	var down, up cursorShape
 	if gesture != nil {
-		down, up = gesture.downCursor, gesture.upCursor
+		down, up := gesture.downCursor, gesture.upCursor
+		if !policy.canDefer(sel.surface, down, up) && !(policy.deferCopy && macWordGesture(sel.surface, down, up)) {
+			return Selection{}, ErrNoSelection
+		}
+		sel.Deferred = &DeferredSelection{Read: copy}
+		return sel, nil
 	}
-	// WPS dismisses its floating toolbar on Copy. A text gesture may
-	// offer actions without reading or changing the pasteboard yet.
-	if policy.deferCopy && gesture != nil && macWordGesture(sel.surface, down, up) {
-		logSelection(ctx, "fallback=deferred reason=document")
-		return Selection{Deferred: &DeferredSelection{Read: copy}}, nil
-	}
-	if err := policy.checkCopy(ctx, sel.surface, down, up); err != nil {
+	if err := policy.checkCopy(ctx, sel.surface, cursorUnknown, cursorUnknown); err != nil {
 		return Selection{}, err
 	}
 	return copy(ctx)
@@ -322,8 +334,21 @@ func readAX(ctx context.Context, s macSource, target *macReplacementTarget, pass
 			hit = "ancestor"
 			sel, err = readAXParents(ctx, focus, s.pid, &outcome)
 		}
-		if target != nil && target.toolbar && !target.disabled && ctx.Err() == nil && (focusedText || err == ErrNoSelection) {
-			target.readOnly = !target.toolbarEditable(focus)
+		if target != nil && !target.disabled && ctx.Err() == nil {
+			target.readOnly = (!focusedText && err == nil) || !target.toolbarEditable(focus)
+		}
+		if passive != nil && target != nil && !target.readOnly && !target.disabled && (err == nil || errors.Is(err, ErrNoSelection)) {
+			menuCtx, cancel := context.WithTimeout(ctx, 40*time.Millisecond)
+			if menu := findMacPasteMenu(menuCtx, app); menu != 0 {
+				if enabled, known := macAXEnabled(menu); known {
+					sel.Paste = Allowed
+					if !enabled {
+						sel.Paste = Denied
+					}
+				}
+				cfRelease(menu)
+			}
+			cancel()
 		}
 		if err == nil && outcome == "range" {
 			hit = "range"
@@ -514,7 +539,8 @@ func axSelectionParent(ctx context.Context, node uintptr, pid int32) uintptr {
 		return 0
 	}
 	var owner int32
-	if cfTypeID(parent) == axElementID() && axPID(parent, &owner) == 0 && owner == pid && setAXSelectionTimeout(ctx, parent) == nil {
+	if cfTypeID(parent) == axElementID() && axPID(parent, &owner) == 0 && owner > 0 && setAXSelectionTimeout(ctx, parent) == nil &&
+		(owner == pid || sameAXWindow(node, parent)) {
 		// Window and application nodes can aggregate unrelated selections.
 		role, _ := axStringAttribute(parent, "AXRole")
 		if role != "" && role != "AXWindow" && role != "AXApplication" {
@@ -523,6 +549,23 @@ func axSelectionParent(ctx context.Context, node uintptr, pid int32) uintptr {
 	}
 	cfRelease(parent)
 	return 0
+}
+
+func sameAXWindow(node, parent uintptr) bool {
+	if loadAXReplacement() != nil {
+		return false
+	}
+	window, _ := copyAXElementAttribute(node, "AXWindow")
+	if window == 0 {
+		return false
+	}
+	defer cfRelease(window)
+	other, _ := copyAXElementAttribute(parent, "AXWindow")
+	if other == 0 {
+		return false
+	}
+	defer cfRelease(other)
+	return cfEqualAX(window, other)
 }
 
 func axStringAttribute(node uintptr, attribute string) (string, int32) {
@@ -590,7 +633,7 @@ func readAXElementSelection(ctx context.Context, node uintptr, outcome *string, 
 		defer cfRelease(value)
 	}
 	// A parent can report a caret even though only focus can supply the edit range.
-	if (automatic(ctx) || (writer && text == "")) && value != 0 && r.length == 0 {
+	if (automatic(ctx) || (span != nil && text == "")) && value != 0 && r.length == 0 {
 		return Selection{surface: surfaceCaret}, ErrNoSelection
 	}
 	if text == "" && r.length > 0 {

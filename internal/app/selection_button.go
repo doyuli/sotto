@@ -174,6 +174,7 @@ func (b *selectionButton) cancelExpiry() {
 func (b *selectionButton) shutdown() {
 	b.dismiss()
 	if b.watch != nil {
+		b.watch.version.Add(1)
 		b.watch.stop()
 		b.watch = nil
 	}
@@ -466,16 +467,20 @@ func (g *selectionButtonGesture) update(event selection.SelectionPointer) bool {
 	if event.Kind != selection.SelectionPointerUp || g.down.At.IsZero() {
 		return false
 	}
-	from := g.down.Point
+	from, extend := g.down.Point, g.down.Shift
 	g.down = selection.SelectionPointer{}
-	if !selectionButtonNear(from, event.Point, 5) {
+	if extend || !selectionButtonNear(from, event.Point, 5) {
 		g.lastTap = selection.SelectionPointer{}
 		return true
 	}
 	previous := g.lastTap
 	g.lastTap = event
 	gap := event.At.Sub(previous.At)
-	return gap > 0 && gap <= 500*time.Millisecond && selectionButtonNear(previous.Point, event.Point, 5)
+	interval := event.ClickInterval
+	if interval <= 0 {
+		interval = 500 * time.Millisecond
+	}
+	return gap > 0 && gap <= interval && selectionButtonNear(previous.Point, event.Point, 5)
 }
 
 func selectionButtonNear(a, b mygo.Point, distance int) bool {

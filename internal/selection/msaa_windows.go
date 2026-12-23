@@ -46,7 +46,7 @@ func (e winEdit) readMSAA(ctx context.Context) (Selection, error) {
 		return Selection{}, ErrSourceChanged
 	}
 	_, owner := windowThread(e.control)
-	if owner != e.pid || !windowContains(e.window, e.control) || !msaaBreakers.allow(e.pid, uiaProcessStart) {
+	if owner == 0 || !e.focusedControl() || !msaaBreakers.allow(owner, uiaProcessStart) {
 		return Selection{}, nil
 	}
 	probe, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
@@ -64,7 +64,7 @@ func (e winEdit) readMSAA(ctx context.Context) (Selection, error) {
 	}
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
-		msaaBreakers.noteTimeout(e.pid, uiaProcessStart(e.pid))
+		msaaBreakers.noteTimeout(owner, uiaProcessStart(owner))
 		logSelection(ctx, "msaa outcome=timeout")
 		if identified.Load() {
 			return Selection{}, err
@@ -72,7 +72,7 @@ func (e winEdit) readMSAA(ctx context.Context) (Selection, error) {
 	case errors.Is(err, errUIASkipped):
 		logSelection(ctx, "msaa outcome=slot_busy")
 	default:
-		msaaBreakers.noteAnswer(e.pid)
+		msaaBreakers.noteAnswer(owner)
 		if err != nil {
 			return Selection{}, err
 		}

@@ -21,21 +21,19 @@ type uiaLocation struct {
 // Replacement owns a captured target until it is used or discarded.
 // A timed-out write may already have reached the editor, so it is single-use.
 type Replacement struct {
-	mu            sync.Mutex
-	readOnly      bool
-	validatePaste func(context.Context) error
-	focus         func(uintptr) error
-	apply         func(context.Context, string, bool) error
-	release       func()
+	mu       sync.Mutex
+	readOnly bool
+	focus    func(uintptr) error
+	apply    func(context.Context, string, bool) error
+	release  func()
 }
 
-func (r *Replacement) take() (func(context.Context, string, bool) error, func(context.Context) error, func()) {
+func (r *Replacement) take() (func(context.Context, string, bool) error, func()) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	apply, validate, release := r.apply, r.validatePaste, r.release
-	r.validatePaste = nil
+	apply, release := r.apply, r.release
 	r.focus, r.apply, r.release = nil, nil, nil
-	return apply, validate, release
+	return apply, release
 }
 
 // RequestFocus lets a platform hand off activation before the requesting
@@ -52,7 +50,7 @@ func (r *Replacement) RequestFocus(window uintptr) error {
 
 func (r *Replacement) Close() {
 	if r != nil {
-		if _, _, release := r.take(); release != nil {
+		if _, release := r.take(); release != nil {
 			release()
 		}
 	}
@@ -60,7 +58,7 @@ func (r *Replacement) Close() {
 
 // Apply runs off the UI thread and owns the target until it returns.
 func (r *Replacement) Apply(ctx context.Context, text string, protectClipboard bool) error {
-	apply, _, release := r.take()
+	apply, release := r.take()
 	if release != nil {
 		defer release()
 	}
@@ -221,31 +219,12 @@ func settleWindowsPaste(ctx context.Context, before, written uint32, writeErr er
 	return stable, writeErr
 }
 
-// Recheck the native selection when available. A clipboard-only editor
-// can handle Ctrl+V in the pinned control without copying over the payload.
-func validateWindowsShortcut(ctx context.Context, original, current Selection, readErr error, readMSAA func(context.Context) (Selection, error)) error {
-	// A generic UIA miss can also mean that there is no focused element.
-	missingPattern := readErr == errUIAPatternMissing || readErr == errUIAEmpty
-	clipboardOnly := original.Via == "clipboard" && original.uiaLocation.editor == "" && original.uiaOrigin == nil
-	if readErr != nil && !(missingPattern && (original.Via == "msaa" || clipboardOnly)) {
-		return readErr
-	}
-	needsCopy, err := verifyWindowsPasteSelection(ctx, original, current, readMSAA)
-	if err != nil {
-		return err
-	}
-	if needsCopy && !clipboardOnly {
-		return ErrSourceChanged
-	}
-	return nil
-}
-
 // IA2 editors may expose no UIA text. Recheck the same native reader before
 // an automatic paste instead of trusting a matching copy of the current line.
 func verifyWindowsPasteSelection(ctx context.Context, original, current Selection, readMSAA nativeRangeReader) (bool, error) {
 	needsCopy, err := confirmWindowsPasteSelection(original, current)
-	if err != nil || !automatic(ctx) {
-		return needsCopy, err
+	if err != nil {
+		return false, err
 	}
 	if original.uiaLocation.editor != "" && current.uiaLocation.editor == "" {
 		return false, ErrSourceChanged
@@ -253,7 +232,7 @@ func verifyWindowsPasteSelection(ctx context.Context, original, current Selectio
 	if original.Via == "msaa" {
 		return false, readMSAA.recheck(ctx, original)
 	}
-	if needsCopy && original.Via != "clipboard" {
+	if needsCopy {
 		return false, ErrSourceChanged
 	}
 	return needsCopy, nil

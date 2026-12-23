@@ -53,6 +53,8 @@ func WatchSelectionPointer(receive func(SelectionPointer)) (func(), error) {
 			return
 		}
 		pointer := SelectionPointer{Kind: SelectionPointerDown, At: time.Now(), Point: mygo.Screen.CursorScreenPoint(), cursor: readCursor()}
+		pointer.Shift = event.Send(macnative.Sel("modifierFlags"))&(1<<17) != 0
+		pointer.ClickInterval = time.Duration(objc.Send[float64](macnative.Class("NSEvent"), macnative.Sel("doubleClickInterval")) * float64(time.Second))
 		if kind == leftUp {
 			pointer.Kind = SelectionPointerUp
 		}

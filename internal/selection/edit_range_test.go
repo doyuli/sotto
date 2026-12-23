@@ -7,29 +7,6 @@ import (
 	"unicode/utf16"
 )
 
-func TestEditPasteChecksOnlySelectedRange(t *testing.T) {
-	// Updating the suffix of a field used to invalidate a still-selected word.
-	before := editSelection{start: 3, end: 7, text: "word"}
-	current := before
-	current.digest[0]++
-	if !before.matchesPaste(current, "word") {
-		t.Fatal("unrelated edit blocked paste")
-	}
-	if before.matchesPaste(current, "else") {
-		t.Fatal("accepted a different source")
-	}
-	current.text = "else"
-	if before.matchesPaste(current, "word") {
-		t.Fatal("accepted changed text")
-	}
-	current = before
-	current.start++
-	current.end++
-	if before.matchesPaste(current, "word") {
-		t.Fatal("accepted a moved selection")
-	}
-}
-
 func TestReadEditRange(t *testing.T) {
 	// UIA can miss a real Edit selection. EM_GETSEL counts UTF-16 units,
 	// and a selection can change during the separate text read.

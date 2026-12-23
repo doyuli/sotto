@@ -8,12 +8,16 @@ import (
 // A target may support a best-effort manual replacement without exposing
 // an editable selection suitable for one-click actions.
 func (s Selection) CanEdit() bool {
-	return s.Replacement != nil && !s.Replacement.readOnly
+	return s.Editable != Denied && s.Replacement != nil && !s.Replacement.readOnly
+}
+
+func (s Selection) OffersEditing() bool {
+	return s.Editable != Denied && (s.Text != "" || s.Deferred != nil || s.CanEdit())
 }
 
 func (s Selection) CanPaste() bool {
 	// Explicit Paste uses the current clipboard, including an intact ownerless copy.
-	return s.CanEdit() && s.ClipboardRestore != ClipboardRestoreFailed
+	return s.OffersEditing() && s.Paste != Denied && s.ClipboardRestore != ClipboardRestoreFailed
 }
 
 // runClipboardShortcut leaves format negotiation and clipboard ownership to the
@@ -27,21 +31,17 @@ func (s Selection) runClipboardShortcut(ctx context.Context, paste bool, check f
 		return ctx.Err()
 	}
 	defer func() { clipboardMu <- struct{}{} }()
-	if paste {
-		if err := check(ctx); err != nil {
-			return err
-		}
-		if !s.CanPaste() {
-			return ErrPasteUnavailable
-		}
-		_, validate, release := s.Replacement.take()
-		if release != nil {
-			defer release()
-		}
-		if validate == nil {
-			return ErrSourceChanged
-		}
-		if err := validate(WithAutomaticReplacement(ctx)); err != nil {
+	if err := check(ctx); err != nil {
+		return err
+	}
+	if paste && !s.CanPaste() {
+		return ErrPasteUnavailable
+	}
+	if !paste && s.CopyUnavailable {
+		return ErrSourceChanged
+	}
+	if s.shortcut != nil {
+		if err := s.shortcut.check(ctx, paste); err != nil {
 			return err
 		}
 	}

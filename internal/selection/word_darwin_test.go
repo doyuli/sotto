@@ -25,9 +25,9 @@ func TestMacWordCopyPolicy(t *testing.T) {
 		{name: "Writer miss", document: "file:///draft.docx", title: "other.pdf"},
 		{name: "unsaved", title: "文档1 - WPS Office"},
 		{name: "unknown tab"},
-		{name: "PDF", document: "file:///draft.PDF", want: "copy"},
-		{name: "presentation", title: "slides.pptx - WPS Office", want: "copy"},
-		{name: "spreadsheet", document: "file:///sheet.xlsx", want: "copy"},
+		{name: "PDF", document: "file:///draft.PDF"},
+		{name: "presentation", title: "slides.pptx - WPS Office"},
+		{name: "spreadsheet", document: "file:///sheet.xlsx"},
 		{name: "manual shortcut", shortcut: true, want: "copy"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -126,7 +126,7 @@ func TestMacWordDismissBeforeRead(t *testing.T) {
 	for _, dismiss := range []bool{true, false} {
 		target := macReplacementTarget{writer: true, focus: 1, window: 2}
 		deferred := &DeferredSelection{Read: func(context.Context) (Selection, error) { t.Fatal("copied after dismissal"); return Selection{}, nil }}
-		pending := target.deferWordSelection(macSource{}, deferred)
+		pending := target.deferSelection(macSource{}, deferred)
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		if dismiss {

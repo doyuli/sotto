@@ -26,6 +26,24 @@ func TestLateMinimalOverlayCannotReplaceNewerPresentation(t *testing.T) {
 	}
 }
 
+func TestUnappliedTranslationCopy(t *testing.T) {
+	closed := false
+	view := resultView{text: "选区已变化\n译文", unapplied: "译文", limit: size{320, 150},
+		measure: func() {}, dismiss: func() { closed = true }, focus: func() {},
+		cursor: func() mygo.Point { return mygo.Point{} }, position: func() mygo.Point { return mygo.Point{} }}
+	tester := ui.NewTester(view.render, 320, 150)
+	tester.SetClipboard("previous")
+	tester.Frame()
+	tester.Frame()
+	tester.Advance(time.Second)
+	if tester.Clipboard() != "previous" || closed {
+		t.Fatal("showing a failed write changed the clipboard or dismissed the translation")
+	}
+	if err := tester.Click("复制译文"); err != nil || tester.Clipboard() != "译文" || !closed {
+		t.Fatalf("copy: %v, clipboard=%q, closed=%t", err, tester.Clipboard(), closed)
+	}
+}
+
 func TestResultDismissesAfterVisibleCompletion(t *testing.T) {
 	// A slow translation or a hidden window must not consume the error's display time.
 	const message = "原选区已变化，请重新划词"

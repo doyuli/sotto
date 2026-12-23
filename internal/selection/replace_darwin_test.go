@@ -21,9 +21,9 @@ func TestMacReplacementChecksAvailableSelectionEvidence(t *testing.T) {
 		wantErr   error
 	}{
 		{name: "same range and text", current: macAXSelection{text: "text", span: original, hasSpan: true}},
-		{name: "only text", current: macAXSelection{text: "text"}},
+		{name: "lost range", current: macAXSelection{text: "text"}, wantErr: ErrSourceChanged},
 		{name: "only range", current: macAXSelection{span: original, hasSpan: true}, needsCopy: true},
-		{name: "no AX selection", needsCopy: true},
+		{name: "no AX selection", wantErr: ErrSourceChanged},
 		{name: "known caret", current: macAXSelection{span: axTextRange{location: 10}, hasSpan: true}, wantErr: ErrSourceChanged},
 		{name: "same text elsewhere", current: macAXSelection{text: "text", span: axTextRange{location: 25, length: 4}, hasSpan: true}, wantErr: ErrSourceChanged},
 		{name: "changed text", current: macAXSelection{text: "edit", span: original, hasSpan: true}, wantErr: ErrSourceChanged},
@@ -114,7 +114,10 @@ func TestMacAutomaticClipboardReplacement(t *testing.T) {
 	// A range-only editor can require Copy twice, but a collapsed range must stop it.
 	ctx := WithAutomaticReplacement(t.Context())
 	span := axTextRange{location: 2, length: 4}
-	for _, current := range []macAXSelection{{}, {span: span, hasSpan: true}} {
+	if _, err := (macAXSelection{}).confirm(ctx, "line", axTextRange{}, true); !errors.Is(err, ErrSourceChanged) {
+		t.Fatal("clipboard alone authorized a write at a possible caret")
+	}
+	for _, current := range []macAXSelection{{span: span, hasSpan: true}} {
 		check := func() (bool, error) { return current.confirm(ctx, "line", current.span, true) }
 		if copied, err := confirmMacPasteText("line", check, func() (string, error) { return "line", nil }); !copied || err != nil {
 			t.Fatalf("matching copy: copied=%t err=%v", copied, err)

@@ -15,13 +15,6 @@ type editSelection struct {
 	digest     [sha256.Size]byte
 }
 
-// Explicit Paste only replaces the selection. A background update elsewhere
-// in the field must not invalidate it like a delayed translation write.
-func (sel editSelection) matchesPaste(current editSelection, original string) bool {
-	return sel.start == current.start && sel.end == current.end &&
-		sel.text == current.text && sameWindowsText(sel.text, original)
-}
-
 // EM_GETSEL and WM_GETTEXT are separate calls. Only use a nonempty range
 // that still refers to the same UTF-16 offsets after reading the field.
 func readEditRange(ctx context.Context, offsets func() (uint32, uint32, bool), read func() []uint16) (editSelection, []uint16, error) {

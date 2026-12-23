@@ -62,11 +62,13 @@ func (target *macReplacementTarget) release() {
 func (target *macReplacementTarget) replacement(source macSource, original string) *Replacement {
 	return &Replacement{
 		apply: func(ctx context.Context, replacement string, protectClipboard bool) error {
+			if target.readOnly || target.disabled || target.focus == 0 {
+				return ErrPasteUnavailable
+			}
 			return target.replace(ctx, source, original, replacement, protectClipboard)
 		},
-		release:       target.release,
-		readOnly:      target.readOnly,
-		validatePaste: func(ctx context.Context) error { return target.validatePaste(ctx, source, original) },
+		release:  target.release,
+		readOnly: target.readOnly,
 	}
 }
 
@@ -86,7 +88,7 @@ func (current macAXSelection) matchesRange(original axTextRange, requireRange bo
 // Missing AX attributes leave the copy path available. A known caret or a
 // changed range is evidence that the original selection should not be edited.
 func (current macAXSelection) confirm(ctx context.Context, original string, span axTextRange, copied bool) (needsCopy bool, err error) {
-	if !current.matchesRange(span, automatic(ctx)) {
+	if !current.matchesRange(span, true) || current.text == "" && !current.hasSpan {
 		return false, ErrSourceChanged
 	}
 	return current.confirmText(original, copied || !automatic(ctx))
@@ -174,6 +176,12 @@ func (target *macReplacementTarget) readFocus(ctx context.Context, source macSou
 }
 
 func (target *macReplacementTarget) replace(ctx context.Context, source macSource, original, replacement string, protectClipboard bool) (err error) {
+	if err := loadCopy(); err != nil {
+		return err
+	}
+	if secureInput() {
+		return ErrProtectedSelection
+	}
 	if err := macnative.RequireAccessibility(false); err != nil {
 		return err
 	}
@@ -388,7 +396,7 @@ func (target *macReplacementTarget) readSelection(ctx context.Context, source ma
 		return macAXSelection{}, node, err
 	}
 	// Reject a newly read-only target for both Paste and delayed translation.
-	if target.toolbar && automatic(ctx) && !target.toolbarEditable(node) {
+	if automatic(ctx) && !target.toolbarEditable(node) {
 		return macAXSelection{}, node, ErrSourceChanged
 	}
 	if node == 0 {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
@@ -56,7 +57,7 @@ func prepare(_ string, protectClipboard bool, gesture *pointerGesture) (func(con
 		default:
 			thread, _ := windowThread(hwnd)
 			source.thread, source.control = thread, threadFocus(thread)
-			if wantsReplacement(ctx) {
+			if wantsReplacement(ctx) || gesture != nil {
 				capture = make(chan Selection, 1)
 			}
 			if style, enabled, known := source.editStyle(); known {
@@ -71,7 +72,16 @@ func prepare(_ string, protectClipboard bool, gesture *pointerGesture) (func(con
 				}
 			}
 		}
-		sel, err := grabUIAFrom(ctx, pid, capture, policy)
+		probe := ctx
+		if gesture != nil {
+			var cancel context.CancelFunc
+			probe, cancel = context.WithTimeout(ctx, 120*time.Millisecond)
+			defer cancel()
+		}
+		sel, err := grabUIAFrom(probe, pid, capture, policy)
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			err = errUIATimeout
+		}
 		if sourceErr := check(ctx); sourceErr != nil {
 			return Selection{}, fmt.Errorf("foreground after UIA: %w", sourceErr)
 		}
@@ -86,36 +96,48 @@ func prepare(_ string, protectClipboard bool, gesture *pointerGesture) (func(con
 		if !source.current() {
 			return Selection{}, ErrSourceChanged
 		}
+		sel.SourceAppID = appID
+		sel.CopyUnavailable = windowsCopyKey(class) == 0
+		sel.shortcut = &shortcutTarget{check: source.checkShortcut}
+		if source.thread == 0 || sel.uiaReplacementBlocked || source.editBlocked() {
+			sel.Editable = Denied
+		} else if _, writable := source.style(); writable {
+			sel.Editable = Allowed
+		}
 		if sel.Text != "" {
-			sel.SourceAppID = appID
-			if gesture != nil {
-				sel.CopyUnavailable = windowsCopyKey(class) == 0
-			}
-			if capture != nil {
+			if wantsReplacement(ctx) && sel.Editable != Denied {
 				sel.Replacement = source.replacement(ctx, sel, native)
 			}
 			return sel, nil
 		}
-		if automatic(ctx) && (capture == nil || sel.uiaReplacementBlocked) {
+		if automatic(ctx) && (capture == nil || sel.Editable == Denied) {
 			return Selection{}, ErrNoSelection
 		}
-		policy = policy.forDocumentControl(document)
-		var down, up cursorShape
-		if gesture != nil && policy.needsSurface() && !policy.allowCustomCursor && sel.surface != surfaceObject {
-			down, up = windowsCursors(gesture.downCursor, gesture.upCursor)
-		}
-		if err := policy.checkCopy(ctx, sel.surface, down, up); err != nil {
-			return Selection{}, err
-		}
-		copied, err := source.grabClipboard(ctx, class, protectClipboard)
-		if err == nil && capture != nil {
+		copyText := func(action context.Context) (Selection, error) {
+			if err := source.checkShortcut(action, false); err != nil {
+				return Selection{}, err
+			}
+			copied, err := source.grabClipboard(action, class, protectClipboard)
+			copied.SourceAppID, copied.Editable, copied.shortcut = appID, sel.Editable, sel.shortcut
 			copied.uiaLocation, copied.uiaOrigin = sel.uiaLocation, sel.uiaOrigin
 			copied.uiaReplacementBlocked = sel.uiaReplacementBlocked
-			copied.Replacement = source.replacement(ctx, copied, editSelection{})
-			logSelection(ctx, "clipboard replacement pending=%t", copied.Replacement != nil)
+			if err == nil && capture != nil && sel.Editable != Denied {
+				copied.Replacement = source.replacement(action, copied, editSelection{})
+			}
+			return copied, err
 		}
-		copied.SourceAppID = appID
-		return copied, err
+		if gesture != nil {
+			down, up := windowsCursors(gesture.downCursor, gesture.upCursor)
+			if sel.CopyUnavailable || !policy.canDefer(sel.surface, down, up) {
+				return Selection{}, ErrNoSelection
+			}
+			sel.Deferred = &DeferredSelection{Read: copyText}
+			return sel, nil
+		}
+		if err := policy.checkCopy(ctx, sel.surface, cursorUnknown, cursorUnknown); err != nil {
+			return Selection{}, err
+		}
+		return copyText(ctx)
 	}
 	return read, check
 }

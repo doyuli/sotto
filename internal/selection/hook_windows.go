@@ -143,6 +143,9 @@ func WatchSelectionPointer(pointer func(SelectionPointer)) (func(), error) {
 	if err := procGetCursorInfo.Find(); err != nil {
 		return nil, fmt.Errorf("resolve GetCursorInfo: %w", err)
 	}
+	if err := procDoubleClickTime.Find(); err != nil {
+		return nil, fmt.Errorf("resolve GetDoubleClickTime: %w", err)
+	}
 	stop, err := watchWindowEvents(&windowLeaveWatch{pointer: pointer})
 	if err != nil {
 		return nil, err
@@ -334,6 +337,8 @@ func mouseHookProc(code int, wparam uintptr, lparam uintptr) uintptr {
 // Keep the handle until the worker resolves it outside the mouse hook.
 type cursorSample = uintptr
 
+var procDoubleClickTime = modUser32.NewProc("GetDoubleClickTime")
+
 func dispatchSelectionPointer(message uintptr, mouse *msllHookStruct) {
 	// Remote-control software can inject the user's mouse gestures.
 	watches, _ := watch.outside.Load().([]*windowLeaveWatch)
@@ -351,6 +356,9 @@ func dispatchSelectionPointer(message uintptr, mouse *msllHookStruct) {
 			event.Kind = SelectionPointerUp
 		}
 		if message == wmLButtonDown || message == wmLButtonUp {
+			event.Shift = keyDown(0x10)
+			interval, _, _ := procDoubleClickTime.Call()
+			event.ClickInterval = time.Duration(interval) * time.Millisecond
 			var info struct {
 				size, flags uint32
 				cursor      uintptr

@@ -116,6 +116,14 @@ func (policy selectionPolicy) needsSurface() bool {
 	return !policy.explicit && policy.skipReason == "" && policy.nativeOnlyReason == ""
 }
 
+func (policy selectionPolicy) canDefer(surface selectionSurface, down, up cursorShape) bool {
+	if !policy.needsSurface() || surface == surfaceObject || surface == surfaceCaret || surface == surfaceProbeFailed {
+		return false
+	}
+	return surface == surfaceText || down == cursorText || up == cursorText ||
+		policy.allowCustomCursor && (down == cursorOther || up == cursorOther)
+}
+
 func (policy selectionPolicy) checkCopy(ctx context.Context, surface selectionSurface, down, up cursorShape) error {
 	if err := ctx.Err(); err != nil {
 		return err

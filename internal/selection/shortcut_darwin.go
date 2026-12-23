@@ -15,6 +15,8 @@ func (s Selection) ClipboardShortcut(ctx context.Context, paste bool, check func
 	var releaseAX func()
 	if paste {
 		key = macPasteKey
+	}
+	if s.shortcut != nil {
 		// Translation replacement also takes AX before the clipboard. Taking
 		// them in reverse order stalls both operations until a deadline expires.
 		if err := axAdmission.acquire(ctx, 0); err != nil {
@@ -27,7 +29,7 @@ func (s Selection) ClipboardShortcut(ctx context.Context, paste bool, check func
 	// Only changes matter during the short wait, including a counter wrap.
 	sequence := func() uint32 { return uint32(pasteboardChange()) }
 	return s.runClipboardShortcut(ctx, paste, check, sequence, func() (bool, error) {
-		if paste {
+		if releaseAX != nil {
 			// The clipboard grace period must not stall unrelated AX reads.
 			defer releaseAX()
 		}
@@ -39,14 +41,29 @@ func (s Selection) ClipboardShortcut(ctx context.Context, paste bool, check func
 	})
 }
 
-func (target *macReplacementTarget) validatePaste(ctx context.Context, source macSource, original string) error {
-	current, err := target.currentSelection(ctx, source)
-	if err != nil {
+func (target *macReplacementTarget) shortcutCheck(source macSource) func(context.Context, bool) error {
+	return func(ctx context.Context, paste bool) (err error) {
+		if err := loadAXReplacement(); err != nil {
+			return err
+		}
+		macnative.Pool(func() {
+			app := axApplication(source.pid)
+			if app == 0 {
+				err = ErrSourceChanged
+				return
+			}
+			defer cfRelease(app)
+			var node uintptr
+			node, err = target.readFocus(WithAutomaticReplacement(ctx), source, app)
+			if node != 0 {
+				defer cfRelease(node)
+			}
+			if err == nil && paste && !target.toolbarEditable(node) {
+				err = ErrPasteUnavailable
+			}
+		})
 		return err
 	}
-	// Paste must never issue another Copy over the user's clipboard.
-	_, err = current.confirmText(original, target.copied)
-	return err
 }
 
 // The caller owns axAdmission. No AX handles escape this read.

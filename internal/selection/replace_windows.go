@@ -214,8 +214,7 @@ func (e winEdit) replacement(ctx context.Context, original Selection, native edi
 		native = editSelection{}
 	}
 	return &Replacement{
-		focus:         e.requestReplacementFocus,
-		validatePaste: func(ctx context.Context) error { return e.validatePaste(ctx, original, native) },
+		focus: e.requestReplacementFocus,
 		apply: func(ctx context.Context, text string, protectClipboard bool) error {
 			if err := e.verifyReplacementFocus(ctx); err != nil {
 				return err

@@ -356,6 +356,9 @@ func (a *application) startEntryWithSelection(action string, grab func(context.C
 		a.bubbles.HideTransient()
 		go a.bubbles.ShowTask(a.settings(), "input", "", nil, bubble.TaskStatus{}, task.Valid, nil)
 	case "selection", "translateReplace":
+		if action == "translateReplace" {
+			task.watchReplacement(a.selectionButton.watch)
+		}
 		if grab == nil {
 			cfg := a.settings()
 			grab = selection.Prepare(cfg.Hotkeys.Get(action), cfg.Selection.ProtectClipboard)
@@ -390,13 +393,16 @@ const selectionReadTimeout = 5 * time.Second
 func selectionText(text string) string {
 	// Selection text is not OCR: preserve tabs, paragraph spacing and joiners.
 	text = strings.TrimPrefix(text, "\ufeff")
-	if strings.TrimSpace(text) == "" {
+	if strings.TrimSpace(strings.ReplaceAll(text, "\ufffc", "")) == "" {
 		return ""
 	}
 	return strings.ReplaceAll(text, "\r\n", "\n")
 }
 
 func (a *application) grabSelection(task *entryTask, grab func(context.Context) (selection.Selection, error)) {
+	if task.stopWriteWatch != nil {
+		defer mygo.RunOnMain(task.stopWriteWatch)
+	}
 	ctx, cancel := context.WithTimeout(task.Context(), selectionReadTimeout)
 	if !task.minimal {
 		ctx = selection.WithReplacement(ctx)
@@ -425,10 +431,6 @@ func (a *application) grabSelection(task *entryTask, grab func(context.Context) 
 			return
 		}
 		target := task.automaticTarget(sel)
-		if task.action == "translateReplace" && target == nil {
-			a.showMinimalEntryError(task, source, "当前位置无法替换选中文字")
-			return
-		}
 		// A button can carry a manual target into minimal mode after a settings change.
 		if target == nil && sel.Replacement != nil {
 			sel.Replacement.Close()
@@ -442,13 +444,20 @@ func (a *application) grabSelection(task *entryTask, grab func(context.Context) 
 		translated := a.runMinimalTask(jobCtx, task, source, func(ctx context.Context, progress func(string)) translate.Result {
 			return a.minimalTranslation(ctx, text, progress)
 		})
-		if target != nil {
+		if task.action == "translateReplace" {
 			if err := task.applyTranslation(sel.Text, translated, func(ctx context.Context, text string) error {
+				if target == nil {
+					return selection.ErrPasteUnavailable
+				}
 				return target.Apply(ctx, text, a.settings().Selection.ProtectClipboard)
 			}); err != nil && task.Valid() {
 				log.Printf("replace selection: %v", err)
 				if message := selection.AutomaticReplacementMessage(err); message != "" {
-					a.showMinimalEntryError(task, source, message)
+					mygo.RunOnMain(func() {
+						if task.Valid() && !a.isQuitting() {
+							a.overlays.ShowUnapplied(task.overlaySource(source), translated, message)
+						}
+					})
 				}
 			}
 		}

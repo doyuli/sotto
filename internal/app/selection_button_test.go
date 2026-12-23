@@ -150,6 +150,50 @@ func TestSelectionButtonGesture(t *testing.T) {
 	if !gesture.update(pointer(up, 2*time.Second, otherPoint)) {
 		t.Fatal("drag did not probe for selected text")
 	}
+	extend := pointer(down, 3*time.Second, point)
+	extend.Shift = true
+	gesture.update(extend)
+	if !gesture.update(pointer(up, 4*time.Second, point)) {
+		t.Fatal("Shift-click did not probe the extended range")
+	}
+}
+
+func TestToolbarDeferredCapabilities(t *testing.T) {
+	cfg := config.SelectionSettings{Actions: []config.SelectionAction{
+		{ID: config.SelectTranslate, Enabled: true}, {ID: config.SelectPaste, Enabled: true}, {ID: config.SelectReplace, Enabled: true},
+	}}
+	probe := selection.Selection{Deferred: &selection.DeferredSelection{Read: func(context.Context) (selection.Selection, error) {
+		t.Fatal("showing actions triggered a copy")
+		return selection.Selection{}, nil
+	}}}
+	if actions := visibleSelectionActions(cfg, probe); !slices.Contains(actions, config.SelectPaste) || !slices.Contains(actions, config.SelectReplace) {
+		t.Fatal(actions)
+	}
+	probe.Paste = selection.Denied
+	if actions := visibleSelectionActions(cfg, probe); slices.Contains(actions, config.SelectPaste) || !slices.Contains(actions, config.SelectReplace) {
+		t.Fatal(actions)
+	}
+	probe.Editable = selection.Denied
+	if actions := visibleSelectionActions(cfg, probe); !slices.Equal(actions, []string{config.SelectTranslate}) {
+		t.Fatal(actions)
+	}
+}
+
+func TestReplacementRevokedByInput(t *testing.T) {
+	for _, kind := range []selection.SelectionPointerKind{selection.SelectionPointerSourceChanged, selection.SelectionPointerDown, selection.SelectionPointerCancel} {
+		var gate entryGate
+		task := gate.begin(true)
+		watch := &selectionButtonWatch{}
+		task.watchReplacement(watch)
+		watch.enqueue(make(chan selectionPointerInput, 1), selection.SelectionPointer{Kind: kind})
+		err := task.applyTranslation("old", "new", func(context.Context, string) error {
+			t.Fatal("wrote after losing the original selection")
+			return nil
+		})
+		if !errors.Is(err, selection.ErrSourceChanged) || !task.Valid() {
+			t.Fatalf("input %v: %v", kind, err)
+		}
+	}
 }
 
 func TestSelectionButtonDragCanFocusItsSource(t *testing.T) {

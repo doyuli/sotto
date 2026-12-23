@@ -120,7 +120,7 @@ func TestMacSelectionCopyPolicy(t *testing.T) {
 		{name: "lost release", down: cursorArrow},
 		{name: "text start", down: cursorText, up: cursorArrow, copy: true},
 		{name: "text end", down: cursorArrow, up: cursorText, copy: true},
-		{name: "unavailable", copy: true},
+		{name: "unavailable"},
 		{name: "native wins", down: cursorArrow, up: cursorArrow, text: "selected"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -140,6 +140,12 @@ func TestMacSelectionCopyPolicy(t *testing.T) {
 					return Selection{Text: "copied"}, nil
 				})
 			want := tc.text
+			if gesture != nil && tc.copy {
+				if copied || got.Deferred == nil || err != nil {
+					t.Fatalf("expected deferred read, got %+v, %v", got, err)
+				}
+				got, err = got.Deferred.Read(t.Context())
+			}
 			if tc.copy {
 				want = "copied"
 			}

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 
 	"github.com/egoist/mygo"
 
@@ -19,15 +20,33 @@ type entryGate struct {
 	next    int64
 }
 type entryTask struct {
-	id        int64
-	ctx       context.Context
-	cancel    context.CancelFunc
-	gate      *entryGate
-	workspace uint64
-	minimal   bool
-	action    string
-	ocr       config.OCRSettings
-	cursor    mygo.Point
+	id             int64
+	ctx            context.Context
+	cancel         context.CancelFunc
+	gate           *entryGate
+	workspace      uint64
+	minimal        bool
+	action         string
+	ocr            config.OCRSettings
+	cursor         mygo.Point
+	writeValid     func() bool
+	stopWriteWatch func()
+}
+
+func (task *entryTask) watchReplacement(watch *selectionButtonWatch) {
+	if watch != nil {
+		version := watch.version.Load()
+		task.writeValid = func() bool { return version == watch.version.Load() }
+		return
+	}
+	var changed atomic.Bool
+	stop, err := selection.WatchSelectionPointer(func(event selection.SelectionPointer) {
+		if event.Kind != selection.SelectionPointerUp {
+			changed.Store(true)
+		}
+	})
+	task.stopWriteWatch = stop
+	task.writeValid = func() bool { return err == nil && !changed.Load() }
 }
 
 func (g *entryGate) begin(minimal bool) *entryTask {

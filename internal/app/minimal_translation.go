@@ -13,6 +13,7 @@ import (
 	"sotto/internal/history"
 	"sotto/internal/keys"
 	"sotto/internal/platform"
+	"sotto/internal/selection"
 	"sotto/internal/translate"
 	"sotto/internal/ui/overlay"
 	"sotto/internal/ui/snip"
@@ -187,6 +188,9 @@ func (a *application) minimalScreenshot(ctx context.Context, shot *snip.Capture,
 func (t *entryTask) applyTranslation(original, translated string, apply func(context.Context, string) error) error {
 	if translated == "" || !t.Valid() {
 		return nil
+	}
+	if t.writeValid != nil && !t.writeValid() {
+		return selection.ErrSourceChanged
 	}
 	// Keep the original BOM, indentation and trailing line breaks.
 	body := strings.TrimSpace(strings.TrimPrefix(original, "\ufeff"))
