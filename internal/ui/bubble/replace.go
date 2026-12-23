@@ -92,7 +92,8 @@ func (m *Manager) replaceSelection(b *bubble, session string, showID int64, text
 		defer target.Close()
 		err := focusErr
 		if err == nil {
-			err = target.Apply(entry, text)
+			protect := m.actions.Settings != nil && m.actions.Settings().Selection.ProtectClipboard
+			err = target.Apply(entry, text, protect)
 		}
 		if err == nil {
 			return

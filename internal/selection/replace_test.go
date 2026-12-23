@@ -14,7 +14,7 @@ func TestReplacementKeepsTargetAliveDuringWrite(t *testing.T) {
 	// the in-use reference nor give a second click another chance to write.
 	started, finish, released := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	target := &Replacement{
-		apply: func(_ context.Context, _ string) error {
+		apply: func(_ context.Context, _ string, _ bool) error {
 			close(started)
 			<-finish
 			return nil
@@ -22,7 +22,7 @@ func TestReplacementKeepsTargetAliveDuringWrite(t *testing.T) {
 		release: func() { close(released) },
 	}
 	result := make(chan error, 1)
-	go func() { result <- target.Apply(t.Context(), "你好") }()
+	go func() { result <- target.Apply(t.Context(), "你好", true) }()
 	<-started
 	target.Close()
 	select {
@@ -30,7 +30,7 @@ func TestReplacementKeepsTargetAliveDuringWrite(t *testing.T) {
 		t.Error("target released before the write returned")
 	default:
 	}
-	if err := target.Apply(t.Context(), "再见"); !errors.Is(err, ErrSourceChanged) {
+	if err := target.Apply(t.Context(), "再见", true); !errors.Is(err, ErrSourceChanged) {
 		t.Errorf("second click returned %v", err)
 	}
 	close(finish)
@@ -49,12 +49,12 @@ func TestReplacementWriteDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		for _, limit := range []time.Duration{time.Second, 5 * time.Second} {
 			ctx, cancel := context.WithTimeout(t.Context(), limit)
-			target := &Replacement{apply: func(ctx context.Context, _ string) error {
+			target := &Replacement{apply: func(ctx context.Context, _ string, _ bool) error {
 				<-ctx.Done()
 				return ctx.Err()
 			}}
 			start := time.Now()
-			err := target.Apply(ctx, "你好")
+			err := target.Apply(ctx, "你好", false)
 			cancel()
 			if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != min(limit, 2*time.Second) {
 				t.Fatalf("parent timeout %s: write ended after %s with %v", limit, time.Since(start), err)
@@ -75,12 +75,12 @@ func TestReplacementFeedbackAvoidsRetryForUnconfirmedWrite(t *testing.T) {
 		t.Fatalf("changed selection reported %q", got)
 	}
 	// Failed backup prevents dispatch, so the user need not check for a partial write.
-	if got := ReplacementErrorMessage(ErrClipboardUnsafe); got != "无法安全备份剪贴板，已取消替换" {
+	if got := ReplacementErrorMessage(ErrClipboardBackupRequired); got != "无法安全备份剪贴板，已取消操作" {
 		t.Fatalf("failed clipboard backup reported %q", got)
 	}
 	// Clipboard ownership can change while the editor still selects the same word.
 	clipboardErr := errors.Join(ErrClipboardVerification, ErrSourceChanged)
-	if got := ReplacementErrorMessage(clipboardErr); got != "无法核实剪贴板来源或内容，已取消替换" {
+	if got := ReplacementErrorMessage(clipboardErr); got != "无法替换原文，请重新划词" {
 		t.Fatalf("clipboard verification failure reported %q", got)
 	}
 	err := errors.Join(ErrReplacementUnconfirmed, clipboardErr)
@@ -92,7 +92,7 @@ func TestReplacementFeedbackAvoidsRetryForUnconfirmedWrite(t *testing.T) {
 func TestCanceledReplacementReleasesTargetWithoutWriting(t *testing.T) {
 	released := false
 	target := &Replacement{
-		apply: func(_ context.Context, _ string) error {
+		apply: func(_ context.Context, _ string, _ bool) error {
 			t.Fatal("canceled replacement attempted a native write")
 			return nil
 		},
@@ -100,7 +100,7 @@ func TestCanceledReplacementReleasesTargetWithoutWriting(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := target.Apply(ctx, "你好"); !errors.Is(err, context.Canceled) || !released {
+	if err := target.Apply(ctx, "你好", false); !errors.Is(err, context.Canceled) || !released {
 		t.Fatalf("canceled replacement: released=%t, error=%v", released, err)
 	}
 }
@@ -216,6 +216,7 @@ func TestWindowsReplacementWithOwnerlessCopy(t *testing.T) {
 	// Sublime can publish the selected text without a clipboard owner HWND.
 	// Only the exact verified publication may be saved for a later restore.
 	saved := &clipboardSnapshot{}
+	unreadable := errors.New("unsupported format")
 	for _, tc := range []struct {
 		name         string
 		text         string
@@ -232,7 +233,7 @@ func TestWindowsReplacementWithOwnerlessCopy(t *testing.T) {
 		{name: "unreadable text", copySequence: 8, wantErr: ErrClipboardVerification},
 		{name: "sequence unavailable", text: "hello\nworld", wantErr: ErrClipboardVerification},
 		{name: "newer publication", text: "hello\nworld", copySequence: 8, saveSequence: 9, wantSnapshot: true, wantErr: ErrClipboardVerification},
-		{name: "unreadable formats", text: "hello\nworld", copySequence: 8, saveSequence: 8, saveErr: errors.New("unsupported format"), wantSnapshot: true, wantErr: ErrClipboardVerification},
+		{name: "unreadable formats", text: "hello\nworld", copySequence: 8, saveSequence: 8, saveErr: unreadable, wantSnapshot: true, wantErr: unreadable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			called := false
@@ -242,6 +243,18 @@ func TestWindowsReplacementWithOwnerlessCopy(t *testing.T) {
 			})
 			if called != tc.wantSnapshot || !errors.Is(err, tc.wantErr) {
 				t.Fatalf("snapshot called=%t, err=%v", called, err)
+			}
+			if !tc.owned {
+				for _, protect := range []bool{false, true} {
+					decision := checkClipboardBackup(t.Context(), protect, "paste", err)
+					if errors.Is(err, unreadable) {
+						if protect != errors.Is(decision, ErrClipboardBackupRequired) || (!protect && decision != nil) {
+							t.Fatal(decision)
+						}
+					} else if !errors.Is(decision, tc.wantErr) {
+						t.Fatalf("protection=%t changed verification result to %v", protect, decision)
+					}
+				}
 			}
 			if tc.wantSnapshot && tc.wantErr == nil {
 				if got != saved {
@@ -417,26 +430,28 @@ func TestAutomaticReplacementFeedback(t *testing.T) {
 			t.Errorf("unexpected overlay for %v: %q", err, got)
 		}
 	}
-	for _, err := range []error{ErrSourceChanged, ErrPasteUnavailable, ErrClipboardUnsafe, ErrClipboardVerification} {
+	for _, err := range []error{ErrSourceChanged, ErrPasteUnavailable, ErrClipboardBackupRequired, ErrClipboardVerification} {
 		if got := AutomaticReplacementMessage(err); got == "" || got != ReplacementErrorMessage(err) {
 			t.Errorf("lost actionable feedback for %v: %q", err, got)
 		}
 	}
 }
 
-func TestPasteRestoreFeedback(t *testing.T) {
-	// A restore failure should neither open an overlay nor hide an edit failure.
-	failed := errors.New("failed to restore one format")
-	for _, editErr := range []error{nil, ErrReplacementUnconfirmed, ErrSourceChanged, ErrPasteUnavailable} {
-		err := withPasteRestoreError(editErr, failed)
-		if !errors.Is(err, failed) || editErr != nil && !errors.Is(err, editErr) || AutomaticReplacementMessage(err) != AutomaticReplacementMessage(editErr) {
-			t.Fatalf("edit %v lost its cause or changed feedback: %v", editErr, err)
-		}
-		// A newer copy supersedes the backup and must not be reported as damage.
-		for _, restoreErr := range []error{nil, ErrSourceChanged} {
-			if got := withPasteRestoreError(editErr, restoreErr); got != editErr {
-				t.Fatalf("unexpected restore warning: %v", got)
+func TestReplacementClipboardProtection(t *testing.T) {
+	// A replacement may start long after selection capture. Use the preference
+	// supplied at dispatch, including when the backup cannot be prepared.
+	for _, protect := range []bool{false, true} {
+		pasted := false
+		target := &Replacement{apply: func(ctx context.Context, _ string, enabled bool) error {
+			if err := checkClipboardBackup(ctx, enabled, "paste", errors.New("unsupported format")); err != nil {
+				return err
 			}
+			pasted = true
+			return nil
+		}}
+		err := target.Apply(t.Context(), "译文", protect)
+		if pasted == protect || errors.Is(err, ErrClipboardBackupRequired) != protect || (!protect && err != nil) {
+			t.Fatalf("protect=%t pasted=%t err=%v", protect, pasted, err)
 		}
 	}
 }

@@ -24,8 +24,8 @@ func (v *View) renderSelection(c *ui.Context, p settingsPalette) {
 		}
 	})
 	v.renderAppFilter(c, p, cfg.Selection.AppFilter)
-	renderSettingsSection(c, p, "取词保护", "", func() {
-		renderSwitchRow(c, p, "取词时保护剪贴板", "需要模拟复制时，若无法备份剪贴板，将跳过本次取词", "切换取词剪贴板保护", cfg.Selection.ProtectClipboard, false, false, func(on bool) {
+	renderSettingsSection(c, p, "剪贴板", "", func() {
+		renderSwitchRow(c, p, "保护剪贴板", "取词或替换原文时，若无法备份剪贴板，将取消本次操作", "切换剪贴板保护", cfg.Selection.ProtectClipboard, false, false, func(on bool) {
 			v.changeSetting(func(next *config.Settings) { next.Selection.ProtectClipboard = on })
 		})
 	})

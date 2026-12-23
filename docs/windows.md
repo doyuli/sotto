@@ -41,7 +41,7 @@ This document records the architectural structure, Win32/COM subsystem integrati
     |           |                     Win32 GDI                             |           |
     v           v                 (BitBlt / DIBSection)                     v           v
    UIA       Guarded                                                     PP-OCRv6     WinRT
- (MTA COM)  (Ctrl+C +                                                   (ONNX 1.31) (PowerShell)
+ (MTA COM)  (Copy +                                                     (ONNX 1.31) (PowerShell)
             3 Exclusions)
 ```
 
@@ -51,7 +51,7 @@ This document records the architectural structure, Win32/COM subsystem integrati
 | **DPI & Multi-Monitor** | Per-Monitor DPI V2 (`shcore.dll`) | Win32 / `x/sys` | `internal/screencoords` | Layout snapshot under lock |
 | **Global Shortcuts** | `RegisterHotKey`, Win32 Msg Loop | MyGo / Win32 | `internal/hotkey` | Main thread event dispatch |
 | **Selection (Primary)** | UI Automation (`IUIAutomation`) | COM MTA / `go-ole` | `internal/selection` | Dedicated MTA worker thread |
-| **Selection (Fallback)**| `SendInput` (`Ctrl+C`) + Hooks | Win32 Low-Level Hooks | `internal/selection` | Serial transaction with mutex |
+| **Selection (Fallback)**| `SendInput` (`Ctrl+Insert` / `Ctrl+C`) + Hooks | Win32 Low-Level Hooks | `internal/selection` | Serial transaction with mutex |
 | **Clipboard Safety** | Win32 Clipboard + 3 Exclusion Formats | Win32 API | `internal/selection` | Serialized transaction; sequence checks |
 | **Screen Capture** | GDI (`BitBlt`, `CreateDIBSection`) | Win32 GDI | `internal/capture` | Background worker |
 | **Local OCR (default)** | PP-OCRv6 Small (ONNX Runtime 1.31.1) | Direct CPU DLLs (`purego`) | `internal/ocr` | Serial admission gate |
@@ -111,24 +111,26 @@ Some providers omit `STATE_SYSTEM_FOCUSED` even on the node returned by `accFocu
 
 Automatic selection checks the foreground process and the window under the physical release point for known screenshot tools before reading UIA. On a native miss, focused object controls, selected UIA items, remote clients and known design tools suppress simulated copy. A text cursor at either edge allows a normal copy attempt. Arrow and hand cursors require a text control, and custom cursors require a viewer exception. An unavailable cursor alone does not block copying. Explicit shortcuts bypass these gesture filters.
 
-When native reads cannot supply text, Sotto can simulate `Ctrl+C`:
+When native reads cannot supply text, Sotto tries `Ctrl+Insert` first to avoid shortcut conflicts. If the clipboard sequence has not changed after 100 ms, it rechecks input, focus and the sequence before trying `Ctrl+C` once. Classic consoles and mintty use only `Ctrl+Insert`. Windows Terminal skips simulated copy. The same rules apply to copy-based selection verification before replacement. Explicit toolbar Copy still uses the source app's usual shortcut.
 
 1. **Safety Checks**: Confirms mouse buttons and keys are released (`waitCopyRelease`) and the foreground window still matches. When the original focus HWND is available, Sotto also checks that control before injecting copy, while reading and before restoring the clipboard.
 2. **Low-Level Hook Protection**: Sotto temporarily installs `WH_KEYBOARD_LL` and `WH_MOUSE_LL` hooks. The keyboard hook recognizes Sotto's simulated copy keystrokes by their injection flag and the current transaction's unique `ExtraInfo` marker. Any other keyboard input or mouse button event cancels the transaction.
 3. **Clipboard Restoration with Exclusion Markers**:
-   Before sending `Ctrl+C`, Sotto snapshots the current clipboard. When restoring the original content, Sotto writes three Windows clipboard exclusion formats to request exclusion from history, cloud synchronization, and monitor processing:
+   Before simulated copy or replacement, Sotto attempts to back up the clipboard. Both staging the translation and restoring the original content use three Windows clipboard exclusion formats to request exclusion from history, cloud synchronization, and monitor processing:
    - `CanIncludeInClipboardHistory = DWORD(0)`
    - `CanUploadToCloudClipboard = DWORD(0)`
    - `ExcludeClipboardContentFromMonitorProcessing = BYTE(1)`
 
-   These markers apply only to Sotto's writes. Third-party clipboard managers may not honor them, and temporary writes made by the source application in response to `Ctrl+C` are outside Sotto's control. They do not guarantee that content never enters clipboard history.
+   These markers apply only to Sotto's writes. Third-party clipboard managers may not honor them, and temporary writes made by the source application in response to copy shortcuts are outside Sotto's control. They do not guarantee that content never enters clipboard history.
 
 4. **Format & Budget Limits**:
    - Total snapshot budget: 128 MiB (up to 128 MiB for `CF_DIB` and `CF_DIBV5`; non-DIB formats limited to 32 MiB combined).
    - Palettes (`CF_PALETTE`) are backed up via `LOGPALETTE` (`GetObjectW`, `GetPaletteEntries`) and restored with `CreatePalette`.
    - Synthesizable `CF_BITMAP` is omitted during backup only after DIB data is securely captured.
    - Sotto keeps both `CF_DIB` and `CF_DIBV5` when readable. If `GetClipboardData` returns no handle and reports no Win32 error for one, backup can proceed only if the other was saved. Alpha or color profile data unique to the missing format may be lost. Explicit errors, unreadable private formats, and budget failures still block backup.
-   - If a full backup, restoration handles, or a clipboard owner window cannot be prepared, Sotto skips simulated copy when clipboard protection is enabled. By default it still sends the shortcut once. After a sequence change, an ownerless copy can supply stable text while the source remains foreground and input is undisturbed. Automatic restoration requires a matching owner process and sequence. A failed write is logged and the captured selection can still be translated.
+   - If backup or preparation of restore handles fails, **保护剪贴板** blocks simulated copy and clipboard-based replacement. With protection off (the default), either can continue without a backup. Staging and verifying the translation must still succeed before paste.
+
+5. **Clipboard identity** — Sotto waits for 40 ms of stability and checks the sequence and owner HWND under the clipboard lock. A helper process may own the copy. These checks detect changes after the first observed publication but cannot identify its cause. An ownerless copy can supply text. Before pasting over it, Sotto tries to save that verified copy instead of restoring the earlier clipboard. When the copied selection fails verification, only a stable copy owned by the source process qualifies for rollback.
 
 ---
 

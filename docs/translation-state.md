@@ -138,11 +138,11 @@ Bubble view state belongs to the UI thread. Publish background results through `
 
 Sotto restores the previous clipboard when it has a complete backup and can verify that the simulated copy is still current. If it detects a newer copy or cannot verify ownership, it leaves the clipboard alone.
 
-With **取词时保护剪贴板** enabled, a missing or incomplete backup stops the fallback before it sends copy. The selection shortcut explains the skip and offers **截图翻译** in the full bubble. Minimal mode explains the skip in its translation overlay. A passive selection probe leaves the toolbar hidden. The preference defaults to off.
+With **保护剪贴板** enabled, a missing or incomplete backup blocks simulated copy and clipboard-based replacement. Replacement reads the preference at dispatch, so it honors changes made during translation. Direct editor writes and explicit toolbar shortcuts remain independent. The selection shortcut explains the skip and offers **截图翻译** in the full bubble. Minimal mode explains the skip in its translation overlay. A passive selection probe leaves the toolbar hidden. The preference defaults to off. A failed backup can then leave the selection or translation on the clipboard. Source, input and publication checks always apply.
 
 The toolbar's **复制** and **粘贴** send the source app's shortcuts. Paste is hidden after an incomplete clipboard restore. Before sending Paste, Sotto rechecks the source and selection using native accessibility or editor APIs. If verification would require another copy, Sotto cancels the paste to preserve the clipboard.
 
-Once Sotto has read a stable selection, it translates it even if restoration was skipped or failed. The full bubble shows the clipboard notice above the source text without a screenshot action. Minimal mode shows the translation alone. Discard the result if the source window changes or user input cancels capture before delivery. A later shortcut or manual translation can proceed normally.
+Once Sotto has read a stable selection, it translates it even if restoration was skipped or failed. Successful translations and replacements show no restoration warning. A failed selection can still include the clipboard notice in the full bubble. Discard the result if the source window changes or user input cancels capture before delivery. A later shortcut or manual translation can proceed normally.
 
 Platform-specific checks are documented in the [Windows clipboard fallback](windows.md#3-selection-text-capture-and-clipboard-discipline) and [macOS selection capture](macos.md#3-selection-text-capture) sections.
 

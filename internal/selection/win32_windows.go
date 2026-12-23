@@ -203,22 +203,6 @@ func clipboardOwnerWindow() (uintptr, error) {
 	return hwnd, nil
 }
 
-type windowsCopyStamp struct {
-	sequence uint32
-	owner    uintptr
-}
-
-func (stamp windowsCopyStamp) canRestore() bool {
-	return stamp.sequence != 0 && stamp.owner != 0
-}
-
-func (stamp windowsCopyStamp) verify(sequence uint32, owner uintptr) error {
-	if sequence == 0 || sequence != stamp.sequence || owner != stamp.owner {
-		return ErrClipboardVerification
-	}
-	return nil
-}
-
 // Check under the same clipboard lock as the read or write it protects.
 func (stamp windowsCopyStamp) check() error {
 	owner, err := clipboardOwnerWindow()

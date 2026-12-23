@@ -71,15 +71,15 @@ type Selection struct {
 var (
 	// ErrNoSelection: nothing was selected, or the foreground app
 	// ignored the simulated copy.
-	ErrNoSelection            = errors.New("no text selected")
-	ErrSourceChanged          = errors.New("selection source changed")
-	ErrPasteUnavailable       = errors.New("paste is unavailable at the current selection")
-	ErrReplacementUnconfirmed = errors.New("replacement could not be confirmed")
-	ErrShortcutHeld           = errors.New("keys or mouse buttons still held")
-	ErrClipboardVerification  = errors.New("could not verify clipboard for replacement")
-	ErrClipboardUnsafe        = errors.New("clipboard cannot be safely preserved")
-	ErrClipboardCopySkipped   = errors.New("simulated copy skipped to preserve clipboard")
-	ErrProtectedSelection     = errors.New("当前输入受保护，无法读取选中的文字")
+	ErrNoSelection             = errors.New("no text selected")
+	ErrSourceChanged           = errors.New("selection source changed")
+	ErrPasteUnavailable        = errors.New("paste is unavailable at the current selection")
+	ErrReplacementUnconfirmed  = errors.New("replacement could not be confirmed")
+	ErrShortcutHeld            = errors.New("keys or mouse buttons still held")
+	ErrClipboardVerification   = errors.New("could not verify clipboard for replacement")
+	ErrClipboardUnsafe         = errors.New("clipboard cannot be safely preserved")
+	ErrClipboardBackupRequired = errors.New("clipboard protection requires a complete backup")
+	ErrProtectedSelection      = errors.New("当前输入受保护，无法读取选中的文字")
 	// ErrSelfWindow: the foreground window is the app's own, whose
 	// selection is not what a hotkey means to grab.
 	ErrSelfWindow = errors.New("the foreground window is the app's own")

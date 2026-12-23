@@ -443,7 +443,9 @@ func (a *application) grabSelection(task *entryTask, grab func(context.Context) 
 			return a.minimalTranslation(ctx, text, progress)
 		})
 		if target != nil {
-			if err := task.applyTranslation(sel.Text, translated, target.Apply); err != nil && task.Valid() {
+			if err := task.applyTranslation(sel.Text, translated, func(ctx context.Context, text string) error {
+				return target.Apply(ctx, text, a.settings().Selection.ProtectClipboard)
+			}); err != nil && task.Valid() {
 				log.Printf("replace selection: %v", err)
 				if message := selection.AutomaticReplacementMessage(err); message != "" {
 					a.showMinimalEntryError(task, source, message)
@@ -465,7 +467,7 @@ func (a *application) grabSelection(task *entryTask, grab func(context.Context) 
 	}
 }
 
-// A restore warning can accompany usable text in the full bubble.
+// Keep successful translations free of clipboard diagnostics.
 func selectionContent(sel selection.Selection, err error, minimal bool, services config.ServiceSettings) (text string, status bubble.TaskStatus) {
 	text = selectionText(sel.Text)
 	if minimal || !usesOriginalText(services, "") {
@@ -485,13 +487,9 @@ func selectionContent(sel selection.Selection, err error, minimal bool, services
 	status.KeepSourceFocus = sel.Via == "stdin"
 	if status.Message != "" {
 		text = ""
-	}
-	if sel.ClipboardRestore != selection.ClipboardRestoreOK && !minimal {
-		// Keep the reason translation stopped alongside the clipboard notice.
-		if status.Message != "" {
-			status.Message += "\n"
+		if !minimal && sel.ClipboardRestore != selection.ClipboardRestoreOK {
+			status.Message += "\n剪贴板未能完整还原，粘贴时请留意内容"
 		}
-		status.Message += "剪贴板未能完整还原，粘贴时请留意内容"
 	}
 	return text, status
 }
@@ -503,8 +501,8 @@ func selectionFeedback(err error, minimal bool) bubble.TaskStatus {
 	switch {
 	case errors.Is(err, translate.ErrInputLimit):
 		return bubble.TaskStatus{Phase: "error", Message: translate.UserMessage(err)}
-	case errors.Is(err, selection.ErrClipboardCopySkipped):
-		return bubble.TaskStatus{Phase: bubble.PhaseScreenshotRetry, Message: "为保留剪贴板内容，已跳过本次划词"}
+	case errors.Is(err, selection.ErrClipboardBackupRequired):
+		return bubble.TaskStatus{Phase: bubble.PhaseScreenshotRetry, Message: "无法安全备份剪贴板，已取消操作"}
 	case errors.Is(err, selection.ErrSelfWindow):
 		return bubble.TaskStatus{Phase: "error", Message: "请先在其他应用中选中文字"}
 	case errors.Is(err, selection.ErrShortcutHeld):

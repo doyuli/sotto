@@ -26,7 +26,7 @@ func TestSelectionButtonShowsOnlyAfterReadingText(t *testing.T) {
 	}{
 		{name: "clipboard", text: "\ufeff  first\r\nsecond ", want: "\ufeff  first\r\nsecond "},
 		{name: "whitespace", text: "\ufeff \r\n"},
-		{name: "protected clipboard", err: selection.ErrClipboardCopySkipped},
+		{name: "protected clipboard", err: selection.ErrClipboardBackupRequired},
 		{name: "empty", err: selection.ErrNoSelection},
 		{name: "source changed", text: "stale text", err: selection.ErrSourceChanged},
 	} {

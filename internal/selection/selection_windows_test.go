@@ -145,24 +145,6 @@ func TestUIAParentSearchStopsAtProtectedOrCapturedRange(t *testing.T) {
 	}
 }
 
-func TestWindowsCopyOwnerGuards(t *testing.T) {
-	stamp := windowsCopyStamp{sequence: 18, owner: 42}
-	if !stamp.canRestore() || stamp.verify(18, 42) != nil {
-		t.Fatal("stable copy from a helper window was rejected")
-	}
-	if !errors.Is(stamp.verify(19, 42), ErrClipboardVerification) || !errors.Is(stamp.verify(18, 43), ErrClipboardVerification) {
-		t.Fatal("new publication or changed owner authorized a write")
-	}
-	ownerless := windowsCopyStamp{sequence: 18}
-	if ownerless.canRestore() || ownerless.verify(18, 0) != nil || ownerless.verify(18, 42) == nil {
-		t.Fatal("ownerless copy must only allow verification of the same publication")
-	}
-	unknown := windowsCopyStamp{owner: 42}
-	if unknown.canRestore() || unknown.verify(0, 42) == nil {
-		t.Fatal("unavailable clipboard sequence authorized a write")
-	}
-}
-
 // Editors that ignore Ctrl+Insert need a second chord, but a pending publication or
 // an interrupted gesture must never cause another copy.
 func TestWindowsCopyFallback(t *testing.T) {

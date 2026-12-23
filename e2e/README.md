@@ -49,6 +49,8 @@ Build with `bun run build:extensions` on macOS or Linux. Install the matching So
 
 ## Translate and Replace
 
+In a disposable document, test the shortcut, the toolbar and the bubble's **替换原文** with an editor that needs simulated paste. Supply an oversized or unreadable clipboard format after selecting text. With **保护剪贴板** off, verify one edit and one undo, with no restore warning. With protection on, verify the clipboard and document are unchanged when a backup is required but unavailable. Toggle protection while a translation is pending and verify the replacement honors the latest setting. Repeat with direct editor writes and explicit toolbar Copy and Paste, which should still work. Change the selection or publish a newer clipboard item during verification and check that no stale edit or restore occurs.
+
 Bind **翻译并替换** in Settings. Use a disposable document in a macOS AX editor, a Windows Edit control and an editor that exposes selections through IA2. Repeat in bubble and minimal mode.
 
 - Select a phrase, invoke the shortcut and verify the same service as in minimal mode supplies a single complete edit. Undo once and check the original text.

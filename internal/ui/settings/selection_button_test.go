@@ -47,7 +47,7 @@ func TestClipboardProtectionSettingPersists(t *testing.T) {
 	tester := ui.NewTester(v.Render, 660, 600)
 	tester.Frame()
 	for _, want := range []bool{true, false} {
-		settingsScrollClick(t, tester, "切换取词剪贴板保护", 660, 600)
+		settingsScrollClick(t, tester, "切换剪贴板保护", 660, 600)
 		select {
 		case err := <-saved:
 			if err != nil {

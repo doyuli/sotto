@@ -166,3 +166,27 @@ func TestCopySettlingStopsOnTimeoutOrSourceChange(t *testing.T) {
 		})
 	}
 }
+
+func TestWindowsCopyOwnerGuards(t *testing.T) {
+	stamp := windowsCopyStamp{sequence: 18, owner: 42}
+	if !stamp.canRestore() || stamp.verify(18, 42) != nil {
+		t.Fatal("stable copy from a helper window was rejected")
+	}
+	if !errors.Is(stamp.verify(19, 42), ErrClipboardVerification) || !errors.Is(stamp.verify(18, 43), ErrClipboardVerification) {
+		t.Fatal("new publication or changed owner authorized a write")
+	}
+	ownerless := windowsCopyStamp{sequence: 18}
+	if ownerless.canRestore() || ownerless.verify(18, 0) != nil || ownerless.verify(18, 42) == nil {
+		t.Fatal("ownerless copy must only allow verification of the same publication")
+	}
+	// A failed verification should restore an editor's copy but leave a background write alone.
+	if !stamp.canUndoVerification(false, 12, 12) || stamp.canUndoVerification(false, 12, 13) ||
+		stamp.canUndoVerification(false, 0, 0) || !stamp.canUndoVerification(true, 12, 13) ||
+		ownerless.canUndoVerification(true, 12, 12) {
+		t.Fatal("incorrect rollback after selection verification")
+	}
+	unknown := windowsCopyStamp{owner: 42}
+	if unknown.canRestore() || unknown.verify(0, 42) == nil {
+		t.Fatal("unavailable clipboard sequence authorized a write")
+	}
+}

@@ -204,7 +204,7 @@ func TestBubbleOpeningFitsStatusActions(t *testing.T) {
 	}{
 		{trigger: "ocr", status: TaskStatus{Phase: "recognizing"}, action: "取消识别"},
 		{trigger: "selection", status: TaskStatus{
-			Phase: PhaseScreenshotRetry, Message: "为保留剪贴板内容，已跳过本次划词",
+			Phase: PhaseScreenshotRetry, Message: "无法安全备份剪贴板，已取消操作",
 		}, action: "截图翻译"},
 	} {
 		t.Run(tc.action, func(t *testing.T) {

@@ -362,7 +362,7 @@ func TestTrayMenuToggleHandlesNativeReentry(t *testing.T) {
 
 func TestSelectionFeedbackByMode(t *testing.T) {
 	// The selection error banner used to offer screenshot translation for every failure.
-	const skipped = "为保留剪贴板内容，已跳过本次划词"
+	const skipped = "无法安全备份剪贴板，已取消操作"
 	const warning = "剪贴板未能完整还原，粘贴时请留意内容"
 	const noSelection = "请先选中文字再试"
 	current := selection.Selection{Text: "word", ClipboardRestore: selection.ClipboardRestoreFailed}
@@ -376,11 +376,11 @@ func TestSelectionFeedbackByMode(t *testing.T) {
 		wantText, wantMessage string
 		wantScreenshot        bool
 	}{
-		{"bubble continues", current, nil, false, "word", warning, false},
-		{"skipped restoration", selection.Selection{Text: "word", ClipboardRestore: selection.ClipboardRestoreSkipped}, nil, false, "word", warning, false},
+		{"bubble continues", current, nil, false, "word", "", false},
+		{"skipped restoration", selection.Selection{Text: "word", ClipboardRestore: selection.ClipboardRestoreSkipped}, nil, false, "word", "", false},
 		{"minimal continues", current, nil, true, "word", "", false},
-		{"bubble blocked", empty, selection.ErrClipboardCopySkipped, false, "", skipped, true},
-		{"minimal blocked", empty, selection.ErrClipboardCopySkipped, true, "", skipped, false},
+		{"bubble blocked", empty, selection.ErrClipboardBackupRequired, false, "", skipped, true},
+		{"minimal blocked", empty, selection.ErrClipboardBackupRequired, true, "", skipped, false},
 		{"could not read", empty, errors.New("read failed"), false, "", "未能读取选中的文字", true},
 		{"could not read in minimal mode", empty, errors.New("read failed"), true, "", "未能读取选中的文字，可以试试截图翻译", false},
 		{"timed out", empty, context.DeadlineExceeded, false, "", "读取选中文字超时，请重试", true},

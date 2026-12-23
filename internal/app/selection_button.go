@@ -256,7 +256,7 @@ func (b *selectionButton) acceptPointerInput(version uint64) bool {
 
 func readSelectionForButton(ctx context.Context, read func(context.Context) (selection.Selection, error)) (selection.Selection, bool) {
 	// A low-level mouse hook can report mouse-up before the app handles it.
-	// Read once so a missing selection can trigger at most one simulated copy.
+	// Read once so a missing selection cannot start a second copy transaction.
 	select {
 	case <-ctx.Done():
 		return selection.Selection{}, false

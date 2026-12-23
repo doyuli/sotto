@@ -215,7 +215,7 @@ func (e winEdit) replacement(ctx context.Context, original Selection, native edi
 	return &Replacement{
 		focus:         e.requestReplacementFocus,
 		validatePaste: func(ctx context.Context) error { return e.validatePaste(ctx, original, native) },
-		apply: func(ctx context.Context, text string) error {
+		apply: func(ctx context.Context, text string, protectClipboard bool) error {
 			if err := e.verifyReplacementFocus(ctx); err != nil {
 				return err
 			}
@@ -238,7 +238,7 @@ func (e winEdit) replacement(ctx context.Context, original Selection, native edi
 			default:
 				// A slow or unsupported UIA provider may omit the range.
 			}
-			return e.paste(ctx, original, text)
+			return e.paste(ctx, original, text, protectClipboard)
 		},
 	}
 }

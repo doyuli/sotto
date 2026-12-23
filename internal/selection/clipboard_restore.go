@@ -53,18 +53,19 @@ func writeClipboardFormats(count, markers int, write func(int) error) error {
 	return errors.Join(failures...)
 }
 
-// Source changes and cancellation take precedence over the fallback preference.
+// Copy and replacement share this policy. Only failure to preserve the old contents is optional.
 func checkClipboardBackup(ctx context.Context, protect bool, stage string, backupErr error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if backupErr == nil || errors.Is(backupErr, ErrSourceChanged) {
+	if backupErr == nil || errors.Is(backupErr, ErrSourceChanged) || errors.Is(backupErr, ErrClipboardVerification) ||
+		errors.Is(backupErr, context.Canceled) || errors.Is(backupErr, context.DeadlineExceeded) {
 		return backupErr
 	}
 	if protect {
-		return fmt.Errorf("%w: %w", ErrClipboardCopySkipped, backupErr)
+		return fmt.Errorf("%w: %w", ErrClipboardBackupRequired, backupErr)
 	}
-	logSelection(ctx, "clipboard copy without restore: stage=%s err=%v", stage, backupErr)
+	logSelection(ctx, "clipboard backup unavailable, continuing: stage=%s err=%v", stage, backupErr)
 	return nil
 }
 

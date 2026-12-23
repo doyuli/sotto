@@ -88,7 +88,7 @@ func TestPayloadFailurePreservesOtherFormats(t *testing.T) {
 }
 
 func TestClipboardBackupPolicy(t *testing.T) {
-	// Only backup failures may fall through to simulated copy in the default mode.
+	// Disabling protection must never bypass source, publication or cancellation checks.
 	failure := errors.New("unreadable format")
 	for _, tc := range []struct {
 		name            string
@@ -96,10 +96,14 @@ func TestClipboardBackupPolicy(t *testing.T) {
 		backupErr, want error
 	}{
 		{"protected with backup", true, nil, nil},
-		{"protected without backup", true, failure, ErrClipboardCopySkipped},
+		{"protected without backup", true, failure, ErrClipboardBackupRequired},
 		{"unprotected without backup", false, failure, nil},
 		{"protected source changed", true, ErrSourceChanged, ErrSourceChanged},
 		{"unprotected source changed", false, ErrSourceChanged, ErrSourceChanged},
+		{"changed clipboard", false, ErrClipboardVerification, ErrClipboardVerification},
+		{"protected changed clipboard", true, ErrClipboardVerification, ErrClipboardVerification},
+		{"canceled", false, context.Canceled, context.Canceled},
+		{"deadline", false, context.DeadlineExceeded, context.DeadlineExceeded},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := checkClipboardBackup(t.Context(), tc.protect, "snapshot", tc.backupErr); !errors.Is(err, tc.want) {

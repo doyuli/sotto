@@ -26,7 +26,7 @@ var loadMacPaste = sync.OnceValue(func() error {
 
 // pasteMacReplacement shares the copy admission slot so the synthetic copy
 // path cannot observe or overwrite the temporary replacement pasteboard.
-func pasteMacReplacement(ctx context.Context, source macSource, menu uintptr, original, replacement string, checkSelection func() (bool, error), verify func(context.Context) (bool, error)) (err error) {
+func pasteMacReplacement(ctx context.Context, source macSource, menu uintptr, original, replacement string, protectClipboard bool, checkSelection func() (bool, error), verify func(context.Context) (bool, error)) error {
 	if err := loadMacPaste(); err != nil {
 		return err
 	}
@@ -62,20 +62,22 @@ func pasteMacReplacement(ctx context.Context, source macSource, menu uintptr, or
 
 	before := pasteboardChange()
 	backup, err := snapshotMacPasteboard(ctx, pasteboard, pasteboardOnMain)
-	if err != nil {
-		return fmt.Errorf("back up clipboard for paste: %w: %w", ErrClipboardUnsafe, err)
+	if backup != 0 {
+		defer pasteboardOnMain(func() { backup.Send(macnative.Sel("release")) })
 	}
-	defer pasteboardOnMain(func() { backup.Send(macnative.Sel("release")) })
+	if err := checkClipboardBackup(ctx, protectClipboard, "paste", err); err != nil {
+		return err
+	}
 
 	var ownership int64
 	var ownsClipboard bool
 	defer func() {
-		if !ownsClipboard {
+		if backup == 0 || !ownsClipboard {
 			return
 		}
 		pasteboardOnMain(func() {
 			restoreErr := restorePasteboard(pasteboard(), backup, ownership, func() bool { return true })
-			err = withPasteRestoreError(err, restoreErr)
+			logPasteRestore(ctx, restoreErr)
 		})
 	}()
 

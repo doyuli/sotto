@@ -60,8 +60,8 @@ func (target *macReplacementTarget) release() {
 
 func (target *macReplacementTarget) replacement(source macSource, original string) *Replacement {
 	return &Replacement{
-		apply: func(ctx context.Context, replacement string) error {
-			return target.replace(ctx, source, original, replacement)
+		apply: func(ctx context.Context, replacement string, protectClipboard bool) error {
+			return target.replace(ctx, source, original, replacement, protectClipboard)
 		},
 		release:       target.release,
 		readOnly:      target.readOnly,
@@ -155,7 +155,7 @@ func (target *macReplacementTarget) readFocus(ctx context.Context, source macSou
 	return focus, nil
 }
 
-func (target *macReplacementTarget) replace(ctx context.Context, source macSource, original, replacement string) (err error) {
+func (target *macReplacementTarget) replace(ctx context.Context, source macSource, original, replacement string, protectClipboard bool) (err error) {
 	if err := macnative.RequireAccessibility(false); err != nil {
 		return err
 	}
@@ -170,12 +170,12 @@ func (target *macReplacementTarget) replace(ctx context.Context, source macSourc
 		return err
 	}
 	macnative.Pool(func() {
-		err = target.replaceSelection(ctx, source, original, replacement)
+		err = target.replaceSelection(ctx, source, original, replacement, protectClipboard)
 	})
 	return err
 }
 
-func (target *macReplacementTarget) replaceSelection(ctx context.Context, source macSource, original, replacement string) error {
+func (target *macReplacementTarget) replaceSelection(ctx context.Context, source macSource, original, replacement string, protectClipboard bool) error {
 	app := axApplication(source.pid)
 	if app != 0 {
 		defer cfRelease(app)
@@ -210,7 +210,7 @@ func (target *macReplacementTarget) replaceSelection(ctx context.Context, source
 		return next.confirm(ctx, original, span, target.copied)
 	}
 	if needsCopy || !current.hasSpan {
-		return pasteMacReplacement(ctx, source, 0, original, replacement, checkSelection, nil)
+		return pasteMacReplacement(ctx, source, 0, original, replacement, protectClipboard, checkSelection, nil)
 	}
 
 	value := macnative.String(replacement)
@@ -233,13 +233,13 @@ func (target *macReplacementTarget) replaceSelection(ctx context.Context, source
 		return verifyMacAXReplacement(node, span, original, inserted, replacement, value)
 	}
 	paste := func() error {
-		return pasteMacReplacement(ctx, source, 0, original, replacement, checkSelection, verify)
+		return pasteMacReplacement(ctx, source, 0, original, replacement, protectClipboard, checkSelection, verify)
 	}
 	// A control can support Paste even if neither AX text attribute is writable.
 	if menu := findMacPasteMenu(ctx, app); menu != 0 {
 		defer cfRelease(menu)
-		menuErr := pasteMacReplacement(ctx, source, menu, original, replacement, checkSelection, verify)
-		if menuErr != ErrPasteUnavailable && !errors.Is(menuErr, ErrClipboardUnsafe) {
+		menuErr := pasteMacReplacement(ctx, source, menu, original, replacement, protectClipboard, checkSelection, verify)
+		if menuErr != ErrPasteUnavailable && !errors.Is(menuErr, ErrClipboardBackupRequired) {
 			return menuErr
 		}
 		// The menu could not dispatch. Only a direct setter can still help.
