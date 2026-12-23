@@ -246,8 +246,7 @@ func readAX(ctx context.Context, s macSource, target *macReplacementTarget, pass
 			if err != nil {
 				return
 			}
-			if hitPID > 0 && hitPID != s.pid && policyForApp(macSelectionBundle(hitPID)) == skipScreenshots {
-				logSelection(ctx, "passive=skipped reason=screenshot_app")
+			if hitPID > 0 && hitPID != s.pid && policyForApp(macSelectionBundle(hitPID)).skipRead(ctx) {
 				err = ErrSourceChanged
 				return
 			}

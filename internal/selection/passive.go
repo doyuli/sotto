@@ -34,18 +34,18 @@ const (
 	surfaceProbeFailed
 )
 
-// Resolve a foreground executable or bundle once. Only a capture overlay
-// can veto the native read itself, even when it did not take focus.
-type selectionPolicy uint8
+// The zero value allows guarded copy after a native miss. Keep the reason
+// for a restriction so diagnostics identify which safeguard stopped a gesture.
+type selectionPolicy struct {
+	explicit          bool
+	skipReason        string
+	nativeOnlyReason  string
+	allowCustomCursor bool
+}
 
-const (
-	normalSelection selectionPolicy = iota
-	explicitSelection
-	skipScreenshots
-	remoteNativeOnly
-	designNativeOnly
-	nativeReaderOnly
-	documentViewer
+var (
+	normalSelection   selectionPolicy
+	explicitSelection = selectionPolicy{explicit: true}
 )
 
 func policyForApp(id string) selectionPolicy {
@@ -61,17 +61,17 @@ func policyForApp(id string) selectionPolicy {
 		"com.youqu.todesk.mac", "com.carriez.rustdesk",
 		"com.philandro.anydesk", "com.philandro.anydesk.frontend",
 		"com.teamviewer.teamviewer", "com.teamviewer.teamviewer_desktop":
-		return remoteNativeOnly
+		return selectionPolicy{nativeOnlyReason: "remote_client"}
 	case "snow-shot.exe", "snowshot.exe", "snow_shot.exe", "snipaste.exe", "pixpin.exe",
 		"sharex.exe", "snippingtool.exe", "screenclippinghost.exe",
 		"com.apple.screencaptureui", "com.apple.screenshot.launcher", "com.snowshot.snow_shot",
 		"pl.maketheweb.cleanshotx", "com.snipaste", "com.depthpicture.pixpin":
-		return skipScreenshots
+		return selectionPolicy{skipReason: "screenshot_app"}
 	case "photoshop.exe", "illustrator.exe", "blender.exe", "acad.exe",
 		"com.adobe.photoshop", "com.adobe.illustrator", "org.blenderfoundation.blender":
-		return designNativeOnly
+		return selectionPolicy{nativeOnlyReason: "design_app"}
 	case "acrobat.exe", "acrord32.exe", "wps.exe", "cajviewer.exe":
-		return documentViewer
+		return selectionPolicy{allowCustomCursor: true}
 	}
 	return normalSelection
 }
@@ -90,8 +90,7 @@ func (g *pointerGesture) sourcePolicy(ctx context.Context, lookup func() string)
 	if err := ctx.Err(); err != nil {
 		return normalSelection, "", err
 	}
-	if policy == skipScreenshots {
-		logSelection(ctx, "passive=skipped reason=screenshot_app")
+	if policy.skipRead(ctx) {
 		return policy, "", ErrNoSelection
 	}
 	if g.allowApp != nil && !g.allowApp(id) {
@@ -100,10 +99,19 @@ func (g *pointerGesture) sourcePolicy(ctx context.Context, lookup func() string)
 	return policy, id, nil
 }
 
+// A capture overlay can veto a read even when another app retains focus.
+func (policy selectionPolicy) skipRead(ctx context.Context) bool {
+	if policy.skipReason == "" {
+		return false
+	}
+	logSelection(ctx, "passive=skipped reason=%s", policy.skipReason)
+	return true
+}
+
 // Only these policies can reach copy after a native miss. Avoid probing
 // additional control attributes when an app already forbids automatic copy.
 func (policy selectionPolicy) needsSurface() bool {
-	return policy == normalSelection || policy == documentViewer
+	return !policy.explicit && policy.skipReason == "" && policy.nativeOnlyReason == ""
 }
 
 func (policy selectionPolicy) checkCopy(ctx context.Context, surface selectionSurface, down, up cursorShape) error {
@@ -125,17 +133,14 @@ func (policy selectionPolicy) checkCopy(ctx context.Context, surface selectionSu
 // Run only after a native miss. Preserve native text in design tools and
 // explicit shortcuts even when a drag usually selects objects.
 func (policy selectionPolicy) copyReason(surface selectionSurface, down, up cursorShape) string {
-	switch policy {
-	case explicitSelection:
+	if policy.explicit {
 		return ""
-	case skipScreenshots:
-		return "screenshot_app"
-	case remoteNativeOnly:
-		return "remote_client"
-	case designNativeOnly:
-		return "design_app"
-	case nativeReaderOnly:
-		return "native_only"
+	}
+	if policy.skipReason != "" {
+		return policy.skipReason
+	}
+	if policy.nativeOnlyReason != "" {
+		return policy.nativeOnlyReason
 	}
 	if surface == surfaceObject {
 		return "object_selection"
@@ -144,7 +149,7 @@ func (policy selectionPolicy) copyReason(surface selectionSurface, down, up curs
 		return "surface_probe_failed"
 	}
 	// Document viewers can use a custom text selection cursor.
-	if policy == documentViewer || down == cursorText || up == cursorText {
+	if policy.allowCustomCursor || down == cursorText || up == cursorText {
 		return ""
 	}
 	if up == cursorUnknown {

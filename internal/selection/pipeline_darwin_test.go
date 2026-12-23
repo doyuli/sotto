@@ -111,8 +111,8 @@ func TestMacSelectionCopyPolicy(t *testing.T) {
 		{name: "automatic object", surface: surfaceObject, down: cursorText},
 		{name: "shortcut object", policy: explicitSelection, surface: surfaceObject, copy: true},
 		{name: "custom editor", surface: surfaceText, up: cursorArrow, copy: true},
-		{name: "native text in design app", policy: designNativeOnly, surface: surfaceObject, text: "selected"},
-		{name: "remote miss", policy: remoteNativeOnly},
+		{name: "native text in design app", policy: policyForApp("com.adobe.Photoshop"), surface: surfaceObject, text: "selected"},
+		{name: "remote miss", policy: policyForApp("com.apple.ScreenSharing")},
 		{name: "preview", down: cursorArrow, up: cursorArrow},
 		{name: "pan", down: cursorOther, up: cursorOther},
 		{name: "lost release", down: cursorArrow},
@@ -123,7 +123,7 @@ func TestMacSelectionCopyPolicy(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var gesture *pointerGesture
-			if tc.policy != explicitSelection {
+			if !tc.policy.explicit {
 				gesture = &pointerGesture{downCursor: tc.down, upCursor: tc.up}
 			}
 			copied := false

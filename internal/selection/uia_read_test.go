@@ -202,7 +202,7 @@ func TestUIAMultipleAncestorRangesAllowTranslationOnly(t *testing.T) {
 	sel, err := checkUIARangeCount(2, true, true)
 	sel, _, err = finishWindowsNative(t.Context(), sel, err, nil, func(context.Context) (Selection, error) {
 		return Selection{}, nil
-	})
+	}, nil)
 	if err != nil || sel.Text != "" || !sel.uiaReplacementBlocked {
 		t.Fatalf("expected a copy fallback without replacement, got %+v, %v", sel, err)
 	}

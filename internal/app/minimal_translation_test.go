@@ -191,6 +191,9 @@ func TestTranslateReplaceTarget(t *testing.T) {
 		{"translateReplace", "ax", target, target},
 		{"translateReplace", "edit", target, target},
 		{"translateReplace", "msaa", target, target},
+		// Writer's toolbar offered replacement but the entry gate rejected its native target.
+		{"translateReplace", "nativeom", target, target},
+		{"selection", "nativeom", target, nil},
 	} {
 		task := entryTask{action: tc.action}
 		sel := selection.Selection{Text: "hello", Via: tc.via, Replacement: tc.target}

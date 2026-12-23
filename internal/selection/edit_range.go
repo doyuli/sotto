@@ -138,7 +138,7 @@ func readAccessibleRange(ctx context.Context, offsets func() (int32, int32, bool
 // already captured range or weaken a provider's paste restrictions.
 func finishWindowsNative(ctx context.Context, sel Selection, uiaErr error,
 	readEdit func(context.Context) (editSelection, error),
-	readMSAA func(context.Context) (Selection, error),
+	readMSAA, readDocument nativeRangeReader,
 ) (Selection, editSelection, error) {
 	var native editSelection
 	if err := ctx.Err(); err != nil {
@@ -176,16 +176,23 @@ func finishWindowsNative(ctx context.Context, sel Selection, uiaErr error,
 	if legacy.surface == surfaceObject {
 		sel.surface = surfaceObject
 	}
+	if err := sel.readDocumentRange(ctx, readDocument); err != nil {
+		return Selection{}, editSelection{}, err
+	}
 	return sel, native, nil
 }
 
 type nativeRangeReader func(context.Context) (Selection, error)
 
 func (sel *Selection) readDocumentRange(ctx context.Context, read nativeRangeReader) error {
-	if sel.Text != "" || sel.surface == surfaceObject || sel.uiaOrigin != nil || sel.uiaLocation.editor != "" {
+	if read == nil || sel.Text != "" || sel.surface == surfaceObject || sel.uiaOrigin != nil || sel.uiaLocation.editor != "" {
 		return nil
 	}
 	selected, err := read(ctx)
+	// A plain miss leaves the copy decision to the control's policy.
+	if errors.Is(err, ErrNoSelection) {
+		return ctx.Err()
+	}
 	if err != nil {
 		return err
 	}

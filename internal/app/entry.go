@@ -74,7 +74,7 @@ func (t *entryTask) selectionSource(sel selection.Selection) mygo.Rectangle {
 func (t *entryTask) automaticTarget(sel selection.Selection) *selection.Replacement {
 	if t.action == "translateReplace" && sel.CanEdit() {
 		switch sel.Via {
-		case "ax", "uia", "edit", "msaa", "clipboard":
+		case "ax", "uia", "edit", "msaa", "nativeom", "clipboard":
 			return sel.Replacement
 		}
 	}

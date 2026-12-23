@@ -10,21 +10,36 @@ import (
 	"github.com/go-ole/go-ole"
 )
 
-func (source winEdit) documentReader() nativeRangeReader {
+func (source winEdit) controlClass() string {
+	return windowClass(source.control)
+}
+
+// Pin the reader only when Writer supplied the text. An earlier UIA or
+// IA2 hit must keep its own paste validation even in the same control.
+func (source *winEdit) readWordSelection(ctx context.Context) (Selection, error) {
+	read := source.wordRangeReader()
+	sel, err := read(ctx)
+	if err == nil && sel.Text != "" {
+		source.readRange = read
+	}
+	return sel, err
+}
+
+func (source winEdit) wordRangeReader() nativeRangeReader {
 	thread, owner := windowThread(source.control)
 	current := func() bool {
 		currentThread, currentOwner := windowThread(source.control)
 		return thread == currentThread && owner == currentOwner && source.current() && source.focusedControl()
 	}
 	return func(ctx context.Context) (Selection, error) {
-		if !current() || !isWPSWriter(processExecutable(owner), windowClass(source.control)) {
+		if !current() || !isWPSWriter(processExecutable(owner), source.controlClass) {
 			return Selection{}, ErrSourceChanged
 		}
 		probe, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
 		defer cancel()
 		selected, err := uia.tryRead(probe, func() (Selection, error) {
 			return onSelectionMTA(func() (Selection, error) {
-				return wpsSelection(probe, source.control)
+				return nativeOMWordSelection(probe, source.control)
 			})
 		})
 		if !current() {
@@ -34,7 +49,7 @@ func (source winEdit) documentReader() nativeRangeReader {
 	}
 }
 
-func wpsSelection(ctx context.Context, control uintptr) (Selection, error) {
+func nativeOMWordSelection(ctx context.Context, control uintptr) (Selection, error) {
 	const objidNativeOM = 0xfffffff0
 	var window *ole.IDispatch
 	hr, _, _ := procAccessibleObjectFromWindow.Call(control, objidNativeOM, uintptr(unsafe.Pointer(ole.IID_IDispatch)), uintptr(unsafe.Pointer(&window)))
@@ -66,5 +81,5 @@ func wpsSelection(ctx context.Context, control uintptr) (Selection, error) {
 		}
 		return result.Value()
 	}
-	return readWPSRange(ctx, property)
+	return readWordRange(ctx, property)
 }

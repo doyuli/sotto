@@ -55,7 +55,7 @@ type Selection struct {
 	Text        string
 	Rect        Rect
 	HasRect     bool
-	// Via is the path that produced it: "uia", "edit", "msaa", "wps", "ax", "clipboard", or "stdin".
+	// Via is the path that produced it: "uia", "edit", "msaa", "nativeom", "ax", "clipboard", or "stdin".
 	Via                   string
 	ClipboardRestore      ClipboardRestoreState
 	CopyUnavailable       bool // The source has no safe native copy shortcut.

@@ -157,6 +157,9 @@ func TestWindowsNativeSelectionFallback(t *testing.T) {
 			}, func(context.Context) (Selection, error) {
 				queried = true
 				return Selection{Text: "selected", Via: "msaa"}, nil
+			}, func(context.Context) (Selection, error) {
+				t.Fatal("unexpected document read after a hit or a blocked native probe")
+				return Selection{}, nil
 			})
 			if !errors.Is(err, tc.wantErr) || got.Via != tc.wantVia || queried != (tc.wantVia == "msaa") {
 				t.Fatalf("via %q, msaa=%t err=%v", got.Via, queried, err)
@@ -175,7 +178,7 @@ func TestWindowsNativeObjectVeto(t *testing.T) {
 	// A custom editor may report a document in UIA but selected child
 	// objects in MSAA. The more specific object result must veto copy.
 	sel, _, err := finishWindowsNative(t.Context(), Selection{surface: surfaceText}, errUIAEmpty, nil,
-		func(context.Context) (Selection, error) { return Selection{surface: surfaceObject}, nil })
+		func(context.Context) (Selection, error) { return Selection{surface: surfaceObject}, nil }, nil)
 	if err != nil || !errors.Is(normalSelection.checkCopy(t.Context(), sel.surface, cursorText, cursorText), ErrNoSelection) {
 		t.Fatalf("legacy object allowed automatic copy: %+v, %v", sel, err)
 	}
@@ -230,7 +233,7 @@ func TestMSAAInitialFocus(t *testing.T) {
 					return "selected", nil
 				}, func() bool { return tc.object })
 			}
-			sel, _, err := finishWindowsNative(t.Context(), Selection{}, errUIAPatternMissing, nil, readMSAA)
+			sel, _, err := finishWindowsNative(t.Context(), Selection{}, errUIAPatternMissing, nil, readMSAA, nil)
 			if err == nil && sel.Text == "" {
 				err = normalSelection.checkCopy(t.Context(), sel.surface, cursorText, cursorText)
 			}

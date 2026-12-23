@@ -8,12 +8,12 @@ import (
 func TestPassiveScreenshotSource(t *testing.T) {
 	// Copy can finish a screenshot before the user adjusts the marquee.
 	for _, id := range []string{"Snow-Shot.EXE", "ScreenClippingHost.exe", "com.apple.screencaptureui", "com.snowshot.snow_shot"} {
-		if policyForApp(id) != skipScreenshots {
+		if !policyForApp(id).skipRead(t.Context()) {
 			t.Errorf("allowed passive read for %q", id)
 		}
 	}
 	for _, id := range []string{"", "my-snow-shot.exe", "com.apple.screencaptureui.helper"} {
-		if policyForApp(id) == skipScreenshots {
+		if policyForApp(id).skipRead(t.Context()) {
 			t.Errorf("suppressed unrelated source %q", id)
 		}
 	}
@@ -39,6 +39,9 @@ func TestPassiveSelectionCopy(t *testing.T) {
 		{"editor end", "", surfaceUnknown, cursorArrow, cursorText, true},
 		{"browser document", "chrome.exe", windowsControlSurface(50030), cursorArrow, cursorArrow, true},
 		{"PDF custom cursor", "Acrobat.EXE", surfaceUnknown, cursorOther, cursorOther, true},
+		{"WPS PDF custom cursor", "wps.exe", surfaceUnknown, cursorOther, cursorOther, true},
+		{"Mac WPS editor", "com.kingsoft.wpsoffice.mac", surfaceText, cursorText, cursorText, true},
+		{"Mac WPS custom cursor", "com.kingsoft.wpsoffice.mac", surfaceUnknown, cursorOther, cursorOther, false},
 		{"PDF toolbar", "Acrobat.EXE", windowsControlSurface(50000), cursorOther, cursorOther, false},
 		{"unknown AX provider", "", macControlSurface("AXGroup"), cursorUnknown, cursorUnknown, true},
 		{"AX editor", "", macControlSurface("AXTextArea"), cursorUnknown, cursorUnknown, true},

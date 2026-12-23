@@ -107,7 +107,9 @@ After UIA and Edit miss, the focused control can supply an MSAA object through `
 
 Some providers omit `STATE_SYSTEM_FOCUSED` even on the node returned by `accFocus`. If the first state lacks that flag, the reader skips IA2 text, still checks for selected objects and leaves guarded copy available. Once the reader confirms focus, it rechecks the node even when the text read misses. Losing that focus or timing out after confirming it cancels the grab before copy. This supplemental call shares the MTA slot, waits at most 250 ms and tracks its own per-process timeout streak. A stalled or busy UIA read does not start another probe.
 
-WPS Writer can host its focused `_WwG` editor in a different `wps.exe` process from the foreground window. After a native miss, the toolbar reads `Selection` from that specific control via `OBJID_NATIVEOM`, never from a global active document. Only stable, nonempty normal text ranges qualify. Simulated copy dismisses Writer's floating formatting toolbar, so a failed read stops the gesture. Paste and replacement recheck the same control, offset and text. Explicit selection shortcuts and PDF viewers retain their usual fallback.
+A document control can provide a supplemental native reader and independently restrict simulated copy. After UIA, Edit and MSAA miss, the Word-compatible reader queries the focused control's `Selection` via `OBJID_NATIVEOM` (`via=nativeom`). It shares the MTA slot and skips the probe when UIA times out, is busy or has an open circuit breaker. Only stable, nonempty normal text ranges qualify. Paste and replacement recheck the same control, offset and text.
+
+Only WPS Writer currently enables this reader. Its focused `_WwG` control can belong to another `wps.exe` process, so Sotto verifies both executables. Simulated copy dismisses Writer's formatting toolbar, so automatic selection stops even when the reader is unavailable. Explicit shortcuts and PDF viewers retain their usual fallback.
 
 ### Automatic selection and guarded copy
 

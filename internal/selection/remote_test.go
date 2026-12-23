@@ -74,7 +74,8 @@ func TestRemoteClientIdentity(t *testing.T) {
 		{"com.netease.uuremote.updater", false},
 		{"", false},
 	} {
-		if got := policyForApp(tc.id) == remoteNativeOnly; got != tc.want {
+		err := policyForApp(tc.id).checkCopy(t.Context(), surfaceText, cursorText, cursorText)
+		if got := errors.Is(err, ErrNoSelection); got != tc.want {
 			t.Errorf("remote(%q) = %t, want %t", tc.id, got, tc.want)
 		}
 	}
