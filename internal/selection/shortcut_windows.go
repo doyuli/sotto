@@ -47,8 +47,7 @@ func (e winEdit) validatePaste(ctx context.Context, original Selection, native e
 		if e.editBlocked() {
 			return ErrSourceChanged
 		}
-		current, err := readUIAReplacement(ctx, e.pid, uiaReplacementRead{originalEditor: original.uiaLocation.editor, allowTextless: true})
-		if err := validateWindowsShortcut(ctx, original, current, err, e.readMSAA); err != nil {
+		if err := e.verifyShortcutSelection(ctx, original); err != nil {
 			return err
 		}
 	}
@@ -56,4 +55,12 @@ func (e winEdit) validatePaste(ctx context.Context, original Selection, native e
 		return ErrSourceChanged
 	}
 	return nil
+}
+
+func (source winEdit) verifyShortcutSelection(ctx context.Context, original Selection) error {
+	if source.readRange != nil {
+		return source.readRange.recheck(ctx, original)
+	}
+	current, err := readUIAReplacement(ctx, source.pid, uiaReplacementRead{originalEditor: original.uiaLocation.editor, allowTextless: true})
+	return validateWindowsShortcut(ctx, original, current, err, source.readMSAA)
 }

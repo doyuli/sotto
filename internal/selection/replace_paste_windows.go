@@ -13,6 +13,23 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+func (source winEdit) verifyPasteTarget(ctx context.Context, original Selection) (Selection, bool, error) {
+	readCtx, cancelRead := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancelRead()
+	if source.readRange != nil {
+		return Selection{}, false, source.readRange.recheck(readCtx, original)
+	}
+	current, readErr := readUIAReplacement(readCtx, source.pid, uiaReplacementRead{originalEditor: original.uiaLocation.editor, allowTextless: true})
+	if errors.Is(readErr, ErrSourceChanged) || errors.Is(readErr, ErrProtectedSelection) {
+		return Selection{}, false, readErr
+	}
+	if err := ctx.Err(); err != nil {
+		return Selection{}, false, err
+	}
+	needsCopy, err := verifyWindowsPasteSelection(ctx, original, current, source.readMSAA)
+	return current, needsCopy, err
+}
+
 func (e winEdit) paste(ctx context.Context, original Selection, text string, protectClipboard bool) error {
 	if sameWindowsText(original.Text, text) {
 		return nil
@@ -61,18 +78,9 @@ func (e winEdit) paste(ctx context.Context, original Selection, text string, pro
 	}
 	defer staged.free()
 
-	// Check UIA only when the user commits the action. A stalled provider
+	// Check the native range when the user commits the action. A stalled provider
 	// must leave time for the copy-based path to run in this transaction.
-	readCtx, cancelRead := context.WithTimeout(ctx, 300*time.Millisecond)
-	current, readErr := readUIAReplacement(readCtx, e.pid, uiaReplacementRead{originalEditor: original.uiaLocation.editor, allowTextless: true})
-	cancelRead()
-	if errors.Is(readErr, ErrSourceChanged) || errors.Is(readErr, ErrProtectedSelection) {
-		return readErr
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	needsCopy, err := verifyWindowsPasteSelection(ctx, original, current, e.readMSAA)
+	current, needsCopy, err := e.verifyPasteTarget(ctx, original)
 	if err != nil {
 		return err
 	}

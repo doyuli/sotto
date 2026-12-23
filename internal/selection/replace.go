@@ -242,7 +242,7 @@ func validateWindowsShortcut(ctx context.Context, original, current Selection, r
 
 // IA2 editors may expose no UIA text. Recheck the same native reader before
 // an automatic paste instead of trusting a matching copy of the current line.
-func verifyWindowsPasteSelection(ctx context.Context, original, current Selection, readMSAA func(context.Context) (Selection, error)) (bool, error) {
+func verifyWindowsPasteSelection(ctx context.Context, original, current Selection, readMSAA nativeRangeReader) (bool, error) {
 	needsCopy, err := confirmWindowsPasteSelection(original, current)
 	if err != nil || !automatic(ctx) {
 		return needsCopy, err
@@ -251,14 +251,7 @@ func verifyWindowsPasteSelection(ctx context.Context, original, current Selectio
 		return false, ErrSourceChanged
 	}
 	if original.Via == "msaa" {
-		legacy, err := readMSAA(ctx)
-		if err != nil {
-			return false, err
-		}
-		if original.ia2Start != legacy.ia2Start || original.Text != legacy.Text {
-			return false, ErrSourceChanged
-		}
-		return false, nil
+		return false, readMSAA.recheck(ctx, original)
 	}
 	if needsCopy && original.Via != "clipboard" {
 		return false, ErrSourceChanged

@@ -80,6 +80,15 @@ func prepare(_ string, protectClipboard bool, gesture *pointerGesture) (func(con
 		if err != nil {
 			return Selection{}, err
 		}
+		if sel.Text == "" && policy == documentViewer {
+			policy = policy.forDocumentControl(appID, windowClass(source.control))
+			if policy == nativeReaderOnly {
+				source.readRange = source.documentReader()
+				if err := sel.readDocumentRange(ctx, source.readRange); err != nil {
+					return Selection{}, err
+				}
+			}
+		}
 		if !source.current() {
 			return Selection{}, ErrSourceChanged
 		}

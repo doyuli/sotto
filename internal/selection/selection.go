@@ -55,7 +55,7 @@ type Selection struct {
 	Text        string
 	Rect        Rect
 	HasRect     bool
-	// Via is the path that produced it: "uia", "edit", "msaa", "ax", "clipboard", or "stdin".
+	// Via is the path that produced it: "uia", "edit", "msaa", "wps", "ax", "clipboard", or "stdin".
 	Via                   string
 	ClipboardRestore      ClipboardRestoreState
 	CopyUnavailable       bool // The source has no safe native copy shortcut.
@@ -64,7 +64,7 @@ type Selection struct {
 	uiaReplacementBlocked bool
 	uiaOrigin             chan uiaLocation
 	uiaLocation           uiaLocation
-	ia2Start              int32 // UTF-16 offset of the single selection read through IA2.
+	rangeStart            int32 // UTF-16 offset of a single native text range.
 }
 
 // The errors Grab reports.

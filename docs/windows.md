@@ -107,6 +107,8 @@ After UIA and Edit miss, the focused control can supply an MSAA object through `
 
 Some providers omit `STATE_SYSTEM_FOCUSED` even on the node returned by `accFocus`. If the first state lacks that flag, the reader skips IA2 text, still checks for selected objects and leaves guarded copy available. Once the reader confirms focus, it rechecks the node even when the text read misses. Losing that focus or timing out after confirming it cancels the grab before copy. This supplemental call shares the MTA slot, waits at most 250 ms and tracks its own per-process timeout streak. A stalled or busy UIA read does not start another probe.
 
+WPS Writer can host its focused `_WwG` editor in a different `wps.exe` process from the foreground window. After a native miss, the toolbar reads `Selection` from that specific control via `OBJID_NATIVEOM`, never from a global active document. Only stable, nonempty normal text ranges qualify. Simulated copy dismisses Writer's floating formatting toolbar, so a failed read stops the gesture. Paste and replacement recheck the same control, offset and text. Explicit selection shortcuts and PDF viewers retain their usual fallback.
+
 ### Automatic selection and guarded copy
 
 Automatic selection checks the foreground process and the window under the physical release point for known screenshot tools before reading UIA. On a native miss, focused object controls, selected UIA items, remote clients and known design tools suppress simulated copy. A text cursor at either edge allows a normal copy attempt. Arrow and hand cursors require a text control, and custom cursors require a viewer exception. An unavailable cursor alone does not block copying. Explicit shortcuts bypass these gesture filters.

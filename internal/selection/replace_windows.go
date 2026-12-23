@@ -36,6 +36,7 @@ const (
 type winEdit struct {
 	window, control uintptr
 	pid, thread     uint32
+	readRange       nativeRangeReader
 }
 
 func threadFocus(thread uint32) uintptr {

@@ -135,7 +135,7 @@ func msaaFocusedSelection(ctx context.Context, hwnd uintptr, identified *atomic.
 	sel, err := readAccessibleSelection(ctx, state, readText, func() bool {
 		return hasSelectedObjects(node) || node != root && ctx.Err() == nil && hasSelectedObjects(root)
 	})
-	sel.ia2Start = start
+	sel.rangeStart = start
 	return sel, err
 }
 

@@ -171,12 +171,38 @@ func finishWindowsNative(ctx context.Context, sel Selection, uiaErr error,
 		return Selection{}, editSelection{}, err
 	}
 	if legacy.Text != "" {
-		sel.Text, sel.Via, sel.ia2Start = legacy.Text, legacy.Via, legacy.ia2Start
+		sel.Text, sel.Via, sel.rangeStart = legacy.Text, legacy.Via, legacy.rangeStart
 	}
 	if legacy.surface == surfaceObject {
 		sel.surface = surfaceObject
 	}
 	return sel, native, nil
+}
+
+type nativeRangeReader func(context.Context) (Selection, error)
+
+func (sel *Selection) readDocumentRange(ctx context.Context, read nativeRangeReader) error {
+	if sel.Text != "" || sel.surface == surfaceObject || sel.uiaOrigin != nil || sel.uiaLocation.editor != "" {
+		return nil
+	}
+	selected, err := read(ctx)
+	if err != nil {
+		return err
+	}
+	sel.Text, sel.Via, sel.rangeStart = selected.Text, selected.Via, selected.rangeStart
+	sel.uiaReplacementBlocked = sel.uiaReplacementBlocked || selected.uiaReplacementBlocked
+	return nil
+}
+
+func (read nativeRangeReader) recheck(ctx context.Context, original Selection) error {
+	current, err := read(ctx)
+	if err != nil {
+		return err
+	}
+	if current.Text == "" || current.Text != original.Text || current.rangeStart != original.rangeStart {
+		return ErrSourceChanged
+	}
+	return ctx.Err()
 }
 
 func checkEditLines(text string, multiline bool) error {

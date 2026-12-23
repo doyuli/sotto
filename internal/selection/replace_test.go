@@ -339,7 +339,7 @@ func TestAutomaticReplacementRechecksIA2(t *testing.T) {
 		{"line", 5, ErrSourceChanged},
 	} {
 		copy, err := verifyWindowsPasteSelection(WithAutomaticReplacement(t.Context()), original, Selection{}, func(context.Context) (Selection, error) {
-			return Selection{Via: "msaa", Text: tc.text, ia2Start: tc.start}, nil
+			return Selection{Via: "msaa", Text: tc.text, rangeStart: tc.start}, nil
 		})
 		if copy || !errors.Is(err, tc.wantErr) {
 			t.Errorf("IA2 text %q at %d: copy=%t, err=%v", tc.text, tc.start, copy, err)
@@ -416,7 +416,7 @@ func TestReplacementRejectedBeforeWrite(t *testing.T) {
 func TestToolbarPasteIA2Fallback(t *testing.T) {
 	// IA2-only editors return a missing UIA pattern on both capture and paste.
 	ctx := WithAutomaticReplacement(t.Context())
-	original := Selection{Via: "msaa", Text: "word", ia2Start: 4}
+	original := Selection{Via: "msaa", Text: "word", rangeStart: 4}
 	current := original
 	read := func(context.Context) (Selection, error) { return current, nil }
 	if err := validateWindowsShortcut(ctx, original, Selection{}, errUIAPatternMissing, read); err != nil {
@@ -430,7 +430,7 @@ func TestToolbarPasteIA2Fallback(t *testing.T) {
 			t.Fatalf("overrode %v with %v", err, got)
 		}
 	}
-	current.ia2Start++
+	current.rangeStart++
 	if err := validateWindowsShortcut(ctx, original, Selection{}, errUIAPatternMissing, read); !errors.Is(err, ErrSourceChanged) {
 		t.Fatal("accepted a moved IA2 selection")
 	}

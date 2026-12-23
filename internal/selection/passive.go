@@ -44,6 +44,7 @@ const (
 	skipScreenshots
 	remoteNativeOnly
 	designNativeOnly
+	nativeReaderOnly
 	documentViewer
 )
 
@@ -133,6 +134,8 @@ func (policy selectionPolicy) copyReason(surface selectionSurface, down, up curs
 		return "remote_client"
 	case designNativeOnly:
 		return "design_app"
+	case nativeReaderOnly:
+		return "native_only"
 	}
 	if surface == surfaceObject {
 		return "object_selection"
