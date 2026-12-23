@@ -112,7 +112,7 @@ func TestMacRangeFallback(t *testing.T) {
 				}
 				return sel, err
 			}
-			sel, err := readMacSelection(ctx, explicitSelection, func(ctx context.Context) error { return ctx.Err() }, func() error { return nil }, read, func(context.Context) (Selection, error) {
+			sel, err := readMacSelection(ctx, explicitSelection, nil, func(ctx context.Context) error { return ctx.Err() }, func() error { return nil }, read, func(context.Context) (Selection, error) {
 				return Selection{Text: "copy"}, nil
 			})
 			if sel.Text != tc.want || !errors.Is(err, tc.wantErr) {
@@ -141,13 +141,15 @@ func TestMacPassiveObjectSelection(t *testing.T) {
 	for _, tc := range []struct {
 		name, attr string
 		length     int64
-		want       selectionSurface
+		hit, want  selectionSurface
 	}{
-		{"selected item", "AXSelected", 0, surfaceObject},
-		{"rows", "AXSelectedRows", 0, surfaceObject},
-		{"children", "AXSelectedChildren", 0, surfaceObject},
-		{"empty container", "", 0, surfaceUnknown},
-		{"editing text in a row", "AXSelectedRows", 3, surfaceText},
+		{"selected item", "AXSelected", 0, surfaceText, surfaceObject},
+		{"rows", "AXSelectedRows", 0, surfaceText, surfaceObject},
+		{"children", "AXSelectedChildren", 0, surfaceText, surfaceObject},
+		{"empty container", "", 0, surfaceUnknown, surfaceUnknown},
+		{"editing text in a row", "AXSelectedRows", 3, surfaceUnknown, surfaceText},
+		{"image with stale text range", "", 3, surfaceObject, surfaceObject},
+		{"text under generic focus", "", 0, surfaceText, surfaceText},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			axAttribute = func(_ uintptr, key objc.ID, value *uintptr) int32 {
@@ -177,7 +179,7 @@ func TestMacPassiveObjectSelection(t *testing.T) {
 				if err != errTrySelectionParent {
 					t.Fatalf("unexpected text result: %v", err)
 				}
-				got := macFocusedSurface(t.Context(), 1, span)
+				got := macSelectionSurface(t.Context(), 1, span, tc.hit)
 				if got != tc.want {
 					t.Errorf("surface = %v, want %v", got, tc.want)
 				}
@@ -213,8 +215,8 @@ func TestMacPassiveObjectProbeFailure(t *testing.T) {
 				axAttribute = func(_ uintptr, key objc.ID, _ *uintptr) int32 { return status(key) }
 				axCount = func(_ uintptr, key objc.ID, _ *int64) int32 { return status(key) }
 				macnative.Pool(func() {
-					surface := macFocusedSurface(t.Context(), 1, axTextRange{})
-					blocked := normalSelection.copyReason(surface, cursorUnknown, cursorUnknown) != ""
+					surface := macSelectionSurface(t.Context(), 1, axTextRange{}, surfaceText)
+					blocked := normalSelection.copyReason(surface, cursorArrow, cursorArrow) != ""
 					if blocked != (failAt != "unsupported") || explicitSelection.copyReason(surface, cursorUnknown, cursorUnknown) != "" {
 						t.Fatalf("unexpected copy policy for surface %d", surface)
 					}

@@ -11,7 +11,7 @@ import (
 // doesn't authorize a copy in a drawing surface or an object selection.
 type pointerGesture struct {
 	allowApp             func(string) bool
-	downCursor, upCursor uintptr
+	downCursor, upCursor cursorSample
 	release              mygo.Point
 }
 
@@ -153,8 +153,7 @@ func (policy selectionPolicy) copyReason(surface selectionSurface, down, up curs
 	if up == cursorArrow && surface != surfaceText {
 		return "non_text_cursor"
 	}
-	// macOS does not expose a reliable cross-process cursor. An unknown
-	// shape alone is not evidence of an object selection.
+	// An unavailable system cursor alone is not evidence of an object selection.
 	return ""
 }
 

@@ -36,7 +36,7 @@ const (
 // SelectionPointer reports an input edge without consuming the original event.
 // Point uses the same platform coordinates as PrimaryPress.
 type SelectionPointer struct {
-	cursor uintptr // Windows HCURSOR sampled at the input edge.
+	cursor cursorSample
 	Kind   SelectionPointerKind
 	At     time.Time
 	Point  mygo.Point

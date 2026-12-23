@@ -331,6 +331,9 @@ func mouseHookProc(code int, wparam uintptr, lparam uintptr) uintptr {
 	return r
 }
 
+// Keep the handle until the worker resolves it outside the mouse hook.
+type cursorSample = uintptr
+
 func dispatchSelectionPointer(message uintptr, mouse *msllHookStruct) {
 	// Remote-control software can inject the user's mouse gestures.
 	watches, _ := watch.outside.Load().([]*windowLeaveWatch)

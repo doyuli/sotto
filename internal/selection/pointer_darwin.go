@@ -11,6 +11,9 @@ import (
 	"sotto/internal/macnative"
 )
 
+// Resolve the shape on the main thread. No AppKit object escapes the callback.
+type cursorSample = cursorShape
+
 // WatchSelectionPointer runs on the main thread so NSEvent monitor lifetimes
 // stay on the AppKit thread. The receiver only queues input.
 func WatchSelectionPointer(receive func(SelectionPointer)) (func(), error) {
@@ -23,6 +26,7 @@ func WatchSelectionPointer(receive func(SelectionPointer)) (func(), error) {
 		otherDown = 25
 		mask      = 1<<leftDown | 1<<leftUp | 1<<rightDown | 1<<keyDown | 1<<scroll | 1<<otherDown
 	)
+	readCursor := newMacCursorReader(macnative.Class("NSCursor"))
 	observe := func(event objc.ID) {
 		kind := event.Send(macnative.Sel("type"))
 		if kind == keyDown {
@@ -34,17 +38,23 @@ func WatchSelectionPointer(receive func(SelectionPointer)) (func(), error) {
 			receive(SelectionPointer{})
 			return
 		}
-		pointer := SelectionPointer{At: time.Now(), Point: mygo.Screen.CursorScreenPoint()}
-		if event.Send(macnative.Sel("modifierFlags"))&macControlModifier == 0 {
-			switch kind {
-			case leftDown:
-				pointer.Kind = SelectionPointerDown
-			case leftUp:
-				pointer.Kind = SelectionPointerUp
+		// Scroll, auxiliary buttons and control-clicks only cancel pending reads.
+		switch kind {
+		case rightDown:
+			receive(SelectionPointer{Kind: SelectionPointerContext, At: time.Now(), Point: mygo.Screen.CursorScreenPoint()})
+			return
+		case leftDown, leftUp:
+			if event.Send(macnative.Sel("modifierFlags"))&macControlModifier != 0 {
+				receive(SelectionPointer{})
+				return
 			}
+		default:
+			receive(SelectionPointer{})
+			return
 		}
-		if kind == rightDown {
-			pointer.Kind = SelectionPointerContext
+		pointer := SelectionPointer{Kind: SelectionPointerDown, At: time.Now(), Point: mygo.Screen.CursorScreenPoint(), cursor: readCursor()}
+		if kind == leftUp {
+			pointer.Kind = SelectionPointerUp
 		}
 		receive(pointer)
 	}

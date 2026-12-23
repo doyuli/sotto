@@ -28,14 +28,14 @@ func TestMacSelectionFallbackAndPermission(t *testing.T) {
 		{readErr: ErrProtectedSelection, wantErr: ErrProtectedSelection},
 	} {
 		copied := false
-		_, err := readMacSelection(context.Background(), explicitSelection, func(ctx context.Context) error { return ctx.Err() }, func() error { return tc.permissionErr }, func(context.Context) (Selection, error) { return Selection{Text: tc.text}, tc.readErr }, func(context.Context) (Selection, error) { copied = true; return Selection{Text: "copy"}, nil })
+		_, err := readMacSelection(context.Background(), explicitSelection, nil, func(ctx context.Context) error { return ctx.Err() }, func() error { return tc.permissionErr }, func(context.Context) (Selection, error) { return Selection{Text: tc.text}, tc.readErr }, func(context.Context) (Selection, error) { copied = true; return Selection{Text: "copy"}, nil })
 		if copied != tc.copied || !errors.Is(err, tc.wantErr) {
 			t.Fatalf("%+v: copied=%t err=%v", tc, copied, err)
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := readMacSelection(ctx, explicitSelection, func(ctx context.Context) error { return ctx.Err() }, nil, nil, nil)
+	_, err := readMacSelection(ctx, explicitSelection, nil, func(ctx context.Context) error { return ctx.Err() }, nil, nil, nil)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestMacSelectionFallbackAndPermission(t *testing.T) {
 func TestMacSelectionDropsTextWhenSourceChangesAfterAX(t *testing.T) {
 	// Stale text could reach the error bubble alongside the source-change error.
 	var sourceErr error
-	sel, err := readMacSelection(t.Context(), explicitSelection, func(context.Context) error { return sourceErr },
+	sel, err := readMacSelection(t.Context(), explicitSelection, nil, func(context.Context) error { return sourceErr },
 		func() error { return nil },
 		func(context.Context) (Selection, error) {
 			sourceErr = ErrSourceChanged
@@ -99,22 +99,35 @@ func TestMacCopyMonitorAllowsScrollAndWatchesButtons(t *testing.T) {
 
 func TestMacSelectionCopyPolicy(t *testing.T) {
 	// A native miss used to discard object metadata before the copy decision.
+	// Image previews can also expose no AX role, leaving only the cursor.
 	for _, tc := range []struct {
-		name    string
-		policy  selectionPolicy
-		text    string
-		surface selectionSurface
-		copy    bool
+		name     string
+		policy   selectionPolicy
+		surface  selectionSurface
+		down, up cursorShape
+		text     string
+		copy     bool
 	}{
-		{"automatic object", normalSelection, "", surfaceObject, false},
-		{"shortcut object", explicitSelection, "", surfaceObject, true},
-		{"custom editor", normalSelection, "", surfaceText, true},
-		{"native text in design app", designNativeOnly, "selected", surfaceObject, false},
-		{"remote miss", remoteNativeOnly, "", surfaceUnknown, false},
+		{name: "automatic object", surface: surfaceObject, down: cursorText},
+		{name: "shortcut object", policy: explicitSelection, surface: surfaceObject, copy: true},
+		{name: "custom editor", surface: surfaceText, up: cursorArrow, copy: true},
+		{name: "native text in design app", policy: designNativeOnly, surface: surfaceObject, text: "selected"},
+		{name: "remote miss", policy: remoteNativeOnly},
+		{name: "preview", down: cursorArrow, up: cursorArrow},
+		{name: "pan", down: cursorOther, up: cursorOther},
+		{name: "lost release", down: cursorArrow},
+		{name: "text start", down: cursorText, up: cursorArrow, copy: true},
+		{name: "text end", down: cursorArrow, up: cursorText, copy: true},
+		{name: "unavailable", copy: true},
+		{name: "native wins", down: cursorArrow, up: cursorArrow, text: "selected"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			var gesture *pointerGesture
+			if tc.policy != explicitSelection {
+				gesture = &pointerGesture{downCursor: tc.down, upCursor: tc.up}
+			}
 			copied := false
-			got, err := readMacSelection(t.Context(), tc.policy, func(ctx context.Context) error { return ctx.Err() }, func() error { return nil },
+			got, err := readMacSelection(t.Context(), tc.policy, gesture, func(ctx context.Context) error { return ctx.Err() }, func() error { return nil },
 				func(context.Context) (Selection, error) {
 					if tc.text == "" {
 						return Selection{surface: tc.surface}, ErrNoSelection

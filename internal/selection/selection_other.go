@@ -8,6 +8,8 @@ import (
 	"github.com/egoist/mygo"
 )
 
+type cursorSample = cursorShape
+
 func grab(ctx context.Context) (Selection, error) {
 	return Selection{}, ErrUnsupported
 }

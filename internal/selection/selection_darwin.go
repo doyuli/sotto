@@ -132,7 +132,7 @@ func prepare(shortcut string, protectClipboard bool, gesture *pointerGesture) (f
 			}
 			return copyMacSelection(ctx, s, mainKey, protectClipboard)
 		}
-		sel, err := readMacSelection(ctx, policy, s.check, permission, native, fallback)
+		sel, err := readMacSelection(ctx, policy, gesture, s.check, permission, native, fallback)
 		if target != nil {
 			if err == nil && sel.Text != "" && !target.disabled {
 				target.copied = sel.Via == "clipboard"
@@ -147,7 +147,7 @@ func prepare(shortcut string, protectClipboard bool, gesture *pointerGesture) (f
 	return read, s.check
 }
 
-func readMacSelection(ctx context.Context, policy selectionPolicy, check func(context.Context) error, permission func() error, read, copy func(context.Context) (Selection, error)) (Selection, error) {
+func readMacSelection(ctx context.Context, policy selectionPolicy, gesture *pointerGesture, check func(context.Context) error, permission func() error, read, copy func(context.Context) (Selection, error)) (Selection, error) {
 	if err := check(ctx); err != nil {
 		return Selection{}, err
 	}
@@ -168,7 +168,11 @@ func readMacSelection(ctx context.Context, policy selectionPolicy, check func(co
 	if err := check(ctx); err != nil {
 		return Selection{}, err
 	}
-	if err := policy.checkCopy(ctx, sel.surface, cursorUnknown, cursorUnknown); err != nil {
+	var down, up cursorShape
+	if gesture != nil {
+		down, up = gesture.downCursor, gesture.upCursor
+	}
+	if err := policy.checkCopy(ctx, sel.surface, down, up); err != nil {
 		return Selection{}, err
 	}
 	return copy(ctx)
@@ -295,10 +299,7 @@ func readAX(ctx context.Context, s macSource, target *macReplacementTarget, pass
 			hit = "range"
 		}
 		if policy.needsSurface() && errors.Is(err, ErrNoSelection) && ctx.Err() == nil {
-			sel.surface = hitSurface
-			if hitSurface != surfaceObject {
-				sel.surface = macFocusedSurface(ctx, focus, span)
-			}
+			sel.surface = macSelectionSurface(ctx, focus, span, hitSurface)
 		}
 	})
 	if sourceErr := s.check(ctx); sourceErr != nil {
@@ -411,7 +412,10 @@ func macAXBoolean(node uintptr, attribute string) (bool, int32) {
 
 // A custom container can report selected rows without exposing text.
 // Count the objects without copying a potentially large AX array.
-func macFocusedSurface(ctx context.Context, node uintptr, span axTextRange) selectionSurface {
+func macSelectionSurface(ctx context.Context, node uintptr, span axTextRange, hit selectionSurface) selectionSurface {
+	if hit == surfaceObject {
+		return surfaceObject
+	}
 	if span.length > 0 {
 		return surfaceText
 	}
@@ -451,7 +455,8 @@ func macFocusedSurface(ctx context.Context, node uintptr, span axTextRange) sele
 			return surfaceObject
 		}
 	}
-	return surfaceUnknown
+	// A generic focus container must not erase a text hit under the pointer.
+	return hit
 }
 
 // AX messaging timeouts belong to individual element references.
