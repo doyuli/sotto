@@ -232,7 +232,7 @@ func verifyWindowsPasteSelection(ctx context.Context, original, current Selectio
 	if original.Via == "msaa" {
 		return false, readMSAA.recheck(ctx, original)
 	}
-	if needsCopy {
+	if needsCopy && (original.Via != "clipboard" || original.uiaOrigin != nil) {
 		return false, ErrSourceChanged
 	}
 	return needsCopy, nil
@@ -241,7 +241,7 @@ func verifyWindowsPasteSelection(ctx context.Context, original, current Selectio
 // Compare each piece of evidence exposed by UIA. Missing text requires a
 // fresh copy unless the provider supplies a digest of the selected range.
 func confirmWindowsPasteSelection(original, current Selection) (needsCopy bool, err error) {
-	if current.uiaReplacementBlocked {
+	if current.uiaReplacementBlocked || current.surface == surfaceCaret || current.surface == surfaceObject {
 		return false, ErrSourceChanged
 	}
 	before, now := original.uiaLocation, current.uiaLocation

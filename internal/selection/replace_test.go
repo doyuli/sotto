@@ -300,7 +300,7 @@ func TestAutomaticReplacementCopyFallback(t *testing.T) {
 		}
 	}
 	copied := Selection{Text: "line", Via: "clipboard"}
-	if copy, err := verifyWindowsPasteSelection(auto, copied, Selection{}, nil); copy || !errors.Is(err, ErrSourceChanged) {
+	if copy, err := verifyWindowsPasteSelection(auto, copied, Selection{}, nil); !copy || err != nil {
 		t.Fatalf("clipboard recheck = %t, %v", copy, err)
 	}
 	if _, err := verifyWindowsPasteSelection(auto, copied, Selection{Text: "other"}, nil); !errors.Is(err, ErrSourceChanged) {
@@ -322,6 +322,29 @@ func TestAutomaticReplacementCopyFallback(t *testing.T) {
 	original.uiaLocation.editor = "editor"
 	if _, err := verifyWindowsPasteSelection(auto, original, Selection{Text: original.Text}, nil); !errors.Is(err, ErrSourceChanged) {
 		t.Fatalf("lost editor identity = %v", err)
+	}
+}
+
+func TestClipboardOnlyEditorRecheck(t *testing.T) {
+	ctx := WithAutomaticReplacement(t.Context())
+	original := Selection{Via: "clipboard", Text: "hello"}
+	editor := Selection{}
+	if copyAgain, err := verifyWindowsPasteSelection(ctx, original, editor, nil); !copyAgain || err != nil {
+		t.Fatalf("expected a verification copy, got %v, %v", copyAgain, err)
+	}
+	for _, current := range []Selection{{surface: surfaceCaret}, {surface: surfaceObject}, {Text: "other"}, {uiaReplacementBlocked: true}} {
+		if retry, err := verifyWindowsPasteSelection(ctx, original, current, nil); retry || !errors.Is(err, ErrSourceChanged) {
+			t.Fatalf("conflicting evidence: retry=%v err=%v", retry, err)
+		}
+	}
+	original.uiaOrigin = make(chan uiaLocation, 1)
+	if retry, err := verifyWindowsPasteSelection(ctx, original, editor, nil); retry || !errors.Is(err, ErrSourceChanged) {
+		t.Fatal("pending native range was treated as a clipboard-only target")
+	}
+	original.uiaOrigin = nil
+	original.uiaLocation.editor = "original"
+	if retry, err := verifyWindowsPasteSelection(ctx, original, editor, nil); retry || !errors.Is(err, ErrSourceChanged) {
+		t.Fatal("lost editor identity was ignored")
 	}
 }
 

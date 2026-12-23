@@ -28,7 +28,8 @@ func TestLateMinimalOverlayCannotReplaceNewerPresentation(t *testing.T) {
 
 func TestUnappliedTranslationCopy(t *testing.T) {
 	closed := false
-	view := resultView{text: "选区已变化\n译文", unapplied: "译文", limit: size{320, 150},
+	const translation = "第一行译文\n第二行译文\n第三行译文\n第四行译文\n第五行译文\n第六行译文\n第七行译文"
+	view := resultView{text: translation, failure: "选区已变化，未替换原文", limit: size{320, 150},
 		measure: func() {}, dismiss: func() { closed = true }, focus: func() {},
 		cursor: func() mygo.Point { return mygo.Point{} }, position: func() mygo.Point { return mygo.Point{} }}
 	tester := ui.NewTester(view.render, 320, 150)
@@ -39,7 +40,13 @@ func TestUnappliedTranslationCopy(t *testing.T) {
 	if tester.Clipboard() != "previous" || closed {
 		t.Fatal("showing a failed write changed the clipboard or dismissed the translation")
 	}
-	if err := tester.Click("复制译文"); err != nil || tester.Clipboard() != "译文" || !closed {
+	if !tester.HasText(view.failure) || tester.HasText(translation) {
+		t.Fatal("the overlay should show the failure instead of the translation")
+	}
+	if err := tester.Click(view.failure); err != nil || closed || tester.Clipboard() != "previous" {
+		t.Fatalf("clicking the failure must not copy or dismiss: %v", err)
+	}
+	if err := tester.Click("复制译文"); err != nil || tester.Clipboard() != translation || !closed {
 		t.Fatalf("copy: %v, clipboard=%q, closed=%t", err, tester.Clipboard(), closed)
 	}
 }

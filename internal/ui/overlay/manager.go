@@ -56,8 +56,8 @@ func (m *Manager) Show(source Source, text, message string) {
 
 func (m *Manager) ShowUnapplied(source Source, translation, message string) {
 	source.DismissAfter = 0
-	if panel := m.show(source, message+"\n"+translation, nil); panel != nil {
-		panel.view.unapplied = translation
+	if panel := m.show(source, translation, nil); panel != nil {
+		panel.view.failure = message
 	}
 }
 

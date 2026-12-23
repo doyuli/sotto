@@ -100,6 +100,9 @@ func (e winEdit) paste(ctx context.Context, original Selection, text string, pro
 		return nil
 	}
 	if needsCopy {
+		if e.control == 0 || !check() {
+			return ErrSourceChanged
+		}
 		key := windowsCopyKey(windowClass(e.window))
 		if key == 0 {
 			return ErrSourceChanged

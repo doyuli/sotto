@@ -240,7 +240,7 @@ func uiaOwnedBy(elem unsafe.Pointer, pid uint32) bool {
 	thread, _ := windowThread(window)
 	focus := threadFocus(thread)
 	_, focusedPID := windowThread(focus)
-	return focusedPID == uint32(owner) && windowContains(window, focus)
+	return focusedPID == uint32(owner) && windowContains(window, focus) || editorChild(pid, uint32(owner))
 }
 
 func uiaSelectionParent(walker, node unsafe.Pointer, pid uint32) unsafe.Pointer {

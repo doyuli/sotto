@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -151,6 +153,14 @@ func sameForeground(hwnd uintptr, pid uint32) bool {
 
 // Query the captured PID on the read worker, never in the input hook.
 func processExecutable(pid uint32) string {
+	path := processImagePath(pid)
+	if path == "" {
+		return ""
+	}
+	return filepath.Base(path)
+}
+
+func processImagePath(pid uint32) string {
 	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
 	if err != nil {
 		return ""
@@ -161,11 +171,33 @@ func processExecutable(pid uint32) string {
 		size := n
 		err := windows.QueryFullProcessImageName(process, 0, &path[0], &size)
 		if err == nil {
-			return filepath.Base(windows.UTF16ToString(path[:size]))
+			return windows.UTF16ToString(path[:size])
 		}
 		if !errors.Is(err, windows.ERROR_INSUFFICIENT_BUFFER) {
 			break
 		}
 	}
 	return ""
+}
+
+func processParent(pid uint32) uint32 {
+	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return 0
+	}
+	defer windows.CloseHandle(process)
+	var info windows.PROCESS_BASIC_INFORMATION
+	if windows.NtQueryInformationProcess(process, windows.ProcessBasicInformation, unsafe.Pointer(&info), uint32(unsafe.Sizeof(info)), nil) != nil {
+		return 0
+	}
+	return uint32(info.InheritedFromUniqueProcessId)
+}
+
+func sameInstallDirectory(host, editor string) bool {
+	return filepath.IsAbs(host) && filepath.IsAbs(editor) && strings.EqualFold(filepath.Dir(host), filepath.Dir(editor))
+}
+
+func editorChild(host, editor uint32) bool {
+	return host != 0 && editor != 0 && host != editor && processParent(editor) == host &&
+		sameInstallDirectory(processImagePath(host), processImagePath(editor))
 }
