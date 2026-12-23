@@ -36,7 +36,7 @@
 ### 2. Crafted for Code & Daily Reading
 - **Screen OCR** extracts text from any screen region, locally by default. Review, edit, and copy the text in the bubble without sending it to a translation service.
 - Identifier Naming Styles: Copy English translations with one click into `camelCase`, `PascalCase`, `snake_case`, `CONSTANT_CASE`, or `kebab-case`.
-- Smart Text Preprocessing: In **Settings → Text Processing**, you can split `camelCase`/`snake_case` identifiers, strip code comments and Markdown syntax, or flatten line breaks from PDFs and docs before translating.
+- Smart Text Preprocessing: In **Settings → 文本与复制 (Text & Copy)**, you can split `camelCase`/`snake_case` identifiers, strip code comments and Markdown syntax, or flatten line breaks from PDFs and docs before translating.
 - Search local history by original text or translation. Use the arrow keys to select an entry and press `Enter` to copy the first translation. You can also listen to it or translate the original with another service.
 
 ### 3. Native, Lightweight & Private by Default

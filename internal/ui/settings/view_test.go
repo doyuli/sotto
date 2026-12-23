@@ -398,7 +398,7 @@ func TestSettingsViewGeneralTab(t *testing.T) {
 		t.Fatalf("missing general tab content: %v", tt.Texts())
 	}
 
-	settingsClick(t, tt, "翻译行为")
+	settingsClick(t, tt, "翻译偏好")
 	settingsScrollClick(t, tt, "切换简约翻译模式", 780, 600)
 	settingsScrollClick(t, tt, "切换气泡失焦自动隐藏", 780, 600)
 	settingsClick(t, tt, "通用")
@@ -808,7 +808,7 @@ func TestSettingsConsolePageDoesNotBlockUIOrSettingsWrites(t *testing.T) {
 
 	// Both closing the modal, switching tabs, and the persistent write must finish before shell release.
 	settingsClick(t, tt, "关闭添加服务")
-	settingsClick(t, tt, "文本处理")
+	settingsClick(t, tt, "文本与复制")
 	settingsClick(t, tt, "切换自动拆分标识符")
 	if settings := <-written; settings.Translation.Input.SplitIdentifiers {
 		t.Fatal("settings write did not apply")
@@ -2897,7 +2897,7 @@ func TestSettingsResizeKeepsListWidthAndContentInsets(t *testing.T) {
 		}
 	})
 
-	settingsClick(t, tt, "翻译行为")
+	settingsClick(t, tt, "翻译偏好")
 	settingsClick(t, tt, "编辑指令")
 	checkEditorResize("编辑全局翻译指令", nil)
 }

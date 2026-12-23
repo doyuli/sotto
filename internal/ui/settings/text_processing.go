@@ -28,7 +28,7 @@ func (v *View) renderTextProcessing(c *ui.Context, p settingsPalette) {
 	cfg := v.settings
 	v.mu.Unlock()
 
-	renderSettingsHeading(c, p, "文本处理", "", settingsPageTitleSize)
+	renderSettingsHeading(c, p, "文本与复制", "", settingsPageTitleSize)
 
 	renderSettingsSection(c, p, "翻译前处理", "只影响翻译，润色、总结和自定义模式使用原文", func() {
 		renderSwitchRow(c, p, "自动拆分标识符", "英文输入自动识别 camelCase / snake_case / kebab-case 并拆词后翻译", "切换自动拆分标识符", cfg.Translation.Input.SplitIdentifiers, true, false, func(on bool) {

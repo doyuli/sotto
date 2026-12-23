@@ -298,7 +298,6 @@ func TestSettingsViewReceivesModeToggleBeforeWindowCreation(t *testing.T) {
 	if enabled, err := a.updateMinimalTranslation(func(current bool) bool { return !current }); err != nil || !enabled {
 		t.Fatalf("toggle enabled=%v err=%v", enabled, err)
 	}
-	view.SetActiveTab(settings.TabBehavior)
 	tt := ui.NewTester(view.Render, 780, 600)
 	sw, found := tt.AccessByRole(ui.RoleSwitch, "切换简约翻译模式")
 	if !found || !sw.Checked {

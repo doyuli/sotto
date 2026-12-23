@@ -248,7 +248,7 @@ func TestSettingsPlatformServicesPreview(t *testing.T) {
 				settingsScrollClick(t, tt, "编辑自定义提示词", width, height)
 				tt.Type("请用 {{target}} 解释以下内容：\n\n{{text}}")
 				save("custom")
-				settingsClick(t, tt, "翻译行为")
+				settingsClick(t, tt, "翻译偏好")
 				save("draft")
 				settingsClick(t, tt, "翻译服务")
 				settingsClick(t, tt, "填入内置模板")

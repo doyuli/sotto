@@ -16,21 +16,26 @@ const (
 	TabOCR       Tab = "ocr"
 	TabHotkeys   Tab = "hotkeys"
 	TabText      Tab = "text"
+
+	DefaultTab = TabBehavior
 )
 
 type settingsNavItem struct {
-	id    Tab
-	label string
+	id           Tab
+	label        string
+	groupHeading string
 }
 
 var settingsNavItems = []settingsNavItem{
-	{id: TabGeneral, label: "通用"},
-	{id: TabBehavior, label: "翻译行为"},
-	{id: TabSelection, label: "划词辅助"},
+	{id: TabBehavior, label: "翻译偏好", groupHeading: "翻译"},
 	{id: TabServices, label: "翻译服务"},
+	{id: TabText, label: "文本与复制"},
+
+	{id: TabSelection, label: "划词辅助", groupHeading: "取词与识别"},
 	{id: TabOCR, label: "文字识别"},
+
+	{id: TabGeneral, label: "通用", groupHeading: "应用"},
 	{id: TabHotkeys, label: "快捷键"},
-	{id: TabText, label: "文本处理"},
 }
 
 const (
@@ -108,8 +113,16 @@ func (v *View) renderSidebar(c *ui.Context, p settingsPalette, active Tab) {
 	v.mu.Lock()
 	globalDirty, servicesDirty := v.unsavedPagesLocked()
 	v.mu.Unlock()
-	ui.Column(c).Width(164).FillHeight().Background(p.sidebar).Padding(16, 12).Gap(4).Children(func() {
-		for _, item := range settingsNavItems {
+	ui.Column(c).Width(164).FillHeight().Background(p.sidebar).Padding(16, 12).Gap(3).Children(func() {
+		for i, item := range settingsNavItems {
+			if item.groupHeading != "" {
+				if i > 0 {
+					ui.Box(c).Height(8)
+				}
+				ui.Row(c).Padding(4, 10).Children(func() {
+					ui.Text(c, item.groupHeading).FontSize(12).FontWeight(500).TextColor(p.muted)
+				})
+			}
 			isActive := item.id == active
 			dirty := (item.id == TabBehavior && globalDirty) || (item.id == TabServices && servicesDirty)
 			btn := ui.ButtonBase(c).
@@ -117,7 +130,7 @@ func (v *View) renderSidebar(c *ui.Context, p settingsPalette, active Tab) {
 				Cursor(ui.CursorPointer).
 				FillWidth().
 				Radius(7).
-				Padding(8, 10)
+				Padding(9, 9)
 			if isActive {
 				btn.Background(p.selectedRow)
 			} else if btn.Hovered() {
@@ -127,13 +140,13 @@ func (v *View) renderSidebar(c *ui.Context, p settingsPalette, active Tab) {
 				v.SetActiveTab(item.id)
 			}
 			btn.Children(func() {
-				color := p.muted
+				color := p.fg
 				weight := 400
 				if isActive {
 					color = p.accentText
 					weight = 600
 				}
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(7).Children(func() {
 					barColor := ui.Transparent
 					if isActive {
 						barColor = p.accent

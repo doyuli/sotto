@@ -24,8 +24,8 @@ func (v *View) renderBehavior(c *ui.Context, p settingsPalette) {
 	v.mu.Lock()
 	cfg := v.settings
 	v.mu.Unlock()
-	renderSettingsHeading(c, p, "翻译行为", "", settingsPageTitleSize)
-	renderSettingsSection(c, p, "翻译偏好", "", func() {
+	renderSettingsHeading(c, p, "翻译偏好", "", settingsPageTitleSize)
+	renderSettingsSection(c, p, "语言与指令", "", func() {
 		renderSettingRow(c, p, "默认翻译到", "未指定目标语言时使用", true, func() {
 			renderSelect(c.Key("target-language"), p, cfg.Translation.TargetLanguage, targetLanguageOptions, targetLanguageLabel, selectOptions{
 				label: "选择默认翻译语言", popup: "默认翻译语言选项", width: 176,

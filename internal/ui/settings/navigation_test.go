@@ -15,7 +15,7 @@ import (
 
 func TestPreferencesKeepScrollPerPage(t *testing.T) {
 	// A scrolled page used to push the next page's heading off the top.
-	v := NewView(TabBehavior, config.Default(), Actions{})
+	v := NewView("", config.Default(), Actions{})
 	defer v.Dispose()
 	tt := ui.NewTester(v.Render, 820, 480)
 	y := func(label string) float32 {
@@ -32,11 +32,11 @@ func TestPreferencesKeepScrollPerPage(t *testing.T) {
 	if after >= start {
 		t.Fatal("behavior did not scroll")
 	}
-	settingsClick(t, tt, "文本处理")
+	settingsClick(t, tt, "文本与复制")
 	if y("翻译前处理") <= 0 {
 		t.Fatal("text processing inherited another page's offset")
 	}
-	settingsClick(t, tt, "翻译行为")
+	settingsClick(t, tt, "翻译偏好")
 	if y("选择默认翻译语言") != after {
 		t.Fatal("returning to behavior lost its scroll position")
 	}
@@ -74,7 +74,7 @@ func TestGlobalInstructionNavigationAndDiscard(t *testing.T) {
 	if _, ok := tt.Find("切换开机自启"); !ok {
 		t.Fatal("global draft blocked navigation")
 	}
-	settingsClick(t, tt, "翻译行为")
+	settingsClick(t, tt, "翻译偏好")
 	if field, ok := tt.AccessByRole(ui.RoleTextField, "编辑全局翻译指令"); !ok || field.Value != "draft" {
 		t.Fatal("changing tabs lost the draft")
 	}
@@ -102,7 +102,7 @@ func TestServiceAndGlobalDraftsSurviveNavigation(t *testing.T) {
 	settingsClick(t, tt, "总结模式")
 	settingsClick(t, tt, "编辑总结补充指令")
 	tt.Type("三个要点")
-	settingsClick(t, tt, "翻译行为")
+	settingsClick(t, tt, "翻译偏好")
 	settingsClick(t, tt, "编辑指令")
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("未保存的全局术语")
@@ -114,7 +114,7 @@ func TestServiceAndGlobalDraftsSurviveNavigation(t *testing.T) {
 	if field, ok := tt.AccessByRole(ui.RoleTextField, serviceInstructionsEditor); !ok || field.Value != "专属术语" {
 		t.Fatal("lost the translation override")
 	}
-	settingsClick(t, tt, "翻译行为")
+	settingsClick(t, tt, "翻译偏好")
 	if field, ok := tt.AccessByRole(ui.RoleTextField, "编辑全局翻译指令"); !ok || field.Value != "未保存的全局术语" {
 		t.Fatal("returning from services lost global edits")
 	}
@@ -204,7 +204,7 @@ func TestSubmittedDraftFailureAfterNavigation(t *testing.T) {
 			field, save, page := serviceInstructionsEditor, "保存配置", "翻译服务"
 			if tab == TabBehavior {
 				settingsClick(t, tt, "编辑指令")
-				field, save, page = "编辑全局翻译指令", "保存全局翻译指令", "翻译行为"
+				field, save, page = "编辑全局翻译指令", "保存全局翻译指令", "翻译偏好"
 			}
 			settingsClick(t, tt, field)
 			tt.Type("draft")
@@ -275,7 +275,7 @@ func TestSettingsCloseKeepsSubmittedSaveOnly(t *testing.T) {
 	settingsClick(t, tt, "OpenAI")
 	settingsClick(t, tt, serviceInstructionsEditor)
 	tt.Type("discard")
-	settingsClick(t, tt, "翻译行为")
+	settingsClick(t, tt, "翻译偏好")
 	settingsClick(t, tt, "编辑指令")
 	tt.Type("discard global")
 	v.DetachWindow()
@@ -290,7 +290,7 @@ func TestSettingsCloseKeepsSubmittedSaveOnly(t *testing.T) {
 			t.Fatalf("reopened %s with %q, want %q", service, field.Value, want)
 		}
 	}
-	settingsClick(t, tt, "翻译行为")
+	settingsClick(t, tt, "翻译偏好")
 	settingsClick(t, tt, "编辑指令")
 	if field, ok := tt.AccessByRole(ui.RoleTextField, "编辑全局翻译指令"); !ok || field.Value != cfg.Translation.Instructions {
 		t.Fatal("unsaved global draft survived closing")
@@ -316,7 +316,7 @@ func TestInstructionEditorsKeepHeightAcrossOverflow(t *testing.T) {
 	height := bounds(serviceInstructionsEditor).H
 	for _, field := range []string{serviceInstructionsEditor, "编辑全局翻译指令"} {
 		if field != serviceInstructionsEditor {
-			settingsClick(t, tt, "翻译行为")
+			settingsClick(t, tt, "翻译偏好")
 			settingsClick(t, tt, "编辑指令")
 		}
 		settingsClick(t, tt, field)

@@ -185,7 +185,7 @@ type View struct {
 
 func NewView(initialTab Tab, cfg config.Settings, actions Actions) *View {
 	if initialTab == "" {
-		initialTab = TabGeneral
+		initialTab = DefaultTab
 	}
 	v := &View{
 		actions:          actions,

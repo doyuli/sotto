@@ -756,7 +756,7 @@ func (a *application) showSettingsWindow(source *mygo.Window, tab settings.Tab) 
 	a.mu.Unlock()
 	sv := a.settingsController()
 	if tab == "" && win == nil {
-		tab = settings.TabGeneral
+		tab = settings.DefaultTab
 	}
 	if tab != "" {
 		sv.SetActiveTab(tab)
@@ -939,7 +939,7 @@ func (a *application) settingsController() *settings.View {
 		actions.ImportMDict = a.importMDict
 		actions.RemoveMDict = a.mdict.Remove
 	}
-	a.settingsView = settings.NewView(settings.TabGeneral, a.cfg, actions)
+	a.settingsView = settings.NewView(settings.DefaultTab, a.cfg, actions)
 	return a.settingsView
 }
 
