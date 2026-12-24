@@ -7,65 +7,47 @@ import (
 )
 
 func TestWindowsDocumentControl(t *testing.T) {
-	// Copy on a native miss dismissed Writer's floating formatting toolbar.
+	// Other editors share Writer's control class but cannot use its reader.
 	for _, test := range []struct {
-		app, class  string
-		gesture     *pointerGesture
-		wantText    string
-		wantCopyErr error
+		app, class string
+		gesture    *pointerGesture
+		writer     bool
 	}{
-		{"WPS.EXE", "_WwG", &pointerGesture{}, "selected", ErrNoSelection},
-		{"wps.exe", "_WwG", nil, "", nil},
-		{"wps.exe", "PDF", &pointerGesture{}, "", nil},
-		{"WINWORD.EXE", "_WwG", &pointerGesture{}, "", nil},
-		{"Acrobat.exe", "_WwG", &pointerGesture{}, "", nil},
+		{"WPS.EXE", "_WwG", &pointerGesture{}, true},
+		{"wps.exe", "_WwG", nil, false},
+		{"wps.exe", "PDF", &pointerGesture{}, false},
+		{"WINWORD.EXE", "_WwG", &pointerGesture{}, false},
+		{"Acrobat.exe", "_WwG", &pointerGesture{}, false},
 	} {
-		policy, appID, err := test.gesture.sourcePolicy(t.Context(), func() string { return test.app })
+		_, appID, err := test.gesture.sourcePolicy(t.Context(), func() string { return test.app })
 		if err != nil {
 			t.Fatal(err)
 		}
-		readWord := func(context.Context) (Selection, error) { return Selection{Text: "selected", Via: "nativeom"}, nil }
-		control := windowsDocumentControl(appID, func() string {
+		writer := isWPSWriter(appID, func() string {
 			if test.gesture == nil {
 				t.Fatal("looked up a control on an explicit shortcut")
 			}
 			return test.class
-		}, readWord)
-		miss := func(context.Context) (Selection, error) { return Selection{}, nil }
-		sel, _, err := finishWindowsNative(t.Context(), Selection{}, errUIAPatternMissing, nil, miss, control.readRange)
-		if err != nil || sel.Text != test.wantText {
-			t.Fatalf("%s %s: document selection = %+v, err = %v", test.app, test.class, sel, err)
-		}
-		policy = policy.forDocumentControl(control)
-		if err := policy.checkCopy(t.Context(), surfaceText, cursorText, cursorText); !errors.Is(err, test.wantCopyErr) {
-			t.Errorf("%s %s: copy error = %v, want %v", test.app, test.class, err, test.wantCopyErr)
+		})
+		if writer != test.writer {
+			t.Errorf("%s %s: writer = %t", test.app, test.class, writer)
 		}
 	}
 }
 
-func TestDocumentCopyAfterNativeMiss(t *testing.T) {
-	// Reader availability alone cannot authorize or suppress automatic copy.
-	miss := func(context.Context) (Selection, error) { return Selection{}, ErrNoSelection }
-	moved := func(context.Context) (Selection, error) { return Selection{}, ErrSourceChanged }
+func TestDocumentDeferredAfterNativeMiss(t *testing.T) {
+	// A Writer miss may offer deferred actions, but a moved range cancels the gesture.
+	policy := policyForApp("wps.exe")
 	noMSAA := func(context.Context) (Selection, error) { return Selection{}, nil }
-	for _, tc := range []struct {
-		control documentControl
-		wantErr error
-	}{
-		{documentControl{readRange: miss}, nil},
-		{documentControl{blockPassiveCopy: true}, ErrNoSelection},
-		{documentControl{readRange: miss, blockPassiveCopy: true}, ErrNoSelection},
-		{documentControl{readRange: moved}, ErrSourceChanged},
-	} {
-		sel, _, err := finishWindowsNative(t.Context(), Selection{surface: surfaceText}, errUIAEmpty, nil, noMSAA, tc.control.readRange)
-		if err == nil && sel.Text == "" {
-			err = normalSelection.forDocumentControl(tc.control).checkCopy(t.Context(), sel.surface, cursorText, cursorText)
-		}
-		if !errors.Is(err, tc.wantErr) {
-			t.Errorf("copy error = %v, want %v", err, tc.wantErr)
-		}
-		if err := explicitSelection.forDocumentControl(tc.control).checkCopy(t.Context(), surfaceText, cursorText, cursorText); err != nil {
-			t.Fatalf("shortcut blocked: %v", err)
+	for _, readErr := range []error{ErrNoSelection, ErrSourceChanged} {
+		read := func(context.Context) (Selection, error) { return Selection{}, readErr }
+		sel, _, err := finishWindowsNative(t.Context(), Selection{surface: surfaceText}, errUIAEmpty, nil, noMSAA, read)
+		if readErr == ErrSourceChanged {
+			if !errors.Is(err, ErrSourceChanged) {
+				t.Fatalf("lost source change: %v", err)
+			}
+		} else if err != nil || sel.Text != "" || !policy.canDefer(sel.surface, cursorUnknown, cursorUnknown) {
+			t.Fatalf("expected deferred actions after a miss: %+v, %v", sel, err)
 		}
 	}
 }

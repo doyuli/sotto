@@ -108,7 +108,7 @@ func TestMacWordDeferredSource(t *testing.T) {
 	}
 	span := axTextRange{location: 4, length: 3}
 	for _, current := range []macAXSelection{{}, {hasSpan: true}, {hasSpan: true, span: axTextRange{8, 3}}} {
-		if current.matchesRange(span, true) {
+		if current.matchesRange(span) {
 			t.Fatalf("accepted changed selection %+v", current)
 		}
 	}

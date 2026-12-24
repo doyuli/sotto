@@ -87,11 +87,11 @@ func prepare(_ string, protectClipboard bool, gesture *pointerGesture) (func(con
 		if sourceErr := check(ctx); sourceErr != nil {
 			return Selection{}, fmt.Errorf("foreground after UIA: %w", sourceErr)
 		}
-		var document documentControl
-		if sel.Text == "" {
-			document = windowsDocumentControl(appID, source.controlClass, source.readWordSelection)
+		var readDocument nativeRangeReader
+		if sel.Text == "" && isWPSWriter(appID, source.controlClass) {
+			readDocument = source.readWordSelection
 		}
-		sel, native, err := finishWindowsNative(ctx, sel, err, edit, source.readMSAA, document.readRange)
+		sel, native, err := finishWindowsNative(ctx, sel, err, edit, source.readMSAA, readDocument)
 		if err != nil {
 			return Selection{}, err
 		}

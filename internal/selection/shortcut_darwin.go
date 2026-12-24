@@ -84,7 +84,7 @@ func (target *macReplacementTarget) currentSelection(ctx context.Context, source
 			cfRelease(node)
 		}
 	})
-	if err == nil && !current.matchesRange(target.span, true) {
+	if err == nil && !current.matchesRange(target.span) {
 		err = ErrSourceChanged
 	}
 	return current, err

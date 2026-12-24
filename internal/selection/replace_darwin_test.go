@@ -103,6 +103,9 @@ func TestMacReplacementFallsBackOnlyWhenAXRejectsWrite(t *testing.T) {
 func TestMacAutomaticReplacementRejectsLostSelection(t *testing.T) {
 	// A matching line from Copy cannot prove that an AX selection still exists.
 	span := axTextRange{location: 2, length: 4}
+	if copy, err := (macAXSelection{}).confirm(WithAutomaticReplacement(t.Context()), "line", axTextRange{}, false); copy || !errors.Is(err, ErrSourceChanged) {
+		t.Fatal("lost native text fell back to copying a possible current line")
+	}
 	for _, current := range []macAXSelection{{}, {text: "line"}, {span: span, hasSpan: true}} {
 		if copy, err := current.confirm(WithAutomaticReplacement(t.Context()), "line", span, false); copy || !errors.Is(err, ErrSourceChanged) {
 			t.Errorf("lost AX evidence %+v: copy=%t, err=%v", current, copy, err)
@@ -111,19 +114,22 @@ func TestMacAutomaticReplacementRejectsLostSelection(t *testing.T) {
 }
 
 func TestMacAutomaticClipboardReplacement(t *testing.T) {
-	// A range-only editor can require Copy twice, but a collapsed range must stop it.
+	// Sublime and Writer can expose neither AX text nor a range. Require a
+	// fresh matching copy when the original text came from the clipboard.
 	ctx := WithAutomaticReplacement(t.Context())
 	span := axTextRange{location: 2, length: 4}
-	if _, err := (macAXSelection{}).confirm(ctx, "line", axTextRange{}, true); !errors.Is(err, ErrSourceChanged) {
-		t.Fatal("clipboard alone authorized a write at a possible caret")
-	}
-	for _, current := range []macAXSelection{{span: span, hasSpan: true}} {
+	for _, current := range []macAXSelection{{}, {span: span, hasSpan: true}} {
 		check := func() (bool, error) { return current.confirm(ctx, "line", current.span, true) }
 		if copied, err := confirmMacPasteText("line", check, func() (string, error) { return "line", nil }); !copied || err != nil {
 			t.Fatalf("matching copy: copied=%t err=%v", copied, err)
 		}
 		if _, err := confirmMacPasteText("line", check, func() (string, error) { return "other", nil }); !errors.Is(err, ErrSourceChanged) {
 			t.Fatalf("changed copy: %v", err)
+		}
+	}
+	for _, current := range []macAXSelection{{hasSpan: true}, {text: "changed"}} {
+		if copy, err := current.confirm(ctx, "line", axTextRange{}, true); copy || !errors.Is(err, ErrSourceChanged) {
+			t.Fatalf("conflicting AX evidence: copy=%t err=%v", copy, err)
 		}
 	}
 	for _, current := range []macAXSelection{{}, {hasSpan: true}} {
@@ -138,6 +144,9 @@ func TestMacWindowOnlyEditor(t *testing.T) {
 	// even though the toolbar's Paste would have rejected it.
 	ctx := WithAutomaticReplacement(t.Context())
 	target := macReplacementTarget{window: 1, copied: true}
+	if !target.hasWriteTarget() || (&macReplacementTarget{copied: true}).hasWriteTarget() || (&macReplacementTarget{window: 1}).hasWriteTarget() {
+		t.Fatal("window-only replacement requires both a captured window and clipboard text")
+	}
 	if !target.matchesFocus(ctx, 0, axNoValue) || !target.matchesFocus(ctx, 0, axAttributeUnsupported) {
 		t.Fatal("window-only editor lost its paste target")
 	}

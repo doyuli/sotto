@@ -632,9 +632,18 @@ func readAXElementSelection(ctx context.Context, node uintptr, outcome *string, 
 	if value != 0 {
 		defer cfRelease(value)
 	}
-	// A parent can report a caret even though only focus can supply the edit range.
-	if (automatic(ctx) || (span != nil && text == "")) && value != 0 && r.length == 0 {
-		return Selection{surface: surfaceCaret}, ErrNoSelection
+	if value != 0 && r.length == 0 {
+		// Automatic writes must respect a caret even on an ancestor. During
+		// passive reads a generic container can expose a placeholder range.
+		if automatic(ctx) {
+			return Selection{surface: surfaceCaret}, ErrNoSelection
+		}
+		if span != nil && text == "" {
+			role, _ := axStringAttribute(node, "AXRole")
+			if writer || macControlSurface(role) == surfaceText {
+				return Selection{surface: surfaceCaret}, ErrNoSelection
+			}
+		}
 	}
 	if text == "" && r.length > 0 {
 		var err error

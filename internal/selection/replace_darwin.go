@@ -59,10 +59,16 @@ func (target *macReplacementTarget) release() {
 	}
 }
 
+// A clipboard-only editor may expose a window without a focused child.
+// readFocus pins that window and rejects any newly focused control.
+func (target *macReplacementTarget) hasWriteTarget() bool {
+	return target.focus != 0 || (target.copied && target.window != 0)
+}
+
 func (target *macReplacementTarget) replacement(source macSource, original string) *Replacement {
 	return &Replacement{
 		apply: func(ctx context.Context, replacement string, protectClipboard bool) error {
-			if target.readOnly || target.disabled || target.focus == 0 {
+			if target.readOnly || target.disabled || !target.hasWriteTarget() {
 				return ErrPasteUnavailable
 			}
 			return target.replace(ctx, source, original, replacement, protectClipboard)
@@ -78,9 +84,9 @@ type macAXSelection struct {
 	hasSpan bool
 }
 
-func (current macAXSelection) matchesRange(original axTextRange, requireRange bool) bool {
+func (current macAXSelection) matchesRange(original axTextRange) bool {
 	if !current.hasSpan {
-		return !requireRange || original.length == 0
+		return original.length == 0
 	}
 	return current.span.length > 0 && (original.length == 0 || current.span == original)
 }
@@ -88,7 +94,7 @@ func (current macAXSelection) matchesRange(original axTextRange, requireRange bo
 // Missing AX attributes leave the copy path available. A known caret or a
 // changed range is evidence that the original selection should not be edited.
 func (current macAXSelection) confirm(ctx context.Context, original string, span axTextRange, copied bool) (needsCopy bool, err error) {
-	if !current.matchesRange(span, true) || current.text == "" && !current.hasSpan {
+	if !current.matchesRange(span) || (!copied && current.text == "" && !current.hasSpan) {
 		return false, ErrSourceChanged
 	}
 	return current.confirmText(original, copied || !automatic(ctx))

@@ -38,6 +38,8 @@ func TestMacRangeFallback(t *testing.T) {
 		{name: "direct text wins", length: 3, direct: "abc", want: "abc"},
 		{name: "range", length: 3, text: "🙂字", want: "🙂字"},
 		{name: "caret", want: "copy"},
+		// A placeholder range on a group should not weaken actual editor caret checks.
+		{name: "editor caret", role: "AXTextArea", want: "copy"},
 		// Parent reads omit the output span, which used to bypass the caret guard.
 		{name: "parent caret without text attribute", parent: true, automatic: true, wantErr: ErrNoSelection},
 		{name: "parent caret with empty text", parent: true, automatic: true, emptyText: true, wantErr: ErrNoSelection},
@@ -121,6 +123,9 @@ func TestMacRangeFallback(t *testing.T) {
 					var outcome string
 					sel, err = readAXElementSelection(ctx, 1, &outcome, span, tc.writer)
 				})
+				if tc.role == "AXTextArea" && tc.length == 0 && sel.surface != surfaceCaret {
+					t.Fatal("editor caret would offer deferred actions")
+				}
 				if err == errTrySelectionParent {
 					err = ErrNoSelection
 				}
