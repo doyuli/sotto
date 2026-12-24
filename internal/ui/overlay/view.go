@@ -66,7 +66,6 @@ type resultView struct {
 func (v *resultView) render(c *ui.Context) {
 	if !v.measuring {
 		shared.BodyFontShortcuts(c, v.adjustBodyFontSize)
-		v.scheduleDismiss(c)
 	}
 	background, ink := ui.Hex("#e0ded8"), ui.Hex("#252522")
 	if c.Theme().Dark {
@@ -144,6 +143,9 @@ func (v *resultView) render(c *ui.Context) {
 	card := ui.Column(c).Absolute().Left(float32(bounds.X)).Top(float32(bounds.Y)).
 		Size(float32(bounds.Width), float32(bounds.Height)).Clip().Cursor(cursor).Focusable().Bind(&v.card).
 		HandleInput(func(ev ui.InputEvent) bool { return v.input(c, ev) })
+	if !v.measuring && v.dismissAfter > 0 {
+		v.scheduleDismiss(c, card.Hovered() || v.pressed)
+	}
 	if v.failure != "" {
 		v.renderFailure(c, card, text, boxWidth, fontSize, resultLineHeight)
 		return
@@ -241,8 +243,11 @@ func (v *resultView) complete(text, message string) {
 	}
 }
 
-func (v *resultView) scheduleDismiss(c *ui.Context) {
-	if v.dismissAfter <= 0 || v.pending || c.WindowHidden() {
+func (v *resultView) scheduleDismiss(c *ui.Context, interacting bool) {
+	// Give the user a full interval after leaving the card, including the
+	// copy action. Hover changes rebuild the view without a polling timer.
+	if interacting || v.pending || c.WindowHidden() {
+		v.dismissAt = time.Time{}
 		return
 	}
 	if v.dismissAt.IsZero() {

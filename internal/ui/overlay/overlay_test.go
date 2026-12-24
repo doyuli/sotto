@@ -73,6 +73,32 @@ func TestUnappliedTranslationLargeText(t *testing.T) {
 	}
 }
 
+func TestFailureHoverRestartsDismissal(t *testing.T) {
+	// The copy button must remain usable even if the original timeout fires.
+	closed := 0
+	v := resultView{text: "translation", failure: "选区已变化，未替换原文",
+		limit: size{320, 150}, measure: func() {}, dismissAfter: 2 * time.Second, dismiss: func() { closed++ }}
+	tt := ui.NewTester(v.render, 320, 150)
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Move(30, 18)
+	tt.Advance(4 * time.Second)
+	tt.Move(float32(v.bounds.Width-40), 18)
+	tt.Advance(4 * time.Second)
+	if closed != 0 {
+		t.Fatal("dismissed while hovering over the message or copy action")
+	}
+	tt.Move(310, 120)
+	tt.Advance(2*time.Second - time.Millisecond)
+	if closed != 0 {
+		t.Fatal("did not grant a full interval after leaving")
+	}
+	tt.Advance(time.Millisecond)
+	if closed != 1 {
+		t.Fatalf("dismissed %d times, want once", closed)
+	}
+}
+
 func TestResultDismissesAfterVisibleCompletion(t *testing.T) {
 	// A slow translation or a hidden window must not consume the error's display time.
 	const message = "原选区已变化，请重新划词"
