@@ -2,6 +2,7 @@ package overlay
 
 import (
 	"math"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -19,8 +20,12 @@ const (
 	loadingDotWidth      = 18
 	loadingDotGap        = 7
 	copyLabel            = "复制译文"
-	copyWidth            = 64
-	copyGap              = 6
+	copyWidth            = 88
+	copyHeight           = 28
+	failureIconSize      = 16
+	failureGap           = 9
+	failureInset         = 8
+	failureFixedWidth    = 2*failureInset + 2*failureGap + failureIconSize + copyWidth
 )
 
 type resultView struct {
@@ -82,26 +87,38 @@ func (v *resultView) render(c *ui.Context) {
 	fontSize := float32(config.NormalizeBodyFontSize(v.bodyFontSize))
 	resultLineHeight := float32(math.Round(float64(lineHeight * shared.BodyFontScale(v.bodyFontSize))))
 	boxWidth := v.limit.width
-	layout := ui.Column
 	text := v.text
-	actionWidth := 0
-	if v.failure != "" {
-		layout = ui.Row
-		text = v.failure
-		actionWidth = copyWidth + copyGap
-	}
 	switch {
+	case v.failure != "":
+		text = v.failure
+		measure := func(label string) int {
+			width, _ := c.MeasureText(0, ui.Span{Text: label, Size: fontSize})
+			return int(math.Ceil(float64(width)))
+		}
+		// Break a long instruction at its clause boundary instead of leaving
+		// the last one or two characters alone next to the copy button.
+		w := measure(text)
+		if w+failureFixedWidth > boxWidth {
+			if first, second, ok := strings.Cut(text, "，"); ok {
+				text = first + "，\n" + second
+				w = max(measure(first+"，"), measure(second))
+			}
+		}
+		boxWidth = min(boxWidth, w+failureFixedWidth)
 	case loading:
 		width, _ := c.MeasureText(0, ui.Span{Text: loadingLabel, Size: loadingFontSize})
 		boxWidth = min(boxWidth, int(math.Ceil(float64(width)))+loadingDotWidth+loadingDotGap+2*paddingX)
 		v.reportSize(boxWidth, lineHeight+2*paddingY)
 	case !v.pending:
 		width, _ := c.MeasureText(0, ui.Span{Text: text, Size: fontSize})
-		boxWidth = min(boxWidth, int(math.Ceil(float64(width)))+2*paddingX+actionWidth)
+		boxWidth = min(boxWidth, int(math.Ceil(float64(width)))+2*paddingX)
 	}
 	height := v.measured.height
 	if height == 0 {
 		height = lineHeight + 2*paddingY
+		if v.failure != "" {
+			height = copyHeight + 2*failureInset
+		}
 	}
 	width, viewHeight := c.Size()
 	bounds := mygo.Rectangle{
@@ -124,54 +141,82 @@ func (v *resultView) render(c *ui.Context) {
 			v.boundsChanged()
 		}
 	}
-	layout(c).Absolute().Left(float32(bounds.X)).Top(float32(bounds.Y)).Gap(copyGap).
-		Size(float32(bounds.Width), float32(bounds.Height)).Radius(6).Clip().Background(background).Padding(paddingY, paddingX).
-		Cursor(cursor).Focusable().Bind(&v.card).HandleInput(func(ev ui.InputEvent) bool { return v.input(c, ev) }).Children(func() {
+	card := ui.Column(c).Absolute().Left(float32(bounds.X)).Top(float32(bounds.Y)).
+		Size(float32(bounds.Width), float32(bounds.Height)).Clip().Cursor(cursor).Focusable().Bind(&v.card).
+		HandleInput(func(ev ui.InputEvent) bool { return v.input(c, ev) })
+	if v.failure != "" {
+		v.renderFailure(c, card, text, boxWidth, fontSize, resultLineHeight)
+		return
+	}
+	card.Radius(6).Background(background).Padding(paddingY, paddingX).Children(func() {
 		if loading {
 			v.renderLoading(c, ink)
 			return
 		}
 		// The animated clip reveals the text without reflowing it or changing its scroll range.
-		textWidth := float32(max(1, boxWidth-2*paddingX-actionWidth))
+		textWidth := float32(max(1, boxWidth-2*paddingX))
 		scrollHeight := max(1, min(viewHeight, float32(v.limit.height))-2*paddingY)
-		if v.failure != "" {
-			scrollHeight = max(1, float32(bounds.Height-2*paddingY))
-		}
 		ui.Scroll(c).Size(textWidth, scrollHeight).Shrink(0).Scrollbars(false).TrackScroll(&v.scroll).Children(func() {
 			ui.Text(c, text).Width(textWidth).Shrink(0).
 				FontSize(fontSize).FixedLineHeight(resultLineHeight).TextColor(ink).Draw(func(_ *ui.Painter, r ui.Rect) {
 				if r.H > 0 {
-					contentHeight := int(math.Ceil(float64(r.H)))
-					if v.failure != "" {
-						contentHeight = max(contentHeight, design.IconButtonSize)
-					}
-					v.reportSize(boxWidth, contentHeight+2*paddingY)
-					if v.readingScroll.Restore(&v.scroll) {
-						v.measure()
-					}
+					v.reportTextSize(boxWidth, r.H, paddingY, 0)
 				}
 			})
 		})
-		if v.failure != "" && !v.measuring {
-			v.renderCopy(c, ink, scrollHeight)
+	})
+}
+
+var failureIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9.5"/><path d="M12 7.5v5.5M12 16.5h.01"/></svg>`))
+
+func (v *resultView) renderFailure(c *ui.Context, card ui.Element, text string, width int, fontSize, line float32) {
+	panel, ink, alert := ui.Hex(design.AppPanelLight), ui.Hex(design.AppTextLight), ui.Hex(design.ErrorLight)
+	if c.Theme().Dark {
+		panel, ink, alert = ui.Hex(design.AppPanelDark), ui.Hex(design.AppTextDark), ui.Hex(design.ErrorDark)
+	}
+	if v.measuring {
+		panel, ink, alert = ui.Transparent, ui.Transparent, ui.Transparent
+	}
+	textWidth := float32(max(1, width-failureFixedWidth))
+	height := max(1, float32(v.bounds.Height-2*failureInset))
+	card.Row().AlignItems(ui.Center).Gap(failureGap).Padding(failureInset).Radius(design.CardRadius).
+		Background(panel).Border(1, ink.Alpha(.16)).Children(func() {
+		ui.Icon(c, failureIcon).Size(failureIconSize, failureIconSize).Shrink(0).TextColor(alert)
+		// Center single-line errors against the button; longer messages scroll independently.
+		if height == copyHeight && line < height {
+			height = line
+		}
+		ui.Scroll(c).Size(textWidth, height).Shrink(0).Scrollbars(false).TrackScroll(&v.scroll).Children(func() {
+			ui.Text(c, text).Width(textWidth).Shrink(0).FontSize(fontSize).FixedLineHeight(line).TextColor(ink).
+				Draw(func(_ *ui.Painter, r ui.Rect) {
+					if r.H > 0 {
+						v.reportTextSize(width, r.H, failureInset, copyHeight)
+					}
+				})
+		})
+		if !v.measuring {
+			v.renderCopy(c, ink)
 		}
 	})
 }
 
-func (v *resultView) renderCopy(c *ui.Context, ink ui.Color, height float32) {
+func (v *resultView) renderCopy(c *ui.Context, ink ui.Color) {
 	services := c.Services()
-	ui.Column(c).Size(copyWidth, height).Shrink(0).Center().Children(func() {
-		button := ui.ButtonBase(c).Label(copyLabel).Bind(&v.copyButton).Size(copyWidth, design.IconButtonSize).
-			Radius(design.IconButtonRadius).Center().Cursor(ui.CursorPointer).OnClick(func() {
-			services.WriteClipboard(v.text)
-			v.dismiss()
-		})
-		if button.Hovered() || button.FocusVisible() {
-			button.Background(ink.Alpha(0.1))
-		}
-		button.Children(func() {
-			ui.Text(c, copyLabel).FontSize(13).FontWeight(600).SingleLine().TextColor(ink)
-		})
+	button := ui.ButtonBase(c).Label(copyLabel).Bind(&v.copyButton).Size(copyWidth, copyHeight).Shrink(0).
+		Row().Center().Gap(5).Radius(design.IconButtonRadius).FocusRing(true).Cursor(ui.CursorPointer).OnClick(func() {
+		services.WriteClipboard(v.text)
+		v.dismiss()
+	})
+	fill := float32(.08)
+	switch {
+	case button.Pressed():
+		fill = .19
+	case button.Hovered():
+		fill = .13
+	}
+	button.Background(ink.Alpha(fill)).Children(func() {
+		ui.Icon(c, shared.CopyIcon).Size(design.ActionIconSize, design.ActionIconSize).TextColor(ink)
+		ui.Text(c, copyLabel).FontSize(13).FontWeight(500).SingleLine().TextColor(ink)
 	})
 }
 
@@ -231,6 +276,13 @@ func (v *resultView) renderLoading(c *ui.Context, ink ui.Color) {
 			}
 		})
 	})
+}
+
+func (v *resultView) reportTextSize(width int, height float32, inset, minimum int) {
+	v.reportSize(width, max(minimum, int(math.Ceil(float64(height))))+2*inset)
+	if v.readingScroll.Restore(&v.scroll) {
+		v.measure()
+	}
 }
 
 func (v *resultView) reportSize(width, height int) {

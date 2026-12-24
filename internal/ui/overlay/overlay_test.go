@@ -51,6 +51,28 @@ func TestUnappliedTranslationCopy(t *testing.T) {
 	}
 }
 
+func TestUnappliedTranslationLargeText(t *testing.T) {
+	// A wrapped failure must leave the full copy action accessible at maximum zoom.
+	const translation = "第一行\n第二行"
+	closed := false
+	v := resultView{text: translation, failure: "无法安全备份剪贴板，已取消操作",
+		limit: size{280, 150}, bodyFontSize: 24, measuring: true,
+		measure: func() {}, dismiss: func() { closed = true }}
+	tt := ui.NewTester(v.render, v.limit.width, v.limit.height)
+	tt.SetDark(true)
+	tt.SetClipboard("previous")
+	tt.Frame()
+	if tt.HasText(copyLabel) || tt.Clipboard() != "previous" {
+		t.Fatal("copy action exposed during measurement")
+	}
+	v.measuring = false
+	tt.Frame()
+	tt.Advance(time.Second)
+	if err := tt.Click(copyLabel); err != nil || !closed || tt.Clipboard() != translation {
+		t.Fatalf("copy after wrapping: %v, clipboard=%q, closed=%t", err, tt.Clipboard(), closed)
+	}
+}
+
 func TestResultDismissesAfterVisibleCompletion(t *testing.T) {
 	// A slow translation or a hidden window must not consume the error's display time.
 	const message = "原选区已变化，请重新划词"
