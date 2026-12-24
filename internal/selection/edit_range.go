@@ -190,7 +190,7 @@ func (sel *Selection) readDocumentRange(ctx context.Context, read nativeRangeRea
 		return err
 	}
 	sel.Text, sel.Via, sel.rangeStart = selected.Text, selected.Via, selected.rangeStart
-	sel.uiaReplacementBlocked = sel.uiaReplacementBlocked || selected.uiaReplacementBlocked
+	sel.EditBlocked = sel.EditBlocked || selected.EditBlocked
 	return nil
 }
 

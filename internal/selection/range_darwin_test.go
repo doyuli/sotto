@@ -203,8 +203,8 @@ func TestMacPassiveObjectSelection(t *testing.T) {
 				if got != tc.want {
 					t.Errorf("surface = %v, want %v", got, tc.want)
 				}
-				if blocked := normalSelection.copyReason(got, cursorUnknown, cursorUnknown) != ""; blocked != (tc.want == surfaceObject) {
-					t.Errorf("copy blocked = %t", blocked)
+				if blocked := !normalSelection.canDefer(got, cursorText, cursorText); blocked != (tc.want == surfaceObject) {
+					t.Errorf("deferred read blocked = %t", blocked)
 				}
 			})
 		})
@@ -236,9 +236,9 @@ func TestMacPassiveObjectProbeFailure(t *testing.T) {
 				axCount = func(_ uintptr, key objc.ID, _ *int64) int32 { return status(key) }
 				macnative.Pool(func() {
 					surface := macSelectionSurface(t.Context(), 1, axTextRange{}, surfaceText)
-					blocked := normalSelection.copyReason(surface, cursorArrow, cursorArrow) != ""
-					if blocked != (failAt != "unsupported") || explicitSelection.copyReason(surface, cursorUnknown, cursorUnknown) != "" {
-						t.Fatalf("unexpected copy policy for surface %d", surface)
+					blocked := !normalSelection.canDefer(surface, cursorArrow, cursorArrow)
+					if blocked != (failAt != "unsupported") {
+						t.Fatalf("unexpected deferred policy for surface %d", surface)
 					}
 				})
 			})

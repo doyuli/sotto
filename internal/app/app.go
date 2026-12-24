@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
@@ -390,13 +391,12 @@ func (a *application) beginEntry(action string) *entryTask {
 
 const selectionReadTimeout = 5 * time.Second
 
-func selectionText(text string) string {
-	// Selection text is not OCR: preserve tabs, paragraph spacing and joiners.
-	text = strings.TrimPrefix(text, "\ufeff")
-	if strings.TrimSpace(strings.ReplaceAll(text, "\ufffc", "")) == "" {
-		return ""
-	}
-	return strings.ReplaceAll(text, "\r\n", "\n")
+// Object-only selections have no translatable text. Stop at the first
+// real character without normalizing the entire document for the toolbar.
+func hasSelectionText(text string) bool {
+	return strings.IndexFunc(strings.TrimPrefix(text, "\ufeff"), func(r rune) bool {
+		return r != '\ufffc' && !unicode.IsSpace(r)
+	}) >= 0
 }
 
 func (a *application) grabSelection(task *entryTask, grab func(context.Context) (selection.Selection, error)) {
@@ -445,21 +445,7 @@ func (a *application) grabSelection(task *entryTask, grab func(context.Context) 
 			return a.minimalTranslation(ctx, text, progress)
 		})
 		if task.action == "translateReplace" {
-			if err := task.applyTranslation(sel.Text, translated, func(ctx context.Context, text string) error {
-				if target == nil {
-					return selection.ErrPasteUnavailable
-				}
-				return target.Apply(ctx, text, a.settings().Selection.ProtectClipboard)
-			}); err != nil && task.Valid() {
-				log.Printf("replace selection: %v", err)
-				if message := selection.AutomaticReplacementMessage(err); message != "" {
-					mygo.RunOnMain(func() {
-						if task.Valid() && !a.isQuitting() {
-							a.overlays.ShowUnapplied(task.overlaySource(source), translated, message)
-						}
-					})
-				}
-			}
+			a.replaceTranslation(task, source, target, sel.Text, translated)
 		}
 		return
 	}
@@ -478,7 +464,10 @@ func (a *application) grabSelection(task *entryTask, grab func(context.Context) 
 
 // Keep successful translations free of clipboard diagnostics.
 func selectionContent(sel selection.Selection, err error, minimal bool, services config.ServiceSettings) (text string, status bubble.TaskStatus) {
-	text = selectionText(sel.Text)
+	if hasSelectionText(sel.Text) {
+		// Keep embedded objects, indentation and paragraph spacing for polish.
+		text = strings.ReplaceAll(strings.TrimPrefix(sel.Text, "\ufeff"), "\r\n", "\n")
+	}
 	if minimal || !usesOriginalText(services, "") {
 		text = strings.TrimSpace(text)
 	}

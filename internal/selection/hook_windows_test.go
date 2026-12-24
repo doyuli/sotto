@@ -242,10 +242,10 @@ func TestPassiveCopyWithSystemCursors(t *testing.T) {
 	}
 	cross, _ := windowsCursors(cursor(32515), 0)
 	beam, hand := windowsCursors(cursor(32513), cursor(32649))
-	if normalSelection.copyReason(surfaceUnknown, cross, cross) == "" {
+	if normalSelection.canDefer(surfaceUnknown, cross, cross) {
 		t.Fatal("allowed copy on a crosshair drag")
 	}
-	if normalSelection.copyReason(surfaceUnknown, beam, hand) != "" || normalSelection.copyReason(surfaceText, hand, hand) != "" {
+	if !normalSelection.canDefer(surfaceUnknown, beam, hand) || !normalSelection.canDefer(surfaceText, hand, hand) {
 		t.Fatal("blocked text across a link")
 	}
 }

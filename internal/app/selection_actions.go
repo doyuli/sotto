@@ -86,7 +86,7 @@ func (b *selectionButton) readForSpeech(pending *confirmedButtonSelection, runOn
 		defer cancel()
 		sel, err := pending.readDeferred(ctx, deferred)
 		defer func() { sel.Replacement.Close() }()
-		valid := err == nil && selectionText(sel.Text) != ""
+		valid := err == nil && hasSelectionText(sel.Text)
 		runOnMain(func() {
 			if b.pending != pending {
 				return
@@ -106,36 +106,26 @@ func (b *selectionButton) readForSpeech(pending *confirmedButtonSelection, runOn
 
 func (a *application) runSelectionAction(id string) {
 	b := &a.selectionButton
-	pending := b.pending
-	if pending.reading {
+	if b.pending.reading {
 		return
 	}
 	if id == config.SelectSpeak {
-		a.toggleSelectionSpeech(pending)
+		a.toggleSelectionSpeech(b.pending)
 		return
 	}
-	// Transfer ownership before hiding the toolbar.
-	b.pending = nil
+	pending := a.takeButtonSelection(id)
 	switch id {
 	case config.SelectTranslate:
 		a.startEntryWithSelection("selection", pending.grab)
 	case config.SelectReplace:
 		a.startEntryWithSelection("translateReplace", pending.grab)
 	case config.SelectCopy, config.SelectPaste:
-		watch := b.watch
-		version := watch.version.Load()
 		b.dismiss()
 		go func() {
 			defer pending.release()
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
-			check := func(ctx context.Context) error {
-				if watch.version.Load() != version || a.isQuitting() {
-					return selection.ErrSourceChanged
-				}
-				return pending.check(ctx)
-			}
-			if err := pending.selection.ClipboardShortcut(ctx, id == config.SelectPaste, check); err != nil && !errors.Is(err, selection.ErrSourceChanged) {
+			if err := pending.selection.ClipboardShortcut(ctx, id == config.SelectPaste, pending.check); err != nil && !errors.Is(err, selection.ErrSourceChanged) {
 				log.Printf("selection shortcut: %v", err)
 			}
 		}()
@@ -143,4 +133,27 @@ func (a *application) runSelectionAction(id string) {
 		pending.release()
 		b.dismiss()
 	}
+}
+
+// Capture input after the toolbar click. Once the toolbar is hidden, a new
+// drag in the same editor can change the selection before a queued read runs.
+func (a *application) takeButtonSelection(id string) *confirmedButtonSelection {
+	b := &a.selectionButton
+	pending := b.pending
+	b.pending = nil
+	// A cached translation already owns its text. Automatic writes have
+	// their own longer-lived input watch.
+	if pending.selection.Deferred == nil && (id == config.SelectTranslate || id == config.SelectReplace) {
+		return pending
+	}
+	watch := b.watch
+	version := watch.version.Load()
+	check := pending.check
+	pending.check = func(ctx context.Context) error {
+		if watch.version.Load() != version || a.isQuitting() {
+			return selection.ErrSourceChanged
+		}
+		return check(ctx)
+	}
+	return pending
 }

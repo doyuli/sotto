@@ -143,19 +143,12 @@ type replacementMode uint8
 
 const (
 	manualReplacement replacementMode = iota + 1
-	toolbarReplacement
 	automaticReplacement
 )
 
 // WithReplacement asks the grab to capture a target owned by the caller.
 func WithReplacement(ctx context.Context) context.Context {
 	return context.WithValue(ctx, replacementKey{}, manualReplacement)
-}
-
-// WithToolbarReplacement captures edit capabilities without rejecting a
-// read-only selection that can still be translated, copied or spoken.
-func WithToolbarReplacement(ctx context.Context) context.Context {
-	return context.WithValue(ctx, replacementKey{}, toolbarReplacement)
 }
 
 // WithAutomaticReplacement keeps native selections pinned to their reader.
@@ -241,7 +234,7 @@ func verifyWindowsPasteSelection(ctx context.Context, original, current Selectio
 // Compare each piece of evidence exposed by UIA. Missing text requires a
 // fresh copy unless the provider supplies a digest of the selected range.
 func confirmWindowsPasteSelection(original, current Selection) (needsCopy bool, err error) {
-	if current.uiaReplacementBlocked || current.surface == surfaceCaret || current.surface == surfaceObject {
+	if current.EditBlocked || current.surface == surfaceCaret || current.surface == surfaceObject {
 		return false, ErrSourceChanged
 	}
 	before, now := original.uiaLocation, current.uiaLocation

@@ -93,27 +93,29 @@ Selection capture in `internal/selection` strictly enforces a non-intrusive cont
 - If the focused element returns no text and an ancestor reports multiple ranges, translation can still use guarded copy. Sotto disables replacement for that selection. Multiple ranges during a paste recheck cancel the write.
 - **Dedicated MTA Thread**: COM calls run on a dedicated Multi-Threaded Apartment (MTA) thread initialized with `CoInitializeEx(0, COINIT_MULTITHREADED)`.
 - **Concurrency & Circuit Breaker**:
-  - Request timeout: 800 ms (allowing slow accessibility trees like Chromium to warm up).
-  - Slot queue timeout: 150 ms (if another COM query is in-flight).
-  - Circuit breaker: After 3 consecutive request timeouts from one source PID, UIA opens a 60-second cooldown breaker for that source. An answer clears the source's timeout history. A gap of 60 seconds between timeouts starts a new streak.
+  - Explicit shortcuts allow 800 ms for the provider. Toolbar probes allow 120 ms including queueing. If the bounds query stalls, Sotto keeps the text and any known editing restrictions.
+  - Explicit shortcuts wait up to 150 ms for another COM query to finish.
+  - Circuit breaker: After 3 consecutive explicit request timeouts from one source PID, UIA opens a 60-second cooldown breaker for that source. An answer clears the source's timeout history. A gap of 60 seconds between timeouts starts a new streak.
   - Only timed-out sources occupy the table. The next timeout removes expired entries and evicts the earliest expiry if adding a source would exceed 128 entries. When available, process creation times distinguish reused PIDs.
-  - Waiting 150 ms for an occupied slot also skips UIA, but does not increment the timeout count. The admission slot remains global because providers can interfere with one another across processes. The actual COM worker holds the slot until it returns, so a permanently blocked provider prevents further UIA calls while guarded clipboard fallback remains available.
+  - A busy slot or an expired toolbar budget skips further UIA work for that request without incrementing the timeout count. The admission slot remains global because providers can interfere with one another across processes. The actual COM worker holds the slot until it returns, so a permanently blocked provider prevents further UIA calls while guarded clipboard fallback remains available.
 
 ### Additional native readers
 
-After a UIA miss, Sotto can read a focused Unicode `Edit` control directly. It checks the selection offsets around a bounded text read, including in read-only fields. Password fields are excluded. A changed range cancels the grab. A caret, unavailable range, or custom editor leaves the guarded copy path available.
+After a UIA miss, Sotto can read a focused Unicode `Edit` control directly. It checks the selection offsets around a bounded text read, including in read-only fields. Password fields are excluded. A changed range cancels the grab. A confirmed UIA caret blocks deferred actions and automatic replacement.
 
 After UIA and Edit miss, the focused control can supply an MSAA object through `AccessibleObjectFromWindow`. The reader checks for a protected state and requests text only from a focused IAccessible2 text provider with a single, stable UTF-16 range. MSAA child identifiers (including `CHILDID_SELF`), object references and enumerators count as object selections. The reader never translates a control name or its entire value.
 
 Some providers omit `STATE_SYSTEM_FOCUSED` even on the node returned by `accFocus`. If the first state lacks that flag, the reader skips IA2 text, still checks for selected objects and leaves guarded copy available. Once the reader confirms focus, it rechecks the node even when the text read misses. Losing that focus or timing out after confirming it cancels the grab before copy. This supplemental call shares the MTA slot, waits at most 250 ms and tracks its own per-process timeout streak. A stalled or busy UIA read does not start another probe.
 
-A document control can provide a supplemental native reader and independently restrict simulated copy. After UIA, Edit and MSAA miss, the Word-compatible reader queries the focused control's `Selection` via `OBJID_NATIVEOM` (`via=nativeom`). It shares the MTA slot and skips the probe when UIA times out, is busy or has an open circuit breaker. Only stable, nonempty normal text ranges qualify. Paste and replacement recheck the same control, offset and text.
+After UIA, Edit and MSAA miss, the Word-compatible reader queries the focused control's `Selection` via `OBJID_NATIVEOM` (`via=nativeom`). It shares the MTA slot and skips the probe when UIA times out, is busy or has an open circuit breaker. Only stable, nonempty normal text ranges qualify. Translation replacement rechecks the same control, offset and text.
 
-Only WPS Writer currently enables this reader. Its focused `_WwG` control can belong to another `wps.exe` process, so Sotto verifies both executables. Simulated copy dismisses Writer's formatting toolbar, so automatic selection stops even when the reader is unavailable. Explicit shortcuts and PDF viewers retain their usual fallback.
+Only WPS Writer currently enables this reader. Its focused `_WwG` control can belong to another `wps.exe` process, so Sotto verifies both executables. A native miss can still offer deferred actions. Showing Sotto leaves Writer's formatting toolbar and the clipboard untouched.
 
 ### Automatic selection and guarded copy
 
-Automatic selection checks the foreground process and the window under the physical release point for known screenshot tools before reading UIA. On a native miss, focused object controls, selected UIA items, remote clients and known design tools suppress simulated copy. A text cursor at either edge allows a normal copy attempt. Arrow and hand cursors require a text control, and custom cursors require a viewer exception. An unavailable cursor alone does not block copying. Explicit shortcuts bypass these gesture filters.
+Automatic selection checks the foreground process and the window under the physical release point for known screenshot tools before reading UIA. On a native miss, Sotto can offer deferred actions when the control exposes text or either cursor is an I-beam. WPS also accepts a custom cursor or two unknown cursor samples. Acrobat and CAJViewer accept custom cursors. A confirmed caret, object selection, failed surface probe or unavailable copy shortcut blocks deferred actions. Remote clients and known design tools require native text.
+
+Showing the toolbar never sends Copy. Translation, replacement and speech resolve missing text on click. Explicit shortcuts bypass gesture filters. Toolbar Copy and Paste dispatch directly after checking the source window and control. Paste uses the current clipboard without comparing the original range or copying the selection again.
 
 When native reads cannot supply text, Sotto tries `Ctrl+Insert` first to avoid shortcut conflicts. If the clipboard sequence has not changed after 100 ms, it rechecks input, focus and the sequence before trying `Ctrl+C` once. Classic consoles and mintty use only `Ctrl+Insert`. Windows Terminal skips simulated copy. The same rules apply to copy-based selection verification before replacement. Explicit toolbar Copy still uses the source app's usual shortcut.
 

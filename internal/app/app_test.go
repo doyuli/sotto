@@ -390,6 +390,8 @@ func TestSelectionFeedbackByMode(t *testing.T) {
 		{"secure field", empty, selection.ErrProtectedSelection, false, "", "当前输入受保护，无法读取选中的文字", false},
 		{"restored", selection.Selection{Text: "word"}, nil, false, "word", "", false},
 		{"no text", empty, nil, false, "", noSelection, false},
+		{"objects only", selection.Selection{Text: "\ufeff\ufffc\n\u3000\ufffc"}, nil, false, "", noSelection, false},
+		{"embedded object", selection.Selection{Text: "a\ufffcb"}, nil, true, "a\ufffcb", "", false},
 		{"empty unrestored copy", unrestored, selection.ErrNoSelection, false, "", noSelection + "\n" + warning, false},
 		{"unrestored with read error", unrestored, errors.New("read failed"), false, "", "未能读取选中的文字\n" + warning, true},
 		{"minimal empty copy", unrestored, selection.ErrNoSelection, true, "", noSelection, false},

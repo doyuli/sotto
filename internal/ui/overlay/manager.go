@@ -51,22 +51,20 @@ type Result struct {
 }
 
 func (m *Manager) Show(source Source, text, message string) {
-	m.show(source, resultText(text, message), nil)
+	m.show(source, resultText(text, message), "", nil)
 }
 
 func (m *Manager) ShowUnapplied(source Source, translation, message string) {
-	if panel := m.show(source, translation, nil); panel != nil {
-		panel.view.failure = message
-	}
+	m.show(source, translation, message, nil)
 }
 
 // ShowPending creates a cancellable window with either a loading state or
 // the first cumulative snapshot from the provider.
 func (m *Manager) ShowPending(source Source, text string, onCancel func()) *Result {
-	return m.show(source, text, onCancel)
+	return m.show(source, text, "", onCancel)
 }
 
-func (m *Manager) show(source Source, text string, onCancel func()) *Result {
+func (m *Manager) show(source Source, text, failure string, onCancel func()) *Result {
 	if m.superseded(source.EntryID) {
 		if onCancel != nil {
 			onCancel()
@@ -78,7 +76,7 @@ func (m *Manager) show(source Source, text string, onCancel func()) *Result {
 	r := place(work, source.Bounds, limit, nil)
 	p := &Result{source: source, work: work, onCancel: onCancel}
 	p.view = resultView{
-		text: text, pending: onCancel != nil, measuring: true, limit: limit,
+		text: text, failure: failure, pending: onCancel != nil, measuring: true, limit: limit,
 		dismissAfter: source.DismissAfter,
 		bodyFontSize: m.bodyFontSize, adjustBodyFontSize: m.AdjustBodyFontSize,
 		cursor: mygo.Screen.CursorScreenPoint,

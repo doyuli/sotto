@@ -223,10 +223,9 @@ func (a *application) handleSelectionPointer(watch *selectionButtonWatch, event 
 	b.cancel = cancel
 	cfg := a.settings()
 	read, checkSource := selection.PreparePassive(cfg.Selection.ProtectClipboard, down, release, cfg.Selection.AppFilter.AllowsApp)
-	switch {
-	case cfg.Selection.Enabled(config.SelectReplace) || cfg.Selection.Enabled(config.SelectPaste):
-		ctx = selection.WithToolbarReplacement(ctx)
-	case !cfg.Translation.IsMinimal() && cfg.Selection.Enabled(config.SelectTranslate):
+	// Paste dispatches the source shortcut and needs no replacement range.
+	if cfg.Selection.Enabled(config.SelectReplace) ||
+		(!cfg.Translation.IsMinimal() && cfg.Selection.Enabled(config.SelectTranslate)) {
 		ctx = selection.WithReplacement(ctx)
 	}
 	go func() {
@@ -271,7 +270,7 @@ func readSelectionForButton(ctx context.Context, read func(context.Context) (sel
 		sel.Replacement.Close()
 		return selection.Selection{}, false
 	}
-	if sel.Deferred == nil && selectionText(sel.Text) == "" {
+	if sel.Deferred == nil && !hasSelectionText(sel.Text) {
 		sel.Replacement.Close()
 		return selection.Selection{}, false
 	}

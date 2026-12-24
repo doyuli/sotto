@@ -225,7 +225,7 @@ func TestWindowsPasteCanConfirmWithoutUIARange(t *testing.T) {
 		{name: "matching text only", current: Selection{Text: "original\ntext"}},
 		{name: "changed text", current: Selection{Text: "edited"}, wantErr: ErrSourceChanged},
 		{name: "alternate provider", current: Selection{Text: original.Text, uiaLocation: uiaLocation{editor: "document", offset: 12}}, wantErr: ErrSourceChanged},
-		{name: "read-only", current: Selection{uiaReplacementBlocked: true}, wantErr: ErrSourceChanged},
+		{name: "read-only", current: Selection{EditBlocked: true}, wantErr: ErrSourceChanged},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			needsCopy, err := confirmWindowsPasteSelection(original, tc.current)
@@ -291,11 +291,16 @@ func TestAutomaticReplacementCopyFallback(t *testing.T) {
 	// Some editors copy the current line even after the selection collapses.
 	auto := WithAutomaticReplacement(t.Context())
 	manual := WithReplacement(t.Context())
-	if !wantsReplacement(auto) || explicitSelection.checkCopy(auto, surfaceUnknown, cursorUnknown, cursorUnknown) != nil {
+	copySelection := func(ctx context.Context, surface selectionSurface) error {
+		_, err := explicitSelection.afterNativeMiss(ctx, Selection{surface: surface}, cursorUnknown, cursorUnknown,
+			func(context.Context) (Selection, error) { return Selection{Text: "line"}, nil })
+		return err
+	}
+	if !wantsReplacement(auto) || copySelection(auto, surfaceUnknown) != nil {
 		t.Fatal("missing native support should allow copy")
 	}
 	for _, surface := range []selectionSurface{surfaceCaret, surfaceObject} {
-		if !errors.Is(explicitSelection.checkCopy(auto, surface, cursorUnknown, cursorUnknown), ErrNoSelection) {
+		if !errors.Is(copySelection(auto, surface), ErrNoSelection) {
 			t.Fatalf("attempted to replace a non-text selection: %v", surface)
 		}
 	}
@@ -306,7 +311,7 @@ func TestAutomaticReplacementCopyFallback(t *testing.T) {
 	if _, err := verifyWindowsPasteSelection(auto, copied, Selection{Text: "other"}, nil); !errors.Is(err, ErrSourceChanged) {
 		t.Fatalf("changed selection = %v", err)
 	}
-	if err := explicitSelection.checkCopy(manual, surfaceUnknown, cursorUnknown, cursorUnknown); err != nil {
+	if err := copySelection(manual, surfaceObject); err != nil {
 		t.Fatal(err)
 	}
 	original := Selection{Text: "line", Via: "uia"}
@@ -332,7 +337,7 @@ func TestClipboardOnlyEditorRecheck(t *testing.T) {
 	if copyAgain, err := verifyWindowsPasteSelection(ctx, original, editor, nil); !copyAgain || err != nil {
 		t.Fatalf("expected a verification copy, got %v, %v", copyAgain, err)
 	}
-	for _, current := range []Selection{{surface: surfaceCaret}, {surface: surfaceObject}, {Text: "other"}, {uiaReplacementBlocked: true}} {
+	for _, current := range []Selection{{surface: surfaceCaret}, {surface: surfaceObject}, {Text: "other"}, {EditBlocked: true}} {
 		if retry, err := verifyWindowsPasteSelection(ctx, original, current, nil); retry || !errors.Is(err, ErrSourceChanged) {
 			t.Fatalf("conflicting evidence: retry=%v err=%v", retry, err)
 		}
@@ -370,7 +375,15 @@ func TestAutomaticReplacementRechecksIA2(t *testing.T) {
 	}
 }
 
-func TestToolbarPasteRejectsChangedSelection(t *testing.T) {
+func TestReadOnlyTargetHidesEditing(t *testing.T) {
+	// Having readable text must not override the target's read-only state.
+	sel := Selection{Text: "readable", Replacement: &Replacement{readOnly: true}}
+	if sel.CanEdit() || sel.OffersEditing() || sel.CanPaste() {
+		t.Fatal("read-only target offered editing")
+	}
+}
+
+func TestToolbarPasteRejectsChangedSource(t *testing.T) {
 	sel := Selection{Text: "word", shortcut: &shortcutTarget{check: func(context.Context, bool) error { return ErrSourceChanged }}}
 	check := func(ctx context.Context) error { return ctx.Err() }
 	for range 2 {
@@ -459,7 +472,7 @@ func TestToolbarClipboardDispatch(t *testing.T) {
 					return nil
 				}}}
 				if tc.readOnly {
-					sel.Editable = Denied
+					sel.EditBlocked = true
 				}
 				err := sel.runClipboardShortcut(ctx, tc.paste, func(ctx context.Context) error {
 					if changed {

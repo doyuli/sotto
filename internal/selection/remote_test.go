@@ -14,12 +14,12 @@ func TestSelectionSourcePolicy(t *testing.T) {
 		t.Fatal("application lookup on explicit shortcut")
 		return ""
 	})
-	if err != nil || policy.checkCopy(t.Context(), surfaceObject, cursorOther, cursorOther) != nil {
+	if err != nil || !policy.explicit {
 		t.Fatal("shortcut blocked")
 	}
 	for _, tc := range []struct {
-		app        string
-		read, copy bool
+		app             string
+		read, deferRead bool
 	}{
 		{"Snow-Shot.exe", false, false},
 		{"com.apple.screencaptureui", false, false},
@@ -28,8 +28,8 @@ func TestSelectionSourcePolicy(t *testing.T) {
 		{"", true, true},
 	} {
 		policy, _, err := (&pointerGesture{}).sourcePolicy(t.Context(), func() string { return tc.app })
-		if (err == nil) != tc.read || (policy.checkCopy(t.Context(), surfaceUnknown, cursorText, cursorText) == nil) != tc.copy {
-			t.Errorf("unexpected read/copy behavior for %q: policy=%v err=%v", tc.app, policy, err)
+		if (err == nil) != tc.read || policy.canDefer(surfaceUnknown, cursorText, cursorText) != tc.deferRead {
+			t.Errorf("unexpected read/defer behavior for %q: policy=%v err=%v", tc.app, policy, err)
 		}
 	}
 }
@@ -74,8 +74,7 @@ func TestRemoteClientIdentity(t *testing.T) {
 		{"com.netease.uuremote.updater", false},
 		{"", false},
 	} {
-		err := policyForApp(tc.id).checkCopy(t.Context(), surfaceText, cursorText, cursorText)
-		if got := errors.Is(err, ErrNoSelection); got != tc.want {
+		if got := !policyForApp(tc.id).canDefer(surfaceText, cursorText, cursorText); got != tc.want {
 			t.Errorf("remote(%q) = %t, want %t", tc.id, got, tc.want)
 		}
 	}

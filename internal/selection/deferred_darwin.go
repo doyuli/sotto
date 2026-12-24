@@ -28,7 +28,7 @@ func (target *macReplacementTarget) deferSelection(source macSource, deferred *D
 		sel.Replacement = target.replacement(source, sel.Text)
 		sel.shortcut = &shortcutTarget{check: target.shortcutCheck(source)}
 		if target.readOnly {
-			sel.Editable = Denied
+			sel.EditBlocked = true
 		}
 		return sel, nil
 	}

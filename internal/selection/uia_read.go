@@ -10,7 +10,10 @@ import (
 )
 
 // Chromium may need time to warm up its accessibility tree on the first call.
-const uiaTimeout = 800 * time.Millisecond
+const (
+	uiaTimeout        = 800 * time.Millisecond
+	passiveUIATimeout = 120 * time.Millisecond
+)
 
 // The internal outcomes grabUIA reports to Grab.
 var (
@@ -32,6 +35,10 @@ func newUIAReader(processStart func(uint32) int64) *uiaReader {
 	return &uiaReader{slot: make(nativeSlot, 1), processStart: processStart}
 }
 
+// Publish the text and any known restrictions before a potentially slow
+// bounds query. The worker retains ownership of the native range.
+type publishUIAText func(Selection, string)
+
 type uiaAnswer struct {
 	sel Selection
 	err error
@@ -45,7 +52,7 @@ func checkUIARangeCount(count int32, requireSingle, capturing bool) (Selection, 
 	}
 	if requireSingle && count != 1 {
 		if capturing {
-			return Selection{uiaReplacementBlocked: true}, ErrNoSelection
+			return Selection{EditBlocked: true}, ErrNoSelection
 		}
 		return Selection{}, ErrSourceChanged
 	}
@@ -65,7 +72,7 @@ func (s *Selection) publishUIARange(capture chan<- Selection) {
 	capture <- *s
 }
 
-func (u *uiaReader) grab(ctx context.Context, pid uint32, capture <-chan Selection, read func(func(string, string)) (Selection, error)) (sel Selection, err error) {
+func (u *uiaReader) grab(ctx context.Context, pid uint32, policy selectionPolicy, capture <-chan Selection, read func(publishUIAText) (Selection, error)) (sel Selection, err error) {
 	started, outcome, hit := time.Now(), "canceled", "none"
 	callID := u.callID.Add(1)
 	defer func() {
@@ -88,31 +95,51 @@ func (u *uiaReader) grab(ctx context.Context, pid uint32, capture <-chan Selecti
 		outcome = "breaker_open"
 		return Selection{}, errUIASkipped
 	}
-	if err := u.slot.acquire(ctx, nativeReadWait); err != nil {
+	// Keep the entire gesture probe within budget, including queueing. A
+	// caller deadline would discard GetText when only the bounds are slow.
+	wait := nativeReadWait
+	if !policy.explicit {
+		wait = min(wait, passiveUIATimeout)
+	}
+	if err := u.slot.acquire(ctx, wait); err != nil {
 		if err == errNativeBusy {
 			outcome = "slot_busy"
 			return Selection{}, errUIASkipped
 		}
 		return Selection{}, err
 	}
+	timeout := uiaTimeout
+	if !policy.explicit {
+		timeout = passiveUIATimeout - time.Since(started)
+		if timeout <= 0 {
+			u.slot.release()
+			outcome = "slot_busy"
+			return Selection{}, errUIASkipped
+		}
+	}
 	ch := make(chan uiaAnswer, 1)
-	type nativeText struct{ text, hit string }
+	type nativeText struct {
+		text, hit   string
+		editBlocked bool
+	}
 	var selected atomic.Pointer[nativeText]
 	go func() {
 		started := time.Now()
 		a := u.run(func() (Selection, error) {
-			return read(func(text, hit string) { selected.Store(&nativeText{text, hit}) })
+			return read(func(sel Selection, hit string) {
+				selected.Store(&nativeText{sel.Text, hit, sel.EditBlocked})
+			})
 		})
 		if a.sel.uiaOrigin != nil {
 			a.sel.uiaOrigin <- a.sel.uiaLocation
 		}
 		// Keep a separate worker line only for calls that outlast the UIA budget.
-		if elapsed := time.Since(started); elapsed >= uiaTimeout {
+		if elapsed := time.Since(started); elapsed >= timeout {
 			logSelection(ctx, "event=native_worker backend=uia call=%d outcome=returned elapsed=%s err=%v", callID, elapsed.Round(time.Millisecond), a.err)
 		}
 		ch <- a
 	}()
-	timer := time.NewTimer(uiaTimeout)
+	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	select {
 	case sel = <-capture:
@@ -128,9 +155,11 @@ func (u *uiaReader) grab(ctx context.Context, pid uint32, capture <-chan Selecti
 			u.breakers.noteAnswer(pid)
 			outcome = "selected_without_bounds"
 			hit = text.hit
-			return Selection{Text: text.text, Via: "uia"}, nil
+			return Selection{Text: text.text, Via: "uia", EditBlocked: text.editBlocked}, nil
 		}
-		if u.breakers.noteTimeout(pid, u.processStart(pid)) {
+		// Exceeding the shorter gesture budget must not disable explicit
+		// shortcuts for providers that normally answer within 800 ms.
+		if policy.explicit && u.breakers.noteTimeout(pid, u.processStart(pid)) {
 			log.Printf("selection: uia breaker=open pid=%d cooldown=%s", pid, uiaBreakerCooldown)
 		}
 		outcome = "timeout"

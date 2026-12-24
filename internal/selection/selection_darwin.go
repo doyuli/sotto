@@ -148,7 +148,7 @@ func prepare(shortcut string, protectClipboard bool, gesture *pointerGesture) (f
 			return sel, err
 		}
 		if target.disabled || target.readOnly {
-			sel.Editable = Denied
+			sel.EditBlocked = true
 		}
 		switch {
 		case sel.Deferred != nil && (target.disabled || target.focus == 0 && target.window == 0):
@@ -193,18 +193,11 @@ func readMacSelection(ctx context.Context, policy selectionPolicy, gesture *poin
 	if err := check(ctx); err != nil {
 		return Selection{}, err
 	}
+	var down, up cursorShape
 	if gesture != nil {
-		down, up := gesture.downCursor, gesture.upCursor
-		if !policy.canDefer(sel.surface, down, up) {
-			return Selection{}, ErrNoSelection
-		}
-		sel.Deferred = &DeferredSelection{Read: copy}
-		return sel, nil
+		down, up = gesture.downCursor, gesture.upCursor
 	}
-	if err := policy.checkCopy(ctx, sel.surface, cursorUnknown, cursorUnknown); err != nil {
-		return Selection{}, err
-	}
-	return copy(ctx)
+	return policy.afterNativeMiss(ctx, sel, down, up, copy)
 }
 
 func grab(ctx context.Context) (Selection, error) { return Prepare("", false)(ctx) }

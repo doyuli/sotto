@@ -184,6 +184,26 @@ func (a *application) minimalScreenshot(ctx context.Context, shot *snip.Capture,
 	return a.minimalTranslation(ctx, text, progress)
 }
 
+func (a *application) replaceTranslation(task *entryTask, source mygo.Rectangle, target *selection.Replacement, original, translated string) {
+	err := task.applyTranslation(original, translated, func(ctx context.Context, text string) error {
+		if target == nil {
+			return selection.ErrPasteUnavailable
+		}
+		return target.Apply(ctx, text, a.settings().Selection.ProtectClipboard)
+	})
+	if err == nil || !task.Valid() {
+		return
+	}
+	log.Printf("replace selection: %v", err)
+	if message := selection.AutomaticReplacementMessage(err); message != "" {
+		mygo.RunOnMain(func() {
+			if task.Valid() && !a.isQuitting() {
+				a.overlays.ShowUnapplied(task.overlaySource(source), translated, message)
+			}
+		})
+	}
+}
+
 // The visual job has ended. The entry still owns the edit until the next shortcut.
 func (t *entryTask) applyTranslation(original, translated string, apply func(context.Context, string) error) error {
 	if translated == "" || !t.Valid() {

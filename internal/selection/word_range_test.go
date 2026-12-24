@@ -110,11 +110,11 @@ func TestDocumentRangePreservesNativeEvidence(t *testing.T) {
 			t.Fatalf("lost native evidence: %+v, %v", got, err)
 		}
 	}
-	got := Selection{uiaReplacementBlocked: true}
+	got := Selection{EditBlocked: true}
 	err := got.readDocumentRange(t.Context(), func(context.Context) (Selection, error) {
 		return Selection{Text: "word", rangeStart: 5}, nil
 	})
-	if err != nil || got.Text != "word" || got.rangeStart != 5 || !got.uiaReplacementBlocked {
+	if err != nil || got.Text != "word" || got.rangeStart != 5 || !got.EditBlocked {
 		t.Fatalf("lost selected range or UIA restrictions: %+v, %v", got, err)
 	}
 }

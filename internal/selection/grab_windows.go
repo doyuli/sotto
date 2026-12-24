@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
-	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -74,16 +73,7 @@ func prepare(_ string, protectClipboard bool, gesture *pointerGesture) (func(con
 				}
 			}
 		}
-		probe := ctx
-		if gesture != nil {
-			var cancel context.CancelFunc
-			probe, cancel = context.WithTimeout(ctx, 120*time.Millisecond)
-			defer cancel()
-		}
-		sel, err := grabUIAFrom(probe, pid, capture, policy)
-		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
-			err = errUIATimeout
-		}
+		sel, err := grabUIAFrom(ctx, pid, capture, policy)
 		if sourceErr := check(ctx); sourceErr != nil {
 			return Selection{}, fmt.Errorf("foreground after UIA: %w", sourceErr)
 		}
@@ -101,18 +91,15 @@ func prepare(_ string, protectClipboard bool, gesture *pointerGesture) (func(con
 		sel.SourceAppID = appID
 		sel.CopyUnavailable = windowsCopyKey(class) == 0
 		sel.shortcut = &shortcutTarget{check: source.checkShortcut}
-		if source.thread == 0 || sel.uiaReplacementBlocked || source.editBlocked() {
-			sel.Editable = Denied
-		} else if _, writable := source.style(); writable {
-			sel.Editable = Allowed
-		}
+		sel.EditBlocked = sel.EditBlocked || source.thread == 0 || source.editBlocked()
+		captureTarget := wantsReplacement(ctx) && !sel.EditBlocked
 		if sel.Text != "" {
-			if wantsReplacement(ctx) && sel.Editable != Denied {
+			if captureTarget {
 				sel.Replacement = source.replacement(ctx, sel, native)
 			}
 			return sel, nil
 		}
-		if automatic(ctx) && (capture == nil || sel.Editable == Denied) {
+		if automatic(ctx) && !captureTarget {
 			return Selection{}, ErrNoSelection
 		}
 		copyText := func(action context.Context) (Selection, error) {
@@ -120,26 +107,19 @@ func prepare(_ string, protectClipboard bool, gesture *pointerGesture) (func(con
 				return Selection{}, err
 			}
 			copied, err := source.grabClipboard(action, class, protectClipboard)
-			copied.SourceAppID, copied.Editable, copied.shortcut = appID, sel.Editable, sel.shortcut
+			copied.SourceAppID, copied.shortcut = appID, sel.shortcut
 			copied.uiaLocation, copied.uiaOrigin = sel.uiaLocation, sel.uiaOrigin
-			copied.uiaReplacementBlocked = sel.uiaReplacementBlocked
-			if err == nil && capture != nil && sel.Editable != Denied {
+			copied.EditBlocked = sel.EditBlocked
+			if err == nil && captureTarget {
 				copied.Replacement = source.replacement(action, copied, editSelection{})
 			}
 			return copied, err
 		}
+		var down, up cursorShape
 		if gesture != nil {
-			down, up := windowsCursors(gesture.downCursor, gesture.upCursor)
-			if sel.CopyUnavailable || !policy.canDefer(sel.surface, down, up) {
-				return Selection{}, ErrNoSelection
-			}
-			sel.Deferred = &DeferredSelection{Read: copyText}
-			return sel, nil
+			down, up = windowsCursors(gesture.downCursor, gesture.upCursor)
 		}
-		if err := policy.checkCopy(ctx, sel.surface, cursorUnknown, cursorUnknown); err != nil {
-			return Selection{}, err
-		}
-		return copyText(ctx)
+		return policy.afterNativeMiss(ctx, sel, down, up, copyText)
 	}
 	return read, check
 }

@@ -1,6 +1,7 @@
 package selection
 
 import (
+	"context"
 	"errors"
 	"testing"
 )
@@ -89,13 +90,27 @@ func TestPassiveDeferredSelection(t *testing.T) {
 		{"remote Mac", "com.apple.ScreenSharing", surfaceText, cursorUnknown, cursorUnknown, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := policyForApp(tc.app).canDefer(tc.surface, tc.down, tc.up); got != tc.allow {
-				t.Fatalf("deferred actions = %t, want %t", got, tc.allow)
-			}
-			if err := explicitSelection.checkCopy(t.Context(), tc.surface, tc.down, tc.up); err != nil {
-				t.Fatalf("shortcut blocked: %v", err)
+			sel, err := policyForApp(tc.app).afterNativeMiss(t.Context(), Selection{surface: tc.surface}, tc.down, tc.up,
+				func(context.Context) (Selection, error) {
+					t.Fatal("showing the toolbar issued a Copy")
+					return Selection{}, nil
+				})
+			if (sel.Deferred != nil) != tc.allow || (tc.allow && err != nil) || (!tc.allow && !errors.Is(err, ErrNoSelection)) {
+				t.Fatalf("deferred = %t, err = %v, want deferred = %t", sel.Deferred != nil, err, tc.allow)
 			}
 		})
+	}
+}
+
+func TestPassiveCopyUnavailable(t *testing.T) {
+	// Windows Terminal has no safe shortcut to resolve a deferred read.
+	sel, err := normalSelection.afterNativeMiss(t.Context(), Selection{CopyUnavailable: true, surface: surfaceText}, cursorText, cursorText,
+		func(context.Context) (Selection, error) {
+			t.Fatal("attempted an unavailable Copy")
+			return Selection{}, nil
+		})
+	if sel.Deferred != nil || !errors.Is(err, ErrNoSelection) {
+		t.Fatalf("unavailable Copy returned %+v, %v", sel, err)
 	}
 }
 
@@ -108,7 +123,7 @@ func TestPassiveAppFilter(t *testing.T) {
 		}
 	}
 	policy, appID, err := g.sourcePolicy(t.Context(), func() string { return "com.adobe.Photoshop" })
-	if err != nil || appID != "com.adobe.Photoshop" || policy.checkCopy(t.Context(), surfaceText, cursorText, cursorText) == nil {
+	if err != nil || appID != "com.adobe.Photoshop" || policy.canDefer(surfaceText, cursorText, cursorText) {
 		t.Fatal(policy, appID, err)
 	}
 }

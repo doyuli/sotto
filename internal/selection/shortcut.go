@@ -5,14 +5,20 @@ import (
 	"errors"
 )
 
-// A target may support a best-effort manual replacement without exposing
-// an editable selection suitable for one-click actions.
+// Replacement needs a captured target. The toolbar can offer an action
+// before a deferred read has resolved that target.
 func (s Selection) CanEdit() bool {
-	return s.Editable != Denied && s.Replacement != nil && !s.Replacement.readOnly
+	return s.Replacement != nil && s.OffersEditing()
 }
 
 func (s Selection) OffersEditing() bool {
-	return s.Editable != Denied && (s.Text != "" || s.Deferred != nil || s.CanEdit())
+	if s.EditBlocked {
+		return false
+	}
+	if s.Replacement != nil {
+		return !s.Replacement.readOnly
+	}
+	return s.Text != "" || s.Deferred != nil
 }
 
 func (s Selection) CanPaste() bool {

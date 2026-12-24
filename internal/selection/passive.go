@@ -33,8 +33,7 @@ const (
 	surfaceProbeFailed
 )
 
-// The zero value allows guarded copy after a native miss. Keep the reason
-// for a restriction so diagnostics identify which safeguard stopped a gesture.
+// The zero value permits deferred actions for gestures with text evidence.
 type selectionPolicy struct {
 	explicit           bool
 	skipReason         string
@@ -112,7 +111,7 @@ func (policy selectionPolicy) skipRead(ctx context.Context) bool {
 	return true
 }
 
-// Both guarded copy and deferred toolbar actions need to reject objects.
+// Only gestures eligible for deferred actions need an extra object probe.
 func (policy selectionPolicy) needsSurface() bool {
 	return !policy.explicit && policy.skipReason == "" && policy.nativeOnlyReason == ""
 }
@@ -127,55 +126,30 @@ func (policy selectionPolicy) canDefer(surface selectionSurface, down, up cursor
 		policy.allowCustomCursor && (down == cursorOther || up == cursorOther)
 }
 
-func (policy selectionPolicy) checkCopy(ctx context.Context, surface selectionSurface, down, up cursorShape) error {
+// Only explicit shortcuts may simulate Copy during the initial read.
+// A gesture keeps the source metadata until a text action requests a read.
+func (policy selectionPolicy) afterNativeMiss(ctx context.Context, sel Selection, down, up cursorShape,
+	copyText func(context.Context) (Selection, error),
+) (Selection, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return Selection{}, err
 	}
-	// Copy can return a whole line at a caret or a text label for a selected object.
-	if automatic(ctx) && (surface == surfaceCaret || surface == surfaceObject) {
-		return ErrNoSelection
-	}
-	if skip := policy.copyReason(surface, down, up); skip != "" {
-		logSelection(ctx, "fallback=skipped reason=%s", skip)
-		return ErrNoSelection
-	}
-	logSelection(ctx, "fallback=clipboard")
-	return nil
-}
-
-// Run only after a native miss. Preserve native text in design tools and
-// explicit shortcuts even when a drag usually selects objects.
-func (policy selectionPolicy) copyReason(surface selectionSurface, down, up cursorShape) string {
 	if policy.explicit {
-		return ""
+		// Copy at a caret can return a whole line, or a label for an object.
+		if automatic(ctx) && (sel.surface == surfaceCaret || sel.surface == surfaceObject) {
+			return Selection{}, ErrNoSelection
+		}
+		logSelection(ctx, "fallback=clipboard")
+		return copyText(ctx)
 	}
-	if policy.skipReason != "" {
-		return policy.skipReason
+	if sel.CopyUnavailable || !policy.canDefer(sel.surface, down, up) {
+		if policy.nativeOnlyReason != "" {
+			logSelection(ctx, "fallback=skipped reason=%s", policy.nativeOnlyReason)
+		}
+		return Selection{}, ErrNoSelection
 	}
-	if policy.nativeOnlyReason != "" {
-		return policy.nativeOnlyReason
-	}
-	if surface == surfaceObject {
-		return "object_selection"
-	}
-	if surface == surfaceProbeFailed {
-		return "surface_probe_failed"
-	}
-	// Document viewers can use a custom text selection cursor.
-	if policy.allowCustomCursor || down == cursorText || up == cursorText {
-		return ""
-	}
-	if up == cursorUnknown {
-		up = down
-	}
-	if up == cursorOther {
-		return "custom_cursor"
-	}
-	if up == cursorArrow && surface != surfaceText {
-		return "non_text_cursor"
-	}
-	// An unavailable system cursor alone is not evidence of an object selection.
-	return ""
+	sel.Deferred = &DeferredSelection{Read: copyText}
+	return sel, nil
 }
 
 // UIAutomationClient.h control type IDs. An unknown provider may still
