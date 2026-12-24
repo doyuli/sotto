@@ -20,15 +20,18 @@ func TestMacWordCopyPolicy(t *testing.T) {
 	axTimeout = func(uintptr, float32) int32 { return 0 }
 	for _, tc := range []struct {
 		name, document, title, native, want string
-		shortcut, writer                    bool
+		shortcut                            bool
+		editor                              macEditor
 	}{
-		{name: "Writer native", writer: true, document: "file:///draft.docx", native: "word", want: "word"},
-		{name: "Writer miss", writer: true, document: "file:///draft.docx", title: "other.pdf"},
-		{name: "unsaved", writer: true, title: "文档1 - WPS Office"},
-		{name: "unknown tab", writer: true},
+		{name: "Writer native", editor: wpsWriter, document: "file:///draft.docx", native: "word", want: "word"},
+		{name: "Writer miss", editor: wpsWriter, document: "file:///draft.docx", title: "other.pdf"},
+		{name: "unsaved", editor: wpsUnknown, title: "文档1 - WPS Office"},
+		{name: "unknown tab", editor: wpsUnknown},
 		{name: "PDF", document: "file:///draft.PDF"},
 		{name: "presentation", title: "slides.pptx - WPS Office"},
-		{name: "spreadsheet", document: "file:///sheet.xlsx"},
+		{name: "spreadsheet", document: "file:///sheet.xlsx", editor: wpsSpreadsheet},
+		{name: "workbook title", title: "sample.ET - WPS Office", editor: wpsSpreadsheet},
+		{name: "localized draft", title: "Classeur1", editor: wpsUnknown},
 		{name: "manual shortcut", shortcut: true, want: "copy"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -55,7 +58,7 @@ func TestMacWordCopyPolicy(t *testing.T) {
 				// Document type affects AX reading, not the application cursor policy.
 				macnative.Pool(func() {
 					editor := resolveMacEditor(ctx, appID, 1)
-					if (editor == wpsWriter) != tc.writer {
+					if editor != tc.editor {
 						t.Errorf("unexpected document handling for %s", tc.name)
 					}
 				})

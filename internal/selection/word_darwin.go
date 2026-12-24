@@ -13,22 +13,24 @@ type macEditor uint8
 const (
 	standardEditor macEditor = iota
 	wpsWriter
+	wpsSpreadsheet
+	wpsUnknown
 )
 
 func resolveMacEditor(ctx context.Context, appID string, window uintptr) macEditor {
 	if !strings.EqualFold(appID, macWPSBundle) {
 		return standardEditor
 	}
-	if window != 0 && setAXSelectionTimeout(ctx, window) == nil && !macWordDocument(window) {
-		return standardEditor
+	if window != 0 && setAXSelectionTimeout(ctx, window) == nil {
+		return macWPSDocument(window)
 	}
-	return wpsWriter
+	return wpsUnknown
 }
 
-// Writer can reuse the same process across documents. Even a manual
+// WPS can reuse the same process across documents. Even a manual
 // action must retain the captured window and focused element.
 func (editor macEditor) pinsDocument() bool {
-	return editor == wpsWriter
+	return editor != standardEditor
 }
 
 func (editor macEditor) requiresSource(ctx context.Context) bool {
@@ -36,31 +38,37 @@ func (editor macEditor) requiresSource(ctx context.Context) bool {
 }
 
 func (editor macEditor) isCaret(role string) bool {
-	return editor == wpsWriter || macControlSurface(role) == surfaceText
+	return editor == wpsWriter || editor == wpsUnknown || macControlSurface(role) == surfaceText
 }
 
 // Unknown and unsaved documents may be Writer drafts. A simulated Copy
 // dismisses Writer's formatting toolbar even when the clipboard is restored.
-func macWordDocument(window uintptr) bool {
+func macWPSDocument(window uintptr) macEditor {
 	name, code := axStringAttribute(window, "AXDocument")
 	if axAttributeMissing(code) || (code == 0 && name == "") {
 		name, _ = axStringAttribute(window, "AXTitle")
 	}
 	name, _ = strings.CutSuffix(strings.TrimSpace(name), " - WPS Office")
 	switch strings.ToLower(path.Ext(name)) {
-	case ".pdf", ".xls", ".xlsx", ".xlsm", ".et", ".ppt", ".pptx", ".pptm", ".dps":
-		return false
+	case ".xls", ".xlsx", ".xlsm", ".xlsb", ".et", ".ett":
+		return wpsSpreadsheet
+	case ".pdf", ".ppt", ".pptx", ".pptm", ".dps":
+		return standardEditor
+	case ".doc", ".docx", ".docm", ".wps", ".wpt", ".rtf", ".txt":
+		return wpsWriter
 	}
-	return true
+	return wpsUnknown
 }
 
-// WPS Writer focuses an AXSplitGroup while its document has selected
-// text. The split container's empty range is not a caret in the document.
-// Keep genuine editor carets and nonempty ranges for write validation.
+// WPS reports an empty range on the container even during a text drag.
+// Ignore only that placeholder, preserving real carets and nonempty ranges.
 func (editor macEditor) copyRange(node uintptr) (uintptr, axTextRange) {
 	value, span := copyAXSelectedRange(node)
-	if editor == wpsWriter && value != 0 && span.length == 0 {
-		if role, code := axStringAttribute(node, "AXRole"); code == 0 && role == "AXSplitGroup" {
+	if value != 0 && span.length == 0 && editor != standardEditor {
+		role, code := axStringAttribute(node, "AXRole")
+		// Unsaved titles are localized, so accept either WPS container.
+		if code == 0 && (role == "AXSplitGroup" && (editor == wpsWriter || editor == wpsUnknown) ||
+			role == "AXGroup" && (editor == wpsSpreadsheet || editor == wpsUnknown)) {
 			cfRelease(value)
 			return 0, axTextRange{}
 		}
@@ -68,10 +76,10 @@ func (editor macEditor) copyRange(node uintptr) (uintptr, axTextRange) {
 	return value, span
 }
 
-// Writer can expose the backing string without AXStringForRange.
+// WPS can expose the backing string without AXStringForRange.
 // Clone only the selected text so the result cannot retain the document.
 func (editor macEditor) rangeFallback(node uintptr, span axTextRange) string {
-	if editor != wpsWriter {
+	if editor != wpsWriter && editor != wpsUnknown {
 		return ""
 	}
 	contents, code := axStringAttribute(node, "AXValue")

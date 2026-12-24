@@ -50,6 +50,17 @@ func TestMacRangeFallback(t *testing.T) {
 		// Writer reports an empty split-container range even during a real text drag.
 		{name: "Writer split container", role: "AXSplitGroup", editor: wpsWriter, automatic: true, want: "copy"},
 		{name: "Writer split container native range", role: "AXSplitGroup", editor: wpsWriter, length: 3, text: "abc", want: "abc"},
+		// WPS Spreadsheets keeps a zero-length group range during an in-cell selection.
+		{name: "workbook group", role: "AXGroup", editor: wpsSpreadsheet, automatic: true, want: "copy"},
+		{name: "workbook native range", role: "AXGroup", editor: wpsSpreadsheet, length: 3, text: "abc", want: "abc"},
+		{name: "workbook caret", role: "AXTextArea", editor: wpsSpreadsheet, automatic: true, wantErr: ErrNoSelection},
+		// Unsaved documents have no reliable editor identity until the first save.
+		{name: "draft workbook", role: "AXGroup", editor: wpsUnknown, automatic: true, want: "copy"},
+		{name: "draft Writer", role: "AXSplitGroup", editor: wpsUnknown, automatic: true, want: "copy"},
+		{name: "draft caret", role: "AXTextArea", editor: wpsUnknown, automatic: true, wantErr: ErrNoSelection},
+		{name: "draft Writer value", editor: wpsUnknown, length: 3, want: "🙂字"},
+		{name: "known Writer group", role: "AXGroup", editor: wpsWriter, automatic: true, wantErr: ErrNoSelection},
+		{name: "other group", role: "AXGroup", automatic: true, wantErr: ErrNoSelection},
 		{name: "other split container", role: "AXSplitGroup", automatic: true, wantErr: ErrNoSelection},
 		{name: "Writer caret", role: "AXTextArea", editor: wpsWriter, automatic: true, wantErr: ErrNoSelection},
 		{name: "Writer value", editor: wpsWriter, length: 3, want: "🙂字"},

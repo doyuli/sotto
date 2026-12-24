@@ -115,6 +115,11 @@ func prepare(shortcut string, protectClipboard bool, gesture *pointerGesture) (f
 		if err != nil {
 			return Selection{}, err
 		}
+		// Explicit shortcuts skip passive app policy, but replacement still
+		// needs the editor's range handling at acquisition and verification.
+		if gesture == nil && wantsReplacement(ctx) {
+			appID = macSelectionBundle(s.pid)
+		}
 		var target *macReplacementTarget
 		if wantsReplacement(ctx) || gesture != nil {
 			target = &macReplacementTarget{
