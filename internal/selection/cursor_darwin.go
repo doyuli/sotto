@@ -28,6 +28,29 @@ func (shapes macCursorShapes) add(key macCursorGeometry, shape cursorShape) {
 	shapes[key] = shape
 }
 
+func (shapes macCursorShapes) classify(key macCursorGeometry) cursorShape {
+	if shape, ok := shapes[key]; ok {
+		return shape
+	}
+	if key.size.Width <= 0 || key.size.Height <= 0 {
+		return cursorUnknown
+	}
+	return cursorCustom
+}
+
+// macOS 15 uses separate cursors for window frames and table dividers.
+// A window at a size limit can show a one-way resize cursor.
+func (shapes macCursorShapes) addFrameCursors(geometry func(position, directions uintptr) macCursorGeometry) {
+	// NSCursorFrameResizePosition and NSCursorFrameResizeDirections in NSCursor.h.
+	const top, left, bottom, right = 1, 2, 4, 8
+	const inward, outward = 1, 2
+	for _, edge := range []uintptr{top, left, bottom, right, top | left, top | right, bottom | left, bottom | right} {
+		for _, directions := range []uintptr{inward, outward, inward | outward} {
+			shapes.add(geometry(edge, directions), cursorManipulation)
+		}
+	}
+}
+
 func cursorGeometry(cursor objc.ID) macCursorGeometry {
 	if cursor == 0 {
 		return macCursorGeometry{}
@@ -58,16 +81,37 @@ func newMacCursorReader(class objc.ID) func() cursorShape {
 		{"IBeamCursorForVerticalLayout", cursorText},
 		{"arrowCursor", cursorArrow},
 		{"pointingHandCursor", cursorArrow},
-		{"openHandCursor", cursorOther},
-		{"closedHandCursor", cursorOther},
-		{"crosshairCursor", cursorOther},
+		{"crosshairCursor", cursorCrosshair},
+		{"openHandCursor", cursorManipulation},
+		{"closedHandCursor", cursorManipulation},
+		{"resizeLeftRightCursor", cursorManipulation},
+		{"resizeUpDownCursor", cursorManipulation},
+		{"resizeLeftCursor", cursorManipulation},
+		{"resizeRightCursor", cursorManipulation},
+		{"resizeUpCursor", cursorManipulation},
+		{"resizeDownCursor", cursorManipulation},
+		{"columnResizeCursor", cursorManipulation},
+		{"rowResizeCursor", cursorManipulation},
+		{"zoomInCursor", cursorManipulation},
+		{"zoomOutCursor", cursorManipulation},
+		{"dragCopyCursor", cursorManipulation},
+		{"dragLinkCursor", cursorManipulation},
+		{"disappearingItemCursor", cursorManipulation},
+		{"operationNotAllowedCursor", cursorManipulation},
+		{"contextualMenuCursor", cursorManipulation},
 	} {
 		sel := macnative.Sel(ref.name)
 		if objc.Send[bool](class, macnative.Sel("respondsToSelector:"), sel) {
 			shapes.add(cursorGeometry(class.Send(sel)), ref.shape)
 		}
 	}
+	resize := macnative.Sel("frameResizeCursorFromPosition:inDirections:")
+	if objc.Send[bool](class, macnative.Sel("respondsToSelector:"), resize) {
+		shapes.addFrameCursors(func(position, directions uintptr) macCursorGeometry {
+			return cursorGeometry(class.Send(resize, position, directions))
+		})
+	}
 	return func() cursorShape {
-		return shapes[cursorGeometry(class.Send(current))]
+		return shapes.classify(cursorGeometry(class.Send(current)))
 	}
 }

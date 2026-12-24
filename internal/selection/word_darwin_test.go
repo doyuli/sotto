@@ -35,7 +35,7 @@ func TestMacWordCopyPolicy(t *testing.T) {
 		{name: "manual shortcut", shortcut: true, want: "copy"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			gesture := &pointerGesture{downCursor: cursorOther, upCursor: cursorArrow}
+			gesture := &pointerGesture{downCursor: cursorCustom, upCursor: cursorArrow}
 			if tc.shortcut {
 				gesture = nil
 			}
@@ -87,7 +87,7 @@ func TestMacWordDeferredGesture(t *testing.T) {
 	}{
 		{surfaceText, cursorArrow, true},
 		{surfaceUnknown, cursorText, true},
-		{surfaceUnknown, cursorOther, true},
+		{surfaceUnknown, cursorCustom, true},
 		{surfaceUnknown, cursorUnknown, true},
 		{surfaceUnknown, cursorArrow, false},
 		{surfaceCaret, cursorText, false},

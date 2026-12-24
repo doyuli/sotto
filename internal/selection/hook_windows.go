@@ -384,22 +384,39 @@ func windowsCursors(down, up uintptr) (cursorShape, cursorShape) {
 	if down == 0 && up == 0 {
 		return cursorUnknown, cursorUnknown
 	}
-	beam, _, _ := procLoadCursor.Call(0, 32513)  // IDC_IBEAM
-	arrow, _, _ := procLoadCursor.Call(0, 32512) // IDC_ARROW
-	hand, _, _ := procLoadCursor.Call(0, 32649)  // IDC_HAND
 	shape := func(handle uintptr) cursorShape {
-		switch handle {
-		case 0:
+		if handle == 0 {
 			return cursorUnknown
-		case beam:
-			return cursorText
-		case arrow, hand:
-			return cursorArrow
-		default:
-			return cursorOther
+		}
+		return cursorCustom
+	}
+	first, last := shape(down), shape(up)
+	for _, ref := range []struct {
+		id    uintptr
+		shape cursorShape
+	}{
+		{32513, cursorText},                        // IDC_IBEAM
+		{32512, cursorArrow}, {32649, cursorArrow}, // IDC_ARROW, IDC_HAND
+		{32515, cursorCrosshair},                                 // IDC_CROSS
+		{32514, cursorManipulation}, {32650, cursorManipulation}, // WAIT, APPSTARTING
+		{32516, cursorManipulation}, {32651, cursorManipulation}, // UPARROW, HELP
+		{32640, cursorManipulation}, {32641, cursorManipulation}, // SIZE, ICON
+		{32642, cursorManipulation}, {32643, cursorManipulation}, // SIZENWSE, SIZENESW
+		{32644, cursorManipulation}, {32645, cursorManipulation}, // SIZEWE, SIZENS
+		{32646, cursorManipulation}, {32648, cursorManipulation}, // SIZEALL, NO
+	} {
+		h, _, _ := procLoadCursor.Call(0, ref.id)
+		if h != 0 && h == down {
+			first = ref.shape
+		}
+		if h != 0 && h == up {
+			last = ref.shape
+		}
+		if first != cursorCustom && last != cursorCustom {
+			break
 		}
 	}
-	return shape(down), shape(up)
+	return first, last
 }
 
 func windowAtPhysicalPoint(x, y int32) uintptr {

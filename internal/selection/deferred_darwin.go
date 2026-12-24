@@ -55,7 +55,7 @@ func (target *macReplacementTarget) readDeferredSelection(ctx context.Context, s
 
 // The caller owns axAdmission. No AX handles escape this read.
 func (target *macReplacementTarget) currentSelection(ctx context.Context, source macSource) (current macAXSelection, err error) {
-	if err := loadAXReplacement(); err != nil {
+	if err := loadAX(); err != nil {
 		return current, err
 	}
 	macnative.Pool(func() {

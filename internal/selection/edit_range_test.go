@@ -283,3 +283,19 @@ func TestEditRejectsUnsupportedReplacement(t *testing.T) {
 		t.Fatal("valid replacement rejected")
 	}
 }
+
+func TestPassiveEditCaret(t *testing.T) {
+	// An Edit caret used to offer replacement, then reject the same
+	// offsets after a Copy that could have returned the current line.
+	readEdit := func(ctx context.Context) (editSelection, error) {
+		sel, _, err := readEditRange(ctx, func() (uint32, uint32, bool) { return 0, 0, true }, nil)
+		return sel, err
+	}
+	for _, text := range []string{"", "native"} {
+		sel, _, err := finishWindowsNative(WithReplacement(t.Context()), Selection{surface: surfaceText}, errUIAEmpty, readEdit,
+			func(context.Context) (Selection, error) { return Selection{Text: text, Via: "msaa"}, nil }, nil)
+		if err != nil || sel.Text != text || normalSelection.canDefer(sel.surface, cursorText, cursorText) {
+			t.Fatalf("unexpected passive Edit result %+v, %v", sel, err)
+		}
+	}
+}

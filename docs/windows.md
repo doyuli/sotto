@@ -101,7 +101,7 @@ Selection capture in `internal/selection` strictly enforces a non-intrusive cont
 
 ### Additional native readers
 
-After a UIA miss, Sotto can read a focused Unicode `Edit` control directly. It checks the selection offsets around a bounded text read, including in read-only fields. Password fields are excluded. A changed range cancels the grab. A confirmed UIA caret blocks deferred actions and automatic replacement.
+After a UIA miss, Sotto can read a focused Unicode `Edit` control directly. It checks the selection offsets around a bounded text read, including in read-only fields. Password fields are excluded. A changed range cancels the grab. A confirmed UIA or Edit caret blocks deferred actions and automatic replacement.
 
 After UIA and Edit miss, the focused control can supply an MSAA object through `AccessibleObjectFromWindow`. The reader checks for a protected state and requests text only from a focused IAccessible2 text provider with a single, stable UTF-16 range. MSAA child identifiers (including `CHILDID_SELF`), object references and enumerators count as object selections. The reader never translates a control name or its entire value.
 
@@ -113,7 +113,9 @@ Only WPS Writer currently enables this reader. Its focused `_WwG` control can be
 
 ### Automatic selection and guarded copy
 
-Automatic selection checks the foreground process and the window under the physical release point for known screenshot tools before reading UIA. On a native miss, Sotto can offer deferred actions when the control exposes text or either cursor is an I-beam. WPS also accepts a custom cursor or two unknown cursor samples. Acrobat and CAJViewer accept custom cursors. A confirmed caret, object selection, failed surface probe or unavailable copy shortcut blocks deferred actions. Remote clients and known design tools require native text.
+Automatic selection checks the foreground process and the window under the physical release point for known screenshot tools before reading UIA. Remote clients and known design tools require native text. A confirmed caret, object selection, failed surface probe or unavailable copy shortcut blocks deferred actions.
+
+On a native text miss, a drag starting with a resize or move cursor needs a confirmed nonempty range. Otherwise a text control, an I-beam or a custom editor cursor can permit deferred actions. List items, tree items and data items without a confirmed range require an I-beam at both ends and no indication of selected objects. WPS, Acrobat and CAJViewer also accept crosshairs and drags from an arrow to a custom cursor. WPS accepts two unknown samples.
 
 Showing the toolbar never sends Copy. Translation, replacement and speech resolve missing text on click. Explicit shortcuts bypass gesture filters. Toolbar Copy and Paste dispatch directly after checking the source window and control. Paste uses the current clipboard without comparing the original range or copying the selection again.
 

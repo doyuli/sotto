@@ -99,7 +99,8 @@ func TestWordRange(t *testing.T) {
 func TestDocumentRangePreservesNativeEvidence(t *testing.T) {
 	// An existing UIA range or object must not be replaced with unrelated document text.
 	for _, initial := range []Selection{
-		{Text: "native"}, {surface: surfaceObject}, {uiaOrigin: make(chan uiaLocation)}, {uiaLocation: uiaLocation{editor: "other"}},
+		{Text: "native"}, {surface: surfaceObject}, {surface: surfaceContainer}, {surface: surfaceProbeFailed},
+		{uiaOrigin: make(chan uiaLocation)}, {uiaLocation: uiaLocation{editor: "other"}},
 	} {
 		got := initial
 		err := got.readDocumentRange(t.Context(), func(context.Context) (Selection, error) {

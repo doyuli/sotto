@@ -203,20 +203,30 @@ func uiaFocusedSurface(elem unsafe.Pointer) selectionSurface {
 	if comCall(elem, vtblElementGetControlType, uintptr(unsafe.Pointer(&role))) != nil {
 		return surfaceUnknown
 	}
-	if surface := windowsControlSurface(role); surface != surfaceUnknown {
+	surface := windowsControlSurface(role)
+	if surface != surfaceUnknown && surface != surfaceContainer {
 		return surface
 	}
 	// Custom controls can expose an object selection without a text pattern.
 	var item unsafe.Pointer
-	if comCall(elem, vtblElementGetCurrentPatternAs, uiaSelectionItemPatternID,
-		uintptr(unsafe.Pointer(iidISelectionItemPattern)), uintptr(unsafe.Pointer(&item))) == nil && item != nil {
-		defer comCall(item, vtblRelease)
-		var selected int32
-		if comCall(item, vtblSelectionItemIsSelected, uintptr(unsafe.Pointer(&selected))) == nil && selected != 0 {
-			return surfaceObject
-		}
+	err := comCall(elem, vtblElementGetCurrentPatternAs, uiaSelectionItemPatternID,
+		uintptr(unsafe.Pointer(iidISelectionItemPattern)), uintptr(unsafe.Pointer(&item)))
+	if err != nil && surface == surfaceContainer {
+		// A failed row probe cannot rule out an object selection.
+		return surfaceProbeFailed
 	}
-	return surfaceUnknown
+	if err != nil || item == nil {
+		return surface
+	}
+	defer comCall(item, vtblRelease)
+	var selected int32
+	if err := comCall(item, vtblSelectionItemIsSelected, uintptr(unsafe.Pointer(&selected))); err != nil {
+		return surfaceProbeFailed
+	}
+	if selected != 0 {
+		return surfaceObject
+	}
+	return surface
 }
 
 // A published range belongs to the selected provider even if its position
@@ -330,7 +340,7 @@ func uiaElementSelection(ctx context.Context, elem unsafe.Pointer, selected func
 				if capture != nil {
 					// A single writable range commits the grab to this provider.
 					// Copy may now overlap reading its endpoints and text digest.
-					sel.surface = surfaceText
+					sel.surface = surfaceTextRange
 					sel.publishUIARange(capture)
 				}
 				// Paste and speech still need caret and read-only evidence,

@@ -20,14 +20,18 @@ const (
 	cursorUnknown cursorShape = iota
 	cursorText
 	cursorArrow
-	cursorOther
+	cursorCustom
+	cursorCrosshair
+	cursorManipulation
 )
 
 type selectionSurface uint8
 
 const (
-	surfaceUnknown selectionSurface = iota
-	surfaceText
+	surfaceUnknown   selectionSurface = iota
+	surfaceText                       // A text control alone does not prove a selection.
+	surfaceTextRange                  // A native provider confirmed a nonempty range.
+	surfaceContainer
 	surfaceCaret
 	surfaceObject
 	surfaceProbeFailed
@@ -35,11 +39,11 @@ const (
 
 // The zero value permits deferred actions for gestures with text evidence.
 type selectionPolicy struct {
-	explicit           bool
-	skipReason         string
-	nativeOnlyReason   string
-	allowCustomCursor  bool
-	allowUnknownCursor bool
+	explicit            bool
+	skipReason          string
+	nativeOnlyReason    string
+	allowDocumentCursor bool
+	allowUnknownCursor  bool
 }
 
 const macWPSBundle = "com.kingsoft.wpsoffice.mac"
@@ -72,9 +76,9 @@ func policyForApp(id string) selectionPolicy {
 		"com.adobe.photoshop", "com.adobe.illustrator", "org.blenderfoundation.blender":
 		return selectionPolicy{nativeOnlyReason: "design_app"}
 	case macWPSBundle, "wps.exe":
-		return selectionPolicy{allowCustomCursor: true, allowUnknownCursor: true}
+		return selectionPolicy{allowDocumentCursor: true, allowUnknownCursor: true}
 	case "acrobat.exe", "acrord32.exe", "cajviewer.exe":
-		return selectionPolicy{allowCustomCursor: true}
+		return selectionPolicy{allowDocumentCursor: true}
 	}
 	return normalSelection
 }
@@ -117,13 +121,38 @@ func (policy selectionPolicy) needsSurface() bool {
 }
 
 func (policy selectionPolicy) canDefer(surface selectionSurface, down, up cursorShape) bool {
-	if !policy.needsSurface() || surface == surfaceObject || surface == surfaceCaret || surface == surfaceProbeFailed {
+	if !policy.needsSurface() {
 		return false
 	}
-	// A custom I-beam may have no system cursor at either end of a drag.
-	return surface == surfaceText || down == cursorText || up == cursorText ||
-		policy.allowUnknownCursor && down == cursorUnknown && up == cursorUnknown ||
-		policy.allowCustomCursor && (down == cursorOther || up == cursorOther)
+	switch surface {
+	case surfaceObject, surfaceCaret, surfaceProbeFailed:
+		return false
+	case surfaceTextRange:
+		return true
+	case surfaceContainer:
+		// A file drag can cross a text field at either end.
+		return down == cursorText && up == cursorText
+	}
+	// Resizing or panning can leave a text control focused. A drag
+	// starting in text may legitimately end on a resize handle.
+	if down == cursorManipulation {
+		return false
+	}
+	if surface == surfaceText || down == cursorText || up == cursorText {
+		return true
+	}
+	if up == cursorManipulation {
+		return false
+	}
+	if down == cursorCrosshair || up == cursorCrosshair {
+		return policy.allowDocumentCursor
+	}
+	// A custom I-beam may turn into an arrow outside the editor.
+	// Starting on an arrow is weaker evidence than ending on one.
+	if down == cursorCustom || up == cursorCustom {
+		return down != cursorArrow || policy.allowDocumentCursor
+	}
+	return policy.allowUnknownCursor && down == cursorUnknown && up == cursorUnknown
 }
 
 // Only explicit shortcuts may simulate Copy during the initial read.
@@ -158,10 +187,10 @@ func windowsControlSurface(role int32) selectionSurface {
 	switch role {
 	case 50004, 50020, 50030: // Edit, Text, Document
 		return surfaceText
-	case 50000, 50002, 50006, 50011, 50013: // Button, CheckBox, Image, MenuItem, RadioButton
+	case 50000, 50002, 50006, 50011, 50013, 50019: // Button, CheckBox, Image, MenuItem, RadioButton, TabItem
 		return surfaceObject
-	case 50007, 50019, 50024, 50029: // ListItem, TabItem, TreeItem, DataItem
-		return surfaceObject
+	case 50007, 50024, 50029: // ListItem, TreeItem, DataItem
+		return surfaceContainer
 	}
 	return surfaceUnknown
 }
@@ -170,8 +199,10 @@ func macControlSurface(role string) selectionSurface {
 	switch role {
 	case "AXTextField", "AXTextArea", "AXStaticText", "AXWebArea":
 		return surfaceText
-	case "AXButton", "AXCheckBox", "AXImage", "AXMenuItem", "AXRadioButton", "AXRow", "AXCell", "AXSlider", "AXScrollBar", "AXOutline", "AXList":
+	case "AXButton", "AXCheckBox", "AXImage", "AXMenuItem", "AXRadioButton", "AXSlider", "AXScrollBar":
 		return surfaceObject
+	case "AXRow", "AXCell", "AXOutline", "AXList":
+		return surfaceContainer
 	}
 	return surfaceUnknown
 }

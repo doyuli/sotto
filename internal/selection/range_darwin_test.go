@@ -119,7 +119,7 @@ func TestMacRangeFallback(t *testing.T) {
 				}
 				return axAttributeUnsupported
 			}
-			var selected axTextRange
+			var selected macAXSelection
 			span := &selected
 			if tc.parent {
 				span = nil
@@ -149,7 +149,7 @@ func TestMacRangeFallback(t *testing.T) {
 			if sel.Text != tc.want || !errors.Is(err, tc.wantErr) {
 				t.Fatalf("selected %q, err=%v", sel.Text, err)
 			}
-			if sel.Via == "ax" && selected != r {
+			if sel.Via == "ax" && selected.span != r {
 				t.Fatalf("replacement range = %+v, want %+v", selected, r)
 			}
 		})
@@ -178,7 +178,7 @@ func TestMacPassiveObjectSelection(t *testing.T) {
 		{"rows", "AXSelectedRows", 0, surfaceText, surfaceObject},
 		{"children", "AXSelectedChildren", 0, surfaceText, surfaceObject},
 		{"empty container", "", 0, surfaceUnknown, surfaceUnknown},
-		{"editing text in a row", "AXSelectedRows", 3, surfaceUnknown, surfaceText},
+		{"editing text in a row", "AXSelectedRows", 3, surfaceUnknown, surfaceTextRange},
 		{"image with stale text range", "", 3, surfaceObject, surfaceObject},
 		{"text under generic focus", "", 0, surfaceText, surfaceText},
 	} {
@@ -204,13 +204,13 @@ func TestMacPassiveObjectSelection(t *testing.T) {
 				return 0
 			}
 			macnative.Pool(func() {
-				var span axTextRange
+				var focused macAXSelection
 				var outcome string
-				_, err := standardEditor.readSelection(t.Context(), 1, &outcome, &span)
+				_, err := standardEditor.readSelection(t.Context(), 1, &outcome, &focused)
 				if err != errTrySelectionParent {
 					t.Fatalf("unexpected text result: %v", err)
 				}
-				got := macSelectionSurface(t.Context(), 1, span, tc.hit)
+				got := macSelectionSurface(t.Context(), 1, focused.span, macPointerHit{surface: tc.hit})
 				if got != tc.want {
 					t.Errorf("surface = %v, want %v", got, tc.want)
 				}
@@ -238,18 +238,31 @@ func TestMacPassiveObjectProbeFailure(t *testing.T) {
 					if name == failAt {
 						return axCannotComplete
 					}
-					if failAt == "deadline" && name == "AXSelectedChildren" {
-						<-time.After(axSelectionTimeout + time.Millisecond)
+					if failAt == "deadline" && (name == "AXSelectedRows" || name == "AXSelectedChildren") {
+						<-time.After(axSelectionTimeout/2 + time.Millisecond)
 					}
 					return axAttributeUnsupported
 				}
-				axAttribute = func(_ uintptr, key objc.ID, _ *uintptr) int32 { return status(key) }
+				axAttribute = func(_ uintptr, key objc.ID, value *uintptr) int32 {
+					if failAt == "deadline" && macnative.GoString(key) == "AXRole" {
+						*value = cfRetainAX(uintptr(macnative.String("AXGroup")))
+						return 0
+					}
+					return status(key)
+				}
 				axCount = func(_ uintptr, key objc.ID, _ *int64) int32 { return status(key) }
 				macnative.Pool(func() {
-					surface := macSelectionSurface(t.Context(), 1, axTextRange{}, surfaceText)
+					surface := macSelectionSurface(t.Context(), 1, axTextRange{}, macPointerHit{surface: surfaceText})
 					blocked := !normalSelection.canDefer(surface, cursorArrow, cursorArrow)
 					if blocked != (failAt != "unsupported") {
 						t.Fatalf("unexpected deferred policy for surface %d", surface)
+					}
+					// Rechecking a placeholder used to give each object query a fresh budget.
+					if failAt == "deadline" {
+						target := macReplacementTarget{placeholderRole: "AXGroup"}
+						if _, err := target.selectionAtFocus(t.Context(), 1); !errors.Is(err, ErrSourceChanged) {
+							t.Fatalf("slow placeholder recheck allowed copy: %v", err)
+						}
 					}
 				})
 			})
@@ -305,7 +318,7 @@ func TestMacPointerHitTestBudget(t *testing.T) {
 					t.Error("system-wide timeout left active")
 				}
 			}
-			_, _, err := macPointerSurface(ctx, mygo.Point{})
+			_, err := macPointerSurface(ctx, mygo.Point{})
 			if !called || !released || (err != nil) != tc.wantErr || errors.Is(err, ErrNoSelection) {
 				t.Fatalf("called=%t released=%t err=%v", called, released, err)
 			}
@@ -345,9 +358,9 @@ func TestMacPointerHitTestBudget(t *testing.T) {
 			}
 		}
 		macnative.Pool(func() {
-			got, surface, err := macPointerSurface(ctx, mygo.Point{})
-			if err != nil || got != 42 || surface != surfaceObject {
-				t.Fatalf("pointer target: pid=%d surface=%d err=%v", got, surface, err)
+			got, err := macPointerSurface(ctx, mygo.Point{})
+			if err != nil || got.pid != 42 || got.surface != surfaceContainer || got.node != 2 {
+				t.Fatalf("pointer target: %+v err=%v", got, err)
 			}
 		})
 	})
@@ -422,4 +435,134 @@ func TestMacToolbarCustomEditor(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMacDeferredContainer(t *testing.T) {
+	// An empty group range used to pass the gesture check but reject
+	// every deferred action before Copy. Recheck it through paste as well.
+	if err := loadAX(); err != nil {
+		t.Fatal(err)
+	}
+	if err := loadAXReplacement(); err != nil {
+		t.Fatal(err)
+	}
+	attribute, count, timeout, equal := axAttribute, axCount, axTimeout, cfEqualAX
+	t.Cleanup(func() { axAttribute, axCount, axTimeout, cfEqualAX = attribute, count, timeout, equal })
+	cfEqualAX = func(a, b uintptr) bool { return a == b }
+	axTimeout = func(uintptr, float32) int32 { return 0 }
+	axCount = func(uintptr, objc.ID, *int64) int32 { return axAttributeUnsupported }
+	var role string
+	var span axTextRange
+	var selected bool
+	axAttribute = func(_ uintptr, key objc.ID, value *uintptr) int32 {
+		switch macnative.GoString(key) {
+		case "AXRole":
+			*value = cfRetainAX(uintptr(macnative.String(role)))
+		case "AXSelectedTextRange":
+			*value = axCreateValue(axRangeValueType, unsafe.Pointer(&span))
+		case "AXSelected":
+			*value = cfRetainAX(uintptr(macnative.Class("NSNumber").Send(macnative.Sel("numberWithBool:"), selected)))
+		default:
+			return axAttributeUnsupported
+		}
+		return 0
+	}
+	for _, name := range []string{"AXGroup", "AXCell"} {
+		t.Run(name, func(t *testing.T) {
+			macnative.Pool(func() {
+				role, span, selected = name, axTextRange{}, false
+				hit := macPointerHit{node: 1, role: role, surface: macControlSurface(role)}
+				gesture := &pointerGesture{downCursor: cursorText, upCursor: cursorText}
+				var initial macAXSelection
+				var outcome string
+				if _, err := standardEditor.readSelection(t.Context(), 1, &outcome, &initial); err != errTrySelectionParent {
+					t.Fatal(err)
+				}
+				target := macReplacementTarget{focus: 1, window: 3, toolbar: true}
+				surface := target.deferredSurface(t.Context(), 1, initial, hit, gesture)
+				if !normalSelection.canDefer(surface, cursorText, cursorText) {
+					t.Fatal("blocked a text drag")
+				}
+				if target.matchesFocus(t.Context(), 0, axNoValue) || target.matchesWindow(t.Context(), 0, axNoValue) {
+					t.Fatal("lost placeholder target before the deferred read")
+				}
+				for _, ctx := range []context.Context{t.Context(), WithReplacement(t.Context()), WithAutomaticReplacement(t.Context())} {
+					current, err := target.selectionAtFocus(ctx, 1)
+					if err != nil || !current.matchesRange(target.span) {
+						t.Fatalf("deferred read blocked: %+v, %v", current, err)
+					}
+					if copy, err := current.confirm(ctx, "original", target.span, true); err != nil || !copy {
+						t.Fatalf("lost copy verification: %t, %v", copy, err)
+					}
+				}
+				other := macReplacementTarget{}
+				for _, g := range []*pointerGesture{nil, {downCursor: cursorArrow, upCursor: cursorText}, {downCursor: cursorText, upCursor: cursorArrow}} {
+					if other.deferredSurface(t.Context(), 1, initial, hit, g) != surfaceCaret {
+						t.Fatal("ignored caret without a text drag")
+					}
+				}
+				if got := other.deferredSurface(t.Context(), 2, initial, hit, gesture); normalSelection.canDefer(got, cursorText, cursorText) {
+					t.Fatal("accepted a different focused element")
+				}
+				if name == "AXCell" {
+					r := axTextRange{location: 3, length: 5}
+					if macSelectionSurface(t.Context(), 1, r, hit) != surfaceTextRange || macSelectionSurface(t.Context(), 2, r, hit) != surfaceObject {
+						t.Fatal("lost the association between the cell and the text range")
+					}
+				}
+				ctx := WithAutomaticReplacement(t.Context())
+				span.location = 3
+				current, err := target.selectionAtFocus(ctx, 1)
+				if err != nil || current.matchesRange(target.span) {
+					t.Fatal("accepted a moved caret")
+				}
+				span = axTextRange{}
+				target.span = axTextRange{location: 0, length: 5}
+				current, err = target.selectionAtFocus(ctx, 1)
+				if err != nil || current.matchesRange(target.span) {
+					t.Fatal("accepted a collapsed selection")
+				}
+				selected = true
+				if macSelectionSurface(ctx, 1, span, hit) != surfaceObject {
+					t.Fatal("selected object offered text actions")
+				}
+				if _, err := target.selectionAtFocus(ctx, 1); !errors.Is(err, ErrSourceChanged) {
+					t.Fatal("ignored new object selection")
+				}
+				selected, role = false, "AXTextArea"
+				if _, err := target.selectionAtFocus(ctx, 1); !errors.Is(err, ErrSourceChanged) {
+					t.Fatal("ignored changed role")
+				}
+			})
+		})
+	}
+}
+
+func TestMacResizeWithFocusedEditor(t *testing.T) {
+	// Resizing an editor with no AX range used to offer a deferred
+	// action because AXTextArea was still focused after mouse-up.
+	if err := loadAX(); err != nil {
+		t.Fatal(err)
+	}
+	attribute := axAttribute
+	t.Cleanup(func() { axAttribute = attribute })
+	axAttribute = func(_ uintptr, key objc.ID, value *uintptr) int32 {
+		if macnative.GoString(key) != "AXRole" {
+			return axAttributeUnsupported
+		}
+		*value = cfRetainAX(uintptr(macnative.String("AXTextArea")))
+		return 0
+	}
+	macnative.Pool(func() {
+		target := macReplacementTarget{toolbar: true}
+		gesture := &pointerGesture{downCursor: cursorManipulation, upCursor: cursorManipulation}
+		for _, current := range []macAXSelection{
+			{}, {hasSpan: true}, {hasSpan: true, span: axTextRange{length: 5}},
+		} {
+			surface := target.deferredSurface(t.Context(), 1, current, macPointerHit{}, gesture)
+			if normalSelection.canDefer(surface, gesture.downCursor, gesture.upCursor) != (current.span.length > 0) {
+				t.Fatalf("unexpected resize decision for %+v", current)
+			}
+		}
+	})
 }

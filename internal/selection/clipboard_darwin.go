@@ -4,6 +4,7 @@ package selection
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -22,12 +23,16 @@ var (
 	setFlags    func(uintptr, uint64)
 	setField    func(uintptr, uint32, int64)
 	getField    func(uintptr, uint32) int64
-	postEvent   func(uint32, uintptr)
+	postToPID   func(int32, uintptr)
 	copyMarker  atomic.Uint64
 	secureInput func() bool
 )
 
-var loadCopy = sync.OnceValue(func() error {
+var loadClipboardEvents = sync.OnceValue(func() error {
+	// Keyboard events are owned Core Foundation objects even when no AX read ran.
+	if err := loadCoreFoundation(); err != nil {
+		return err
+	}
 	if err := macnative.Bind("Carbon", macnative.Symbol{Target: &secureInput, Name: "IsSecureEventInputEnabled"}); err != nil {
 		return err
 	}
@@ -35,7 +40,7 @@ var loadCopy = sync.OnceValue(func() error {
 		macnative.Symbol{Target: &keyState, Name: "CGEventSourceKeyState"}, macnative.Symbol{Target: &buttonState, Name: "CGEventSourceButtonState"},
 		macnative.Symbol{Target: &createKey, Name: "CGEventCreateKeyboardEvent"}, macnative.Symbol{Target: &setFlags, Name: "CGEventSetFlags"},
 		macnative.Symbol{Target: &setField, Name: "CGEventSetIntegerValueField"}, macnative.Symbol{Target: &getField, Name: "CGEventGetIntegerValueField"},
-		macnative.Symbol{Target: &postEvent, Name: "CGEventPost"})
+		macnative.Symbol{Target: &postToPID, Name: "CGEventPostToPid"})
 })
 
 func pasteboard() objc.ID {
@@ -200,6 +205,8 @@ func copyControlsHeld(mainKey int) bool {
 }
 
 const (
+	macCopyKey         = 8 // ANSI C
+	macPasteKey        = 9 // ANSI V
 	macCopyMarkerBase  = uint64(0x5354544f00000000)
 	macCopyMarkerMask  = uint64(0xffffffff00000000)
 	macCGEventUserData = 42
@@ -253,7 +260,7 @@ func copyMacSelection(ctx context.Context, source macSource, mainKey int, protec
 	if err := loadAX(); err != nil {
 		return Selection{}, err
 	}
-	if err := loadCopy(); err != nil {
+	if err := loadClipboardEvents(); err != nil {
 		return Selection{}, err
 	}
 	if err := source.check(ctx); err != nil {
@@ -319,22 +326,29 @@ func copyMacSelection(ctx context.Context, source macSource, mainKey int, protec
 	return finishClipboardCopy(ctx, text, err)
 }
 
-const macCopyKey = 8 // ANSI C
+func postMacCommandKeys(pid int32, key uint16, marker uintptr) error {
+	// Prepare both events before posting either one. A partial pair
+	// would leave the source application waiting for a key release.
+	var events [2]uintptr
+	for i := range events {
+		event := createKey(0, key, i == 0)
+		if event == 0 {
+			return errors.New("create clipboard key event")
+		}
+		defer cfRelease(event)
+		setFlags(event, 1<<20) // Command
+		setField(event, macCGEventUserData, int64(marker))
+		events[i] = event
+	}
+	for _, event := range events {
+		postToPID(pid, event)
+	}
+	return nil
+}
 
 // The caller holds the clipboard slot and decides how to restore the copy.
 func readMacCopy(ctx context.Context, source macSource, watch *copyInputState, before int64, stage *string) (string, int64, error) {
 	*stage = "send_copy"
-	down, up := createKey(0, macCopyKey, true), createKey(0, macCopyKey, false)
-	for _, event := range []uintptr{down, up} {
-		if event != 0 {
-			defer cfRelease(event)
-			setFlags(event, 1<<20) // Command
-			setField(event, macCGEventUserData, int64(watch.marker))
-		}
-	}
-	if down == 0 || up == 0 {
-		return "", 0, fmt.Errorf("create copy key events")
-	}
 	err := ErrSourceChanged
 	pasteboardOnMain(func() {
 		if err = source.check(ctx); err != nil {
@@ -345,8 +359,9 @@ func readMacCopy(ctx context.Context, source macSource, watch *copyInputState, b
 			err = ErrSourceChanged
 			return
 		}
-		postEvent(1, down)
-		postEvent(1, up)
+		// Speech keeps the toolbar open. A session-wide shortcut can go
+		// to that panel even while the source is still frontmost.
+		err = postMacCommandKeys(source.pid, macCopyKey, watch.marker)
 	})
 	if err != nil {
 		return "", 0, err

@@ -116,7 +116,11 @@ func TestMacSelectionCopyPolicy(t *testing.T) {
 		{name: "native text in design app", policy: policyForApp("com.adobe.Photoshop"), surface: surfaceObject, text: "selected"},
 		{name: "remote miss", policy: policyForApp("com.apple.ScreenSharing")},
 		{name: "preview", down: cursorArrow, up: cursorArrow},
-		{name: "pan", down: cursorOther, up: cursorOther},
+		{name: "pan", down: cursorManipulation, up: cursorManipulation},
+		// With only a focused window, AX returns the pointer hit directly.
+		{name: "window resize over text", surface: surfaceText, down: cursorManipulation, up: cursorArrow},
+		{name: "window resize ending on I-beam", down: cursorManipulation, up: cursorText},
+		{name: "native text during resize", down: cursorManipulation, text: "selected"},
 		{name: "lost release", down: cursorArrow},
 		{name: "text start", down: cursorText, up: cursorArrow, copy: true},
 		{name: "text end", down: cursorArrow, up: cursorText, copy: true},

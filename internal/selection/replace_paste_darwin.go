@@ -6,28 +6,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 
 	"github.com/ebitengine/purego/objc"
 
 	"sotto/internal/macnative"
 )
 
-var postPasteToPID func(int32, uintptr)
-
-const macPasteKey = 9 // ANSI V
-
-var loadMacPaste = sync.OnceValue(func() error {
-	if err := loadCopy(); err != nil {
-		return err
-	}
-	return macnative.Bind("CoreGraphics", macnative.Symbol{Target: &postPasteToPID, Name: "CGEventPostToPid"})
-})
-
 // pasteMacReplacement shares the copy admission slot so the synthetic copy
 // path cannot observe or overwrite the temporary replacement pasteboard.
 func pasteMacReplacement(ctx context.Context, source macSource, menu uintptr, original, replacement string, protectClipboard bool, checkSelection func() (bool, error), verify func(context.Context) (bool, error)) error {
-	if err := loadMacPaste(); err != nil {
+	if err := loadClipboardEvents(); err != nil {
 		return err
 	}
 	select {
@@ -158,8 +146,11 @@ func pasteMacReplacement(ctx context.Context, source macSource, menu uintptr, or
 		}
 		err := ErrSourceChanged
 		pasteboardOnMain(func() {
-			if err = checkStaged(); err == nil {
-				err = postMacCommandKeys(source.pid, macPasteKey, watch.marker)
+			if err = checkStaged(); err != nil {
+				return
+			}
+			if err = postMacCommandKeys(source.pid, macPasteKey, watch.marker); err != nil {
+				err = fmt.Errorf("send paste shortcut: %w: %w", errReplacementUnavailable, err)
 			}
 		})
 		return err
@@ -212,23 +203,6 @@ func dispatchMacPaste(press func() (int32, error), shortcut func() error) (dispa
 	}
 	err = shortcut()
 	return err == nil, err
-}
-
-func postMacCommandKeys(pid int32, key uint16, marker uintptr) error {
-	down, up := createKey(0, key, true), createKey(0, key, false)
-	for _, event := range []uintptr{down, up} {
-		if event != 0 {
-			defer cfRelease(event)
-			setFlags(event, 1<<20) // Command
-			setField(event, macCGEventUserData, int64(marker))
-		}
-	}
-	if down == 0 || up == 0 {
-		return fmt.Errorf("create clipboard key events: %w", errReplacementUnavailable)
-	}
-	postPasteToPID(pid, down)
-	postPasteToPID(pid, up)
-	return nil
 }
 
 func stageMacPaste(board objc.ID, before int64, text string) (ownership int64, staged bool, err error) {

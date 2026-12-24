@@ -32,21 +32,28 @@ var (
 	axValueType            func(uintptr) uint32
 	axElementID, axValueID func() uint64
 	cfRelease              func(uintptr)
+	cfRetainAX             func(uintptr) uintptr
+	cfEqualAX              func(uintptr, uintptr) bool
 	cfTypeID               func(uintptr) uint64
 	cfStringID             func() uint64
 	cfBooleanAXID          func() uint64
 )
 
+var loadCoreFoundation = sync.OnceValue(func() error {
+	return macnative.Bind("CoreFoundation",
+		macnative.Symbol{Target: &cfRelease, Name: "CFRelease"},
+		macnative.Symbol{Target: &cfRetainAX, Name: "CFRetain"},
+		macnative.Symbol{Target: &cfEqualAX, Name: "CFEqual"},
+		macnative.Symbol{Target: &cfTypeID, Name: "CFGetTypeID"},
+		macnative.Symbol{Target: &cfStringID, Name: "CFStringGetTypeID"},
+		macnative.Symbol{Target: &cfBooleanAXID, Name: "CFBooleanGetTypeID"})
+})
+
 var loadAX = sync.OnceValue(func() error {
 	if _, err := macnative.Framework("AppKit"); err != nil {
 		return err
 	}
-	if err := macnative.Bind("CoreFoundation",
-		macnative.Symbol{Target: &cfRelease, Name: "CFRelease"},
-		macnative.Symbol{Target: &cfRetainAX, Name: "CFRetain"},
-		macnative.Symbol{Target: &cfTypeID, Name: "CFGetTypeID"},
-		macnative.Symbol{Target: &cfStringID, Name: "CFStringGetTypeID"},
-		macnative.Symbol{Target: &cfBooleanAXID, Name: "CFBooleanGetTypeID"}); err != nil {
+	if err := loadCoreFoundation(); err != nil {
 		return err
 	}
 	return macnative.Bind("ApplicationServices",
@@ -130,7 +137,7 @@ func prepare(shortcut string, protectClipboard bool, gesture *pointerGesture) (f
 			if err := macnative.RequireAccessibility(gesture == nil); err != nil {
 				return err
 			}
-			if err := loadCopy(); err != nil {
+			if err := loadClipboardEvents(); err != nil {
 				return err
 			}
 			if secureInput() {
@@ -264,21 +271,23 @@ func readAX(ctx context.Context, s macSource, target *macReplacementTarget, pass
 		return sel, err
 	}
 	macnative.Pool(func() {
-		var hitSurface selectionSurface
+		var pointer macPointerHit
 		if passive != nil {
 			// The system screenshot UI can leave the underlying app focused.
 			// Hit-test the release point before accepting even its native text.
-			var hitPID int32
-			hitPID, hitSurface, err = macPointerSurface(ctx, passive.release)
+			pointer, err = macPointerSurface(ctx, passive.release)
 			if err != nil {
 				return
 			}
-			if hitPID > 0 && hitPID != s.pid && policyForApp(macSelectionBundle(hitPID)).skipRead(ctx) {
+			if pointer.node != 0 {
+				defer cfRelease(pointer.node)
+			}
+			if pointer.pid > 0 && pointer.pid != s.pid && policyForApp(macSelectionBundle(pointer.pid)).skipRead(ctx) {
 				err = ErrSourceChanged
 				return
 			}
 		}
-		sel.surface = hitSurface
+		sel.surface = pointer.surface
 		app := axApplication(s.pid)
 		if app == 0 {
 			err = ErrNoSelection
@@ -296,6 +305,9 @@ func readAX(ctx context.Context, s macSource, target *macReplacementTarget, pass
 			target.editor = editor
 		}
 		if focus == 0 {
+			if pointer.surface == surfaceContainer {
+				sel.surface = surfaceObject
+			}
 			// Some keyboard-only editors expose a window but no focused child.
 			// Keep the original window pinned for clipboard actions.
 			if target != nil && target.toolbar && target.window != 0 && axAttributeMissing(focusCode) &&
@@ -314,11 +326,11 @@ func readAX(ctx context.Context, s macSource, target *macReplacementTarget, pass
 			enabled, known := macAXEnabled(focus)
 			target.disabled = known && !enabled
 		}
-		var span axTextRange
-		sel, err = editor.readSelection(ctx, focus, &outcome, &span)
+		var focused macAXSelection
+		sel, err = editor.readSelection(ctx, focus, &outcome, &focused)
 		// A subsequent clipboard read must not authorize editing a different range.
 		if target != nil && (err == nil || target.toolbar || editor.requiresSource(ctx)) {
-			target.span = span
+			target.span = focused.span
 		}
 		// Ancestor text can be translated but does not identify the focused
 		// edit target. A native miss can still lead to a successful Copy.
@@ -334,7 +346,7 @@ func readAX(ctx context.Context, s macSource, target *macReplacementTarget, pass
 			hit = "range"
 		}
 		if needsSurface && sel.surface != surfaceCaret && errors.Is(err, ErrNoSelection) && ctx.Err() == nil {
-			sel.surface = macSelectionSurface(ctx, focus, span, hitSurface)
+			sel.surface = target.deferredSurface(ctx, focus, focused, pointer, passive)
 		}
 	})
 	if sourceErr := s.check(ctx); sourceErr != nil {
@@ -362,50 +374,84 @@ func readAXParents(ctx context.Context, focus uintptr, pid int32, outcome *strin
 	return sel, err
 }
 
-// The caller holds axAdmission. The system-wide timeout affects this
-// entire process, so reset it before querying attributes on any element.
-func macPointerSurface(ctx context.Context, point mygo.Point) (int32, selectionSurface, error) {
+type macPointerHit struct {
+	pid     int32
+	node    uintptr
+	role    string
+	surface selectionSurface
+}
+
+func (hit macPointerHit) matches(focus uintptr) bool {
+	return hit.node != 0 && focus != 0 && cfEqualAX(hit.node, focus)
+}
+
+// Only treat a zero range as unavailable for this exact container and
+// gesture. A real insertion point can also be at offset zero.
+func (target *macReplacementTarget) deferredSurface(ctx context.Context, focus uintptr, current macAXSelection, hit macPointerHit, gesture *pointerGesture) selectionSurface {
+	surface := macSelectionSurface(ctx, focus, current.span, hit)
+	if !current.hasSpan || current.span.length > 0 || surface == surfaceObject || surface == surfaceProbeFailed {
+		return surface
+	}
+	if target == nil || gesture == nil || current.span.location != 0 ||
+		gesture.downCursor != cursorText || gesture.upCursor != cursorText ||
+		(hit.role != "AXGroup" && hit.role != "AXCell") || !hit.matches(focus) {
+		return surfaceCaret
+	}
+	target.placeholderRole = hit.role
+	return surface
+}
+
+// The caller holds axAdmission and owns the returned node. The system-wide
+// timeout affects this process, so reset it before querying any element.
+func macPointerSurface(ctx context.Context, point mygo.Point) (macPointerHit, error) {
 	ctx, cancel := context.WithTimeout(ctx, axSelectionTimeout)
 	defer cancel()
 	system := axSystemWide()
 	if system == 0 {
-		return 0, surfaceUnknown, ErrSourceChanged
+		return macPointerHit{}, ErrSourceChanged
 	}
 	defer cfRelease(system)
 	if err := setAXSelectionTimeout(ctx, system); err != nil {
-		return 0, surfaceUnknown, err
+		return macPointerHit{}, err
 	}
 	// MyGo and AX use the same top-left origin for global screen points.
 	var node uintptr
 	code := axElementAtPosition(system, float32(point.X), float32(point.Y), &node)
 	reset := axTimeout(system, 0)
-	if node != 0 {
-		defer cfRelease(node)
-	}
+	defer func() {
+		if node != 0 {
+			cfRelease(node)
+		}
+	}()
 	if reset != 0 {
-		return 0, surfaceUnknown, fmt.Errorf("reset AX messaging timeout: %d", reset)
+		return macPointerHit{}, fmt.Errorf("reset AX messaging timeout: %d", reset)
 	}
 	if err := ctx.Err(); err != nil {
-		return 0, surfaceUnknown, err
+		return macPointerHit{}, err
 	}
 	if code == axCannotComplete {
-		return 0, surfaceUnknown, fmt.Errorf("AX pointer hit test: %d", code)
+		return macPointerHit{}, fmt.Errorf("AX pointer hit test: %d", code)
 	}
 	if code != 0 || node == 0 {
-		return 0, surfaceUnknown, nil
+		return macPointerHit{}, nil
 	}
 	var pid int32
 	if axPID(node, &pid) != 0 {
-		return 0, surfaceUnknown, ErrSourceChanged
+		return macPointerHit{}, ErrSourceChanged
 	}
 	if err := setAXSelectionTimeout(ctx, node); err != nil {
-		return pid, surfaceUnknown, err
+		return macPointerHit{}, err
 	}
 	role, code := axStringAttribute(node, "AXRole")
 	if code == axCannotComplete {
-		return pid, surfaceUnknown, fmt.Errorf("AX pointer role: %d", code)
+		return macPointerHit{}, fmt.Errorf("AX pointer role: %d", code)
 	}
-	return pid, macControlSurface(role), ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return macPointerHit{}, err
+	}
+	hit := macPointerHit{pid: pid, node: node, role: role, surface: macControlSurface(role)}
+	node = 0 // Transfer ownership to the caller for comparison with focus.
+	return hit, nil
 }
 
 // The caller owns the returned element reference.
@@ -447,12 +493,12 @@ func macAXBoolean(node uintptr, attribute string) (bool, int32) {
 
 // A custom container can report selected rows without exposing text.
 // Count the objects without copying a potentially large AX array.
-func macSelectionSurface(ctx context.Context, node uintptr, span axTextRange, hit selectionSurface) selectionSurface {
-	if hit == surfaceObject {
+func macSelectionSurface(ctx context.Context, node uintptr, span axTextRange, hit macPointerHit) selectionSurface {
+	if hit.surface == surfaceObject || hit.surface == surfaceContainer && !hit.matches(node) {
 		return surfaceObject
 	}
-	if span.length > 0 {
-		return surfaceText
+	if span.length > 0 && hit.surface != surfaceContainer {
+		return surfaceTextRange
 	}
 	probe, cancel := context.WithTimeout(ctx, axSelectionTimeout)
 	defer cancel()
@@ -462,9 +508,30 @@ func macSelectionSurface(ctx context.Context, node uintptr, span axTextRange, hi
 	if code == axCannotComplete || probe.Err() != nil {
 		return surfaceProbeFailed
 	}
-	if surface := macControlSurface(role); surface != surfaceUnknown {
-		return surface
+	surface := macControlSurface(role)
+	if hit.role == "AXGroup" && role != hit.role && hit.matches(node) {
+		return surfaceObject
 	}
+	if surface == surfaceContainer || hit.surface == surfaceContainer {
+		if surface != hit.surface || role != hit.role {
+			return surfaceObject
+		}
+		if span.length > 0 {
+			surface = surfaceTextRange
+		}
+	} else if surface != surfaceUnknown {
+		return surface
+	} else {
+		// A generic focus container must not erase a text hit under the pointer.
+		surface = hit.surface
+	}
+	if result := macObjectProbe(probe, node); result != surfaceUnknown {
+		return result
+	}
+	return surface
+}
+
+func macObjectProbe(probe context.Context, node uintptr) selectionSurface {
 	if setAXSelectionTimeout(probe, node) != nil {
 		return surfaceProbeFailed
 	}
@@ -473,7 +540,7 @@ func macSelectionSurface(ctx context.Context, node uintptr, span axTextRange, hi
 		return surfaceProbeFailed
 	}
 	if selected {
-		logSelection(ctx, "ax object=selected")
+		logSelection(probe, "ax object=selected")
 		return surfaceObject
 	}
 	for _, name := range []string{"AXSelectedRows", "AXSelectedChildren"} {
@@ -486,12 +553,11 @@ func macSelectionSurface(ctx context.Context, node uintptr, span axTextRange, hi
 			return surfaceProbeFailed
 		}
 		if code == 0 && count > 0 {
-			logSelection(ctx, "ax object=%s", name)
+			logSelection(probe, "ax object=%s", name)
 			return surfaceObject
 		}
 	}
-	// A generic focus container must not erase a text hit under the pointer.
-	return hit
+	return surfaceUnknown
 }
 
 // AX messaging timeouts belong to individual element references.
@@ -532,9 +598,6 @@ func axSelectionParent(ctx context.Context, node uintptr, pid int32) uintptr {
 }
 
 func sameAXWindow(node, parent uintptr) bool {
-	if loadAXReplacement() != nil {
-		return false
-	}
 	window, _ := copyAXElementAttribute(node, "AXWindow")
 	if window == 0 {
 		return false
@@ -590,7 +653,7 @@ func axSelectedRange(node uintptr) (axTextRange, bool) {
 	return span, value != 0
 }
 
-func (editor macEditor) readSelection(ctx context.Context, node uintptr, outcome *string, span *axTextRange) (Selection, error) {
+func (editor macEditor) readSelection(ctx context.Context, node uintptr, outcome *string, focused *macAXSelection) (Selection, error) {
 	if err := ctx.Err(); err != nil {
 		return Selection{}, err
 	}
@@ -618,7 +681,7 @@ func (editor macEditor) readSelection(ctx context.Context, node uintptr, outcome
 		if automatic(ctx) {
 			return Selection{surface: surfaceCaret}, ErrNoSelection
 		}
-		if span != nil && text == "" {
+		if focused != nil && text == "" {
 			role, _ := axStringAttribute(node, "AXRole")
 			if editor.isCaret(role) {
 				return Selection{surface: surfaceCaret}, ErrNoSelection
@@ -635,8 +698,8 @@ func (editor macEditor) readSelection(ctx context.Context, node uintptr, outcome
 			*outcome = "range"
 		}
 	}
-	if span != nil && r.length > 0 {
-		*span = r
+	if focused != nil {
+		*focused = macAXSelection{span: r, hasSpan: value != 0, text: text}
 	}
 	if text != "" {
 		sel := Selection{Text: text, Via: "ax"}
@@ -776,7 +839,7 @@ func (target *macReplacementTarget) toolbarEditable(focus uintptr) bool {
 		}
 	} else if role, _ := axStringAttribute(focus, "AXRole"); role == "AXWindow" {
 		// A window standing in for a control must be the captured window.
-		if target.window == 0 || loadAXReplacement() != nil || !cfEqualAX(target.window, focus) {
+		if target.window == 0 || !cfEqualAX(target.window, focus) {
 			return false
 		}
 	}

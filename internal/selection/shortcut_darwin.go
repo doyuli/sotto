@@ -8,7 +8,7 @@ import (
 )
 
 func (s Selection) ClipboardShortcut(ctx context.Context, paste bool, check func(context.Context) error) error {
-	if err := loadMacPaste(); err != nil {
+	if err := loadClipboardEvents(); err != nil {
 		return err
 	}
 	key := uint16(macCopyKey)
@@ -43,7 +43,7 @@ func (s Selection) ClipboardShortcut(ctx context.Context, paste bool, check func
 
 func (target *macReplacementTarget) shortcutCheck(source macSource) func(context.Context, bool) error {
 	return func(ctx context.Context, paste bool) (err error) {
-		if err := loadAXReplacement(); err != nil {
+		if err := loadAX(); err != nil {
 			return err
 		}
 		macnative.Pool(func() {
