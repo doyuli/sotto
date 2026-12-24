@@ -48,7 +48,7 @@ type macReplacementTarget struct {
 	readOnly      bool
 	copied        bool
 	toolbar       bool
-	writer        bool
+	editor        macEditor
 }
 
 func (target *macReplacementTarget) release() {
@@ -116,7 +116,7 @@ func (target *macReplacementTarget) matchesFocus(ctx context.Context, focus uint
 	if focus != 0 && target.focus != 0 {
 		return cfEqualAX(target.focus, focus)
 	}
-	if !automatic(ctx) && !target.writer {
+	if !target.editor.requiresSource(ctx) {
 		return true
 	}
 	return focus == 0 && target.focus == 0 && axAttributeMissing(code)
@@ -127,7 +127,7 @@ func (target *macReplacementTarget) matchesWindow(ctx context.Context, window ui
 		return cfEqualAX(target.window, window)
 	}
 	// Toolbar actions must retain the window identified at capture.
-	if target.writer {
+	if target.editor.pinsDocument() {
 		return false
 	}
 	return !automatic(ctx) || (!target.toolbar && target.focus != 0 && axAttributeMissing(code))
@@ -138,7 +138,7 @@ func (target *macReplacementTarget) readFocus(ctx context.Context, source macSou
 		return 0, err
 	}
 	if app == 0 {
-		if target.writer || automatic(ctx) && (target.window != 0 || target.focus != 0) {
+		if target.editor.pinsDocument() || automatic(ctx) && (target.window != 0 || target.focus != 0) {
 			return 0, ErrSourceChanged
 		}
 		return 0, nil
@@ -415,13 +415,13 @@ func (target *macReplacementTarget) readSelection(ctx context.Context, source ma
 		}
 		selected = ""
 	}
-	value, span := copyEditorRange(node, target.writer)
+	value, span := target.editor.copyRange(node)
 	if value != 0 {
 		defer cfRelease(value)
 	}
 	// Range-only editors need the same native text probe used at acquisition.
-	if (automatic(ctx) || target.writer) && selected == "" && span.length > 0 {
-		selected, err = axTextForSelection(ctx, node, value, span, target.writer)
+	if target.editor.requiresSource(ctx) && selected == "" && span.length > 0 {
+		selected, err = target.editor.textForSelection(ctx, node, value, span)
 		if err != nil {
 			return macAXSelection{}, node, err
 		}

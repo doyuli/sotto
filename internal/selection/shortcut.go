@@ -17,7 +17,7 @@ func (s Selection) OffersEditing() bool {
 
 func (s Selection) CanPaste() bool {
 	// Explicit Paste uses the current clipboard, including an intact ownerless copy.
-	return s.OffersEditing() && s.Paste != Denied && s.ClipboardRestore != ClipboardRestoreFailed
+	return s.OffersEditing() && s.ClipboardRestore != ClipboardRestoreFailed
 }
 
 // runClipboardShortcut leaves format negotiation and clipboard ownership to the

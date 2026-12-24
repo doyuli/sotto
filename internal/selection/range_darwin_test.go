@@ -26,14 +26,15 @@ func TestMacRangeFallback(t *testing.T) {
 	attribute, parameter := axAttribute, axParameter
 	t.Cleanup(func() { axAttribute, axParameter = attribute, parameter })
 	for _, tc := range []struct {
-		name, role                string
-		length                    int64
-		text, direct              string
-		move, disappear, secure   bool
-		parent, automatic, writer bool
-		emptyText, noRange        bool
-		want                      string
-		wantErr                   error
+		name, role              string
+		length                  int64
+		text, direct            string
+		move, disappear, secure bool
+		parent, automatic       bool
+		editor                  macEditor
+		emptyText, noRange      bool
+		want                    string
+		wantErr                 error
 	}{
 		{name: "direct text wins", length: 3, direct: "abc", want: "abc"},
 		{name: "range", length: 3, text: "🙂字", want: "🙂字"},
@@ -47,13 +48,13 @@ func TestMacRangeFallback(t *testing.T) {
 		{name: "parent caret in ordinary translation", parent: true, want: "copy"},
 		{name: "unsupported", length: 3, want: "copy"},
 		// Writer reports an empty split-container range even during a real text drag.
-		{name: "Writer split container", role: "AXSplitGroup", writer: true, automatic: true, want: "copy"},
-		{name: "Writer split container native range", role: "AXSplitGroup", writer: true, length: 3, text: "abc", want: "abc"},
+		{name: "Writer split container", role: "AXSplitGroup", editor: wpsWriter, automatic: true, want: "copy"},
+		{name: "Writer split container native range", role: "AXSplitGroup", editor: wpsWriter, length: 3, text: "abc", want: "abc"},
 		{name: "other split container", role: "AXSplitGroup", automatic: true, wantErr: ErrNoSelection},
-		{name: "Writer caret", role: "AXTextArea", writer: true, automatic: true, wantErr: ErrNoSelection},
-		{name: "Writer value", writer: true, length: 3, want: "🙂字"},
-		{name: "Writer moved", writer: true, length: 3, move: true, wantErr: ErrSourceChanged},
-		{name: "Writer partial surrogate", writer: true, length: 1, want: "copy"},
+		{name: "Writer caret", role: "AXTextArea", editor: wpsWriter, automatic: true, wantErr: ErrNoSelection},
+		{name: "Writer value", editor: wpsWriter, length: 3, want: "🙂字"},
+		{name: "Writer moved", editor: wpsWriter, length: 3, move: true, wantErr: ErrSourceChanged},
+		{name: "Writer partial surrogate", editor: wpsWriter, length: 1, want: "copy"},
 		{name: "partial", length: 3, text: "🙂", want: "copy"},
 		{name: "moved", length: 3, text: "🙂字", move: true, wantErr: ErrSourceChanged},
 		{name: "moved and partial", length: 3, text: "🙂", move: true, wantErr: ErrSourceChanged},
@@ -116,12 +117,12 @@ func TestMacRangeFallback(t *testing.T) {
 			if tc.automatic {
 				ctx = WithAutomaticReplacement(ctx)
 			}
-			read := func(ctx context.Context, _ *selectionPolicy) (Selection, error) {
+			read := func(ctx context.Context) (Selection, error) {
 				var sel Selection
 				var err error
 				macnative.Pool(func() {
 					var outcome string
-					sel, err = readAXElementSelection(ctx, 1, &outcome, span, tc.writer)
+					sel, err = tc.editor.readSelection(ctx, 1, &outcome, span)
 				})
 				if tc.role == "AXTextArea" && tc.length == 0 && sel.surface != surfaceCaret {
 					t.Fatal("editor caret would offer deferred actions")
@@ -194,7 +195,7 @@ func TestMacPassiveObjectSelection(t *testing.T) {
 			macnative.Pool(func() {
 				var span axTextRange
 				var outcome string
-				_, err := readAXElementSelection(t.Context(), 1, &outcome, &span, false)
+				_, err := standardEditor.readSelection(t.Context(), 1, &outcome, &span)
 				if err != errTrySelectionParent {
 					t.Fatalf("unexpected text result: %v", err)
 				}

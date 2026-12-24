@@ -169,10 +169,12 @@ func TestToolbarDeferredCapabilities(t *testing.T) {
 	if actions := visibleSelectionActions(cfg, probe); !slices.Contains(actions, config.SelectPaste) || !slices.Contains(actions, config.SelectReplace) {
 		t.Fatal(actions)
 	}
-	probe.Paste = selection.Denied
+	// A disabled application menu could hide Paste even on an editable target.
+	probe.ClipboardRestore = selection.ClipboardRestoreFailed
 	if actions := visibleSelectionActions(cfg, probe); slices.Contains(actions, config.SelectPaste) || !slices.Contains(actions, config.SelectReplace) {
 		t.Fatal(actions)
 	}
+	probe.ClipboardRestore = selection.ClipboardRestoreOK
 	probe.Editable = selection.Denied
 	if actions := visibleSelectionActions(cfg, probe); !slices.Equal(actions, []string{config.SelectTranslate}) {
 		t.Fatal(actions)

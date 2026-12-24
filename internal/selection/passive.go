@@ -7,8 +7,7 @@ import (
 	"github.com/egoist/mygo"
 )
 
-// A gesture can offer deferred actions in Writer, but never authorizes
-// automatic copy on a drawing surface or an object selection.
+// A gesture can offer deferred actions without issuing a clipboard shortcut.
 type pointerGesture struct {
 	allowApp             func(string) bool
 	downCursor, upCursor cursorSample
@@ -37,12 +36,14 @@ const (
 // The zero value allows guarded copy after a native miss. Keep the reason
 // for a restriction so diagnostics identify which safeguard stopped a gesture.
 type selectionPolicy struct {
-	explicit          bool
-	skipReason        string
-	nativeOnlyReason  string
-	allowCustomCursor bool
-	deferCopy         bool
+	explicit           bool
+	skipReason         string
+	nativeOnlyReason   string
+	allowCustomCursor  bool
+	allowUnknownCursor bool
 }
+
+const macWPSBundle = "com.kingsoft.wpsoffice.mac"
 
 var (
 	normalSelection   selectionPolicy
@@ -71,9 +72,9 @@ func policyForApp(id string) selectionPolicy {
 	case "photoshop.exe", "illustrator.exe", "blender.exe", "acad.exe",
 		"com.adobe.photoshop", "com.adobe.illustrator", "org.blenderfoundation.blender":
 		return selectionPolicy{nativeOnlyReason: "design_app"}
-	case "com.kingsoft.wpsoffice.mac":
-		return selectionPolicy{deferCopy: true}
-	case "acrobat.exe", "acrord32.exe", "wps.exe", "cajviewer.exe":
+	case macWPSBundle, "wps.exe":
+		return selectionPolicy{allowCustomCursor: true, allowUnknownCursor: true}
+	case "acrobat.exe", "acrord32.exe", "cajviewer.exe":
 		return selectionPolicy{allowCustomCursor: true}
 	}
 	return normalSelection
@@ -120,7 +121,9 @@ func (policy selectionPolicy) canDefer(surface selectionSurface, down, up cursor
 	if !policy.needsSurface() || surface == surfaceObject || surface == surfaceCaret || surface == surfaceProbeFailed {
 		return false
 	}
+	// A custom I-beam may have no system cursor at either end of a drag.
 	return surface == surfaceText || down == cursorText || up == cursorText ||
+		policy.allowUnknownCursor && down == cursorUnknown && up == cursorUnknown ||
 		policy.allowCustomCursor && (down == cursorOther || up == cursorOther)
 }
 
@@ -151,9 +154,6 @@ func (policy selectionPolicy) copyReason(surface selectionSurface, down, up curs
 	}
 	if policy.nativeOnlyReason != "" {
 		return policy.nativeOnlyReason
-	}
-	if policy.deferCopy {
-		return "deferred"
 	}
 	if surface == surfaceObject {
 		return "object_selection"

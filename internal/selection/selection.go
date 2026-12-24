@@ -80,7 +80,6 @@ type Selection struct {
 	ClipboardRestore      ClipboardRestoreState
 	CopyUnavailable       bool // The source has no safe native copy shortcut.
 	Editable              Availability
-	Paste                 Availability
 	shortcut              *shortcutTarget
 	Replacement           *Replacement
 	Deferred              *DeferredSelection

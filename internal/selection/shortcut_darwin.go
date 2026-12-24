@@ -65,27 +65,3 @@ func (target *macReplacementTarget) shortcutCheck(source macSource) func(context
 		return err
 	}
 }
-
-// The caller owns axAdmission. No AX handles escape this read.
-func (target *macReplacementTarget) currentSelection(ctx context.Context, source macSource) (current macAXSelection, err error) {
-	if err := loadAXReplacement(); err != nil {
-		return current, err
-	}
-	macnative.Pool(func() {
-		app := axApplication(source.pid)
-		if app == 0 {
-			err = ErrSourceChanged
-			return
-		}
-		defer cfRelease(app)
-		var node uintptr
-		current, node, err = target.readSelection(ctx, source, app)
-		if node != 0 {
-			cfRelease(node)
-		}
-	})
-	if err == nil && !current.matchesRange(target.span) {
-		err = ErrSourceChanged
-	}
-	return current, err
-}

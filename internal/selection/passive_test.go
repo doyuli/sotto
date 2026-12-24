@@ -19,6 +19,31 @@ func TestDeferredGestureEvidence(t *testing.T) {
 	}
 }
 
+func TestWPSDeferredGestures(t *testing.T) {
+	// A custom cursor used to work only in Writer on macOS. Both platforms
+	// must still reject a selected object, a caret or a failed surface probe.
+	for _, app := range []string{"wps.exe", "com.kingsoft.wpsoffice.mac"} {
+		policy := policyForApp(app)
+		for _, tc := range []struct {
+			surface  selectionSurface
+			down, up cursorShape
+			want     bool
+		}{
+			{surfaceUnknown, cursorOther, cursorArrow, true},
+			{surfaceUnknown, cursorArrow, cursorOther, true},
+			{surfaceUnknown, cursorUnknown, cursorUnknown, true},
+			{surfaceUnknown, cursorArrow, cursorArrow, false},
+			{surfaceObject, cursorOther, cursorOther, false},
+			{surfaceCaret, cursorOther, cursorOther, false},
+			{surfaceProbeFailed, cursorUnknown, cursorUnknown, false},
+		} {
+			if policy.canDefer(tc.surface, tc.down, tc.up) != tc.want {
+				t.Errorf("%s: unexpected gesture result for %+v", app, tc)
+			}
+		}
+	}
+}
+
 func TestPassiveScreenshotSource(t *testing.T) {
 	// Copy can finish a screenshot before the user adjusts the marquee.
 	for _, id := range []string{"Snow-Shot.EXE", "ScreenClippingHost.exe", "com.apple.screencaptureui", "com.snowshot.snow_shot"} {
@@ -33,7 +58,7 @@ func TestPassiveScreenshotSource(t *testing.T) {
 	}
 }
 
-func TestPassiveSelectionCopy(t *testing.T) {
+func TestPassiveDeferredSelection(t *testing.T) {
 	// A drag can select files or move an object. A native text miss alone
 	// must not cause Copy, even with an I-beam at one edge of the gesture.
 	for _, tc := range []struct {
@@ -54,19 +79,18 @@ func TestPassiveSelectionCopy(t *testing.T) {
 		{"browser document", "chrome.exe", windowsControlSurface(50030), cursorArrow, cursorArrow, true},
 		{"PDF custom cursor", "Acrobat.EXE", surfaceUnknown, cursorOther, cursorOther, true},
 		{"WPS PDF custom cursor", "wps.exe", surfaceUnknown, cursorOther, cursorOther, true},
-		{"Mac WPS editor", "com.kingsoft.wpsoffice.mac", surfaceText, cursorText, cursorText, false},
-		{"Mac WPS custom cursor", "com.kingsoft.wpsoffice.mac", surfaceUnknown, cursorOther, cursorOther, false},
+		{"Mac WPS editor", "com.kingsoft.wpsoffice.mac", surfaceText, cursorText, cursorText, true},
+		{"Mac WPS custom cursor", "com.kingsoft.wpsoffice.mac", surfaceUnknown, cursorOther, cursorOther, true},
 		{"PDF toolbar", "Acrobat.EXE", windowsControlSurface(50000), cursorOther, cursorOther, false},
-		{"unknown AX provider", "", macControlSurface("AXGroup"), cursorUnknown, cursorUnknown, true},
+		{"unknown AX provider", "", macControlSurface("AXGroup"), cursorUnknown, cursorUnknown, false},
 		{"AX editor", "", macControlSurface("AXTextArea"), cursorUnknown, cursorUnknown, true},
 		{"Mac design tool", "com.adobe.Photoshop", surfaceUnknown, cursorUnknown, cursorUnknown, false},
 		{"Windows design tool", "Photoshop.exe", surfaceUnknown, cursorText, cursorText, false},
 		{"remote Mac", "com.apple.ScreenSharing", surfaceText, cursorUnknown, cursorUnknown, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := policyForApp(tc.app).checkCopy(t.Context(), tc.surface, tc.down, tc.up)
-			if tc.allow && err != nil || !tc.allow && !errors.Is(err, ErrNoSelection) {
-				t.Fatalf("passive copy error = %v, want allow=%t", err, tc.allow)
+			if got := policyForApp(tc.app).canDefer(tc.surface, tc.down, tc.up); got != tc.allow {
+				t.Fatalf("deferred actions = %t, want %t", got, tc.allow)
 			}
 			if err := explicitSelection.checkCopy(t.Context(), tc.surface, tc.down, tc.up); err != nil {
 				t.Fatalf("shortcut blocked: %v", err)

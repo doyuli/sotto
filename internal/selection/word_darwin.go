@@ -6,6 +6,39 @@ import (
 	"strings"
 )
 
+// Resolve the editor once, then reuse its range reader and source checks
+// when a deferred action or a translation returns to the document.
+type macEditor uint8
+
+const (
+	standardEditor macEditor = iota
+	wpsWriter
+)
+
+func resolveMacEditor(ctx context.Context, appID string, window uintptr) macEditor {
+	if !strings.EqualFold(appID, macWPSBundle) {
+		return standardEditor
+	}
+	if window != 0 && setAXSelectionTimeout(ctx, window) == nil && !macWordDocument(window) {
+		return standardEditor
+	}
+	return wpsWriter
+}
+
+// Writer can reuse the same process across documents. Even a manual
+// action must retain the captured window and focused element.
+func (editor macEditor) pinsDocument() bool {
+	return editor == wpsWriter
+}
+
+func (editor macEditor) requiresSource(ctx context.Context) bool {
+	return automatic(ctx) || editor.pinsDocument()
+}
+
+func (editor macEditor) isCaret(role string) bool {
+	return editor == wpsWriter || macControlSurface(role) == surfaceText
+}
+
 // Unknown and unsaved documents may be Writer drafts. A simulated Copy
 // dismisses Writer's formatting toolbar even when the clipboard is restored.
 func macWordDocument(window uintptr) bool {
@@ -21,24 +54,12 @@ func macWordDocument(window uintptr) bool {
 	return true
 }
 
-func macWordGesture(surface selectionSurface, down, up cursorShape) bool {
-	switch surface {
-	case surfaceText:
-		return true
-	case surfaceUnknown:
-		// Writer can draw its own I-beam. An arrow alone is also used to
-		// select document objects and drag the window.
-		return down == cursorText || up == cursorText || (down != cursorArrow && up != cursorArrow)
-	}
-	return false
-}
-
 // WPS Writer focuses an AXSplitGroup while its document has selected
 // text. The split container's empty range is not a caret in the document.
 // Keep genuine editor carets and nonempty ranges for write validation.
-func copyEditorRange(node uintptr, writer bool) (uintptr, axTextRange) {
+func (editor macEditor) copyRange(node uintptr) (uintptr, axTextRange) {
 	value, span := copyAXSelectedRange(node)
-	if writer && value != 0 && span.length == 0 {
+	if editor == wpsWriter && value != 0 && span.length == 0 {
 		if role, code := axStringAttribute(node, "AXRole"); code == 0 && role == "AXSplitGroup" {
 			cfRelease(value)
 			return 0, axTextRange{}
@@ -47,49 +68,16 @@ func copyEditorRange(node uintptr, writer bool) (uintptr, axTextRange) {
 	return value, span
 }
 
-// Paste, a text action and dismissal compete for the same captured AX
-// references. The first action claims them with Replacement.take.
-func (target *macReplacementTarget) deferSelection(source macSource, deferred *DeferredSelection) *Replacement {
-	pending := &Replacement{
-		readOnly: target.readOnly,
-		release:  target.release,
+// Writer can expose the backing string without AXStringForRange.
+// Clone only the selected text so the result cannot retain the document.
+func (editor macEditor) rangeFallback(node uintptr, span axTextRange) string {
+	if editor != wpsWriter {
+		return ""
 	}
-	copyText := deferred.Read
-	deferred.Read = func(ctx context.Context) (Selection, error) {
-		_, release := pending.take()
-		if release == nil {
-			return Selection{}, ErrSourceChanged
-		}
-		sel, err := target.readDeferredSelection(ctx, source, copyText)
-		if err != nil || sel.Text == "" {
-			release()
-			return sel, err
-		}
-		target.copied = sel.Via == "clipboard"
-		sel.Replacement = target.replacement(source, sel.Text)
-		sel.shortcut = &shortcutTarget{check: target.shortcutCheck(source)}
-		if target.readOnly {
-			sel.Editable = Denied
-		}
-		return sel, nil
+	contents, code := axStringAttribute(node, "AXValue")
+	if code != 0 {
+		return ""
 	}
-	return pending
-}
-
-func (target *macReplacementTarget) readDeferredSelection(ctx context.Context, source macSource, copyText func(context.Context) (Selection, error)) (Selection, error) {
-	if err := axAdmission.acquire(ctx, 0); err != nil {
-		return Selection{}, err
-	}
-	current, err := target.currentSelection(ctx, source)
-	axAdmission.release()
-	if err != nil {
-		return Selection{}, err
-	}
-	if current.hasSpan {
-		target.span = current.span
-	}
-	if current.text != "" {
-		return Selection{Text: current.text, Via: "ax"}, nil
-	}
-	return copyText(ctx)
+	selected, _ := macAXValueRange(contents, span)
+	return strings.Clone(selected)
 }
