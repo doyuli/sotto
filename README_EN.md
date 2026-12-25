@@ -98,7 +98,7 @@ Set or clear individual global shortcuts in **Settings → Shortcuts**.
 
 Choose **Screenshot** from the tray menu. Drag to select a region or click a window. Each capture is limited to one display.
 
-- **Annotate** — Drag annotations to move them, drag handles to adjust shapes, or double-click text to edit it. Paint with **Mosaic** or **Blur** and undo each stroke separately.
+- **Annotate** — Drag annotations to move them, drag handles to adjust shapes, or double-click text to edit it. Choose from three **Mosaic** brush sizes and undo each stroke separately.
 - **Copy or save** — Press `Enter` to copy the image, `Ctrl/Cmd + S` to save a PNG, or `Esc` to cancel.
 - **Pin** — Click **Pin** in the toolbar to keep the selection on top. Drag to move, scroll to zoom, or double-click to reset the size. Right-click to adjust opacity or enable click-through. Choose **关闭鼠标穿透** (Disable Click-Through) in the tray to restore mouse input for all pins.
 

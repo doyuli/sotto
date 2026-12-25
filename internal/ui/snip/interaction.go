@@ -133,7 +133,7 @@ func constrain(kind tool, origin, point image.Point) image.Point {
 var textSizes = [...]int{14, 20, 26}
 
 func (e *editor) strokeWidth(kind tool, size int) int {
-	if kind.effect() {
+	if kind == mosaic {
 		return e.scale([...]int{20, 36, 60}[size])
 	}
 	if kind == textTool {
@@ -166,7 +166,7 @@ func (s *snipScreen) restyle(r *snipRound, inkIndex, sizeIndex int) {
 		}
 		if sizeIndex >= 0 {
 			e.size = sizeIndex
-			if e.tool.effect() {
+			if e.tool == mosaic {
 				s.refreshEffects(r)
 			}
 		}
@@ -188,7 +188,7 @@ func (s *snipScreen) restyle(r *snipRound, inkIndex, sizeIndex int) {
 	}
 	e.record(e.marks)
 	e.marks[e.selected] = m
-	if m.kind.effect() {
+	if m.kind == mosaic {
 		s.refreshEffects(r)
 	}
 }

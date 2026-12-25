@@ -34,7 +34,6 @@ var drawingTools = [...]toolButton{
 	pen:        {"画笔", "画笔 · 按住拖动绘制", glyph("M4.5 15 15 4.5Q17 2.5 19 4.5L19.5 5Q21.5 7 19.5 9L9 19.5 3.5 20.5ZM13 6.5 17.5 11")},
 	textTool:   {"文字", "文字 · 拖动调整位置，双击编辑", glyph("M4 7V4H20V7M12 4V20M8 20H16")},
 	mosaic:     {"马赛克", "马赛克 · 单击点涂，按住拖动涂抹", mosaicIcon},
-	blur:       {"模糊", "模糊 · 单击点涂，按住拖动涂抹", glyph("M12 3C10 6.5 5 10.5 5 14A7 7 0 0 0 19 14C19 10.5 14 6.5 12 3ZM9 14Q9 17 12 17")},
 }
 
 func shortcutHint(label, key string) string {
@@ -87,8 +86,12 @@ func toolbarPosition(box ui.Rect, h, height float32) (y float32, paletteAbove bo
 	return max(6, h-height-8), true
 }
 
+func toolbarWidth() float32 {
+	return 32*float32(len(drawingTools)+len(commands)) + 47
+}
+
 func toolbarHeight(w float32) float32 {
-	if w < 610 {
+	if w < toolbarWidth()+10 {
 		return 78
 	}
 	return 44
@@ -97,12 +100,12 @@ func toolbarHeight(w float32) float32 {
 func (s *snipScreen) toolbar(c *ui.Context, r *snipRound, box ui.Rect, w, h float32) ui.Rect {
 	e := r.editor
 	colors := toolbarTheme(c.Theme().Dark)
-	compact := w < 610
-	cell := min(float32(32), (w-32)/9)
-	width := cell*17 + 47
+	width, cell := toolbarWidth(), float32(32)
+	compact := w < width+10
 	height := toolbarHeight(w)
 	if compact {
-		width = cell*9 + 14
+		cell = min(cell, (w-24)/float32(len(drawingTools)), (w-46)/float32(len(commands)))
+		width = max(cell*float32(len(drawingTools)), cell*float32(len(commands))+22) + 14
 	}
 	// The toolbar follows the selected mark while the canvas stays in selection mode.
 	kind := e.tool
@@ -208,7 +211,7 @@ func (s *snipScreen) toolbar(c *ui.Context, r *snipRound, box ui.Rect, w, h floa
 	if above {
 		sy = y - 43
 	}
-	showInk := !kind.effect()
+	showInk := kind != mosaic
 	sw := float32(94)
 	if showInk {
 		sw += float32(len(inks))*26 + 11

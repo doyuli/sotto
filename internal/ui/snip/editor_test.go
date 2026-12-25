@@ -125,7 +125,7 @@ func TestEditorOutput(t *testing.T) {
 			img.SetRGBA(x, y, color.RGBA{G: uint8(x % 2 * 255), A: 255})
 		}
 	}
-	for _, kind := range []tool{rectangle, ellipse, line, pen, arrow, textTool, mosaic, blur} {
+	for _, kind := range []tool{rectangle, ellipse, line, pen, arrow, textTool, mosaic} {
 		m := mark{kind: kind, points: []image.Point{{60, 60}, {110, 100}}, width: 4, ink: ui.Hex("#ff0000"), text: "Hello"}
 		shot := Capture{Action: "save", pixels: image.Rect(50, 50, 140, 130), image: img, marks: []mark{m}}
 		if kind == textTool {
@@ -317,16 +317,14 @@ func TestEffectsSampleOnlySelectedPixels(t *testing.T) {
 	box := image.Rect(45, 20, 90, 80)
 	draw.Draw(img, img.Bounds(), image.White, image.Point{}, draw.Src)
 	draw.Draw(img, box, image.Black, image.Point{}, draw.Src)
-	for _, kind := range []tool{mosaic, blur} {
-		m := mark{kind: kind, points: []image.Point{{20, 40}, {80, 40}}, width: 24}
-		shot := Capture{Action: "copy", pixels: box, image: img, marks: []mark{m}}
-		got, err := shot.Crop(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if pixel := got.At(1, 20); pixel != img.At(46, 40) {
-			t.Errorf("filter %d sampled white outside the black crop: %v", kind, pixel)
-		}
+	m := mark{kind: mosaic, points: []image.Point{{20, 40}, {80, 40}}, width: 24}
+	shot := Capture{Action: "copy", pixels: box, image: img, marks: []mark{m}}
+	got, err := shot.Crop(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pixel := got.At(1, 20); pixel != img.At(46, 40) {
+		t.Errorf("mosaic sampled white outside the black crop: %v", pixel)
 	}
 }
 

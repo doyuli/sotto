@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"image/draw"
 	"math"
+	"math/rand/v2"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -23,7 +24,6 @@ const (
 	pen
 	textTool
 	mosaic
-	blur
 )
 
 // Marks and their history use snapshot pixels, so a one-pixel nudge survives
@@ -49,7 +49,7 @@ func (m mark) bounds() image.Rectangle {
 		r.Max.X = max(r.Max.X, b.X)
 		r.Max.Y = max(r.Max.Y, b.Y)
 	}
-	if m.kind.effect() {
+	if m.kind == mosaic {
 		r = r.Inset(-(m.width + 1) / 2)
 	}
 	return r
@@ -64,8 +64,7 @@ func (m mark) moved(d image.Point) mark {
 	return m
 }
 
-func (t tool) effect() bool   { return t == mosaic || t == blur }
-func (t tool) freehand() bool { return t == pen || t.effect() }
+func (t tool) freehand() bool { return t == pen || t == mosaic }
 
 func (m mark) hit(q image.Point, tolerance int) bool {
 	if !q.In(m.bounds().Inset(-tolerance)) {
@@ -101,14 +100,13 @@ func (v projection) rect(b image.Rectangle) ui.Rect {
 }
 
 type effectKey struct {
-	box   image.Rectangle
-	kind  tool
-	width int
+	box  image.Rectangle
+	step int
 }
 
 // Use the same clipped area for sampling and placement in preview and export.
-func (m mark) key(box image.Rectangle) effectKey {
-	return effectKey{box, m.kind, m.width}
+func mosaicKey(box image.Rectangle, width int) effectKey {
+	return effectKey{box, max(8, (2*width+2)/5)}
 }
 
 // Nil entries reserve a preview slot while its worker is running. Export
@@ -130,8 +128,8 @@ func planEffects(marks []mark, box image.Rectangle, cached map[effectKey]*ui.Bit
 	}
 	add(active)
 	for _, m := range marks {
-		if m.kind.effect() && m.bounds().Overlaps(box) {
-			add(m.key(box))
+		if m.kind == mosaic && m.bounds().Overlaps(box) {
+			add(mosaicKey(box, m.width))
 		}
 	}
 	return next, pending
@@ -149,12 +147,17 @@ func renderEffects(ctx context.Context, src image.Image, pending []effectKey) (m
 }
 
 func (m mark) paint(p *ui.Painter, v projection, box image.Rectangle, filters map[effectKey]*ui.Bitmap) {
-	if m.kind.effect() {
+	if m.kind == mosaic {
 		if !m.bounds().Overlaps(box) {
 			return
 		}
-		filter := filters[m.key(box)]
+		key := mosaicKey(box, m.width)
+		filter := filters[key]
 		r := v.rect(box)
+		if filter != nil {
+			columns, rows := key.grid()
+			r.W, r.H = float32(columns*key.step)*v.sx, float32(rows*key.step)*v.sy
+		}
 		m.clipBrush(p, v, func() {
 			if filter != nil {
 				p.ImageRegion(filter, ui.Rect{}, r, ui.ImageOptions{})
@@ -201,66 +204,68 @@ func (m mark) paint(p *ui.Painter, v projection, box image.Rectangle, filters ma
 	}
 }
 
-// Average each tile before magnifying it. Mosaic keeps hard edges, blur
-// uses smaller tiles with interpolated edges and a second smoothing pass.
+func (m effectKey) grid() (columns, rows int) {
+	return (m.box.Dx() + m.step - 1) / m.step, (m.box.Dy() + m.step - 1) / m.step
+}
+
+// Shift edge samples inward so a partial tile never magnifies a lone pixel.
 func (m effectKey) filter(ctx context.Context, src image.Image) *ui.Bitmap {
 	r := m.box.Intersect(src.Bounds())
 	if r.Empty() {
 		return nil
 	}
-	step := max(6, m.width/3)
-	if m.kind == blur {
-		step = max(4, step/2)
-	}
-	img := image.NewRGBA(image.Rect(0, 0, (r.Dx()+step-1)/step, (r.Dy()+step-1)/step))
+	step := m.step
+	width, height := min(step, r.Dx()), min(step, r.Dy())
+	columns, rows := m.grid()
+	img := image.NewRGBA(image.Rect(0, 0, columns*2, rows*2))
 	// Convert one strip at a time to avoid allocating an interface per pixel.
-	strip := image.NewRGBA(image.Rect(0, 0, r.Dx(), step))
-	for y := 0; y < img.Rect.Dy(); y++ {
+	strip := image.NewRGBA(image.Rect(0, 0, r.Dx(), height))
+	for y := range rows {
 		if ctx.Err() != nil {
 			return nil
 		}
-		height := min(step, r.Dy()-y*step)
-		draw.Draw(strip, image.Rect(0, 0, r.Dx(), height), src, image.Pt(r.Min.X, r.Min.Y+y*step), draw.Src)
-		for x := 0; x < img.Rect.Dx(); x++ {
-			var red, green, blue int
-			width := min(step, r.Dx()-x*step)
-			for j := range height {
-				start := j*strip.Stride + x*step*4
-				row := strip.Pix[start : start+width*4]
-				for i := 0; i < len(row); i += 4 {
-					red += int(row[i])
-					green += int(row[i+1])
-					blue += int(row[i+2])
+		top := min(y*step, r.Dy()-height)
+		draw.Draw(strip, strip.Rect, src, image.Pt(r.Min.X, r.Min.Y+top), draw.Src)
+		// Restart each row so a wider crop doesn't shift the texture below it.
+		texture := rand.New(rand.NewPCG(0, uint64(y)))
+		for x := range columns {
+			left := min(x*step, r.Dx()-width)
+			base, mean, contrast := mosaicSample(strip, left, width)
+			// Give each sample four shades without resolving finer source detail.
+			// Bias text away from its background; flat colors have zero contrast.
+			bias := (128 - mean) / 320
+			for dy := range 2 {
+				for dx := range 2 {
+					tone := int(contrast * (bias + .7*(texture.Float64()-.5)))
+					channel := func(value uint8) uint8 { return uint8(max(0, min(255, int(value)+tone))) }
+					img.SetRGBA(x*2+dx, y*2+dy, color.RGBA{channel(base.R), channel(base.G), channel(base.B), 255})
 				}
 			}
-			n := width * height
-			img.SetRGBA(x, y, color.RGBA{uint8(red / n), uint8(green / n), uint8(blue / n), 255})
 		}
 	}
-	if m.kind == mosaic {
-		return ui.NewBitmap(img).Pixelated()
-	}
-	soft := image.NewRGBA(img.Rect)
-	for y := 0; y < img.Rect.Dy(); y++ {
-		if ctx.Err() != nil {
-			return nil
-		}
-		for x := 0; x < img.Rect.Dx(); x++ {
-			var a, b, c, n int
-			area := image.Rect(x-1, y-1, x+2, y+2).Intersect(img.Rect)
-			for j := area.Min.Y; j < area.Max.Y; j++ {
-				for i := area.Min.X; i < area.Max.X; i++ {
-					v := img.RGBAAt(i, j)
-					a += int(v.R)
-					b += int(v.G)
-					c += int(v.B)
-					n++
-				}
-			}
-			soft.SetRGBA(x, y, color.RGBA{uint8(a / n), uint8(b / n), uint8(c / n), 255})
+	return ui.NewBitmap(img).Pixelated()
+}
+
+func mosaicSample(strip *image.RGBA, left, width int) (base color.RGBA, mean, contrast float64) {
+	var red, green, blue, sum, squares int
+	for line := range strip.Rect.Dy() {
+		start := line*strip.Stride + left*4
+		row := strip.Pix[start : start+width*4]
+		for offset := 0; offset < len(row); offset += 4 {
+			rv, gv, bv := int(row[offset]), int(row[offset+1]), int(row[offset+2])
+			red += rv
+			green += gv
+			blue += bv
+			luma := (rv + 2*gv + bv) / 4
+			sum += luma
+			squares += luma * luma
 		}
 	}
-	return ui.NewBitmap(soft)
+	count := width * strip.Rect.Dy()
+	base = color.RGBA{uint8(red / count), uint8(green / count), uint8(blue / count), 255}
+	mean = float64(sum) / float64(count)
+	contrast = math.Sqrt(max(0, float64(squares)/float64(count)-mean*mean))
+	return base, mean, contrast
 }
 
 // Text can extend beyond its advance. Keep the full surface for glyph
@@ -269,7 +274,7 @@ func (m mark) paintBounds(box image.Rectangle) image.Rectangle {
 	if m.kind == textTool {
 		return box
 	}
-	if m.kind.effect() {
+	if m.kind == mosaic {
 		return m.bounds().Intersect(box)
 	}
 	padding := m.width + 1

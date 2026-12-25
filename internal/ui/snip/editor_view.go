@@ -25,7 +25,7 @@ func (s *snipScreen) editorView(c *ui.Context, r *snipRound) {
 		})
 		return
 	}
-	showBrush := e.tool.effect() && e.hasCursor && e.cursor.In(e.box) && (e.drag == drawing || e.drag == idle && canvas.Hovered() && !e.hideTools)
+	showBrush := e.tool == mosaic && e.hasCursor && e.cursor.In(e.box) && (e.drag == drawing || e.drag == idle && canvas.Hovered() && !e.hideTools)
 	if showBrush {
 		canvas.Cursor(ui.CursorNone)
 	}

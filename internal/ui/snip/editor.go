@@ -470,8 +470,8 @@ func (s *snipScreen) refreshEffects(r *snipRound) {
 	// Prepare one filtered crop per brush setting. Its sampling grid stays
 	// fixed as the stroke grows or overlaps earlier strokes.
 	var active effectKey
-	if e.tool.effect() {
-		active = effectKey{e.box, e.tool, e.strokeWidth(e.tool, e.size)}
+	if e.tool == mosaic {
+		active = mosaicKey(e.box, e.strokeWidth(e.tool, e.size))
 	}
 	next, pending := planEffects(e.marks, e.box, e.filters, active)
 	// An unrelated edit must not restart an in-flight filter.

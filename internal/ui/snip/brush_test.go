@@ -3,6 +3,7 @@ package snip
 import (
 	"image"
 	"image/color"
+	"image/draw"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -19,93 +20,163 @@ func stripedImage(w, h int) *image.RGBA {
 	return img
 }
 
-// The two effects used to cover the whole rectangle between press and release.
-func TestEffectBrushStroke(t *testing.T) {
-	for _, label := range []string{"马赛克", "模糊"} {
-		t.Run(label, func(t *testing.T) {
-			s, tt, _ := editScreen(t)
-			next := watchFilterUpdates(t, s)
-			img := stripedImage(1200, 900)
-			s.round.frame.image, s.round.frame.bitmap = img, ui.NewBitmap(img)
-			tt.SetScale(1.5)
-			tt.Press(60, 60)
-			tt.Release(700, 460)
-			click := func(label string) {
-				t.Helper()
-				if err := tt.Click(label); err != nil {
-					t.Fatal(err)
-				}
-			}
-			click(label)
-			next()()
-			tt.Move(120, 140)
-			tt.Press(120, 140)
-			tt.Move(520, 140)
-			tt.Move(520, 340)
-			check := func(out image.Image, offset image.Point) {
-				t.Helper()
-				for _, q := range []image.Point{{180, 210}, {300, 210}, {780, 210}, {780, 360}, {780, 510}} {
-					at := q.Sub(offset)
-					pixel := out.At(at.X, at.Y).(color.RGBA)
-					if pixel.R < 40 || pixel.R > 215 || pixel.R != pixel.B {
-						t.Errorf("missing filtered stroke at %v: %v", q, pixel)
-					}
-				}
-				for _, q := range []image.Point{{300, 360}, {480, 360}, {300, 240}, {167, 197}} {
-					at := q.Sub(offset)
-					if got := out.At(at.X, at.Y); got != img.At(q.X, q.Y) {
-						t.Errorf("changed pixels off the path at %v: %v", q, got)
-					}
-				}
-			}
-			check(tt.Image(), image.Point{})
-			tt.Release(520, 340)
-			e := s.round.editor
-			shot := Capture{Action: "copy", image: img, pixels: e.box, marks: e.marks}
-			out, err := shot.Crop(t.Context())
-			if err != nil {
-				t.Fatal(err)
-			}
-			check(out, e.box.Min)
+// Averaging repeated detail used to turn the entire stroke into one gray band.
+func TestMosaicTexture(t *testing.T) {
+	background := color.RGBA{31, 57, 78, 255}
+	source := stripedImage(192, 96)
+	draw.Draw(source, image.Rect(120, 0, 192, 96), image.NewUniform(background), image.Point{}, draw.Src)
+	stroke := mark{kind: mosaic, width: 60, points: []image.Point{{12, 48}, {180, 48}}}
+	export := func(marks ...mark) image.Image {
+		t.Helper()
+		shot := Capture{Action: "copy", image: source, pixels: source.Bounds(), marks: marks}
+		out, err := shot.Crop(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	original := export(stroke)
+	for row := range source.Rect.Dy() {
+		for column := range 120 {
+			shade := 255 - source.RGBAAt(column, row).R
+			source.SetRGBA(column, row, color.RGBA{shade, shade, shade, 255})
+		}
+	}
+	overlap := export(stroke, stroke)
+	shades := make(map[uint8]bool)
+	for column := 24; column < 168; column++ {
+		pixel := original.At(column, 48)
+		if pixel != overlap.At(column, 48) {
+			t.Fatalf("texture changed with stripe position or overlapping strokes at %d", column)
+		}
+		if column < 120 {
+			shades[pixel.(color.RGBA).R] = true
+		} else if pixel != background {
+			t.Fatalf("added noise to a solid background at %d: %v", column, pixel)
+		}
+	}
+	if len(shades) < 2 || shades[0] || shades[255] {
+		t.Fatalf("expected distinct averaged shades, got %v", shades)
+	}
+}
 
-			// A tap is one round stamp. Esc cancels only the stroke in progress.
-			tt.ClickAt(280, 300)
-			tt.Press(260, 200)
-			tt.Move(400, 240)
-			tt.Key(0, ui.KeyEscape)
-			tt.Release(400, 240)
-			tt.Move(40, 50)
-			if len(e.marks) != 2 || tt.Image().RGBAAt(420, 450) == img.RGBAAt(420, 450) {
-				t.Fatal("lost tap or kept canceled stroke")
+// A partial last tile used to stretch a single column across a whole block
+// and shift the earlier blocks when the selection grew by one pixel.
+func TestMosaicCropEdge(t *testing.T) {
+	source := image.NewRGBA(image.Rect(0, 0, 150, 60))
+	draw.Draw(source, source.Bounds(), image.Black, image.Point{}, draw.Src)
+	draw.Draw(source, image.Rect(57, 0, 89, 60), image.White, image.Point{}, draw.Src)
+	draw.Draw(source, image.Rect(129, 0, 130, 60), image.White, image.Point{}, draw.Src)
+	stroke := mark{kind: mosaic, width: 20, points: []image.Point{{9, 30}, {129, 30}}}
+	export := func(right int) image.Image {
+		t.Helper()
+		shot := Capture{Action: "copy", image: source, pixels: image.Rect(9, 10, right, 50), marks: []mark{stroke}}
+		out, err := shot.Crop(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	original, expanded := export(129), export(130)
+	for column := 0; column < 100; column++ {
+		if original.At(column, 20) != expanded.At(column, 20) {
+			t.Fatalf("interior block moved at column %d", column)
+		}
+	}
+	if edge := expanded.At(120, 20).(color.RGBA); edge.R == 0 || edge.R > 64 || edge.A != 255 {
+		t.Fatalf("last column was not averaged with its neighbors: %v", edge)
+	}
+}
+
+// Mosaic used to cover the whole rectangle between press and release.
+func TestEffectBrushStroke(t *testing.T) {
+	s, tt, _ := editScreen(t)
+	next := watchFilterUpdates(t, s)
+	img := stripedImage(1200, 900)
+	s.round.frame.image, s.round.frame.bitmap = img, ui.NewBitmap(img)
+	tt.SetScale(1.5)
+	tt.Press(60, 60)
+	tt.Release(700, 460)
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	click("马赛克")
+	next()()
+	tt.Move(120, 140)
+	tt.Press(120, 140)
+	tt.Move(520, 140)
+	tt.Move(520, 340)
+	check := func(out image.Image, offset image.Point) {
+		t.Helper()
+		for _, q := range []image.Point{{180, 210}, {300, 210}, {780, 210}, {780, 360}, {780, 510}} {
+			at := q.Sub(offset)
+			pixel := out.At(at.X, at.Y).(color.RGBA)
+			if pixel.R < 40 || pixel.R > 215 || pixel.R != pixel.B {
+				t.Errorf("missing filtered stroke at %v: %v", q, pixel)
 			}
-			tt.Command("undo")
-			if tt.Image().RGBAAt(420, 450) != img.RGBAAt(420, 450) || len(e.marks) != 1 {
-				t.Fatal("undo did not remove just the stamp")
+		}
+		for _, q := range []image.Point{{300, 360}, {480, 360}, {300, 240}, {167, 197}} {
+			at := q.Sub(offset)
+			if got := out.At(at.X, at.Y); got != img.At(q.X, q.Y) {
+				t.Errorf("changed pixels off the path at %v: %v", q, got)
 			}
-			tt.Command("redo")
-			click("选择")
-			tt.ClickAt(280, 300)
-			tt.Key(0, ui.KeyDelete)
-			if len(e.marks) != 1 {
-				t.Fatal("could not select and delete the stamp")
-			}
-			tt.ClickAt(300, 240)
-			if e.selected >= 0 {
-				t.Fatal("hit the empty center of the stroke")
-			}
-			tt.Press(200, 140)
-			tt.Move(200, 180)
-			tt.Release(200, 180)
-			if tt.Image().RGBAAt(300, 210) != img.RGBAAt(300, 210) || tt.Image().RGBAAt(300, 270) == img.RGBAAt(300, 270) {
-				t.Fatal("moving the stroke did not move its effect")
-			}
-			click("粗")
-			next()()
-			tt.Frame()
-			if tt.Image().RGBAAt(300, 300) == img.RGBAAt(300, 300) {
-				t.Fatal("wider brush did not extend the stroke")
-			}
-		})
+		}
+	}
+	preview := tt.Image()
+	check(preview, image.Point{})
+	tt.Release(520, 340)
+	e := s.round.editor
+	shot := Capture{Action: "copy", image: img, pixels: e.box, marks: e.marks}
+	out, err := shot.Crop(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(out, e.box.Min)
+	for column := 210; column < 750; column++ {
+		if preview.At(column, 210) != out.At(column-e.box.Min.X, 210-e.box.Min.Y) {
+			t.Fatalf("mosaic texture differs between preview and export at column %d", column)
+		}
+	}
+
+	// A tap is one round stamp. Esc cancels only the stroke in progress.
+	tt.ClickAt(280, 300)
+	tt.Press(260, 200)
+	tt.Move(400, 240)
+	tt.Key(0, ui.KeyEscape)
+	tt.Release(400, 240)
+	tt.Move(40, 50)
+	if len(e.marks) != 2 || tt.Image().RGBAAt(420, 450) == img.RGBAAt(420, 450) {
+		t.Fatal("lost tap or kept canceled stroke")
+	}
+	tt.Command("undo")
+	if tt.Image().RGBAAt(420, 450) != img.RGBAAt(420, 450) || len(e.marks) != 1 {
+		t.Fatal("undo did not remove just the stamp")
+	}
+	tt.Command("redo")
+	click("选择")
+	tt.ClickAt(280, 300)
+	tt.Key(0, ui.KeyDelete)
+	if len(e.marks) != 1 {
+		t.Fatal("could not select and delete the stamp")
+	}
+	tt.ClickAt(300, 240)
+	if e.selected >= 0 {
+		t.Fatal("hit the empty center of the stroke")
+	}
+	tt.Press(200, 140)
+	tt.Move(200, 180)
+	tt.Release(200, 180)
+	if tt.Image().RGBAAt(300, 210) != img.RGBAAt(300, 210) || tt.Image().RGBAAt(300, 270) == img.RGBAAt(300, 270) {
+		t.Fatal("moving the stroke did not move its effect")
+	}
+	click("粗")
+	next()()
+	tt.Frame()
+	if tt.Image().RGBAAt(300, 300) == img.RGBAAt(300, 300) {
+		t.Fatal("wider brush did not extend the stroke")
 	}
 }
 
@@ -113,17 +184,15 @@ func TestEffectBrushStroke(t *testing.T) {
 // display wider than a single path mask.
 func TestLongBrushSwipe(t *testing.T) {
 	img := stripedImage(9400, 80)
-	for _, kind := range []tool{mosaic, blur} {
-		m := mark{kind: kind, points: []image.Point{{10, 40}, {9390, 40}}, width: 24}
-		shot := Capture{Action: "pin", image: img, pixels: img.Bounds(), marks: []mark{m}}
-		out, err := shot.Crop(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		for x := 10; x <= 9390; x++ {
-			if pixel := out.At(x, 40); pixel == img.At(x, 40) {
-				t.Fatalf("tool %d left a gap at x=%d", kind, x)
-			}
+	m := mark{kind: mosaic, points: []image.Point{{10, 40}, {9390, 40}}, width: 24}
+	shot := Capture{Action: "pin", image: img, pixels: img.Bounds(), marks: []mark{m}}
+	out, err := shot.Crop(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for x := 10; x <= 9390; x++ {
+		if pixel := out.At(x, 40); pixel == img.At(x, 40) {
+			t.Fatalf("mosaic left a gap at x=%d", x)
 		}
 	}
 }

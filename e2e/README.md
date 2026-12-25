@@ -19,7 +19,7 @@ Run on Windows and macOS with non-sensitive sample content.
 - **Session** — Repeating the shortcut preserves edits. Cancel and reopen immediately. Check cancellation during capture and display changes mid-selection.
 - **Annotations** — Select, move and resize shapes, adjust line and arrow endpoints, and check tool and style changes. Test `Shift` constraints, deletion, undo and redo.
 - **Text** — Near a crop edge, choose a Chinese IME candidate, insert a line break with `Shift + Enter` and confirm with `Enter`. Drag without switching tools. Double-click to edit, then press `Esc` to restore the original.
-- **Mosaic and blur** — Dab and draw a curve with each brush. The interior stays clear. Undo removes one stroke.
+- **Mosaic** — Dab and draw a curve with each of the three brush sizes. The interior stays clear. Undo removes one stroke.
 - **Export** — Compare pasted and saved PNGs at original resolution. Check text wrapping, placement and absence of editing controls. Canceling a save leaves existing files intact.
 - **Pins** — Pin an annotated crop in place, then pin a different clipboard image. Zoom and opacity must not affect exports. Enable click-through on both and restore both from the tray. Pins hide during capture and return without stealing focus after cancellation.
 - **OCR** — Ordinary screenshots make no OCR requests. Test explicit OCR and translation on the annotated crop, then the direct shortcuts in both translation modes.
