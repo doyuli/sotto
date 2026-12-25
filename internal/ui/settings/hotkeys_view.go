@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/config"
-	"sotto/internal/design"
 	"sotto/internal/hotkey"
 )
 
@@ -29,9 +28,9 @@ func (v *View) renderHotkeys(c *ui.Context, p settingsPalette) {
 	}
 
 	renderSettingsHeading(c, p, "快捷键", "点击组合键开始录制，按 Esc 取消，设置成功后立即生效，失败时保留原快捷键", settingsPageTitleSize)
-	ui.Column(c).FillWidth().Gap(settingsSectionGap).Children(func() {
-		ui.Column(c).FillWidth().Radius(design.CardRadius).Background(p.card).Border(1, p.border).Children(func() {
-			for i, item := range settingsHotkeys {
+	renderGroup := func(title string, items []hotkeyItem) {
+		renderSettingsSection(c, p, title, "", func() {
+			for i, item := range items {
 				current := cfg.Get(item.id)
 				recording := listening == item.id
 				saving := pending == item.id
@@ -109,13 +108,15 @@ func (v *View) renderHotkeys(c *ui.Context, p settingsPalette) {
 						v.renderHotkeyPicker(c, p, item, draft, saving)
 					}
 				})
-				if i < len(settingsHotkeys)-1 {
+				if i < len(items)-1 {
 					ui.Box(c).FillWidth().Height(1).Background(p.border)
 				}
 			}
 		})
-		settingsDescription(c, "部分组合键可能被系统或其他应用占用，无法录制时可用「手动设置」选择键位", p.muted)
-	})
+	}
+	renderGroup("翻译", translationHotkeys)
+	renderGroup("截图", screenshotHotkeys)
+	settingsDescription(c, "部分组合键可能被系统或其他应用占用，无法录制时可用「手动设置」选择键位", p.muted)
 }
 
 func (v *View) renderHotkeyPicker(c *ui.Context, p settingsPalette, item hotkeyItem, draft hotkey.Shortcut, busy bool) {

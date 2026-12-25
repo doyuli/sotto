@@ -3,6 +3,7 @@ package settings
 import (
 	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -13,17 +14,22 @@ import (
 
 type hotkeyItem struct{ id, label, description string }
 
-var settingsHotkeys = []hotkeyItem{
+var translationHotkeys = []hotkeyItem{
 	{"panel", "翻译面板", "手动输入或粘贴文本"},
 	{"ocr", "截图翻译", "框选屏幕区域并翻译"},
 	{"selection", "划词翻译", "翻译选中的文本"},
 	{"translateReplace", "翻译并替换", "用译文替换选中文字"},
-	{"ocrText", "截图识字", "提取框选区域的文字"},
 	{"minimalTranslation", "简约翻译模式", "开启后仅显示译文"},
 	{"history", "翻译历史", "查看和搜索翻译记录"},
+}
+
+var screenshotHotkeys = []hotkeyItem{
 	{"screenshot", "截图", "框选、标注、复制或保存图片"},
 	{"pin", "贴图", "框选后贴出当前截图，平时贴出剪贴板图片"},
+	{"ocrText", "截图识字", "提取框选区域的文字"},
 }
+
+var settingsHotkeys = slices.Concat(translationHotkeys, screenshotHotkeys)
 
 func displayHotkey(value string) string { return hotkeyDisplayForPlatform(value, runtime.GOOS) }
 func hotkeyDisplayForPlatform(value, goos string) string {

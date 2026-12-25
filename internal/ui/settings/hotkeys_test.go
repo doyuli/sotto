@@ -631,7 +631,11 @@ func TestScreenshotFunctionKeys(t *testing.T) {
 		label    string
 		key      ui.Key
 		id, want string
-	}{{"截图", ui.KeyF1, "screenshot", "F1"}, {"贴图", ui.KeyF3, "pin", "F3"}} {
+	}{
+		{"截图", ui.KeyF1, "screenshot", "F1"},
+		{"贴图", ui.KeyF3, "pin", "F3"},
+		{"截图识字", ui.KeyF4, "ocrText", "F4"},
+	} {
 		if err := tt.Click(tc.label + "快捷键"); err != nil {
 			t.Fatal(err)
 		}
