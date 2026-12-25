@@ -143,7 +143,7 @@ func TestTextDraftStyle(t *testing.T) {
 }
 
 // Pressing a finished annotation used to reopen the input before it could move.
-func TestDragTextWithTextTool(t *testing.T) {
+func TestDragFinishedText(t *testing.T) {
 	s, tt, out := editScreen(t)
 	tt.Press(100, 90)
 	tt.Release(650, 380)
@@ -166,8 +166,8 @@ func TestDragTextWithTextTool(t *testing.T) {
 		t.Fatal("text did not follow the pointer", e.marks[0].bounds())
 	}
 	tt.Release(230, 198)
-	if len(e.marks) != 1 || e.marks[0].bounds() != moved || e.draft != nil || e.tool != textTool {
-		t.Fatal("drag changed tools or reopened text", e.marks)
+	if len(e.marks) != 1 || e.marks[0].bounds() != moved || e.draft != nil || e.tool != selectTool {
+		t.Fatal("drag did not stay in selection mode", e.marks)
 	}
 	tt.Command("undo")
 	if len(e.marks) != 1 || e.marks[0].bounds() != first {
@@ -184,6 +184,9 @@ func TestDragTextWithTextTool(t *testing.T) {
 	tt.Key(0, ui.KeyEnter)
 	if len(*out) != 0 || len(e.marks) != 1 || e.marks[0].text != "已修改" || e.marks[0].bounds().Min != moved.Min {
 		t.Fatal("double click did not edit the moved annotation in place", e.marks)
+	}
+	if err := tt.Click("文字"); err != nil {
+		t.Fatal(err)
 	}
 	tt.ClickAt(320, 200)
 	tt.Type("新增")

@@ -27,10 +27,10 @@ var mosaicIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24">
 
 var drawingTools = [...]toolButton{
 	selectTool: {"选择", "选择标注，拖动调整位置", glyph("M4.5 3.5 20 12 13 13.5 10 20.5Z")},
-	rectangle:  {"矩形", "矩形 · 按住 Shift 画正方形", glyph("M5.5 4.5H18.5Q20.5 4.5 20.5 6.5V17.5Q20.5 19.5 18.5 19.5H5.5Q3.5 19.5 3.5 17.5V6.5Q3.5 4.5 5.5 4.5Z")},
-	ellipse:    {"椭圆", "椭圆 · 按住 Shift 画正圆", glyph("M21 12A9 8.5 0 1 1 3 12A9 8.5 0 1 1 21 12Z")},
-	line:       {"直线", "直线 · 按住 Shift 锁定角度", glyph("M4 20 20 4")},
-	arrow:      {"箭头", "箭头 · 按住 Shift 锁定角度", glyph("M4.5 19.5 19.5 4.5M8.5 4.5H19.5V15.5")},
+	rectangle:  {"矩形", "矩形 · 拖动控制点调整大小，按住 Shift 画正方形", glyph("M5.5 4.5H18.5Q20.5 4.5 20.5 6.5V17.5Q20.5 19.5 18.5 19.5H5.5Q3.5 19.5 3.5 17.5V6.5Q3.5 4.5 5.5 4.5Z")},
+	ellipse:    {"椭圆", "椭圆 · 拖动控制点调整大小，按住 Shift 画正圆", glyph("M21 12A9 8.5 0 1 1 3 12A9 8.5 0 1 1 21 12Z")},
+	line:       {"直线", "直线 · 拖动端点调整，按住 Shift 锁定角度", glyph("M4 20 20 4")},
+	arrow:      {"箭头", "箭头 · 拖动端点调整，按住 Shift 锁定角度", glyph("M4.5 19.5 19.5 4.5M8.5 4.5H19.5V15.5")},
 	pen:        {"画笔", "画笔 · 按住拖动绘制", glyph("M4.5 15 15 4.5Q17 2.5 19 4.5L19.5 5Q21.5 7 19.5 9L9 19.5 3.5 20.5ZM13 6.5 17.5 11")},
 	textTool:   {"文字", "文字 · 拖动调整位置，双击编辑", glyph("M4 7V4H20V7M12 4V20M8 20H16")},
 	mosaic:     {"马赛克", "马赛克 · 单击点涂，按住拖动涂抹", mosaicIcon},
@@ -104,6 +104,7 @@ func (s *snipScreen) toolbar(c *ui.Context, r *snipRound, box ui.Rect, w, h floa
 	if compact {
 		width = cell*9 + 14
 	}
+	// The toolbar follows the selected mark while the canvas stays in selection mode.
 	kind := e.tool
 	ink := ui.Hex(inks[e.color])
 	stroke := e.strokeWidth(kind, e.size)
@@ -132,8 +133,13 @@ func (s *snipScreen) toolbar(c *ui.Context, r *snipRound, box ui.Rect, w, h floa
 			}
 		}
 	}
-	button := func(key any, item toolButton, active, disabled bool, fn func()) {
+	button := func(key any, item toolButton, disabled bool, fn func()) {
 		b := ui.ButtonBase(c.Key(key)).Label(item.label).Tooltip(item.hint).KeepFocus().Disabled(disabled).Cursor(ui.CursorPointer).Size(cell, 31).Center().Radius(7).FocusRing(true)
+		id, isTool := key.(tool)
+		active := isTool && id == kind
+		if isTool {
+			b.Role(ui.RoleToggleButton).Checked(active)
+		}
 		fg := colors.ink
 		switch {
 		case active:
@@ -156,7 +162,7 @@ func (s *snipScreen) toolbar(c *ui.Context, r *snipRound, box ui.Rect, w, h floa
 			if tool(i) == textTool && e.draft != nil {
 				t.hint = "文字 · Enter 确认，Shift+Enter 换行"
 			}
-			button(tool(i), t, e.tool == tool(i), false, func() {
+			button(tool(i), t, false, func() {
 				e.commitText()
 				e.tool = tool(i)
 				e.selected = -1
@@ -172,7 +178,7 @@ func (s *snipScreen) toolbar(c *ui.Context, r *snipRound, box ui.Rect, w, h floa
 			}
 			disabled := a.id == "undo" && len(e.undo) == 0 && !textChanged ||
 				a.id == "redo" && (len(e.redo) == 0 || textChanged)
-			button(a.id, a.button, false, disabled, func() {
+			button(a.id, a.button, disabled, func() {
 				switch a.id {
 				case "cancel":
 					s.complete(r, "")

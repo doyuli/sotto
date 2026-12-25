@@ -25,7 +25,7 @@ func (e *editor) beginText(at image.Point, index int) {
 	if index >= 0 {
 		m = e.marks[index]
 	}
-	e.selected, e.hideTools = index, false
+	e.tool, e.selected, e.hideTools = textTool, index, false
 	e.draft = &textDraft{mark: m, anchor: at, value: m.text}
 }
 
@@ -43,8 +43,11 @@ func (e *editor) hasTextEdit() bool {
 
 func (e *editor) commitText() {
 	d := e.draft
+	if d == nil {
+		return
+	}
 	changed := e.hasTextEdit()
-	e.draft = nil
+	e.tool, e.draft = selectTool, nil
 	if !changed {
 		return
 	}
@@ -54,6 +57,7 @@ func (e *editor) commitText() {
 		e.marks[e.selected] = d.mark
 	} else {
 		e.marks = append(e.marks, d.mark)
+		e.selected = len(e.marks) - 1
 	}
 }
 
@@ -148,7 +152,7 @@ func (e *editor) textInput(c *ui.Context, bar ui.Rect) {
 		}
 		switch k.Key {
 		case ui.KeyEscape:
-			e.draft = nil
+			e.tool, e.draft = selectTool, nil
 		case ui.KeyEnter:
 			d.value = k.Text()
 			e.commitText()

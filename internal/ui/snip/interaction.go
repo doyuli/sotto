@@ -16,11 +16,32 @@ func (e *editor) pointer() ui.Cursor {
 		return ui.CursorGrabbing
 	case drawing, framing:
 		return ui.CursorCrosshair
+	case reshaping:
+		return resizeCursor(e.grip.edge)
+	case resizing:
+		return resizeCursor(e.edge)
 	}
-	edge := e.edge
-	if e.drag != resizing {
-		edge = e.resizeEdge(e.cursor)
+	if g, ok := e.gripAt(e.cursor); ok {
+		return resizeCursor(g.edge)
 	}
+	if edge := e.resizeEdge(e.cursor); edge != (image.Point{}) {
+		return resizeCursor(edge)
+	}
+	if e.cursor.In(e.box) {
+		if e.draggableMarkAt(e.cursor) >= 0 {
+			return ui.CursorGrab
+		}
+		switch e.tool {
+		case selectTool:
+			return ui.CursorDefault
+		case textTool:
+			return ui.CursorText
+		}
+	}
+	return ui.CursorCrosshair
+}
+
+func resizeCursor(edge image.Point) ui.Cursor {
 	switch {
 	case edge.X*edge.Y > 0:
 		return ui.CursorResizeNWSE
@@ -30,17 +51,6 @@ func (e *editor) pointer() ui.Cursor {
 		return ui.CursorResizeEW
 	case edge.Y != 0:
 		return ui.CursorResizeNS
-	}
-	if e.cursor.In(e.box) {
-		switch e.tool {
-		case selectTool:
-			return ui.CursorGrab
-		case textTool:
-			if e.draft == nil && e.draggableMarkAt(e.cursor) >= 0 {
-				return ui.CursorGrab
-			}
-			return ui.CursorText
-		}
 	}
 	return ui.CursorCrosshair
 }
@@ -54,21 +64,44 @@ func (e *editor) resizeEdge(q image.Point) image.Point {
 	return e.handle(q)
 }
 
+// Prefer visible strokes and text over the empty interior of a shape
+// drawn around them. The interior still moves the shape when it is empty.
 func (e *editor) markAt(q image.Point) int {
+	inside := -1
+	tolerance := e.scale(4)
 	for i := len(e.marks) - 1; i >= 0; i-- {
-		if e.marks[i].hit(q, e.scale(4)) {
+		m := e.marks[i]
+		if m.kind == rectangle || m.kind == ellipse {
+			if m.onOutline(q, tolerance) {
+				return i
+			}
+			if inside < 0 && m.contains(q, 0) {
+				inside = i
+			}
+		} else if m.hit(q, tolerance) {
 			return i
 		}
 	}
-	return -1
+	return inside
 }
 
 func (e *editor) draggableMarkAt(q image.Point) int {
-	i := e.markAt(q)
-	if e.tool == textTool && i >= 0 && e.marks[i].kind != textTool {
-		return -1
+	switch {
+	case e.tool == selectTool || e.draft != nil:
+		return e.markAt(q)
+	case e.tool == textTool:
+		if i := e.markAt(q); i >= 0 && e.marks[i].kind == textTool {
+			return i
+		}
+	case e.tool.shape():
+		for i := len(e.marks) - 1; i >= 0; i-- {
+			m := e.marks[i]
+			if m.kind == e.tool && m.onOutline(q, e.scale(4)) {
+				return i
+			}
+		}
 	}
-	return i
+	return -1
 }
 
 func (e *editor) selectDisplay() {

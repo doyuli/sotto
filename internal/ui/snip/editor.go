@@ -21,6 +21,7 @@ const (
 	resizing
 	drawing
 	movingMark
+	reshaping
 )
 
 type style struct{ color, size int }
@@ -36,6 +37,7 @@ type editor struct {
 	hasCursor                    bool
 	hideTools                    bool
 	drag                         gesture
+	grip                         shapeGrip
 	tool                         tool
 	selected                     int
 	marks, before                []mark
@@ -119,6 +121,10 @@ func boundedDelta(r, b image.Rectangle, d image.Point) image.Point {
 
 func (e *editor) start(q image.Point) {
 	e.anchor, e.original, e.before = q, e.box, slices.Clone(e.marks)
+	if g, ok := e.gripAt(q); ok {
+		e.drag, e.grip = reshaping, g
+		return
+	}
 	e.selected = -1
 	if !e.box.Empty() {
 		if e.edge = e.resizeEdge(q); e.edge != (image.Point{}) {
@@ -126,14 +132,16 @@ func (e *editor) start(q image.Point) {
 			return
 		}
 		if q.In(e.box) {
-			if e.tool == selectTool || e.tool == textTool {
-				if i := e.draggableMarkAt(q); i >= 0 {
-					e.drag, e.selected = movingMark, i
-				} else if e.tool == textTool {
-					e.beginText(q, -1)
-				} else {
-					e.drag = moving
-				}
+			if i := e.draggableMarkAt(q); i >= 0 {
+				e.tool, e.drag, e.selected = selectTool, movingMark, i
+				return
+			}
+			switch e.tool {
+			case selectTool:
+				e.drag = moving
+				return
+			case textTool:
+				e.beginText(q, -1)
 				return
 			}
 			e.drag = drawing
@@ -177,8 +185,10 @@ func (e *editor) move(q image.Point, shift bool) {
 	case movingMark:
 		m := e.before[e.selected]
 		e.marks[e.selected] = m.moved(boundedDelta(m.bounds(), e.box, d))
+	case reshaping:
+		e.marks[e.selected] = e.before[e.selected].reshaped(e.grip, d, e.box, shift)
 	case drawing:
-		q = image.Pt(max(e.box.Min.X, min(q.X, e.box.Max.X)), max(e.box.Min.Y, min(q.Y, e.box.Max.Y)))
+		q = clampToBox(q, e.box)
 		m := &e.marks[len(e.marks)-1]
 		if shift {
 			q = constrain(m.kind, e.anchor, q)
@@ -197,8 +207,13 @@ func (e *editor) release(canceled bool) {
 	mode := e.drag
 	e.drag = idle
 	if canceled {
+		if mode == drawing && e.tool.shape() {
+			e.tool = selectTool
+		}
 		e.box, e.marks = e.original, e.before
-		e.selected = -1
+		if mode != reshaping {
+			e.selected = -1
+		}
 		return
 	}
 	switch mode {
@@ -217,9 +232,14 @@ func (e *editor) release(canceled bool) {
 			e.marks = e.before
 			return
 		}
+		// Leave brushes active for the next stroke, but make a finished
+		// shape immediately editable alongside all other annotations.
+		if m.kind.shape() {
+			e.tool, e.selected = selectTool, len(e.marks)-1
+		}
 		e.record(e.before)
-	case movingMark:
-		if e.marks[e.selected].points[0] != e.before[e.selected].points[0] {
+	case movingMark, reshaping:
+		if !slices.Equal(e.marks[e.selected].points, e.before[e.selected].points) {
 			e.record(e.before)
 		}
 	}
@@ -324,9 +344,19 @@ func (s *snipScreen) editInput(r *snipRound, ev ui.InputEvent) bool {
 			}
 			if e.draft != nil {
 				e.commitText()
+				e.selected = -1
+				// A press on another mark should also start moving it, but a
+				// click to finish typing must never move or submit the crop.
+				if q.In(e.box) && e.resizeEdge(q) == (image.Point{}) && e.markAt(q) >= 0 {
+					e.start(q)
+				}
 				return true
 			}
 			if ev.Clicks == 2 && q.In(e.box) && (e.tool == selectTool || e.tool == textTool) {
+				if _, ok := e.gripAt(q); ok {
+					e.start(q)
+					return true
+				}
 				i := e.markAt(q)
 				if i >= 0 && e.marks[i].kind == textTool {
 					e.beginText(e.marks[i].points[0], i)

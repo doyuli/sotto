@@ -72,15 +72,14 @@ func (e *editor) paint(p *ui.Painter, b ui.Rect, f *snapshotFrame, dark bool) {
 						continue
 					}
 					m.paint(p, e.view, e.box, e.filters)
-					if i == e.selected && !e.hideTools {
-						bounds := m.bounds().Inset(-e.scale(5))
-						drawMarkSelection(p, e.view.rect(bounds))
-					}
+				}
+				if e.selected >= 0 && e.draft == nil && !e.hideTools {
+					e.drawSelection(p, e.marks[e.selected])
 				}
 			})
 		}
 		drawCropBorder(p, b, box, e.box.Empty())
-		if !e.box.Empty() && (e.drag == idle || e.drag == drawing || e.drag == movingMark) && !e.hideTools {
+		if !e.box.Empty() && (e.drag == idle || e.drag == drawing || e.drag == movingMark || e.drag == reshaping) && !e.hideTools {
 			drawGrips(p, b, box)
 		}
 		if e.hideTools && e.drag == idle {
