@@ -295,7 +295,7 @@ func TestHistoryRetranslatesOnlyChosenProvider(t *testing.T) {
 		}
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil ||
 			len(payload.Messages) != 2 || payload.Messages[1]["content"] != "Привіт" ||
-			!strings.Contains(payload.Messages[0]["content"], "into Japanese") || strings.Contains(payload.Messages[0]["content"], "from Russian") {
+			!strings.Contains(payload.Messages[0]["content"], "into French") || strings.Contains(payload.Messages[0]["content"], "from Russian") {
 			t.Errorf("retranslation did not use the saved original and direction: %+v, %v", payload, err)
 			http.Error(w, "bad payload", http.StatusBadRequest)
 			return
@@ -304,7 +304,7 @@ func TestHistoryRetranslatesOnlyChosenProvider(t *testing.T) {
 			http.Error(w, "offline", http.StatusServiceUnavailable)
 			return
 		}
-		_, _ = io.WriteString(w, `{"choices":[{"finish_reason":"stop","message":{"content":"こんにちは"}}]}`)
+		_, _ = io.WriteString(w, `{"choices":[{"finish_reason":"stop","message":{"content":"Bonjour"}}]}`)
 	}))
 	defer server.Close()
 	ctx := t.Context()
@@ -318,8 +318,8 @@ func TestHistoryRetranslatesOnlyChosenProvider(t *testing.T) {
 	cfg.Services.Find("openai").BaseURL = server.URL
 	a := &application{cfg: cfg, history: store, keys: &serviceTestKeyring{values: map[string]string{keys.OpenAIKey: "fixture"}}}
 	// Cyrillic script alone must not turn automatic detection into a Russian source on retry.
-	r := a.beginHistory(translate.Request{Original: "Привіт", SourceLang: "auto", TargetLang: "ja"}, cfg.Services)
-	if ok, err := store.Record(ctx, r, history.Task{Provider: "deepl"}, "以前の訳", history.ResultText); err != nil || !ok {
+	r := a.beginHistory(translate.Request{Original: "Привіт", SourceLang: "auto", TargetLang: "fr"}, cfg.Services)
+	if ok, err := store.Record(ctx, r, history.Task{Provider: "deepl"}, "Ancienne traduction", history.ResultText); err != nil || !ok {
 		t.Fatalf("seed: %v, %v", ok, err)
 	}
 	r.Done()
@@ -351,7 +351,7 @@ func TestHistoryRetranslatesOnlyChosenProvider(t *testing.T) {
 	}
 	before, err := store.Results(ctx, entry.ID)
 	if err != nil || len(before) != 2 || before[0].Provider != "deepl" || before[1].Provider != "openai" ||
-		before[1].Type != history.ResultText || before[1].Text != "こんにちは" ||
+		before[1].Type != history.ResultText || before[1].Text != "Bonjour" ||
 		a.settings().Services.PromptFor("openai").Mode != config.Summarize || !slices.Equal(a.settings().Services.EnabledIDs(), cfg.Services.EnabledIDs()) {
 		t.Fatalf("retranslation changed other results or defaults: %+v, %v", before, err)
 	}

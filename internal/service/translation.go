@@ -62,15 +62,6 @@ type Translator interface {
 	Translate(ctx context.Context, req Request, conn Connection) (Result, error)
 }
 
-// DirectionUnknown leaves detection to the service without changing its priority.
-type DirectionSupport uint8
-
-const (
-	DirectionUnknown DirectionSupport = iota
-	DirectionSupported
-	DirectionUnsupported
-)
-
 // StreamingTranslator optionally publishes cumulative text before completion.
 // Callbacks run synchronously; the returned result settles success or failure.
 type StreamingTranslator interface {

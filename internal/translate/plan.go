@@ -15,11 +15,11 @@ import (
 // Plan partitions a request in settings order before any credential lookup.
 // Explicit runs keep their rejected row so it can explain the failure.
 type Plan struct {
-	request    Request
-	Running    []Instance
-	Manual     []string
-	Skipped    []string
-	incomplete bool
+	request  Request
+	Running  []Instance
+	Manual   []string
+	Skipped  []string
+	rejected bool // The explicitly selected service cannot translate this pair.
 }
 
 func NewPlan(settings config.ServiceSettings, library *mdict.Library, req Request) Plan {
@@ -28,38 +28,26 @@ func NewPlan(settings config.ServiceSettings, library *mdict.Library, req Reques
 
 func buildPlan(all []service.Translator, settings config.ServiceSettings, req Request) Plan {
 	p := Plan{request: req}
-	candidates := instances(all, settings, func(item config.Service) bool {
-		if !item.Enabled {
-			return false
-		}
+	p.Running = instances(all, settings, func(item config.Service) bool {
 		if !item.RunsFor(req.OnlyService) {
-			if req.OnlyService == "" && !req.TranslationOnly {
+			if item.Enabled && req.OnlyService == "" {
 				p.Manual = append(p.Manual, item.ID)
 			}
 			return false
 		}
-		if req.TranslationOnly {
-			if item.ID == "dictionary" || item.Prompt.Mode != config.Translate {
-				return false
-			}
-			if item.ValidateEndpoint() != nil {
-				p.incomplete = true
-				return false
-			}
+		if req.TranslationErr != nil || item.Prompt.Mode != config.Translate {
+			return true
 		}
-		return true
+		if item.Definition().CanTranslate(req.SourceLang, req.TargetLang) {
+			return true
+		}
+		if req.OnlyService != "" {
+			p.rejected = true
+			return true
+		}
+		p.Skipped = append(p.Skipped, item.ID)
+		return false
 	})
-	for _, i := range candidates {
-		filter := i.provider.Definition().Direction
-		if filter != nil && req.TranslationErr == nil && settings.PromptFor(i.ID).Mode == config.Translate {
-			i.direction = filter(req.protocol(req.Text))
-		}
-		if i.direction == service.DirectionUnsupported && req.OnlyService == "" {
-			p.Skipped = append(p.Skipped, i.ID)
-			continue
-		}
-		p.Running = append(p.Running, i)
-	}
 	return p
 }
 
@@ -72,25 +60,37 @@ func (p Plan) IDs() []string {
 }
 
 func (p Plan) CredentialNames() []string {
-	var ids []string
-	for _, i := range p.Running {
-		if i.direction != service.DirectionUnsupported {
-			ids = append(ids, i.ID)
-		}
+	if p.rejected {
+		return nil
 	}
-	return keys.ForServices(ids...)
+	return keys.ForServices(p.IDs()...)
 }
 
 func (p Plan) Run(ctx context.Context, cfg config.Settings, k KeyStore, emit func(Result)) {
+	if ctx.Err() != nil {
+		return
+	}
+	if p.rejected {
+		emit(Result{Service: p.request.OnlyService, Err: UserMessage(service.ErrUnsupportedDirection), UnsupportedDirection: true})
+		return
+	}
 	runInstances(ctx, p.Running, cfg, k, p.request, emit)
 }
 
-// Next selects a single candidate without inspecting later accounts' secrets.
+// NextMinimal selects a single candidate without inspecting later accounts' secrets.
 // Only failures for services still in this plan explain an exhausted run.
-func (p Plan) Next(tried map[string]error) (*Instance, error) {
-	unsupported, incomplete := len(p.Skipped) > 0, p.incomplete
+func (p Plan) NextMinimal(settings config.ServiceSettings, tried map[string]error) (*Instance, error) {
+	unsupported, incomplete := len(p.Skipped) > 0, false
 	var discoveryErr error
 	for _, candidate := range p.Running {
+		item := settings.Find(candidate.ID)
+		if item == nil || item.ID == "dictionary" || item.Prompt.Mode != config.Translate {
+			continue
+		}
+		if item.ValidateEndpoint() != nil {
+			incomplete = true
+			continue
+		}
 		reason, attempted := tried[candidate.ID]
 		if !attempted {
 			return &candidate, nil

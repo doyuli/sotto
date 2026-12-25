@@ -21,9 +21,13 @@ import (
 
 type Provider struct{ Client *http.Client }
 
+var languageCodes = service.LanguageCodes{
+	Source: langcode.ISO("auto", "zh-HANS", "en", "ja", "ko", "fr", "de", "ru", "es", "pt", "it"),
+}
+
 func (Provider) Definition() service.ServiceDefinition {
 	return service.ServiceDefinition{
-		ID: "aliyun", Name: "阿里云翻译",
+		ID: "aliyun", Name: "阿里云翻译", Languages: &languageCodes,
 		Credentials: service.CredentialFields{
 			{Name: "id", Label: "AccessKey ID", Placeholder: "AccessKey ID"},
 			{Name: "secret", Label: "AccessKey Secret", Placeholder: "AccessKey Secret"},
@@ -38,9 +42,9 @@ func (p Provider) Translate(ctx context.Context, req service.Request, conn servi
 	if !def.Credentials.Complete(conn.Credentials.Get) {
 		return service.Result{}, service.ErrNotConfigured
 	}
-	from, to, err := langcode.ISO(def.Name, req)
-	if err != nil {
-		return service.Result{}, err
+	from, to, ok := def.Languages.Resolve(req.SourceLang, req.TargetLang)
+	if !ok {
+		return service.Result{}, service.ErrUnsupportedDirection
 	}
 	form := url.Values{"FormatType": {"text"}, "Scene": {"general"}, "SourceLanguage": {from}, "TargetLanguage": {to}, "SourceText": {req.Text}}.Encode()
 	r, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://mt.aliyuncs.com/", strings.NewReader(form))

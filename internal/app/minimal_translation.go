@@ -289,7 +289,7 @@ type minimalRequest struct {
 	tried       map[string]error
 }
 
-func (a *application) prepareMinimalRequest(ctx context.Context, text string) (_ minimalRequest, err error) {
+func (a *application) prepareMinimalRequest(ctx context.Context, text string) (minimalRequest, error) {
 	cfg := a.settings()
 	if err := ctx.Err(); err != nil {
 		return minimalRequest{}, err
@@ -302,13 +302,9 @@ func (a *application) prepareMinimalRequest(ctx context.Context, text string) (_
 	// Snapshot recording before a keyring read can delay the dispatch past a
 	// clear or recording toggle. The direction belongs to this original input.
 	record := a.beginHistory(request, cfg.Services)
-	defer func() {
-		if err != nil {
-			record.Done()
-		}
-	}()
 	prepared := minimalRequest{request: request, settings: cfg, history: record}
-	if err = a.pickMinimalProvider(ctx, &prepared); err != nil {
+	if err := a.pickMinimalProvider(ctx, &prepared); err != nil {
+		record.Done()
 		return minimalRequest{}, err
 	}
 	return prepared, nil
@@ -328,7 +324,7 @@ func (a *application) pickMinimalProvider(ctx context.Context, prepared *minimal
 		var names []string
 		credentials, err := a.translationCredentials(ctx, cfg, func() []string {
 			plan := translate.NewPlan(cfg.Services, nil, prepared.request)
-			candidate, exhausted = plan.Next(prepared.tried)
+			candidate, exhausted = plan.NextMinimal(cfg.Services, prepared.tried)
 			if candidate == nil {
 				return nil
 			}

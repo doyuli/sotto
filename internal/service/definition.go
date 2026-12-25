@@ -21,19 +21,27 @@ type AddressField struct {
 // Definitions are static and contain no runtime clients or user state.
 // ID is the built-in ID. Repeatable providers also own an instance prefix.
 type ServiceDefinition struct {
-	// Direction, when set, evaluates the whole cleaned input before chunking.
-	Direction                                                func(Request) DirectionSupport
 	ID, Provider, Name                                       string
 	InstancePrefix, InstanceName, InstanceHelp, InstanceHint string
 	Credentials                                              CredentialFields
 	Console, Note, AddHint, Description                      string
 	Address                                                  AddressField
 	Defaults                                                 ServiceOptions
+	Languages                                                *LanguageCodes
 	ModeFilter                                               func(model string) bool
 	EnabledByDefault, Model, Port, Instructions, Modes       bool
 }
 
 func (d ServiceDefinition) ProviderID() string { return cmp.Or(d.Provider, d.ID) }
+
+// CanTranslate rules out only known restrictions. A model may have no fixed language list.
+func (d ServiceDefinition) CanTranslate(source, target string) bool {
+	if d.Languages == nil {
+		return true
+	}
+	_, _, ok := d.Languages.Resolve(source, target)
+	return ok
+}
 
 // EffectiveOptions applies only the defaults and controls this provider owns.
 func (d ServiceDefinition) EffectiveOptions(o ServiceOptions) ServiceOptions {

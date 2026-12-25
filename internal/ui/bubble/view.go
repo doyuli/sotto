@@ -313,7 +313,8 @@ func (v *bubbleView) applyState(st BubbleState, focus bool) {
 	v.cards = make(map[string]*bubbleCard)
 	v.serviceReqIDs = make(map[string]string)
 	if st.ReqID != "" && v.submittedText != "" {
-		v.prepareCards(st.ReqID)
+		// The app may flip the saved target after inspecting the selection.
+		v.prepareCards(st.ReqID, "")
 	}
 
 	// A fast recognition can complete before the first frame focuses the editor.
@@ -590,14 +591,23 @@ func (v *bubbleView) canSwapLanguages() bool {
 	return v.resultTargetLang() != "auto" && (v.sourceLang != "auto" || v.detected != "")
 }
 
-func (v *bubbleView) prepareCards(reqID string) {
+func (v *bubbleView) prepareCards(reqID, target string) {
+	// While the target is unresolved, only show a skeleton if every possible
+	// target is allowed. The plan adds any remaining cards after resolution.
+	targets := languages.List
+	if target != "" && target != "auto" {
+		targets = []string{target}
+	}
 	running, waiting := v.settings.Services.RunIDs("")
 	for _, svc := range running {
-		// Let the request plan resolve restricted directions before showing a skeleton.
-		if config.TranslationDefinition(svc).Direction == nil {
-			v.setPendingCard(svc)
-		}
 		v.serviceReqIDs[svc] = reqID
+		def := config.TranslationDefinition(svc)
+		if def.Languages != nil && v.settings.Services.PromptFor(svc).Mode == config.Translate {
+			if slices.ContainsFunc(targets, func(to string) bool { return !def.CanTranslate(v.sourceLang, to) }) {
+				continue
+			}
+		}
+		v.setPendingCard(svc)
 	}
 	for _, svc := range waiting {
 		v.setManualCard(svc)
@@ -671,7 +681,7 @@ func (v *bubbleView) StartRun(text string, service string) {
 		v.detected = ""
 		v.cards = make(map[string]*bubbleCard)
 		v.serviceReqIDs = make(map[string]string)
-		v.prepareCards(nextReqID)
+		v.prepareCards(nextReqID, target)
 	} else {
 		target = v.resultTargetLang()
 		v.retryService = service
@@ -1348,14 +1358,12 @@ func (v *bubbleView) renderLanguageMenu(c *ui.Context, p bubblePalette, source b
 func (v *bubbleView) renderResults(c *ui.Context, p bubblePalette) bool {
 	showing := v.showingServices()
 	if len(showing) == 0 {
-		skipped := false
-		for _, card := range v.cards {
-			if card != nil && card.skippedDirection {
-				skipped = true
-				break
-			}
-		}
-		if v.phase == "" && v.submittedText != "" && (skipped || len(v.enabledServices()) == 0) {
+		enabled := v.enabledServices()
+		skipped := slices.ContainsFunc(enabled, func(id string) bool {
+			card := v.cards[id]
+			return card != nil && card.skippedDirection
+		})
+		if v.phase == "" && v.submittedText != "" && (skipped || len(enabled) == 0) {
 			message := "没有可用的翻译服务"
 			if skipped {
 				message = translate.NoSupportedDirection

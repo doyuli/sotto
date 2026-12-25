@@ -693,6 +693,18 @@ func TestClearCredentialOnIncompleteRelay(t *testing.T) {
 	}
 }
 
+func TestUnmappedSourceSkipsCredentials(t *testing.T) {
+	// An unavailable language from an older request should not unlock any accounts.
+	cfg := config.Default()
+	cfg.Services = cfg.Services.WithEnabled("aliyun", "caiyun", "niutrans")
+	a := &application{cfg: cfg, keys: &unusedKeyring{t: t}}
+	req := translate.Request{SourceLang: "th", TargetLang: "zh-HANS", Text: "สวัสดี"}
+	plan, _, err := a.translationPlan(t.Context(), &cfg, req)
+	if err != nil || len(plan.Running) != 0 || len(plan.Skipped) != 3 {
+		t.Fatalf("running %v, skipped %v, err %v", plan.IDs(), plan.Skipped, err)
+	}
+}
+
 func TestDirectionFiltersCredentialSnapshot(t *testing.T) {
 	// Rebuilding a plan under the settings lock must not reintroduce a rejected account.
 	before := config.Default()
@@ -702,7 +714,7 @@ func TestDirectionFiltersCredentialSnapshot(t *testing.T) {
 	current.Services.Find("openai").Manual = true
 	ring := &minimalTestKeyring{}
 	a := &application{cfg: current, keys: ring}
-	plan, _, err := a.translationPlan(t.Context(), &before, translate.Request{SourceLang: "auto", TargetLang: "en", Text: "今日はいい天気です"})
+	plan, _, err := a.translationPlan(t.Context(), &before, translate.Request{SourceLang: "ja", TargetLang: "en", Text: "今日はいい天気です"})
 	if err != nil || !slices.Equal(ring.read, []string{keys.AzureKey, keys.AzureRegion}) || !slices.Equal(plan.IDs(), []string{"azure"}) || !slices.Equal(plan.Manual, []string{"openai"}) || !slices.Equal(plan.Skipped, []string{"caiyun"}) {
 		t.Fatalf("read %v, running %v, manual %v, skipped %v, err %v", ring.read, plan.IDs(), plan.Manual, plan.Skipped, err)
 	}

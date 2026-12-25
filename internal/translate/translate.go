@@ -91,9 +91,6 @@ func runInstances(ctx context.Context, jobs []Instance, cfg config.Settings, k K
 			parts, err = document, documentErr
 		}
 		var conn service.Connection
-		if err == nil && t.direction == service.DirectionUnsupported {
-			err = service.ErrUnsupportedDirection
-		}
 		if err == nil {
 			conn, err = prepareConnection(cfg, id, k)
 		}
@@ -105,7 +102,7 @@ func runInstances(ctx context.Context, jobs []Instance, cfg config.Settings, k K
 			}
 		}
 		if err != nil {
-			publish(Result{Err: UserMessage(err), UnsupportedDirection: errors.Is(err, service.ErrUnsupportedDirection)})
+			publish(Result{Err: UserMessage(err)})
 			continue
 		}
 		wg.Go(func() {

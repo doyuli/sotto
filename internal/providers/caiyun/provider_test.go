@@ -1,35 +1,29 @@
 package caiyun
 
-import (
-	"testing"
-
-	"sotto/internal/service"
-)
+import "testing"
 
 func TestDirection(t *testing.T) {
-	// Kanji alone used to make Japanese look eligible for Chinese-only directions.
+	// Auto detection must remain available for every supported target.
 	for _, tc := range []struct {
-		from, to, text string
-		want           service.DirectionSupport
+		from, to string
+		want     bool
 	}{
-		{"zh-HANS", "ja", "Sotto", service.DirectionSupported},
-		{"ja", "zh-HANS", "こんにちは", service.DirectionSupported},
-		{"en", "ja", "Hello", service.DirectionUnsupported},
-		{"auto", "fr", "你好", service.DirectionUnsupported},
-		{"auto", "en", "Hello world", service.DirectionUnknown},
-		{"auto", "en", "今日はいい天気です", service.DirectionUnsupported},
-		{"auto", "en", "かなです", service.DirectionUnsupported},
-		{"auto", "ja", "Bonjour", service.DirectionUnsupported},
-		{"auto", "en", "안녕하세요", service.DirectionUnsupported},
-		{"auto", "en", "你好 Sotto", service.DirectionUnknown},
-		{"auto", "en", "这是中文。今日はいい天気です", service.DirectionUnknown},
-		{"auto", "en", "東京", service.DirectionUnknown},
-		{"auto", "en", "123", service.DirectionUnknown},
-		{"auto", "zh-HANS", "Hello", service.DirectionUnknown},
+		{"zh-HANS", "ja", true},
+		{"ja", "zh-HANS", true},
+		{"fr", "zh-HANS", true},
+		{"th", "zh-HANS", false},
+		{"zh-HANS", "fr", false},
+		{"en", "ja", false},
+		{"ja", "en", false},
+		{"zh-HANS", "zh-HANS", false},
+		{"auto", "fr", false},
+		{"auto", "en", true},
+		{"auto", "ja", true},
+		{"auto", "ko", true},
+		{"auto", "zh-HANS", true},
 	} {
-		req := service.Request{Text: tc.text, SourceLang: tc.from, TargetLang: tc.to}
-		if got := direction(req); got != tc.want {
-			t.Errorf("%+v: got %v, want %v", req, got, tc.want)
+		if got := (Provider{}).Definition().CanTranslate(tc.from, tc.to); got != tc.want {
+			t.Errorf("%s -> %s: got %v, want %v", tc.from, tc.to, got, tc.want)
 		}
 	}
 }

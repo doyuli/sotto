@@ -21,9 +21,8 @@ var ErrNotConfigured = service.ErrNotConfigured
 // Instance pairs an installed row with the implementation of its declared provider.
 // It never retains credentials or a settings snapshot.
 type Instance struct {
-	ID        string
-	provider  service.Translator
-	direction service.DirectionSupport
+	ID       string
+	provider service.Translator
 }
 
 // Run restricts a single-result surface to the chosen row, even when

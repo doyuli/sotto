@@ -72,6 +72,33 @@ func TestMachineTranslationRequests(t *testing.T) {
 	}
 }
 
+func TestMachineTranslationRejectsUnsupportedDirections(t *testing.T) {
+	// The old ISO conversion silently sent unmapped explicit sources as auto.
+	client := &http.Client{Transport: testhttp.Transport(func(*http.Request) (*http.Response, error) {
+		t.Fatal("unsupported language pair sent to provider")
+		return nil, nil
+	})}
+	ali, niu, cai := aliyun.Provider{Client: client}, niutrans.Provider{Client: client}, caiyun.Provider{Client: client}
+	for _, tc := range []struct {
+		p              service.Translator
+		source, target string
+	}{
+		{ali, "th", "zh-HANS"}, {ali, "en", "th"},
+		{niu, "th", "zh-HANS"}, {niu, "en", "th"},
+		{cai, "th", "zh-HANS"}, {cai, "en", "ja"},
+	} {
+		d := tc.p.Definition()
+		conn := service.Connection{Credentials: d.Credentials.Scope(func(string) string { return "fixture" })}
+		req := service.Request{Text: "hello", SourceLang: tc.source, TargetLang: tc.target}
+		if d.CanTranslate(tc.source, tc.target) {
+			t.Errorf("%s allowed %s -> %s", d.ID, tc.source, tc.target)
+		}
+		if _, err := tc.p.Translate(t.Context(), req, conn); !errors.Is(err, service.ErrUnsupportedDirection) {
+			t.Errorf("%s: expected direction rejection, got %v", d.ID, err)
+		}
+	}
+}
+
 func TestMachineTranslationFailures(t *testing.T) {
 	// Providers can return failures with HTTP 200 and echo sensitive request data.
 	var client http.Client
@@ -86,20 +113,13 @@ func TestMachineTranslationFailures(t *testing.T) {
 		{niu, 200, `{"error_code":"13001","error_msg":"private"}`, "剩余额度"},
 		{niu, 200, `{"error_code":10001}`, "频繁"},
 		{cai, 401, "private", service.UserMessage(service.ErrAuth)},
+		{cai, 200, `{"rc":42,"message":"private"}`, "错误码 42"},
 		{cai, 200, `{"target":[]}`, "未返回译文"},
-		{cai, 0, "", "不支持"},
 	} {
 		client.Transport = testhttp.Transport(func(r *http.Request) (*http.Response, error) {
-			if tc.status == 0 {
-				t.Fatal("unsupported language pair sent to provider")
-			}
 			return testhttp.Response(tc.status, tc.body), nil
 		})
 		req := service.Request{Text: "hello", TargetLang: "zh-HANS"}
-		if tc.status == 0 {
-			req.SourceLang = "en"
-			req.TargetLang = "ja"
-		}
 		conn := service.Connection{Credentials: tc.p.Definition().Credentials.Scope(func(string) string { return "private" })}
 		_, err := tc.p.Translate(t.Context(), req, conn)
 		if msg := service.UserMessage(err); !strings.Contains(msg, tc.want) || strings.Contains(msg, "private") {

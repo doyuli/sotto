@@ -1,25 +1,18 @@
 package langcode
 
-import (
-	"sotto/internal/languages"
-	"sotto/internal/service"
-)
+import "sotto/internal/languages"
 
-// ISO maps providers using two-letter language codes and automatic detection.
-func ISO(name string, req service.Request) (string, string, error) {
-	if !languages.Valid(req.TargetLang) {
-		return "", "", service.UnsupportedLanguage(name, req.TargetLang)
-	}
-	code := func(s string) string {
-		if s == "zh-HANS" {
-			return "zh"
+// ISO builds a provider's explicit list so new menu entries never enable
+// protocol directions implicitly.
+func ISO(codes ...string) map[string]string {
+	m := make(map[string]string, len(codes))
+	for _, code := range codes {
+		m[code] = code
+		if code == "zh-HANS" {
+			m[code] = "zh"
 		}
-		if !languages.Valid(s) {
-			return "auto"
-		}
-		return s
 	}
-	return code(req.SourceLang), code(req.TargetLang), nil
+	return m
 }
 
 func DetectedISO(s string) string {

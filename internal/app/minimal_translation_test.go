@@ -667,18 +667,21 @@ func TestMinimalDirectionSelection(t *testing.T) {
 	// An incompatible first service used to block every later translation.
 	cfg := config.Default()
 	cfg.Services = cfg.Services.WithEnabled("caiyun", "google").Reorder("caiyun", "google")
-	cfg.Translation.TargetLanguage = "ja"
+	cfg.Translation.TargetLanguage = "fr"
 	ring := &minimalTestKeyring{serviceTestKeyring: serviceTestKeyring{values: map[string]string{"caiyun-token": "token"}}}
 	a := &application{cfg: cfg, keys: ring}
 	prepared, err := a.prepareMinimalRequest(t.Context(), "Hello world")
 	if err != nil || prepared.instance == nil || prepared.instance.ID != "google" || len(ring.read) != 0 {
 		t.Fatalf("provider %v, keys %v, error %v", prepared.instance, ring.read, err)
 	}
-	prepared, err = a.prepareMinimalRequest(t.Context(), "你好 Sotto")
+	// Quoting Japanese in a Chinese sentence must not disqualify the first provider.
+	a.cfg.Translation.TargetLanguage = "en"
+	prepared, err = a.prepareMinimalRequest(t.Context(), "请解释一下ありがとう的含义")
 	if err != nil || prepared.instance == nil || prepared.instance.ID != "caiyun" {
 		t.Fatalf("supported source skipped: %v %v", prepared.instance, err)
 	}
 	a.cfg.Services = a.cfg.Services.WithEnabled("caiyun")
+	a.cfg.Translation.TargetLanguage = "fr"
 	if got := a.minimalTranslation(t.Context(), "Hello world", nil); got.Err != translate.NoSupportedDirection || got.Text != "" {
 		t.Fatalf("unexpected result %+v", got)
 	}
@@ -705,7 +708,7 @@ func TestMinimalServerDirectionFallback(t *testing.T) {
 	for _, tc := range []struct {
 		code     string
 		fallback bool
-	}{{"13007", true}, {"13001", false}} {
+	}{{"13007", true}, {"13001", false}, {"13002", false}, {"13008", false}} {
 		calls.Store(0)
 		var requests []string
 		http.DefaultTransport = directionTransport(func(r *http.Request) (*http.Response, error) {
@@ -735,7 +738,7 @@ func TestMinimalDirectionMixedFailures(t *testing.T) {
 	for _, id := range []string{"openai", "deeplx"} {
 		cfg := config.Default()
 		cfg.Services = cfg.Services.WithEnabled("caiyun", id).Reorder("caiyun", id)
-		cfg.Translation.TargetLanguage = "ja"
+		cfg.Translation.TargetLanguage = "fr"
 		a := &application{cfg: cfg, keys: &minimalTestKeyring{}}
 		got := a.minimalTranslation(t.Context(), "Hello", nil)
 		if !strings.Contains(got.Err, "配置") {

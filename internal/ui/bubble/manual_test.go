@@ -183,6 +183,39 @@ func TestBubbleUnsupportedDirection(t *testing.T) {
 	}
 }
 
+func TestBubbleDirectionLoading(t *testing.T) {
+	// Declaring language codes shouldn't hide eligible cards while the keyring is busy.
+	cfg := testBubbleConfig()
+	cfg.Services = cfg.Services.WithEnabled("aliyun", "niutrans", "caiyun")
+	cfg.Translation.TargetLanguage = "auto"
+	v := newBubbleView(1, cfg, bubbleViewActions{})
+	v.applyState(BubbleState{SessionID: "session", ReqID: "full", Trigger: "selection", Text: "Hello", Settings: cfg}, false)
+	tt := ui.NewTester(v.render, 480, 700)
+	tt.Frame()
+	if !tt.HasText("阿里云翻译") || !tt.HasText("小牛翻译") || tt.HasText("彩云小译") {
+		t.Fatalf("unexpected pending cards: %v", tt.Texts())
+	}
+	v.applyMeta(RunMetaMsg{ReqID: "full", Services: []string{"aliyun", "niutrans", "caiyun"}, TargetLang: "zh-HANS"})
+	tt.Frame()
+	if !tt.HasText("彩云小译") {
+		t.Fatalf("eligible card missing after target resolution: %v", tt.Texts())
+	}
+	for _, choice := range []struct {
+		name string
+		show bool
+	}{{"法语", false}, {"日语", true}} {
+		if err := tt.Click("目标语言"); err != nil {
+			t.Fatal(err)
+		}
+		if err := tt.ChooseMenuItem(choice.name); err != nil {
+			t.Fatal(err)
+		}
+		if tt.HasText("彩云小译") != choice.show || !tt.HasText("小牛翻译") {
+			t.Fatalf("pending cards for %s: %v", choice.name, tt.Texts())
+		}
+	}
+}
+
 func TestBubbleDirectionPlan(t *testing.T) {
 	// A locally rejected service used to flash a loading card before disappearing.
 	cfg := testBubbleConfig()
@@ -199,6 +232,15 @@ func TestBubbleDirectionPlan(t *testing.T) {
 	if !tt.HasText(translate.NoSupportedDirection) {
 		t.Fatalf("missing skipped state: %v", tt.Texts())
 	}
+	// Disabling the last skipped provider used to leave a stale direction warning.
+	disabled := cfg.Clone()
+	disabled.Services = disabled.Services.WithEnabled()
+	v.ApplySettings(disabled)
+	tt.Frame()
+	if tt.HasText(translate.NoSupportedDirection) || !tt.HasText("没有可用的翻译服务") {
+		t.Fatalf("stale direction after disable: %v", tt.Texts())
+	}
+	v.ApplySettings(cfg)
 	v.StartRun("Hello", "")
 	v.applyMeta(RunMetaMsg{ReqID: v.reqID, Services: []string{"caiyun"}, TargetLang: "zh-HANS"})
 	tt.Frame()

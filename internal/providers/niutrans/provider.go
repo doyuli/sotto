@@ -16,9 +16,13 @@ import (
 
 type Provider struct{ Client *http.Client }
 
+var languageCodes = service.LanguageCodes{
+	Source: langcode.ISO("auto", "zh-HANS", "en", "ja", "ko", "fr", "de", "ru", "es", "pt", "it"),
+}
+
 func (Provider) Definition() service.ServiceDefinition {
 	return service.ServiceDefinition{
-		ID: "niutrans", Name: "小牛翻译",
+		ID: "niutrans", Name: "小牛翻译", Languages: &languageCodes,
 		Credentials: service.CredentialFields{{Name: "key", Label: "API Key", Placeholder: "小牛翻译 API Key"}},
 		Console:     "https://niutrans.com/cloud/api/list",
 	}
@@ -29,9 +33,9 @@ func (p Provider) Translate(ctx context.Context, req service.Request, conn servi
 	if !def.Credentials.Complete(conn.Credentials.Get) {
 		return service.Result{}, service.ErrNotConfigured
 	}
-	from, to, err := langcode.ISO(def.Name, req)
-	if err != nil {
-		return service.Result{}, err
+	from, to, ok := def.Languages.Resolve(req.SourceLang, req.TargetLang)
+	if !ok {
+		return service.Result{}, service.ErrUnsupportedDirection
 	}
 	form := url.Values{"from": {from}, "to": {to}, "apikey": {conn.Credentials["key"]}, "src_text": {req.Text}}
 	r, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.niutrans.com/NiuTransServer/translation", strings.NewReader(form.Encode()))
