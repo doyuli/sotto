@@ -39,7 +39,6 @@ type Manager struct {
 	SuspendResults func() func()
 	resumeResults  func()
 	style          style
-	edit           bool
 	ocr            *ocr.Screenshot
 }
 
@@ -53,21 +52,21 @@ func (s *Manager) Show(task Task, engine *ocr.Screenshot) {
 // PinSelection follows the toolbar path, including uncommitted text and
 // the original display coordinates. A lone crop can be on a non-key panel.
 func (s *Manager) PinSelection() {
-	if !s.edit || s.task == nil || !s.task.Valid() {
+	if s.task == nil || !s.task.Valid() {
 		return
 	}
 	var target *snipScreen
 	var candidates int
 	for _, screen := range s.screens {
 		r := screen.round
-		if r == nil || r.task != s.task || r.selection.submitted {
+		if r == nil || r.task != s.task || r.editor == nil || r.selection.submitted {
 			continue
 		}
 		if r.pending != nil {
-			if r.pending.up == nil {
+			if r.pending.up == nil && !r.pending.selectAll {
 				continue
 			}
-		} else if r.editor == nil || r.editor.drag != idle || r.editor.box.Empty() {
+		} else if r.editor.drag != idle || r.editor.box.Empty() {
 			continue
 		}
 		target = screen
@@ -86,7 +85,9 @@ func (s *Manager) PinSelection() {
 func (target *snipScreen) pinSelection() {
 	r := target.round
 	if r.pending != nil {
-		r.pending.pin = true
+		if r.pending.output == "" {
+			r.pending.output = "pin"
+		}
 		return
 	}
 	target.complete(r, "pin")
@@ -102,7 +103,6 @@ func (s *Manager) show(task Task, engine *ocr.Screenshot, edit bool) {
 		return
 	}
 	s.ocr = engine
-	s.edit = edit
 	s.beginSnapshot(task)
 	if s.SuspendResults != nil {
 		s.resumeResults = s.SuspendResults()
@@ -120,7 +120,7 @@ func (s *Manager) show(task Task, engine *ocr.Screenshot, edit bool) {
 	}
 	// ScreenCaptureKit can exclude our panels. GDI sees the composed desktop,
 	// so Windows builds the same panels hidden while the worker takes its snapshot.
-	if runtime.GOOS == "darwin" && !s.preparePanels(task, displays, cursorDisplay.ID, true) {
+	if runtime.GOOS == "darwin" && !s.preparePanels(task, displays, cursorDisplay.ID, edit) {
 		return
 	}
 	go func() {
@@ -139,11 +139,11 @@ func (s *Manager) show(task Task, engine *ocr.Screenshot, edit bool) {
 		})
 	}()
 	if runtime.GOOS != "darwin" {
-		s.preparePanels(task, displays, cursorDisplay.ID, false)
+		s.preparePanels(task, displays, cursorDisplay.ID, edit)
 	}
 }
 
-func (s *Manager) preparePanels(task Task, displays []mygo.Display, preferred int64, show bool) bool {
+func (s *Manager) preparePanels(task Task, displays []mygo.Display, preferred int64, edit bool) bool {
 	s.screens = make(map[int64]*snipScreen, len(displays))
 	ordered := slices.Clone(displays)
 	if i := slices.IndexFunc(ordered, func(d mygo.Display) bool { return d.ID == preferred }); i > 0 {
@@ -151,13 +151,17 @@ func (s *Manager) preparePanels(task Task, displays []mygo.Display, preferred in
 	}
 	for _, d := range ordered {
 		id := d.ID
-		screen, err := s.newScreen(d, &snipRound{task: task, content: d.Bounds, pending: &pendingGesture{}})
+		round := &snipRound{task: task, content: d.Bounds, pending: &pendingGesture{}}
+		if edit {
+			round.editor = &editor{style: s.style, selected: -1}
+		}
+		screen, err := s.newScreen(d, round)
 		if err != nil {
 			s.snapshotFailed(task, fmt.Errorf("configure screenshot overlay for display %d: %w", id, err))
 			return false
 		}
 		s.screens[id] = screen
-		if show {
+		if runtime.GOOS == "darwin" {
 			screen.win.ShowInactive()
 		}
 	}
@@ -270,7 +274,7 @@ func (s *Manager) showFrames(displays []mygo.Display, frames map[int64]*snapshot
 		if active == nil || d.ID == cursor.ID {
 			active = screen
 		}
-		screen.attachFrame(frame, s.edit, s.style)
+		screen.attachFrame(frame)
 		// Replaying a completed drag may already have submitted the capture.
 		if s.task == nil {
 			return
@@ -299,6 +303,7 @@ func (s *Manager) newScreen(display mygo.Display, round *snipRound) (*snipScreen
 		Content: ui.View(screen.view),
 	})
 	screen.win = w
+	screen.update = w.Update
 	if err := platform.ConfigureScreenshotWindow(w, display.Bounds); err != nil {
 		w.Destroy()
 		return nil, err

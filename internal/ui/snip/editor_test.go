@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"image/draw"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -19,7 +20,7 @@ func editScreen(t *testing.T) (*snipScreen, *ui.Tester, *[]*Rect) {
 	r := s.round
 	r.content = mygo.Rectangle{X: -800, Width: 800, Height: 600}
 	r.frame = &snapshotFrame{image: img, bitmap: ui.NewBitmap(img), display: r.content}
-	r.editor = newEditor(r.frame)
+	r.editor = &editor{selected: -1}
 	return s, ui.NewTester(s.view, 800, 600), out
 }
 
@@ -236,7 +237,7 @@ func TestEditorBorderOutsideCrop(t *testing.T) {
 // The global shortcut used to bypass the editor and pin clipboard contents.
 func TestPinSelectionShortcut(t *testing.T) {
 	s, tt, out := editScreen(t)
-	m := Manager{task: s.round.task, edit: true, screens: map[int64]*snipScreen{1: s}}
+	m := Manager{task: s.round.task, screens: map[int64]*snipScreen{1: s}}
 	m.PinSelection()
 	tt.Press(80, 100)
 	tt.Move(500, 350)
@@ -261,8 +262,8 @@ func TestPinSelectionShortcut(t *testing.T) {
 
 // A quick selection can finish before the display snapshot arrives.
 func TestPinPendingSelection(t *testing.T) {
-	s, tt, frame, out := waitingScreen(t)
-	m := Manager{task: s.round.task, edit: true, screens: map[int64]*snipScreen{1: s}}
+	s, tt, frame, out := waitingScreen(t, true)
+	m := Manager{task: s.round.task, screens: map[int64]*snipScreen{1: s}}
 	tt.Press(80, 100)
 	tt.Move(500, 350)
 	tt.Release(500, 350)
@@ -270,7 +271,7 @@ func TestPinPendingSelection(t *testing.T) {
 	if len(*out) != 0 {
 		t.Fatal("submitted without snapshot pixels")
 	}
-	s.attachFrame(frame, true, style{})
+	s.attachFrame(frame)
 	if len(*out) != 1 || (*out)[0] == nil || *(*out)[0] != (Rect{80, 100, 420, 250}) || s.round.editor.action != "pin" {
 		t.Fatal(*out, s.round.editor.action)
 	}
@@ -303,5 +304,92 @@ func TestLoupeCornerSample(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// A filter left across a resized crop used to average in pixels outside the export.
+func TestEffectsSampleOnlySelectedPixels(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 100, 100))
+	box := image.Rect(45, 20, 90, 80)
+	draw.Draw(img, img.Bounds(), image.White, image.Point{}, draw.Src)
+	draw.Draw(img, box, image.Black, image.Point{}, draw.Src)
+	for _, kind := range []tool{mosaic, blur} {
+		m := mark{kind: kind, points: []image.Point{{20, 30}, {80, 70}}, width: 4}
+		shot := Capture{Action: "copy", pixels: box, image: img, marks: []mark{m}}
+		got, err := shot.Crop(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pixel := got.At(1, 20); pixel != img.At(46, 40) {
+			t.Errorf("filter %d sampled white outside the black crop: %v", kind, pixel)
+		}
+	}
+}
+
+// Releasing an old filter job after a recrop must not replace the new preview.
+func TestRecropEffectPreview(t *testing.T) {
+	s, tt, _ := editScreen(t)
+	updates := make(chan func(), 2)
+	s.update = func(fn func()) { updates <- fn }
+	t.Cleanup(s.clearRound)
+	nextUpdate := func() func() {
+		t.Helper()
+		select {
+		case fn := <-updates:
+			return fn
+		case <-time.After(5 * time.Second):
+			t.Fatal("missing preview update")
+			return nil
+		}
+	}
+	tt.Key(ui.Super, ui.KeyA)
+	if err := tt.Click("马赛克"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Press(100, 100)
+	tt.Move(350, 300)
+	tt.Release(350, 300)
+	old := nextUpdate()
+	if err := tt.Click("选择"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Press(0, 200)
+	tt.Move(200, 200)
+	tt.Release(200, 200)
+	nextUpdate()()
+	old()
+	tt.Frame()
+	got := tt.Image().RGBAAt(240, 200)
+	e := s.round.editor
+	shot := Capture{Action: "copy", pixels: e.box, image: s.round.frame.image, marks: e.marks}
+	export, err := shot.Crop(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != export.At(60, 300) || got != s.round.frame.image.At(360, 300) {
+		t.Fatalf("preview %v, exported %v", got, export.At(60, 300))
+	}
+}
+
+// Nudging a mark against the crop edge used to consume the next undo.
+func TestBlockedNudgePreservesUndo(t *testing.T) {
+	s, tt, _ := editScreen(t)
+	tt.Command("selectAll")
+	if err := tt.Click("直线"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Press(0, 100)
+	tt.Release(300, 100)
+	if err := tt.Click("选择"); err != nil {
+		t.Fatal(err)
+	}
+	tt.ClickAt(120, 100)
+	if s.round.editor.selected != 0 {
+		t.Fatal("line was not selected")
+	}
+	tt.Key(0, ui.KeyLeft)
+	tt.Command("undo")
+	if len(s.round.editor.marks) != 0 {
+		t.Fatal("blocked nudge added a redundant undo step")
 	}
 }

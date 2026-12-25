@@ -7,12 +7,14 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func waitingScreen(t *testing.T) (*snipScreen, *ui.Tester, *snapshotFrame, *[]*Rect) {
+func waitingScreen(t *testing.T, edit bool) (*snipScreen, *ui.Tester, *snapshotFrame, *[]*Rect) {
 	t.Helper()
 	s, _, out := editScreen(t)
 	frame := s.round.frame
 	s.round.frame = nil
-	s.round.editor = nil
+	if !edit {
+		s.round.editor = nil
+	}
 	s.round.pending = &pendingGesture{}
 	return s, ui.NewTester(s.view, 800, 600), frame, out
 }
@@ -26,7 +28,7 @@ func TestPendingDragBeforeSnapshot(t *testing.T) {
 		{"editor", true, true}, {"in flight", false, true}, {"OCR", true, false}, {"OCR in flight", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s, tt, frame, out := waitingScreen(t)
+			s, tt, frame, out := waitingScreen(t, tc.edit)
 			if tt.Image().RGBAAt(15, 30).A == 0 {
 				t.Fatal("no mask while capture is blocked")
 			}
@@ -38,7 +40,7 @@ func TestPendingDragBeforeSnapshot(t *testing.T) {
 			if len(*out) != 0 {
 				t.Fatal("submitted before pixels arrived")
 			}
-			s.attachFrame(frame, tc.edit, style{})
+			s.attachFrame(frame)
 			tt.Frame()
 			if !tc.release {
 				tt.Release(190, 240)
@@ -57,7 +59,7 @@ func TestPendingDragBeforeSnapshot(t *testing.T) {
 }
 
 func TestPendingCancel(t *testing.T) {
-	s, tt, _, out := waitingScreen(t)
+	s, tt, _, out := waitingScreen(t, true)
 	tt.Press(50, 80)
 	tt.Move(150, 200)
 	tt.Key(0, ui.KeyEscape)
@@ -88,5 +90,43 @@ func TestToolbarStyleSelection(t *testing.T) {
 	e := s.round.editor
 	if len(e.marks) != 1 || e.marks[0].ink != ui.Hex(inks[2]) || e.marks[0].width != e.scale(widths[2]) {
 		t.Fatal(e.marks)
+	}
+}
+
+// A single pending key slot lost Select All as soon as the user chose an output.
+func TestPendingFullDisplayOutput(t *testing.T) {
+	for _, action := range []string{"copy", "save", "pin"} {
+		t.Run(action, func(t *testing.T) {
+			s, tt, frame, out := waitingScreen(t, true)
+			switch action {
+			case "copy":
+				tt.Command("selectAll")
+				tt.Command("copy")
+			case "save":
+				tt.Key(ui.Ctrl, ui.KeyA)
+				tt.Key(ui.Ctrl, ui.KeyS)
+			case "pin":
+				tt.Key(ui.Super, ui.KeyA)
+				m := Manager{task: s.round.task, screens: map[int64]*snipScreen{1: s}}
+				m.PinSelection()
+			}
+			s.attachFrame(frame)
+			if len(*out) != 1 || (*out)[0] == nil || *(*out)[0] != (Rect{0, 0, 800, 600}) || s.round.editor.action != action {
+				t.Fatalf("pending %s: %v, action %q", action, *out, s.round.editor.action)
+			}
+		})
+	}
+}
+
+// Editor shortcuts on a pending direct OCR capture must never block the drag.
+func TestPendingOCRIgnoresEditorCommands(t *testing.T) {
+	s, tt, frame, out := waitingScreen(t, false)
+	tt.Command("selectAll")
+	tt.Command("copy")
+	tt.Press(70, 80)
+	tt.Release(270, 200)
+	s.attachFrame(frame)
+	if len(*out) != 1 || (*out)[0] == nil || *(*out)[0] != (Rect{70, 80, 200, 120}) {
+		t.Fatalf("lost direct OCR crop: %v", *out)
 	}
 }

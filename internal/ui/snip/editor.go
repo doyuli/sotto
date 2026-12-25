@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"image"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -50,8 +51,11 @@ type editor struct {
 	revision                     int
 }
 
-func newEditor(f *snapshotFrame) *editor {
-	return &editor{limits: f.image.Bounds(), selected: -1}
+func (e *editor) project(r *snipRound) ui.Rect {
+	e.limits = r.frame.image.Bounds()
+	area := r.frame.inContent(r.content)
+	e.view = projection{area.X, area.Y, area.W / float32(e.limits.Dx()), area.H / float32(e.limits.Dy())}
+	return area
 }
 
 func (e *editor) scale(dip int) int { return max(1, int(math.Round(float64(float32(dip)/e.view.sx)))) }
@@ -163,10 +167,10 @@ func (e *editor) move(q image.Point, shift bool) {
 	case resizing:
 		adjust := func(lo, hi, edge, delta int) (int, int) {
 			if edge < 0 {
-				lo = max(0, min(hi-e.scale(8), lo+delta))
+				lo = max(0, min(hi-e.scale(minSnipSide), lo+delta))
 			}
 			if edge > 0 {
-				hi = max(lo+e.scale(8), hi+delta)
+				hi = max(lo+e.scale(minSnipSide), hi+delta)
 			}
 			return lo, hi
 		}
@@ -291,6 +295,41 @@ func (s *snipScreen) complete(r *snipRound, action string) {
 	s.submit(r, rect)
 }
 
+// Native edit commands and physical shortcuts must agree, including while
+// the snapshot is still pending.
+func editorCommand(ev ui.InputEvent) string {
+	if ev.Kind == ui.InputCommand {
+		return ev.Text
+	}
+	switch ev.Key {
+	case ui.KeyEnter:
+		return "copy"
+	case ui.KeyC:
+		if ev.Mods == 0 {
+			return "color"
+		}
+	case ui.KeyDelete, ui.KeyBackspace:
+		return "delete"
+	}
+	if ev.Mods&(ui.Ctrl|ui.Super) == 0 {
+		return ""
+	}
+	switch ev.Key {
+	case ui.KeyA:
+		return "selectAll"
+	case ui.KeyC:
+		return "copy"
+	case ui.KeyS:
+		return "save"
+	case ui.KeyZ, ui.KeyY:
+		if ev.Key == ui.KeyY || ev.Mods&ui.Shift != 0 {
+			return "redo"
+		}
+		return "undo"
+	}
+	return ""
+}
+
 func (s *snipScreen) editInput(r *snipRound, ev ui.InputEvent) bool {
 	if s.round != r || !r.task.Valid() || r.selection.submitted {
 		return false
@@ -336,30 +375,11 @@ func (s *snipScreen) editInput(r *snipRound, ev ui.InputEvent) bool {
 			}
 			e.move(q, ev.Mods&ui.Shift != 0)
 			if ev.Kind == ui.InputPointerUp && ev.Button == 0 {
-				mode := e.drag
 				e.release(ev.Canceled)
-				if mode == movingMark || mode == drawing {
-					s.refreshEffects(r)
-				}
+				s.refreshEffects(r)
 			}
 		} else if e.box.Empty() {
 			e.snap(r)
-		}
-		return true
-	case ui.InputCommand:
-		if e.drag != idle {
-			return false
-		}
-		switch ev.Text {
-		case "selectAll":
-			e.selectDisplay()
-		case "copy":
-			s.complete(r, "copy")
-		case "undo", "redo":
-			e.history(ev.Text == "redo")
-			s.refreshEffects(r)
-		default:
-			return false
 		}
 		return true
 	case ui.InputKeyUp:
@@ -367,7 +387,7 @@ func (s *snipScreen) editInput(r *snipRound, ev ui.InputEvent) bool {
 			e.hideTools = false
 			return true
 		}
-	case ui.InputKeyDown:
+	case ui.InputKeyDown, ui.InputCommand:
 		if ev.Key == ui.KeySpace && ev.Mods == 0 && !e.box.Empty() {
 			e.hideTools = true
 			return true
@@ -391,45 +411,37 @@ func (s *snipScreen) editInput(r *snipRound, ev ui.InputEvent) bool {
 			} else if ev.Mods&ui.Shift != 0 {
 				b := e.box
 				b.Max = b.Max.Add(direction)
-				if b.In(e.limits) && b.Dx() >= e.scale(8) && b.Dy() >= e.scale(8) {
+				if b.In(e.limits) && b.Dx() >= e.scale(minSnipSide) && b.Dy() >= e.scale(minSnipSide) {
 					e.box = b
 				}
 			} else if e.selected >= 0 {
 				m := e.marks[e.selected]
+				delta := boundedDelta(m.bounds(), e.box, direction)
+				if delta == (image.Point{}) {
+					return true
+				}
 				e.record(e.marks)
-				e.marks[e.selected] = m.moved(boundedDelta(m.bounds(), e.box, direction))
-				s.refreshEffects(r)
+				e.marks[e.selected] = m.moved(delta)
 			} else {
 				e.box = e.box.Add(boundedDelta(e.box, e.limits, direction))
 			}
+			s.refreshEffects(r)
 			return true
 		}
-		switch ev.Key {
-		case ui.KeyA:
-			if ev.Mods&(ui.Ctrl|ui.Super) == 0 {
-				return false
-			}
+		switch action := editorCommand(ev); action {
+		case "selectAll":
 			e.selectDisplay()
-		case ui.KeyC:
-			if ev.Mods == 0 && e.hasCursor {
-				s.complete(r, "color")
-			} else {
-				s.complete(r, "copy")
-			}
-		case ui.KeyEnter:
-			s.complete(r, "copy")
-		case ui.KeyS:
-			if ev.Mods&(ui.Ctrl|ui.Super) == 0 {
-				return false
-			}
-			s.complete(r, "save")
-		case ui.KeyZ, ui.KeyY:
-			if ev.Mods&(ui.Ctrl|ui.Super) == 0 {
-				return false
-			}
-			e.history(ev.Key == ui.KeyY || ev.Mods&ui.Shift != 0)
 			s.refreshEffects(r)
-		case ui.KeyDelete, ui.KeyBackspace:
+		case "color":
+			if e.hasCursor {
+				s.complete(r, action)
+			}
+		case "copy", "save":
+			s.complete(r, action)
+		case "undo", "redo":
+			e.history(action == "redo")
+			s.refreshEffects(r)
+		case "delete":
 			if e.selected >= 0 {
 				e.record(e.marks)
 				e.marks = slices.Delete(e.marks, e.selected, e.selected+1)
@@ -444,34 +456,21 @@ func (s *snipScreen) editInput(r *snipRound, ev ui.InputEvent) bool {
 	return false
 }
 
-type effectKey struct {
-	box   image.Rectangle
-	kind  tool
-	width int
-}
-
-func (m mark) key() effectKey { return effectKey{m.bounds(), m.kind, m.width} }
-
 // Use a separate cache for the live preview. History retains only geometry,
 // and an obsolete worker cannot publish into a later selection.
 func (s *snipScreen) refreshEffects(r *snipRound) {
 	e := r.editor
+	next, pending := planEffects(e.marks, e.box, e.filters)
+	// An unrelated edit must not restart an in-flight filter.
+	if maps.Equal(next, e.filters) {
+		return
+	}
 	if e.cancelFilter != nil {
 		e.cancelFilter()
+		e.cancelFilter = nil
 	}
 	e.revision++
 	revision := e.revision
-	next := map[effectKey]*ui.Bitmap{}
-	var pending []mark
-	for _, m := range e.marks {
-		if m.effect() {
-			if b := e.filters[m.key()]; b != nil {
-				next[m.key()] = b
-			} else {
-				pending = append(pending, m)
-			}
-		}
-	}
 	e.filters = next
 	if len(pending) == 0 {
 		return
@@ -481,18 +480,13 @@ func (s *snipScreen) refreshEffects(r *snipRound) {
 	e.cancelFilter = cancel
 	go func() {
 		defer cancel()
-		result := map[effectKey]*ui.Bitmap{}
-		for _, m := range pending {
-			result[m.key()] = m.filter(ctx, src)
-			if ctx.Err() != nil {
-				return
-			}
+		result, err := renderEffects(ctx, src, pending)
+		if err != nil {
+			return
 		}
-		s.win.Update(func() {
+		s.update(func() {
 			if s.round == r && revision == e.revision {
-				for k, v := range result {
-					e.filters[k] = v
-				}
+				maps.Copy(e.filters, result)
 			}
 		})
 	}()

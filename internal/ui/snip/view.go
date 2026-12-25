@@ -21,6 +21,7 @@ type snipRound struct {
 
 type snipScreen struct {
 	win       *mygo.Window
+	update    func(func())
 	round     *snipRound
 	dragReady func(Task)
 	submit    func(*snipRound, *Rect)

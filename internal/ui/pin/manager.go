@@ -177,10 +177,11 @@ func (p *panel) view(c *ui.Context) {
 // Anchor the zoom at the pointer and preserve the source aspect ratio even
 // after many small trackpad deltas.
 func zoom(b mygo.Rectangle, size image.Point, x, y float32, factor float64) mygo.Rectangle {
-	old := float64(b.Width) / float64(size.X)
-	long := float64(max(size.X, size.Y))
-	// Keep a usable drag target even for a very large wheel delta.
-	scale := max(min(old, 72/long), min(8192/long, old*factor))
+	// Use the longer axis throughout. A rounded short side on a portrait
+	// image can be off by several percent before the first wheel event.
+	current := float64(max(b.Width, b.Height))
+	length := max(min(current, 72), min(8192, current*factor))
+	scale := length / float64(max(size.X, size.Y))
 	w, h := max(1, int(math.Round(float64(size.X)*scale))), max(1, int(math.Round(float64(size.Y)*scale)))
 	return anchoredSize(b, x, y, w, h)
 }
@@ -211,9 +212,10 @@ func (p *panel) adjustZoom(x, y float32, factor float64, at time.Time) {
 		p.scaleRemainder = 0
 	} else {
 		// Preserve subpixel trackpad movement until the panel can move by a DIP.
-		desired := float64(b.Width)*factor + p.scaleRemainder
-		next = zoom(b, p.img.Bounds().Size(), x, y, desired/float64(b.Width))
-		p.scaleRemainder = desired - float64(next.Width)
+		current := float64(max(b.Width, b.Height))
+		desired := current*factor + p.scaleRemainder
+		next = zoom(b, p.img.Bounds().Size(), x, y, desired/current)
+		p.scaleRemainder = desired - float64(max(next.Width, next.Height))
 		if math.Abs(p.scaleRemainder) > .5 {
 			p.scaleRemainder = 0
 		}
@@ -221,7 +223,7 @@ func (p *panel) adjustZoom(x, y float32, factor float64, at time.Time) {
 	if b != next {
 		p.win.SetBounds(next)
 	}
-	p.showValue(float64(next.Width)/float64(p.initial.X), at)
+	p.showValue(float64(max(next.Width, next.Height))/float64(max(p.initial.X, p.initial.Y)), at)
 }
 
 func (p *panel) resetZoom() {

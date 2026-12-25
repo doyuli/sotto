@@ -11,6 +11,8 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+const arrowHeadLength = 5 // multiple of the stroke width
+
 type tool int
 
 const (
@@ -89,22 +91,75 @@ func (v projection) rect(b image.Rectangle) ui.Rect {
 	return ui.Rect{X: x, Y: y, W: float32(b.Dx()) * v.sx, H: float32(b.Dy()) * v.sy}
 }
 
-func (m mark) paint(p *ui.Painter, v projection, filter *ui.Bitmap) {
-	r := v.rect(m.bounds())
-	x, y := v.point(m.points[0])
-	w := float32(m.width) * v.sx
-	switch m.kind {
-	case mosaic, blur:
-		if filter != nil {
+type effectKey struct {
+	box   image.Rectangle
+	kind  tool
+	width int
+}
+
+// Use the same clipped area for sampling and placement in preview and export.
+func (m mark) key(box image.Rectangle) effectKey {
+	return effectKey{m.bounds().Intersect(box), m.kind, m.width}
+}
+
+// Nil entries reserve a preview slot while its worker is running. Export
+// uses a fresh cache so it never shares renderer-owned bitmaps with the UI.
+func planEffects(marks []mark, box image.Rectangle, cached map[effectKey]*ui.Bitmap) (map[effectKey]*ui.Bitmap, []effectKey) {
+	var next map[effectKey]*ui.Bitmap
+	var pending []effectKey
+	for _, m := range marks {
+		if !m.effect() {
+			continue
+		}
+		key := m.key(box)
+		if _, seen := next[key]; seen || key.box.Empty() {
+			continue
+		}
+		if next == nil {
+			next = make(map[effectKey]*ui.Bitmap)
+		}
+		next[key] = cached[key]
+		if next[key] == nil {
+			pending = append(pending, key)
+		}
+	}
+	return next, pending
+}
+
+func renderEffects(ctx context.Context, src image.Image, pending []effectKey) (map[effectKey]*ui.Bitmap, error) {
+	result := make(map[effectKey]*ui.Bitmap, len(pending))
+	for _, key := range pending {
+		result[key] = key.filter(ctx, src)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
+}
+
+func (m mark) paint(p *ui.Painter, v projection, box image.Rectangle, filters map[effectKey]*ui.Bitmap) {
+	if m.effect() {
+		key := m.key(box)
+		if key.box.Empty() {
+			return
+		}
+		r := v.rect(key.box)
+		if filter := filters[key]; filter != nil {
 			p.ImageRegion(filter, ui.Rect{}, r, ui.ImageOptions{})
 		} else {
 			p.Fill(r, ui.Hex("#64748b"), 0)
 		}
+		return
+	}
+	x, y := v.point(m.points[0])
+	w := float32(m.width) * v.sx
+	switch m.kind {
 	case rectangle:
-		p.Stroke(r, m.ink, 0, w)
+		p.Stroke(v.rect(m.bounds()), m.ink, 0, w)
 	case textTool:
 		p.Text(x, y, m.text, w, m.ink)
 	case ellipse:
+		r := v.rect(m.bounds())
 		var path ui.Path
 		a, b := r.W/2, r.H/2
 		cx, cy := r.X+a, r.Y+b
@@ -124,7 +179,7 @@ func (m mark) paint(p *ui.Painter, v projection, filter *ui.Bitmap) {
 		if m.kind == arrow {
 			u, z := v.point(m.points[1])
 			theta := math.Atan2(float64(z-y), float64(u-x))
-			size := min(float64(w*5), math.Hypot(float64(z-y), float64(u-x))*.6)
+			size := min(float64(w*arrowHeadLength), math.Hypot(float64(z-y), float64(u-x))*.6)
 			for _, angle := range []float64{theta - .53, theta + .53} {
 				path.MoveTo(u, z).LineTo(u-float32(size*math.Cos(angle)), z-float32(size*math.Sin(angle)))
 			}
@@ -135,8 +190,8 @@ func (m mark) paint(p *ui.Painter, v projection, filter *ui.Bitmap) {
 
 // Average each tile before magnifying it. Mosaic keeps hard edges, blur
 // uses smaller tiles with interpolated edges and a second smoothing pass.
-func (m mark) filter(ctx context.Context, src image.Image) *ui.Bitmap {
-	r := m.bounds().Intersect(src.Bounds())
+func (m effectKey) filter(ctx context.Context, src image.Image) *ui.Bitmap {
+	r := m.box.Intersect(src.Bounds())
 	if r.Empty() {
 		return nil
 	}
@@ -172,6 +227,9 @@ func (m mark) filter(ctx context.Context, src image.Image) *ui.Bitmap {
 	}
 	soft := image.NewRGBA(img.Rect)
 	for y := 0; y < img.Rect.Dy(); y++ {
+		if ctx.Err() != nil {
+			return nil
+		}
 		for x := 0; x < img.Rect.Dx(); x++ {
 			var a, b, c, n int
 			area := image.Rect(x-1, y-1, x+2, y+2).Intersect(img.Rect)
@@ -190,30 +248,52 @@ func (m mark) filter(ctx context.Context, src image.Image) *ui.Bitmap {
 	return ui.NewBitmap(soft)
 }
 
+// Text hit bounds are approximate. Keep the full surface for glyph
+// overhangs, but limit shape-only exports to the painted pixels.
+func (m mark) paintBounds(box image.Rectangle) image.Rectangle {
+	if m.kind == textTool {
+		return box
+	}
+	if m.effect() {
+		return m.bounds().Intersect(box)
+	}
+	padding := m.width + 1
+	if m.kind == arrow {
+		padding += m.width * arrowHeadLength
+	}
+	return m.bounds().Inset(-padding).Intersect(box)
+}
+
 // Render only the annotation layer. The underlying pixels are never
 // resampled, and neither handles nor editor chrome can enter the output.
 func renderMarks(ctx context.Context, crop *image.RGBA, src image.Image, box image.Rectangle, marks []mark) (image.Image, error) {
-	filters := make([]*ui.Bitmap, len(marks))
-	for i, m := range marks {
-		if m.effect() {
-			filters[i] = m.filter(ctx, src)
-		}
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-	}
-	v := projection{-float32(box.Min.X), -float32(box.Min.Y), 1, 1}
-	overlay := ui.Render(func(c *ui.Context) {
-		c.Root().Background(ui.Transparent)
-		ui.Box(c).Fill().Draw(func(p *ui.Painter, _ ui.Rect) {
-			for i, m := range marks {
-				m.paint(p, v, filters[i])
-			}
-		})
-	}, box.Dx(), box.Dy(), 1)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	draw.Draw(crop, crop.Rect, overlay, image.Point{}, draw.Over)
+	_, pending := planEffects(marks, box, nil)
+	filters, err := renderEffects(ctx, src, pending)
+	if err != nil {
+		return nil, err
+	}
+	var layer image.Rectangle
+	for _, m := range marks {
+		layer = layer.Union(m.paintBounds(box))
+	}
+	if layer.Empty() {
+		return crop, nil
+	}
+	v := projection{-float32(layer.Min.X), -float32(layer.Min.Y), 1, 1}
+	overlay := ui.Render(func(c *ui.Context) {
+		c.Root().Background(ui.Transparent)
+		ui.Box(c).Fill().Draw(func(p *ui.Painter, _ ui.Rect) {
+			for _, m := range marks {
+				m.paint(p, v, box, filters)
+			}
+		})
+	}, layer.Dx(), layer.Dy(), 1)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	draw.Draw(crop, layer.Sub(box.Min), overlay, image.Point{}, draw.Over)
 	return crop, nil
 }

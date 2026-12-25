@@ -13,8 +13,7 @@ func (s *snipScreen) editorView(c *ui.Context, r *snipRound) {
 	e := r.editor
 	w, h := c.Size()
 	dark := c.Theme().Dark
-	area := r.frame.inContent(r.content)
-	e.view = projection{area.X, area.Y, area.W / float32(e.limits.Dx()), area.H / float32(e.limits.Dy())}
+	area := e.project(r)
 	ui.Box(c.Key(r.task.ID())).Fill().Cursor(e.pointer()).Focusable().AutoFocus().Bind(&e.canvas).Label("截图编辑").
 		HandleInput(func(ev ui.InputEvent) bool { return s.editInput(r, ev) }).
 		Draw(func(p *ui.Painter, b ui.Rect) {
@@ -55,7 +54,7 @@ func (e *editor) paint(p *ui.Painter, b ui.Rect, f *snapshotFrame, dark bool) {
 					if e.typing && i == e.selected {
 						continue
 					}
-					m.paint(p, e.view, e.filters[m.key()])
+					m.paint(p, e.view, e.box, e.filters)
 					if i == e.selected && !e.hideTools {
 						bounds := m.bounds().Inset(-e.scale(5))
 						drawMarkSelection(p, e.view.rect(bounds))

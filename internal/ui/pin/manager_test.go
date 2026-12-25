@@ -190,3 +190,19 @@ func TestPinZoomWithShadow(t *testing.T) {
 		t.Fatalf("zoom at image origin moved the pin: %v", w.bounds)
 	}
 }
+
+// Basing each zoom on a rounded width made narrow portrait pins jump in height.
+func TestPortraitPinZoom(t *testing.T) {
+	w := &testPanel{bounds: mygo.Rectangle{X: -80, Y: 35, Width: 9, Height: 500}}
+	img := image.NewRGBA(image.Rect(0, 0, 17, 1000))
+	p := &panel{win: w, img: img, bitmap: ui.NewBitmap(img)}
+	tt := ui.NewTester(p.view, 9+2*shadowMargin, 500+2*shadowMargin)
+	tt.Key(0, ui.KeyEqual)
+	if w.bounds.Height != 600 || w.bounds.Width != 10 || w.bounds.Y != -15 || p.feedback != "120%" {
+		t.Fatalf("zoom in: %v, %s", w.bounds, p.feedback)
+	}
+	tt.Key(0, ui.KeyMinus)
+	if w.bounds.Height != 500 || w.bounds.Width != 9 || w.bounds.Y != 35 {
+		t.Fatalf("zoom out: %v", w.bounds)
+	}
+}

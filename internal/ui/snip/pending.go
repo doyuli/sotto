@@ -2,14 +2,16 @@ package snip
 
 import (
 	"github.com/egoist/mygo/ui"
+
 	"sotto/internal/design"
 )
 
 // Retain only the endpoints, even when the native capture takes seconds.
 // They stay in overlay DIPs until the actual snapshot scale is known.
 type pendingGesture struct {
-	down, move, up, command *ui.InputEvent
-	pin                     bool
+	down, move, up *ui.InputEvent
+	selectAll      bool
+	output         string
 }
 
 func (s *snipScreen) pendingView(c *ui.Context, r *snipRound) {
@@ -25,6 +27,10 @@ func (s *snipScreen) pendingView(c *ui.Context, r *snipRound) {
 			g := r.pending
 			if ev.Kind == ui.InputKeyDown && ev.Key == ui.KeyEscape || ev.Kind == ui.InputPointerDown && ev.Button == 1 {
 				s.submit(r, nil)
+				return true
+			}
+			// Once an output has been requested, only cancellation can supersede it.
+			if g.output != "" {
 				return true
 			}
 			switch ev.Kind {
@@ -51,11 +57,24 @@ func (s *snipScreen) pendingView(c *ui.Context, r *snipRound) {
 				}
 				g.up = &ev
 				r.selection.move(ev.X, ev.Y)
-			case ui.InputKeyDown:
-				if ev.Key != ui.KeyA && ev.Key != ui.KeyEnter && ev.Key != ui.KeyC && ev.Key != ui.KeyS {
+			case ui.InputKeyDown, ui.InputCommand:
+				if r.editor == nil || g.down != nil && g.up == nil {
 					return false
 				}
-				g.command = &ev
+				switch action := editorCommand(ev); action {
+				case "selectAll":
+					g.selectAll = true
+				case "color":
+					if g.move != nil || g.up != nil {
+						g.output = action
+					}
+				case "copy", "save":
+					if g.selectAll || g.up != nil {
+						g.output = action
+					}
+				default:
+					return false
+				}
 			default:
 				return false
 			}
@@ -80,28 +99,30 @@ func (s *snipScreen) readyInput(r *snipRound, ev ui.InputEvent) bool {
 	return s.input(r, ev)
 }
 
-func (s *snipScreen) attachFrame(f *snapshotFrame, edit bool, style style) {
+func (s *snipScreen) attachFrame(f *snapshotFrame) {
 	r := s.round
 	g := r.pending
 	r.frame = f
 	r.pending = nil
 	r.selection.dragging = false
-	if edit {
-		e := newEditor(f)
-		e.style = style
-		area := f.inContent(r.content)
-		e.view = projection{area.X, area.Y, area.W / float32(e.limits.Dx()), area.H / float32(e.limits.Dy())}
-		r.editor = e
+	if r.editor != nil {
+		r.editor.project(r)
 	}
 	if g == nil {
 		return
 	}
-	for _, ev := range []*ui.InputEvent{g.down, g.move, g.up, g.command} {
+	for _, ev := range []*ui.InputEvent{g.down, g.move, g.up} {
 		if ev != nil && s.round == r && !r.selection.submitted {
 			s.readyInput(r, *ev)
 		}
 	}
-	if edit && g.pin && s.round == r {
-		s.complete(r, "pin")
+	if r.editor == nil || s.round != r || r.selection.submitted {
+		return
+	}
+	if g.selectAll {
+		r.editor.selectDisplay()
+	}
+	if g.output != "" {
+		s.complete(r, g.output)
 	}
 }
