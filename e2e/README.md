@@ -10,6 +10,13 @@ For subsystem architectures and platform integration details, see [Windows Archi
 
 Tester does not create native windows; symbol loading does not prove actual selection capture or screen capture. Cross-compilation is not platform test execution. Default tests do not synthesize input, modify the general pasteboard, or capture the actual screen.
 
+## Screenshot editor and pins
+
+1. On each desktop, start **截图** from the tray and from an assigned shortcut. Hover over overlapping windows and check that the frontmost visible window wins. Check transparent overlays, narrow cross-display slivers and the bare desktop. Click to select a window, then reselect by dragging. Check resize handles, one-pixel nudging and color sampling at each display edge, including mixed scales and negative origins.
+2. Draw shapes, arrows, Chinese text, freehand strokes, mosaic and blur. Repeat the screenshot shortcut during capture and after drawing. Verify the selection and marks survive, then cancel and immediately start a new capture. Move and delete a mark, undo and redo. Paste into another app and compare with the saved PNG at original resolution. Verify no handles or toolbar appear. Cancel a save and check that existing files stay intact.
+3. Copy a distinct image to the clipboard. Select and annotate a crop, press the Pin shortcut and verify the annotated crop appears at its original position. Press Pin again outside capture and verify the clipboard image appears. Drag, zoom and adjust opacity. Check that **关闭鼠标穿透** appears in the tray only after enabling click-through. Enable it on both pins, restore both via the tray and verify the command disappears. Start and cancel another screenshot, confirm both pins disappear and return without focus changes, then quit with both open.
+4. Check that ordinary screenshots never contact an OCR provider. Test explicit OCR and translation using a disposable sample. Repeat the original direct shortcuts in both translation modes. Cancel before capture completes and change displays mid-selection.
+
 ## Selection toolbar
 
 On each platform, use a disposable rich-text document and a read-only page.

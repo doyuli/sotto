@@ -103,7 +103,7 @@ func (v *View) renderHotkeys(c *ui.Context, p settingsPalette) {
 						ui.Text(c, hint).FillWidth().FontSize(12).LineHeight(1.6).TextColor(p.muted)
 					}
 					if recording {
-						ui.Text(c, "按住修饰键，再按主键，没有反应时可改用手动设置").FontSize(12).TextColor(p.muted)
+						ui.Text(c, "按下组合键或单独的功能键，如 F1").FontSize(12).TextColor(p.muted)
 					}
 					if editor == item.id {
 						v.renderHotkeyPicker(c, p, item, draft, saving)
@@ -120,7 +120,7 @@ func (v *View) renderHotkeys(c *ui.Context, p settingsPalette) {
 
 func (v *View) renderHotkeyPicker(c *ui.Context, p settingsPalette, item hotkeyItem, draft hotkey.Shortcut, busy bool) {
 	ui.Column(c).FillWidth().Padding(12).Gap(10).Radius(8).Background(p.field).Children(func() {
-		ui.Text(c, "选择修饰键和主键，无需同时按下组合键").FontSize(12).TextColor(p.muted)
+		ui.Text(c, "选择修饰键和主键，功能键可单独使用").FontSize(12).TextColor(p.muted)
 		ui.Row(c).Gap(6).Children(func() {
 			modifiers := []struct {
 				bit   hotkey.Modifiers
@@ -162,7 +162,7 @@ func (v *View) renderHotkeyPicker(c *ui.Context, p settingsPalette, item hotkeyI
 				v.hotkeyConflicts[item.id] = ""
 				v.mu.Unlock()
 			}).Label(item.label + "取消手动设置")
-			p.button(c, "保存", busy || draft.Mods == 0 || draft.Key == "", func() {
+			p.button(c, "保存", busy || draft.Key == "" || draft.Mods == 0 && !hotkey.FunctionKey(draft.Key), func() {
 				v.mu.Lock()
 				v.submitHotkeyLocked(item.id, v.hotkeyDraft.String())
 				v.mu.Unlock()

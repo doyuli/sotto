@@ -1,0 +1,332 @@
+// Package pin owns independent, nonactivating screenshot panels.
+package pin
+
+import (
+	"fmt"
+	"image"
+	"math"
+	"slices"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
+	"sotto/internal/platform"
+)
+
+type Manager struct {
+	panels    []*panel
+	suspended bool
+	Changed   func()
+	Export    func(image.Image, bool)
+}
+
+type panelWindow interface {
+	Bounds() mygo.Rectangle
+	SetBounds(mygo.Rectangle)
+	SetPosition(int, int)
+	SetOpacity(float64)
+	SetIgnoreMouseEvents(bool)
+	ShowInactive()
+	Hide()
+	Close()
+	Update(func())
+}
+
+// Keep drag and zoom in image coordinates. Only the native window includes
+// the transparent margin needed to paint the shadow.
+const shadowMargin = 16
+
+type pinWindow struct{ *mygo.Window }
+
+func shadowBounds(b mygo.Rectangle, margin int) mygo.Rectangle {
+	return mygo.Rectangle{X: b.X - margin, Y: b.Y - margin, Width: b.Width + 2*margin, Height: b.Height + 2*margin}
+}
+
+func (w pinWindow) Bounds() mygo.Rectangle {
+	return shadowBounds(w.Window.Bounds(), -shadowMargin)
+}
+
+func (w pinWindow) SetPosition(x, y int) {
+	w.Window.SetPosition(x-shadowMargin, y-shadowMargin)
+}
+
+func (w pinWindow) SetBounds(b mygo.Rectangle) {
+	w.Window.SetBounds(shadowBounds(b, shadowMargin))
+	w.SetInputRegion([]mygo.Rectangle{{X: shadowMargin, Y: shadowMargin, Width: b.Width, Height: b.Height}})
+}
+
+type panel struct {
+	cursor            func() mygo.Point
+	popup             func()
+	owner             *Manager
+	win               panelWindow
+	img               image.Image
+	bitmap            *ui.Bitmap
+	ready, pass, drag bool
+	origin, down      mygo.Point
+	opacity           float64
+	initial           image.Point
+	scaleRemainder    float64
+	feedback          string
+	until             time.Time
+}
+
+func (m *Manager) Show(img image.Image, bitmap *ui.Bitmap, b mygo.Rectangle) {
+	p := &panel{owner: m, img: img, bitmap: bitmap, opacity: 1, initial: image.Pt(b.Width, b.Height)}
+	frame := shadowBounds(b, shadowMargin)
+	w := mygo.NewWindow(mygo.WindowOptions{
+		Title: "Sotto 贴图", Content: ui.View(p.view), Hidden: true, Frameless: true,
+		Transparent: true, Panel: true, SkipTaskbar: true, AlwaysOnTop: true, DisableResize: true,
+		DisableMaximize: true, DisableFullScreen: true, DisableShadow: true,
+		X: frame.X, Y: frame.Y, Width: frame.Width, Height: frame.Height,
+	})
+	p.win = pinWindow{w}
+	p.cursor = mygo.Screen.CursorScreenPoint
+	p.popup = func() { p.menu(w) }
+	platform.ConfigureOverlayWindow(w)
+	w.SetVisibleOnAllWorkspaces(false)
+	p.win.SetBounds(b)
+	m.panels = append(m.panels, p)
+	w.OnReadyToShow(func() {
+		p.ready = true
+		if !m.suspended {
+			w.ShowInactive()
+		}
+	})
+	w.OnClosed(p.closed)
+}
+
+func (p *panel) closed() {
+	m := p.owner
+	m.panels = slices.DeleteFunc(m.panels, func(other *panel) bool { return other == p })
+	p.img = nil
+	p.bitmap = nil
+	if p.pass {
+		m.Changed()
+	}
+}
+
+func (m *Manager) RestoreMenuItem() *mygo.MenuItem {
+	for _, p := range m.panels {
+		if p.pass {
+			return &mygo.MenuItem{Label: "关闭鼠标穿透", Click: func(*mygo.MenuItem, *mygo.Window) { m.restore() }}
+		}
+	}
+	return nil
+}
+
+func (p *panel) passThrough() {
+	p.pass = true
+	p.win.SetIgnoreMouseEvents(true)
+	p.owner.Changed()
+}
+
+func (m *Manager) restore() {
+	for _, p := range m.panels {
+		if p.pass {
+			p.pass = false
+			p.win.SetIgnoreMouseEvents(false)
+		}
+	}
+	m.Changed()
+}
+
+func (m *Manager) Suspend() func() {
+	m.suspended = true
+	for _, p := range m.panels {
+		p.win.Hide()
+	}
+	return func() {
+		m.suspended = false
+		for _, p := range m.panels {
+			if p.ready {
+				p.win.ShowInactive()
+			}
+		}
+	}
+}
+
+func (p *panel) view(c *ui.Context) {
+	c.Root().Background(ui.Transparent)
+	cursor := ui.CursorGrab
+	if p.drag {
+		cursor = ui.CursorGrabbing
+	}
+	ui.Box(c).Fill().Focusable().AutoFocus().Cursor(cursor).Label("贴图").HandleInput(p.input).
+		Draw(func(painter *ui.Painter, r ui.Rect) {
+			r.X += shadowMargin
+			r.Y += shadowMargin
+			r.W -= 2 * shadowMargin
+			r.H -= 2 * shadowMargin
+			painter.Shadow(r, 0, 0, 2, 9, 0, ui.Hex("#10182832"))
+			painter.Shadow(r, 0, 0, 1, 3, 0, ui.Hex("#1018281f"))
+			painter.ImageRegion(p.bitmap, ui.Rect{}, r, ui.ImageOptions{})
+		})
+	if remaining := p.until.Sub(c.Now()); remaining > 0 {
+		c.After(remaining)
+		w, h := c.Size()
+		if w >= 58+2*shadowMargin && h >= 26+2*shadowMargin {
+			ui.Column(c.Key("feedback")).Absolute().Left(0).Top(0).Size(w, h).Center().IgnoreInput(true).Children(func() {
+				ui.Text(c, p.feedback).SingleLine().FontSize(12).TextColor(ui.Hex("#ffffff")).Background(ui.Hex("#142134df")).Padding(4, 7).Radius(6)
+			})
+		}
+	}
+}
+
+// Anchor the zoom at the pointer and preserve the source aspect ratio even
+// after many small trackpad deltas.
+func zoom(b mygo.Rectangle, size image.Point, x, y float32, factor float64) mygo.Rectangle {
+	old := float64(b.Width) / float64(size.X)
+	long := float64(max(size.X, size.Y))
+	// Keep a usable drag target even for a very large wheel delta.
+	scale := max(min(old, 72/long), min(8192/long, old*factor))
+	w, h := max(1, int(math.Round(float64(size.X)*scale))), max(1, int(math.Round(float64(size.Y)*scale)))
+	return anchoredSize(b, x, y, w, h)
+}
+
+func anchoredSize(b mygo.Rectangle, x, y float32, w, h int) mygo.Rectangle {
+	b.X += int(math.Round(float64(x) * (1 - float64(w)/float64(b.Width))))
+	b.Y += int(math.Round(float64(y) * (1 - float64(h)/float64(b.Height))))
+	b.Width, b.Height = w, h
+	return b
+}
+
+func (p *panel) showValue(n float64, at time.Time) {
+	p.feedback = fmt.Sprintf("%.0f%%", n*100)
+	p.until = at.Add(850 * time.Millisecond)
+}
+
+func (p *panel) adjustZoom(x, y float32, factor float64, at time.Time) {
+	b := p.win.Bounds()
+	if b.Width < 1 || b.Height < 1 {
+		return
+	}
+	if p.initial.X == 0 {
+		p.initial = image.Pt(b.Width, b.Height)
+	}
+	var next mygo.Rectangle
+	if factor == 0 {
+		next = anchoredSize(b, x, y, p.initial.X, p.initial.Y)
+		p.scaleRemainder = 0
+	} else {
+		// Preserve subpixel trackpad movement until the panel can move by a DIP.
+		desired := float64(b.Width)*factor + p.scaleRemainder
+		next = zoom(b, p.img.Bounds().Size(), x, y, desired/float64(b.Width))
+		p.scaleRemainder = desired - float64(next.Width)
+		if math.Abs(p.scaleRemainder) > .5 {
+			p.scaleRemainder = 0
+		}
+	}
+	if b != next {
+		p.win.SetBounds(next)
+	}
+	p.showValue(float64(next.Width)/float64(p.initial.X), at)
+}
+
+func (p *panel) resetZoom() {
+	b := p.win.Bounds()
+	p.adjustZoom(float32(b.Width)/2, float32(b.Height)/2, 0, time.Now())
+}
+
+func (p *panel) input(ev ui.InputEvent) bool {
+	if p.img == nil {
+		return false
+	}
+	w := p.win
+	switch ev.Kind {
+	case ui.InputPointerDown:
+		if ev.Button == 1 {
+			return true
+		}
+		if ev.Button != 0 {
+			return false
+		}
+		if ev.Clicks == 2 {
+			p.adjustZoom(ev.X-shadowMargin, ev.Y-shadowMargin, 0, ev.Time)
+			return true
+		}
+		b := w.Bounds()
+		p.drag = true
+		p.origin = mygo.Point{X: b.X, Y: b.Y}
+		p.down = p.cursor()
+		return true
+	case ui.InputPointerMove:
+		if !p.drag {
+			return false
+		}
+		q := p.cursor()
+		w.SetPosition(p.origin.X+q.X-p.down.X, p.origin.Y+q.Y-p.down.Y)
+		return true
+	case ui.InputPointerUp:
+		p.drag = false
+		if ev.Button == 1 && !ev.Canceled {
+			w.Update(p.popup)
+		}
+		return true
+	case ui.InputScroll, ui.InputZoom:
+		if ev.Kind == ui.InputScroll && ev.Mods&(ui.Ctrl|ui.Super) != 0 {
+			p.opacity = max(.15, min(1, p.opacity-float64(ev.DY)*.003))
+			w.SetOpacity(p.opacity)
+			p.showValue(p.opacity, ev.Time)
+		} else {
+			factor := math.Exp(-float64(ev.DY) * .004)
+			if ev.Kind == ui.InputZoom {
+				factor = float64(ev.Scale)
+			}
+			if factor > 0 {
+				p.adjustZoom(ev.X-shadowMargin, ev.Y-shadowMargin, factor, ev.Time)
+			}
+		}
+		return true
+	case ui.InputCommand:
+		if ev.Text == "copy" {
+			p.owner.Export(p.img, false)
+			return true
+		}
+	case ui.InputKeyDown:
+		if ev.Key == ui.Key0 || ev.Key == ui.KeyMinus || ev.Key == ui.KeyEqual {
+			b := w.Bounds()
+			factor := 0.
+			if ev.Key == ui.KeyMinus {
+				factor = 1 / 1.2
+			} else if ev.Key == ui.KeyEqual {
+				factor = 1.2
+			}
+			p.adjustZoom(float32(b.Width)/2, float32(b.Height)/2, factor, ev.Time)
+			return true
+		}
+		if ev.Key == ui.KeyEscape {
+			w.Update(w.Close)
+			return true
+		}
+		if ev.Mods&(ui.Super|ui.Ctrl) != 0 && (ev.Key == ui.KeyC || ev.Key == ui.KeyS) {
+			p.owner.Export(p.img, ev.Key == ui.KeyS)
+			return true
+		}
+	}
+	return false
+}
+
+func (p *panel) menu(w *mygo.Window) {
+	if p.img == nil {
+		return
+	}
+	item := func(label string, run func()) *mygo.MenuItem {
+		return &mygo.MenuItem{Label: label, Click: func(*mygo.MenuItem, *mygo.Window) {
+			if p.img != nil {
+				run()
+			}
+		}}
+	}
+	mygo.NewMenu([]*mygo.MenuItem{
+		item("复制图片", func() { p.owner.Export(p.img, false) }),
+		item("保存图片", func() { p.owner.Export(p.img, true) }),
+		mygo.Separator(),
+		item("恢复初始大小", p.resetZoom),
+		item("半透明", func() { p.opacity = .5; p.win.SetOpacity(.5) }),
+		item("恢复不透明", func() { p.opacity = 1; p.win.SetOpacity(1) }),
+		item("鼠标穿透（从托盘关闭）", p.passThrough),
+		mygo.Separator(), item("关闭贴图", p.win.Close),
+	}).Popup(w)
+}

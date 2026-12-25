@@ -3,9 +3,11 @@ package capture
 import (
 	"errors"
 	"fmt"
+	"image"
 	"math"
 
 	"sotto/internal/ocr/pipeline"
+	"sotto/internal/screencoords"
 )
 
 // ErrLimit identifies selections rejected before allocating screenshot storage.
@@ -38,6 +40,12 @@ func ValidateSelection(width, height int) error {
 	return err
 }
 
+// ValidateImage applies the snapshot budget independently of OCR limits.
+func ValidateImage(width, height int) error {
+	_, err := pixelBytes(0, 0, int64(width), int64(height), MaxSnapshotPixels)
+	return err
+}
+
 func UserMessage(err error) string {
 	if err == nil {
 		return ""
@@ -46,4 +54,18 @@ func UserMessage(err error) string {
 		return "截图范围过大，请缩小框选范围后重试"
 	}
 	return "截屏失败，请重新框选"
+}
+
+// A spanning window has a different logical scale on each monitor.
+// Clip in physical space before choosing the conversion.
+func appendWindowRects(out map[int64][]image.Rectangle, monitors map[int64]image.Rectangle, layout screencoords.Layout, bounds image.Rectangle) {
+	for id, monitor := range monitors {
+		part := bounds.Intersect(monitor)
+		if part.Empty() {
+			continue
+		}
+		if b, ok := layout.PixelsToDIP(float64(part.Min.X), float64(part.Min.Y), float64(part.Dx()), float64(part.Dy())); ok {
+			out[id] = append(out[id], image.Rect(b.X, b.Y, b.X+b.W, b.Y+b.H))
+		}
+	}
 }

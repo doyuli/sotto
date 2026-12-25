@@ -17,6 +17,7 @@ type snapshotFrame struct {
 	image   image.Image
 	bitmap  *ui.Bitmap
 	display mygo.Rectangle
+	windows []image.Rectangle
 }
 
 // inContent places the display snapshot in overlay-local logical coordinates.
@@ -40,8 +41,11 @@ func (f *snapshotFrame) pixels(content mygo.Rectangle, selection Rect) image.Rec
 	).Add(bounds.Min).Intersect(bounds)
 }
 
-// Capture retains only the selected display's pixels until OCR receives its crop.
+// Capture retains only the selected display's pixels until the output worker receives its crop.
 type Capture struct {
+	Action string
+	Color  string
+	marks  []mark
 	Task   Task
 	Region mygo.Rectangle // global logical bounds for placing the translation
 	OCR    *ocr.Screenshot
@@ -55,6 +59,12 @@ func (s *Manager) finish(win *mygo.Window, sessionID int64, rect *Rect) {
 		return
 	}
 	round := screen.round
+	if e := round.editor; e != nil && e.action == "color" && s.Done != nil {
+		shot := &Capture{Task: task, Action: "color", Color: e.colorAt(round.frame)}
+		s.Hide()
+		s.Done(shot)
+		return
+	}
 	region, valid := snipCaptureRegion(round.content, rect)
 	if !valid || s.Done == nil {
 		s.Hide()
@@ -65,12 +75,15 @@ func (s *Manager) finish(win *mygo.Window, sessionID int64, rect *Rect) {
 		Task: task, Region: region, OCR: s.ocr,
 		image: round.frame.image, pixels: round.frame.pixels(round.content, *rect),
 	}
+	if e := round.editor; e != nil {
+		shot.Action, shot.marks, shot.pixels = e.action, e.marks, e.box
+	}
 	s.ocr = nil
 	s.Hide()
 	s.Done(shot)
 }
 
-// Grab is called once by the OCR worker. Only the crop remains live afterwards.
+// Grab is called once by the output worker. Only the crop remains live afterwards.
 func (c *Capture) Grab() (image.Image, error) {
 	if !c.Task.Valid() {
 		c.image = nil
@@ -87,10 +100,17 @@ func (c *Capture) Crop(ctx context.Context) (image.Image, error) {
 		return nil, err
 	}
 	width, height := c.pixels.Dx(), c.pixels.Dy()
-	if err := capture.ValidateSelection(width, height); err != nil {
+	validate := capture.ValidateSelection
+	if c.Action != "" && c.Action != "ocr" && c.Action != "ocrText" {
+		validate = capture.ValidateImage
+	}
+	if err := validate(width, height); err != nil {
 		return nil, err
 	}
 	crop := image.NewRGBA(image.Rect(0, 0, width, height))
 	draw.Draw(crop, crop.Bounds(), source, c.pixels.Min, draw.Src)
+	if len(c.marks) > 0 {
+		return renderMarks(ctx, crop, source, c.pixels, c.marks)
+	}
 	return crop, nil
 }

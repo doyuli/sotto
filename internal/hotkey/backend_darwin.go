@@ -70,8 +70,7 @@ func (b *systemBackend) Register(value string, fn func()) error {
 }
 
 func (b *systemBackend) RegisterEscape(fn func()) (func(), error) {
-	// The temporary cancel key is separate from configurable entry shortcuts,
-	// which still require at least one modifier.
+	// The temporary cancel key is separate from configurable entry shortcuts.
 	if err := b.registerShortcut(Shortcut{Key: "Escape"}, fn); err != nil {
 		return nil, err
 	}

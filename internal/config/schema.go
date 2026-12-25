@@ -207,6 +207,8 @@ func uniqueServiceRows(data []byte) []json.RawMessage {
 type hotkeySettingsJSON struct {
 	Panel              *string `json:"panel"`
 	Ocr                *string `json:"ocr"`
+	Screenshot         *string `json:"screenshot"`
+	Pin                *string `json:"pin"`
 	OcrText            *string `json:"ocrText"`
 	Selection          *string `json:"selection"`
 	TranslateReplace   *string `json:"translateReplace"`
@@ -224,6 +226,8 @@ func (h HotkeySettings) jsonValues() hotkeySettingsJSON {
 	return hotkeySettingsJSON{
 		Panel:              encode(h.Panel),
 		Ocr:                encode(h.Ocr),
+		Screenshot:         encode(h.Screenshot),
+		Pin:                encode(h.Pin),
 		OcrText:            encode(h.OcrText),
 		Selection:          encode(h.Selection),
 		TranslateReplace:   encode(h.TranslateReplace),
@@ -257,6 +261,8 @@ func (stored hotkeySettingsJSON) bindings() HotkeySettings {
 	return HotkeySettings{
 		Panel:              decode(stored.Panel),
 		Ocr:                decode(stored.Ocr),
+		Screenshot:         decode(stored.Screenshot),
+		Pin:                decode(stored.Pin),
 		OcrText:            decode(stored.OcrText),
 		Selection:          decode(stored.Selection),
 		TranslateReplace:   decode(stored.TranslateReplace),

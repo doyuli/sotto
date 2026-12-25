@@ -146,3 +146,5 @@ func readWindowsCopy(ctx context.Context, key uint16, before uint32, watch *copy
 	}
 	return text, stamp, nil
 }
+
+func ClipboardVersion() int64 { return int64(clipboardSeq()) }

@@ -257,6 +257,7 @@ type HotkeySettings struct {
 	Panel              string
 	Ocr                string
 	OcrText            string
+	Screenshot, Pin    string
 	Selection          string
 	TranslateReplace   string
 	MinimalTranslation string
@@ -273,6 +274,10 @@ func (h *HotkeySettings) binding(id string) *string {
 		return &h.TranslateReplace
 	case "ocr":
 		return &h.Ocr
+	case "screenshot":
+		return &h.Screenshot
+	case "pin":
+		return &h.Pin
 	case "ocrText":
 		return &h.OcrText
 	case "minimalTranslation":

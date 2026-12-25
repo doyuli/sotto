@@ -3,8 +3,8 @@ package snip
 import (
 	"context"
 	"fmt"
-	"image"
 	"log"
+	"runtime"
 	"slices"
 	"time"
 
@@ -38,6 +38,8 @@ type Manager struct {
 	RegisterEscape func(func()) (func(), error)
 	SuspendResults func() func()
 	resumeResults  func()
+	style          style
+	edit           bool
 	ocr            *ocr.Screenshot
 }
 
@@ -45,6 +47,54 @@ type Manager struct {
 var snapshotAdmission = make(chan struct{}, 1)
 
 func (s *Manager) Show(task Task, engine *ocr.Screenshot) {
+	s.show(task, engine, false)
+}
+
+// PinSelection follows the toolbar path, including uncommitted text and
+// the original display coordinates. A lone crop can be on a non-key panel.
+func (s *Manager) PinSelection() {
+	if !s.edit || s.task == nil || !s.task.Valid() {
+		return
+	}
+	var target *snipScreen
+	var candidates int
+	for _, screen := range s.screens {
+		r := screen.round
+		if r == nil || r.task != s.task || r.selection.submitted {
+			continue
+		}
+		if r.pending != nil {
+			if r.pending.up == nil {
+				continue
+			}
+		} else if r.editor == nil || r.editor.drag != idle || r.editor.box.Empty() {
+			continue
+		}
+		target = screen
+		candidates++
+		// Never choose between multiple crops by map iteration order.
+		if screen.win != nil && screen.win.IsFocused() {
+			screen.pinSelection()
+			return
+		}
+	}
+	if candidates == 1 {
+		target.pinSelection()
+	}
+}
+
+func (target *snipScreen) pinSelection() {
+	r := target.round
+	if r.pending != nil {
+		r.pending.pin = true
+		return
+	}
+	target.complete(r, "pin")
+}
+
+func (s *Manager) ShowEditor(task Task) { s.show(task, nil, true) }
+
+func (s *Manager) show(task Task, engine *ocr.Screenshot, edit bool) {
 	s.Hide()
 	displays := mygo.Screen.Displays()
 	if len(displays) == 0 {
@@ -52,6 +102,7 @@ func (s *Manager) Show(task Task, engine *ocr.Screenshot) {
 		return
 	}
 	s.ocr = engine
+	s.edit = edit
 	s.beginSnapshot(task)
 	if s.SuspendResults != nil {
 		s.resumeResults = s.SuspendResults()
@@ -67,6 +118,11 @@ func (s *Manager) Show(task Task, engine *ocr.Screenshot) {
 		copy(ids[1:index+1], ids[:index])
 		ids[0] = cursorDisplay.ID
 	}
+	// ScreenCaptureKit can exclude our panels. GDI sees the composed desktop,
+	// so Windows builds the same panels hidden while the worker takes its snapshot.
+	if runtime.GOOS == "darwin" && !s.preparePanels(task, displays, cursorDisplay.ID, true) {
+		return
+	}
 	go func() {
 		ctx := task.Context()
 		select {
@@ -75,13 +131,37 @@ func (s *Manager) Show(task Task, engine *ocr.Screenshot) {
 		case <-ctx.Done():
 			return
 		}
-		frames, err := snapshotDisplays(ctx, displays, ids)
+		frames, err := snapshotDisplays(ctx, displays, ids, edit)
 		mygo.RunOnMain(func() {
 			if s.acceptSnapshot(task, source, platform.ScreenshotSource()) {
 				s.snapshotReady(task, displays, frames, err)
 			}
 		})
 	}()
+	if runtime.GOOS != "darwin" {
+		s.preparePanels(task, displays, cursorDisplay.ID, false)
+	}
+}
+
+func (s *Manager) preparePanels(task Task, displays []mygo.Display, preferred int64, show bool) bool {
+	s.screens = make(map[int64]*snipScreen, len(displays))
+	ordered := slices.Clone(displays)
+	if i := slices.IndexFunc(ordered, func(d mygo.Display) bool { return d.ID == preferred }); i > 0 {
+		ordered[0], ordered[i] = ordered[i], ordered[0]
+	}
+	for _, d := range ordered {
+		id := d.ID
+		screen, err := s.newScreen(d, &snipRound{task: task, content: d.Bounds, pending: &pendingGesture{}})
+		if err != nil {
+			s.snapshotFailed(task, fmt.Errorf("configure screenshot overlay for display %d: %w", id, err))
+			return false
+		}
+		s.screens[id] = screen
+		if show {
+			screen.win.ShowInactive()
+		}
+	}
+	return true
 }
 
 func (s *Manager) beginSnapshot(task Task) {
@@ -131,20 +211,30 @@ func (s *Manager) snapshotReady(task Task, displays []mygo.Display, frames map[i
 		if err != nil {
 			log.Printf("screenshot: some displays unavailable: %v", err)
 		}
-		err = s.showFrames(task, displays, frames)
+		s.showFrames(displays, frames)
+		return
 	}
-	if err != nil {
-		s.Hide()
-		if s.Failed != nil {
-			s.Failed(task, err)
-		} else {
-			task.Cancel()
-		}
+	if err == nil {
+		err = fmt.Errorf("no display snapshot available")
+	}
+	s.snapshotFailed(task, err)
+}
+
+func (s *Manager) snapshotFailed(task Task, err error) {
+	s.Hide()
+	if s.Failed != nil {
+		s.Failed(task, err)
+	} else {
+		task.Cancel()
 	}
 }
 
-func snapshotDisplays(ctx context.Context, displays []mygo.Display, ids []int64) (map[int64]*snapshotFrame, error) {
-	snapshots, err := capture.SnapshotDisplays(ctx, ids)
+func snapshotDisplays(ctx context.Context, displays []mygo.Display, ids []int64, edit bool) (map[int64]*snapshotFrame, error) {
+	grab := capture.SnapshotDisplays
+	if edit {
+		grab = capture.EditorSnapshots
+	}
+	snapshots, err := grab(ctx, ids)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -158,37 +248,44 @@ func snapshotDisplays(ctx context.Context, displays []mygo.Display, ids []int64)
 			return nil, ctx.Err()
 		}
 		img := snapshot.Image
-		frames[snapshot.ID] = &snapshotFrame{image: img, bitmap: ui.NewBitmap(img), display: bounds[snapshot.ID]}
+		frames[snapshot.ID] = &snapshotFrame{image: img, bitmap: ui.NewBitmap(img), display: bounds[snapshot.ID], windows: snapshot.Windows}
 	}
 	return frames, err
 }
 
-func (s *Manager) showFrames(task Task, displays []mygo.Display, frames map[int64]*snapshotFrame) error {
-	s.screens = make(map[int64]*snipScreen, len(displays))
-	cursor := mygo.Screen.CursorScreenPoint()
-	active := 0
-	ordered := make([]*mygo.Window, 0, len(displays))
+func (s *Manager) showFrames(displays []mygo.Display, frames map[int64]*snapshotFrame) {
+	cursor := mygo.Screen.DisplayNearestPoint(mygo.Screen.CursorScreenPoint())
+	var active *snipScreen
 	for _, d := range displays {
-		frame := frames[d.ID]
-		if frame == nil {
+		screen := s.screens[d.ID]
+		if screen == nil {
 			continue
 		}
-		screen, err := s.newScreen(d, &snipRound{task: task, frame: frame, content: d.Bounds})
-		if err != nil {
-			return fmt.Errorf("configure screenshot overlay for display %d: %w", d.ID, err)
+		frame := frames[d.ID]
+		if frame == nil {
+			delete(s.screens, d.ID)
+			screen.dispose()
+			continue
 		}
-		s.screens[d.ID] = screen
-		ordered = append(ordered, screen.win)
-		if image.Pt(cursor.X, cursor.Y).In(image.Rect(d.Bounds.X, d.Bounds.Y, d.Bounds.X+d.Bounds.Width, d.Bounds.Y+d.Bounds.Height)) {
-			active = len(ordered) - 1
+		if active == nil || d.ID == cursor.ID {
+			active = screen
 		}
+		screen.attachFrame(frame, s.edit, s.style)
+		// Replaying a completed drag may already have submitted the capture.
+		if s.task == nil {
+			return
+		}
+		screen.win.Invalidate()
+		if runtime.GOOS != "darwin" {
+			screen.win.ShowInactive()
+		}
+	}
+	if active == nil {
+		s.cancelCurrent()
+		return
 	}
 	s.shownAt = time.Now()
-	for _, win := range ordered {
-		win.ShowInactive()
-	}
-	ordered[active].Show()
-	return nil
+	active.win.Show()
 }
 
 func (s *Manager) newScreen(display mygo.Display, round *snipRound) (*snipScreen, error) {
@@ -221,6 +318,9 @@ func (s *Manager) newScreen(display mygo.Display, round *snipRound) (*snipScreen
 	screen.dragReady = s.prepareOCR
 	screen.submit = func(round *snipRound, rect *Rect) {
 		if s.task == round.task {
+			if round.editor != nil {
+				s.style = round.editor.style
+			}
 			s.finish(w, round.task.ID(), rect)
 		}
 	}
@@ -239,7 +339,7 @@ func (s *Manager) newScreen(display mygo.Display, round *snipRound) (*snipScreen
 	})
 	task := round.task
 	w.OnBlur(func() {
-		if s.task != task || time.Since(s.shownAt) < 500*time.Millisecond {
+		if s.task != task || screen.round == nil || screen.round.pending != nil || time.Since(s.shownAt) < 500*time.Millisecond {
 			return
 		}
 		// Focus can transfer between displays within the same shot.
@@ -261,7 +361,7 @@ func (s *Manager) newScreen(display mygo.Display, round *snipRound) (*snipScreen
 }
 
 func (s *Manager) prepareOCR(task Task) {
-	if s.task == task && task.Valid() {
+	if s.task == task && task.Valid() && s.ocr != nil {
 		s.ocr.Prepare()
 	}
 }
@@ -274,17 +374,20 @@ func (s *Manager) Hide() {
 	screens := s.screens
 	s.screens = nil
 	for _, screen := range screens {
-		screen.clearRound()
-		w := screen.win
-		w.Hide()
-		// Update queues destruction beyond the native input callback. Closed
-		// windows have no content to redraw after Destroy returns.
-		w.Update(w.Destroy)
+		screen.dispose()
 	}
 	if resume := s.resumeResults; resume != nil {
 		s.resumeResults = nil
 		resume()
 	}
+}
+
+func (screen *snipScreen) dispose() {
+	screen.clearRound()
+	w := screen.win
+	w.Hide()
+	// Destruction must run after the native input callback unwinds.
+	w.Update(w.Destroy)
 }
 
 func (s *Manager) cancelCurrent() {

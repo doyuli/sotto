@@ -119,12 +119,14 @@ func TestNativeSnipFastReleaseDoesNotRequirePreparation(t *testing.T) {
 	}
 }
 
-func TestNativeSnipDrawsLightVeilAndTranslucentSelection(t *testing.T) {
+// A tinted selection obscured the original colors and changed brightness
+// when the capture worker replaced the pending overlay.
+func TestNativeSnipKeepsSelectionClear(t *testing.T) {
 	_, tt, _ := snipTestScreen(t)
 	idle := tt.Image()
 	veil := idle.RGBAAt(20, 20)
-	if veil.A == 0 || veil.A > 40 {
-		t.Fatalf("idle overlay needs a light veil, got %v", veil)
+	if veil.A < 85 || veil.A > 115 {
+		t.Fatalf("idle overlay needs a moderate veil, got %v", veil)
 	}
 	for y := range idle.Bounds().Dy() {
 		for x := range idle.Bounds().Dx() {
@@ -136,13 +138,13 @@ func TestNativeSnipDrawsLightVeilAndTranslucentSelection(t *testing.T) {
 	tt.Press(100, 100)
 	tt.Move(500, 400)
 	img := tt.Image()
-	if a := img.RGBAAt(300, 250).A; a <= veil.A || a >= 128 {
-		t.Fatalf("selection needs a light translucent fill, got alpha %d", a)
+	if a := img.RGBAAt(300, 250).A; a != 0 {
+		t.Fatalf("selection should reveal original pixels, got alpha %d", a)
 	}
 	if img.RGBAAt(20, 20) != veil {
 		t.Fatal("dragging changed the veil outside the selection")
 	}
-	if img.RGBAAt(100, 200).A <= veil.A || img.RGBAAt(110, 95).A <= veil.A {
+	if img.RGBAAt(99, 200).A <= veil.A || img.RGBAAt(110, 85).A <= veil.A {
 		t.Fatal("selection border or size badge was not painted")
 	}
 }

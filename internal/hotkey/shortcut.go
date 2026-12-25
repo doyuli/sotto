@@ -4,6 +4,7 @@ package hotkey
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -84,10 +85,19 @@ func Parse(value, goos string) (Shortcut, error) {
 			return s, fmt.Errorf("暂不支持按键 %q，请选择其他按键", key)
 		}
 	}
-	if s.Mods == 0 {
+	if s.Mods == 0 && !FunctionKey(s.Key) {
 		return s, fmt.Errorf("请至少选择一个修饰键")
 	}
 	return s, nil
+}
+
+// FunctionKey permits standalone function keys without intercepting typing.
+func FunctionKey(key string) bool {
+	if len(key) < 2 || len(key) > 3 || key[0] != 'F' || key[1] < '1' || key[1] > '9' {
+		return false
+	}
+	n, err := strconv.Atoi(key[1:])
+	return err == nil && n <= 24
 }
 
 func (s Shortcut) String() string {

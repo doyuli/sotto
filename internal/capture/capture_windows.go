@@ -10,6 +10,7 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"sotto/internal/screencoords"
 )
 
 // The GDI screen capture: a screen device context covers the whole
@@ -133,11 +134,31 @@ func native(addr uintptr) unsafe.Pointer {
 	return *(*unsafe.Pointer)(unsafe.Pointer(&addr))
 }
 
-func captureDisplays(ctx context.Context, ids []int64, emit func(snapshotResult)) error {
+func captureDisplays(ctx context.Context, ids []int64, snap bool, emit func(snapshotResult)) error {
 	// The UI has hidden the old overlays and transient bubble. Wait for
 	// composition on the capture worker before reading any desktop pixels.
 	if status, _, _ := procDwmFlush.Call(); int32(status) < 0 {
 		return fmt.Errorf("capture: DwmFlush failed (HRESULT %#x)", uint32(status))
+	}
+	if snap {
+		// Window enumeration needs no pixels. Overlap it with the first
+		// BitBlt instead of holding up the entire capture batch.
+		ready := make(chan map[int64][]image.Rectangle, 1)
+		go func() { ready <- windowRects(ids) }()
+		send := emit
+		var candidates map[int64][]image.Rectangle
+		emit = func(result snapshotResult) {
+			if ready != nil {
+				select {
+				case candidates = <-ready:
+					ready = nil
+				case <-ctx.Done():
+					return
+				}
+			}
+			result.frame.Windows = candidates[result.frame.ID]
+			send(result)
+		}
 	}
 	captureEachDisplay(ctx, ids, snapshot, emit)
 	return nil
@@ -146,6 +167,14 @@ func captureDisplays(ctx context.Context, ids []int64, emit func(snapshotResult)
 // MyGo's Windows display ID is an HMONITOR. Resolve its physical rectangle
 // directly so the capture needs no overlay HWND and keeps negative origins.
 func snapshot(displayID int64, maxPixels int) (image.Image, error) {
+	r, err := monitorRect(displayID)
+	if err != nil {
+		return nil, err
+	}
+	return bitBlt(r.Min.X, r.Min.Y, r.Dx(), r.Dy(), maxPixels)
+}
+
+func monitorRect(displayID int64) (image.Rectangle, error) {
 	var info struct {
 		size          uint32
 		monitor, work rect
@@ -153,8 +182,75 @@ func snapshot(displayID int64, maxPixels int) (image.Image, error) {
 	}
 	info.size = uint32(unsafe.Sizeof(info))
 	if ok, _, err := procGetMonitorInfo.Call(uintptr(displayID), uintptr(unsafe.Pointer(&info))); ok == 0 {
-		return nil, fmt.Errorf("capture: get display bounds: %w", err)
+		return image.Rectangle{}, fmt.Errorf("capture: get display bounds: %w", err)
 	}
 	r := info.monitor
-	return bitBlt(int(r.Left), int(r.Top), int(r.Right)-int(r.Left), int(r.Bottom)-int(r.Top), maxPixels)
+	return image.Rect(int(r.Left), int(r.Top), int(r.Right), int(r.Bottom)), nil
+}
+
+// Walk the existing Z order before the selection panels cover the desktop.
+// A bounded walk also terminates if windows are reordered during capture.
+func windowRects(ids []int64) map[int64][]image.Rectangle {
+	monitors := make(map[int64]image.Rectangle, len(ids))
+	for _, id := range ids {
+		if r, err := monitorRect(id); err == nil {
+			monitors[id] = r
+		}
+	}
+	shell, _, _ := modUser32.NewProc("GetShellWindow").Call()
+	style := modUser32.NewProc("GetWindowLongPtrW")
+	layered := modUser32.NewProc("GetLayeredWindowAttributes")
+	class := modUser32.NewProc("GetClassNameW")
+	const exTransparent, exToolWindow, exLayered, exNoActivate = 0x20, 0x80, 0x80000, 0x08000000
+	exStyle := int32(-20) // GWL_EXSTYLE
+	top := modUser32.NewProc("GetTopWindow")
+	next := modUser32.NewProc("GetWindow")
+	visible := modUser32.NewProc("IsWindowVisible")
+	iconic := modUser32.NewProc("IsIconic")
+	attr := modDwmapi.NewProc("DwmGetWindowAttribute")
+	layout := screencoords.Current()
+	out := make(map[int64][]image.Rectangle, len(ids))
+	h, _, _ := top.Call(0)
+	for i := 0; h != 0 && i < 4096; i++ {
+		hwnd := h
+		h, _, _ = next.Call(hwnd, 2) // GW_HWNDNEXT
+		if ok, _, _ := visible.Call(hwnd); ok == 0 {
+			continue
+		}
+		if ok, _, _ := iconic.Call(hwnd); ok != 0 {
+			continue
+		}
+		var cloaked uint32
+		attr.Call(hwnd, 14, uintptr(unsafe.Pointer(&cloaked)), 4)
+		if cloaked != 0 {
+			continue
+		}
+		if hwnd == shell {
+			continue
+		}
+		flags, _, _ := style.Call(hwnd, uintptr(exStyle))
+		if flags&exTransparent != 0 || flags&exToolWindow != 0 && flags&exNoActivate != 0 {
+			continue
+		}
+		if flags&exLayered != 0 {
+			var alpha byte
+			var mask uint32
+			if ok, _, _ := layered.Call(hwnd, 0, uintptr(unsafe.Pointer(&alpha)), uintptr(unsafe.Pointer(&mask))); ok != 0 && mask&2 != 0 && alpha == 0 {
+				continue
+			}
+		}
+		var name [128]uint16
+		n, _, _ := class.Call(hwnd, uintptr(unsafe.Pointer(&name[0])), uintptr(len(name)))
+		switch windows.UTF16ToString(name[:n]) {
+		case "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "tooltips_class32", "SysShadow":
+			continue
+		}
+		var r rect
+		if hr, _, _ := attr.Call(hwnd, 9, uintptr(unsafe.Pointer(&r)), unsafe.Sizeof(r)); int32(hr) < 0 {
+			continue
+		}
+		bounds := image.Rect(int(r.Left), int(r.Top), int(r.Right), int(r.Bottom))
+		appendWindowRects(out, monitors, layout, bounds)
+	}
+	return out
 }

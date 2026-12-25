@@ -1,4 +1,4 @@
-// Package capture takes display snapshots before the selection windows show.
+// Package capture takes display snapshots without including the selection UI.
 package capture
 
 import (
@@ -13,8 +13,9 @@ import (
 const MaxSnapshotPixels = 64 << 20
 
 type DisplaySnapshot struct {
-	ID    int64
-	Image image.Image
+	ID      int64
+	Image   image.Image
+	Windows []image.Rectangle
 }
 
 type snapshotResult struct {
@@ -29,9 +30,20 @@ var nativeCaptureAdmission = make(chan struct{}, 1)
 // SnapshotDisplays takes one batch in priority order. A display failing or
 // exceeding the remaining budget leaves the other captured displays usable.
 func SnapshotDisplays(ctx context.Context, ids []int64) ([]DisplaySnapshot, error) {
+	return snapshotDisplays(ctx, ids, false)
+}
+
+// EditorSnapshots also records snap targets before the overlays appear.
+func EditorSnapshots(ctx context.Context, ids []int64) ([]DisplaySnapshot, error) {
+	return snapshotDisplays(ctx, ids, true)
+}
+
+func snapshotDisplays(ctx context.Context, ids []int64, windows bool) ([]DisplaySnapshot, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	return collectSnapshots(ctx, ids, captureDisplays)
+	return collectSnapshots(ctx, ids, func(ctx context.Context, ids []int64, emit func(snapshotResult)) error {
+		return captureDisplays(ctx, ids, windows, emit)
+	})
 }
 
 func collectSnapshots(ctx context.Context, ids []int64, run func(context.Context, []int64, func(snapshotResult)) error) ([]DisplaySnapshot, error) {
@@ -92,4 +104,9 @@ func captureEachDisplay(ctx context.Context, ids []int64, grab func(int64, int) 
 		remaining -= bounds.Dx() * bounds.Dy()
 		emit(snapshotResult{frame: DisplaySnapshot{ID: id, Image: img}})
 	}
+}
+
+// Window rectangles are in global logical coordinates, front to back.
+func withWindows(emit func(snapshotResult), windows []image.Rectangle) func(snapshotResult) {
+	return func(r snapshotResult) { r.frame.Windows = windows; emit(r) }
 }

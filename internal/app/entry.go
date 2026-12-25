@@ -26,6 +26,7 @@ type entryTask struct {
 	gate           *entryGate
 	workspace      uint64
 	minimal        bool
+	capturing      atomic.Bool
 	action         string
 	ocr            config.OCRSettings
 	cursor         mygo.Point
@@ -65,6 +66,15 @@ func (t *entryTask) Valid() bool {
 	t.gate.mu.Lock()
 	defer t.gate.mu.Unlock()
 	return t.gate.current == t && t.ctx.Err() == nil && t.workspace == platform.WorkspaceGeneration()
+}
+
+// The entry also owns the later OCR or export job. Only the permission,
+// capture and interactive phases should suppress a repeated shortcut.
+func (g *entryGate) capturing() bool {
+	g.mu.Lock()
+	t := g.current
+	g.mu.Unlock()
+	return t != nil && t.capturing.Load() && t.Valid()
 }
 
 func (g *entryGate) cancel() {

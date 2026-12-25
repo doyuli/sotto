@@ -80,11 +80,13 @@ Sotto replaces `{{source}}` with the source language (`auto` for automatic detec
 
 ## Shortcuts & Usage
 
-You can change or clear each global shortcut in **Settings → Shortcuts**. **Translate and Replace** and **Screen OCR** have no default shortcuts.
+You can change or clear each global shortcut in **Settings → Shortcuts**. **Translate and Replace**, **Screen OCR**, **Screenshot** and **Pin** have no default shortcuts.
 
 | Action | Windows Default | macOS Default | Description |
 | :--- | :--- | :--- | :--- |
 | Translation Panel | `Ctrl + Alt + A` | `⌥ Option + A` | Toggle the input bubble (`Enter` to translate, `Shift + Enter` for newline) |
+| Screenshot | Unassigned | Unassigned | Drag a region or click a window, annotate, copy, save as PNG, pin, recognize text or translate |
+| Pin | Unassigned | Unassigned | Pin the selected screenshot with annotations, or a clipboard image outside capture |
 | Screenshot Translation | `Ctrl + Alt + S` | `⌥ Option + S` | Capture any screen region for OCR and instant translation |
 | Selection Translation | `Ctrl + Alt + D` | `⌥ Option + D` | Read highlighted text in the active app and pop up results beside it |
 | Translate and Replace | Unassigned | Unassigned | Select editable text and press the shortcut to replace it with its translation in the same app |
@@ -92,6 +94,9 @@ You can change or clear each global shortcut in **Settings → Shortcuts**. **Tr
 | Minimal Translation Mode | `Ctrl + Alt + F` | `⌥ Option + F` | Switch future selection/snip results between full Bubble and text-only Overlay |
 | Translation History | `Ctrl + Alt + H` | `⌥ Option + H` | Toggle Translation History to search, copy, or retranslate with another service |
 
+- Start Screenshot from the tray or assign keys such as `F1` for Screenshot and `F3` for Pin. After selecting a region, use the Pin shortcut or the toolbar to pin it. Press `C` to copy a hex color. Arrow keys nudge the selection or selected mark by one pixel. Hold Shift to resize. Press Enter to copy, Ctrl/Cmd+S to save, or Esc to cancel. Only explicit OCR and translation actions pass the annotated crop to the chosen OCR engine.
+- Press Ctrl/Cmd+A for the current display or hold Space to hide the toolbar. Hold Shift while drawing for squares, circles or lines and arrows at 45° intervals. Select a mark to restyle it or double-click text to edit it.
+- Drag pins to move them. Scroll or press `+` / `-` to zoom, double-click or press `0` to reset the initial size, and hold Ctrl/Cmd while scrolling to adjust opacity. Right-click for copy, save, close and click-through. When click-through is active, choose **关闭鼠标穿透** in the tray to restore pointer input for all pins.
 - Select text before using **Translate and Replace**. Switching windows, typing or changing the selection while waiting cancels the write. If Sotto cannot confirm the original selection, you can copy the translation from the result overlay. Showing the toolbar never simulates Copy. If native selection APIs cannot read the text, Sotto waits until you choose an action that needs it.
 - Selection toolbar — Enable it under **Settings → Selection Assistance** and drag actions to reorder them. Translate and Translate & Replace are selected by default. You can also enable Read Aloud, Copy and Paste. Copy and Paste use the source app’s shortcuts. Replacement and paste are hidden for known read-only selections and may appear when an editor does not report editability. Exclude apps or enable the toolbar only in selected apps. Right-click the toolbar to disable it for the current app. Manual shortcuts remain available.
 - Bubble Window: Automatically hides on blur, or click the pin icon to keep it visible; press `Esc` to close.

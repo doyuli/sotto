@@ -37,7 +37,7 @@ var loadCapture = sync.OnceValue(func() error {
 	return nil
 })
 
-func captureDisplays(ctx context.Context, ids []int64, emit func(snapshotResult)) (err error) {
+func captureDisplays(ctx context.Context, ids []int64, snap bool, emit func(snapshotResult)) (err error) {
 	if err := loadCapture(); err != nil {
 		return err
 	}
@@ -59,20 +59,39 @@ func captureDisplays(ctx context.Context, ids []int64, emit func(snapshotResult)
 			id := int64(objc.Send[uint32](display, macnative.Sel("displayID")))
 			displays[id] = display
 		}
-		excluded := macnative.Array()
+		windows := make(map[uint32]image.Rectangle)
+		// Exclude the process, including panels that become visible between
+		// the content listing and the asynchronous screenshot callback.
+		var ownApp objc.ID
+		for _, app := range macnative.Items(content.Send(macnative.Sel("applications"))) {
+			if objc.Send[int32](app, macnative.Sel("processID")) == int32(os.Getpid()) {
+				ownApp = app
+				break
+			}
+		}
 		for _, window := range macnative.Items(content.Send(macnative.Sel("windows"))) {
 			owner := window.Send(macnative.Sel("owningApplication"))
 			if objc.Send[int32](owner, macnative.Sel("processID")) == int32(os.Getpid()) {
-				excluded.Send(macnative.Sel("addObject:"), window)
+				ownApp = owner
+				continue
 			}
+			if snap && owner != 0 && objc.Send[int64](window, macnative.Sel("windowLayer")) == 0 && objc.Send[bool](window, macnative.Sel("isOnScreen")) && objc.Send[bool](window, macnative.Sel("isActive")) {
+				r := objc.Send[macnative.Rect](window, macnative.Sel("frame"))
+				id := objc.Send[uint32](window, macnative.Sel("windowID"))
+				windows[id] = image.Rect(int(r.Origin.X), int(r.Origin.Y), int(r.Origin.X+r.Size.Width), int(r.Origin.Y+r.Size.Height))
+			}
+		}
+		var candidates []image.Rectangle
+		if len(windows) > 0 {
+			candidates = orderedWindowRects(windows)
 		}
 		captureEachDisplay(ctx, ids, func(id int64, maxPixels int) (image.Image, error) {
 			display := displays[id]
 			if display == 0 {
 				return nil, fmt.Errorf("capture display no longer available")
 			}
-			return captureDisplay(ctx, display, excluded, maxPixels)
-		}, emit)
+			return captureDisplay(ctx, display, ownApp, maxPixels)
+		}, withWindows(emit, candidates))
 	})
 	return err
 }
@@ -101,11 +120,18 @@ func shareableContent() (objc.ID, error) {
 	return got.content, got.err
 }
 
-func captureDisplay(ctx context.Context, display, excluded objc.ID, maxPixels int) (img image.Image, err error) {
+func captureDisplay(ctx context.Context, display, ownApp objc.ID, maxPixels int) (img image.Image, err error) {
 	macnative.Pool(func() {
 		dw, dh := objc.Send[int64](display, macnative.Sel("width")), objc.Send[int64](display, macnative.Sel("height"))
 		r := macnative.NewRect(0, 0, float64(dw), float64(dh))
-		filter := macnative.Class("SCContentFilter").Send(macnative.Sel("alloc")).Send(macnative.Sel("initWithDisplay:excludingWindows:"), display, excluded)
+		filter := macnative.Class("SCContentFilter").Send(macnative.Sel("alloc"))
+		if ownApp != 0 {
+			apps := macnative.Array()
+			apps.Send(macnative.Sel("addObject:"), ownApp)
+			filter = filter.Send(macnative.Sel("initWithDisplay:excludingApplications:exceptingWindows:"), display, apps, macnative.Array())
+		} else {
+			filter = filter.Send(macnative.Sel("initWithDisplay:excludingWindows:"), display, macnative.Array())
+		}
 		defer filter.Send(macnative.Sel("release"))
 		info := macnative.Class("SCShareableContent").Send(macnative.Sel("infoForFilter:"), filter)
 		scale := float64(objc.Send[float32](info, macnative.Sel("pointPixelScale")))

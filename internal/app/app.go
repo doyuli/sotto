@@ -32,6 +32,7 @@ import (
 	"sotto/internal/translate"
 	"sotto/internal/ui/bubble"
 	"sotto/internal/ui/overlay"
+	"sotto/internal/ui/pin"
 	"sotto/internal/ui/settings"
 	"sotto/internal/ui/snip"
 	"sotto/internal/usermessage"
@@ -65,6 +66,7 @@ type application struct {
 	speaker         *speech.Speaker
 	mdict           *mdict.Library
 	overlays        overlay.Manager
+	pins            pin.Manager
 	minimalJobs     map[int64]*minimalJob // main thread only
 	snip            *snip.Manager
 	selectionButton selectionButton
@@ -184,7 +186,12 @@ func (a *application) ready() {
 	a.snip.IsQuitting = a.isQuitting
 	a.snip.Done = a.snipDone
 	a.snip.Failed = a.snipFailed
-	a.snip.SuspendResults = a.overlays.Suspend
+	a.pins.Changed = a.refreshTrayMenu
+	a.pins.Export = a.exportPin
+	a.snip.SuspendResults = func() func() {
+		restore, resume := a.overlays.Suspend(), a.pins.Suspend()
+		return func() { restore(); resume() }
+	}
 	a.shortcutBackend = hotkey.NewBackend()
 	a.snip.RegisterEscape = a.shortcutBackend.RegisterEscape
 	mygo.Screen.OnDisplaysChanged(a.snip.RefreshDisplays)
@@ -327,6 +334,10 @@ func (a *application) broadcastSettings(s config.Settings) {
 	}
 }
 
+func screenshotAction(action string) bool {
+	return action == "screenshot" || action == "ocr" || action == bubble.TriggerOCRText
+}
+
 func (a *application) startEntry(action string) {
 	a.startEntryWithSelection(action, nil)
 }
@@ -334,7 +345,7 @@ func (a *application) startEntry(action string) {
 // Toolbar and external entries supply their own reader. It can reuse
 // confirmed text or resolve a deferred selection after an explicit click.
 func (a *application) startEntryWithSelection(action string, grab func(context.Context) (selection.Selection, error)) {
-	if a.isQuitting() {
+	if a.isQuitting() || screenshotAction(action) && a.entry.capturing() {
 		return
 	}
 	a.selectionButton.dismiss()
@@ -367,7 +378,7 @@ func (a *application) startEntryWithSelection(action string, grab func(context.C
 		a.snip.Hide()
 		a.bubbles.HideTransient()
 		go a.grabSelection(task, grab)
-	case "ocr", bubble.TriggerOCRText:
+	case "ocr", bubble.TriggerOCRText, "screenshot":
 		a.snip.HideStale()
 		a.bubbles.HideTransient()
 		a.startScreenshot(task)
@@ -379,9 +390,10 @@ func (a *application) beginEntry(action string) *entryTask {
 	if cfg.Translation.Minimal.AutoHide {
 		a.stopMinimalJobs()
 	}
-	minimal := cfg.Translation.IsMinimal() && action != "panel" && action != bubble.TriggerOCRText
+	minimal := cfg.Translation.IsMinimal() && action != "panel" && action != bubble.TriggerOCRText && action != "screenshot"
 	task := a.entry.begin(minimal || action == "translateReplace")
 	task.action = action
+	task.capturing.Store(screenshotAction(action))
 	if action == "translateReplace" {
 		task.ctx = selection.WithAutomaticReplacement(task.ctx)
 	}
@@ -675,6 +687,7 @@ func (a *application) trayTranslationItems() []*mygo.MenuItem {
 	selectionConfigured := a.cfg.Hotkeys.Selection != ""
 	modeKey, minimal := a.hotkeys["minimalTranslation"], a.cfg.Translation.IsMinimal()
 	historyKey := a.hotkeys["history"]
+	shotKey := a.hotkeys["screenshot"]
 	a.mu.Unlock()
 
 	// Hint at the shortcut without taking focus from the source application.
@@ -685,7 +698,7 @@ func (a *application) trayTranslationItems() []*mygo.MenuItem {
 		selectionHint.Label += "（快捷键未生效）"
 	}
 
-	return []*mygo.MenuItem{
+	items := []*mygo.MenuItem{
 		{Label: hotkeyLabels["panel"], Accelerator: panelKey, Click: func(*mygo.MenuItem, *mygo.Window) {
 			a.startEntry("panel")
 		}},
@@ -693,15 +706,21 @@ func (a *application) trayTranslationItems() []*mygo.MenuItem {
 			a.startEntry("ocr")
 		}},
 		selectionHint,
-		{ID: "history", Label: hotkeyLabels["history"], Accelerator: historyKey, Click: func(*mygo.MenuItem, *mygo.Window) {
+		{Label: "截图", Accelerator: shotKey, Click: func(*mygo.MenuItem, *mygo.Window) { a.startEntry("screenshot") }},
+	}
+	if restore := a.pins.RestoreMenuItem(); restore != nil {
+		items = append(items, restore)
+	}
+	return append(items,
+		&mygo.MenuItem{ID: "history", Label: hotkeyLabels["history"], Accelerator: historyKey, Click: func(*mygo.MenuItem, *mygo.Window) {
 			a.showHistory()
 		}},
 		mygo.Separator(),
-		{ID: "minimalTranslation", Label: hotkeyLabels["minimalTranslation"], Accelerator: modeKey,
+		&mygo.MenuItem{ID: "minimalTranslation", Label: hotkeyLabels["minimalTranslation"], Accelerator: modeKey,
 			Type: mygo.MenuItemCheckbox, Checked: minimal, Click: func(*mygo.MenuItem, *mygo.Window) {
 				go a.toggleMinimalTranslation()
 			}},
-	}
+	)
 }
 
 func (a *application) setOpenAtLogin(open bool) error {

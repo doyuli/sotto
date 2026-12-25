@@ -41,3 +41,5 @@ func WatchSelectionPointer(func(SelectionPointer)) (func(), error) { return nil,
 func (Selection) ClipboardShortcut(context.Context, bool, func(context.Context) error) error {
 	return ErrUnsupported
 }
+
+func ClipboardVersion() int64 { return 0 }

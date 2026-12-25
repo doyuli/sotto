@@ -23,8 +23,23 @@ func screenshotTrigger(task snip.Task) string {
 	return "ocr"
 }
 
+func finishCapture(task snip.Task) *entryTask {
+	entry, _ := task.(*entryTask)
+	if entry != nil {
+		entry.capturing.Store(false)
+	}
+	return entry
+}
+
 func (a *application) showScreenshotFailure(task snip.Task, status bubble.TaskStatus) {
-	if entry, ok := task.(*entryTask); ok && entry.minimal {
+	entry := finishCapture(task)
+	if entry != nil && entry.action == "screenshot" {
+		if entry.Valid() {
+			a.imageStatus(status.Message)
+		}
+		return
+	}
+	if entry != nil && entry.minimal {
 		a.showMinimalEntryError(entry, entry.source(), status.Message)
 		return
 	}
@@ -46,10 +61,23 @@ func snapshotFailureStatus(err error) bubble.TaskStatus {
 	return bubble.TaskStatus{Phase: bubble.PhaseScreenshotRetry, Message: "截屏失败，请重试"}
 }
 
-// snipDone crops the snapshot and starts recognition after the overlays close.
+// snipDone dispatches the selected output after the overlays close.
 func (a *application) snipDone(shot *snip.Capture) {
 	task := shot.Task
-	if entry, ok := task.(*entryTask); ok && entry.minimal {
+	entry := finishCapture(task)
+	trigger := screenshotTrigger(task)
+	if shot.Action != "" {
+		if shot.Action != "ocr" && shot.Action != bubble.TriggerOCRText {
+			a.finishImage(shot)
+			return
+		}
+		if entry == nil || !entry.Valid() {
+			return
+		}
+		trigger = shot.Action
+		shot.OCR = a.screenshotEngine(entry.ocr)
+	}
+	if entry != nil && entry.minimal {
 		ctx, ok := a.beginMinimalJob(entry)
 		if !ok {
 			shot.OCR.Cancel()
@@ -61,7 +89,6 @@ func (a *application) snipDone(shot *snip.Capture) {
 		return
 	}
 	anchor := &bubble.Anchor{X: shot.Region.X, Y: shot.Region.Y + shot.Region.Height}
-	trigger := screenshotTrigger(task)
 	translateText := trigger != bubble.TriggerOCRText
 	go func() {
 		defer shot.OCR.Cancel()

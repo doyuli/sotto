@@ -23,3 +23,15 @@ func TestShortcutRejectsUnsupportedOrIncompleteInput(t *testing.T) {
 		}
 	}
 }
+
+func TestBareFunctionKeys(t *testing.T) {
+	for _, platform := range []string{"windows", "darwin"} {
+		for _, key := range []string{"F1", "F3", "F20", "F24", "F", "1", "Space", "Escape"} {
+			_, err := Parse(key, platform)
+			want := key == "F1" || key == "F3" || key == "F20" || key == "F24" && platform == "windows"
+			if (err == nil) != want {
+				t.Errorf("%s %s: %v", platform, key, err)
+			}
+		}
+	}
+}

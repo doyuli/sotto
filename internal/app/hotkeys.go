@@ -14,8 +14,10 @@ import (
 	"sotto/internal/usermessage"
 )
 
-var hotkeyActions = []string{"panel", "selection", "translateReplace", "ocr", "ocrText", "minimalTranslation", "history"}
+var hotkeyActions = []string{"panel", "selection", "translateReplace", "ocr", "ocrText", "minimalTranslation", "history", "screenshot", "pin"}
 var hotkeyLabels = map[string]string{
+	"screenshot":         "截图",
+	"pin":                "贴图",
 	"panel":              "翻译面板",
 	"selection":          "划词翻译",
 	"translateReplace":   "翻译并替换",
@@ -59,7 +61,14 @@ func (a *application) onShortcut(accel string) func() {
 			a.toggleHistory()
 		case "panel":
 			a.togglePanel()
-		case "selection", "translateReplace", "ocr", "ocrText":
+		case "pin":
+			// Never read an unrelated clipboard image while selecting a crop.
+			if a.entry.capturing() {
+				a.snip.PinSelection()
+				return
+			}
+			a.pinClipboard()
+		case "selection", "translateReplace", "ocr", "ocrText", "screenshot":
 			a.startEntry(action)
 		}
 	}

@@ -378,3 +378,39 @@ func TestHotkeyCommitReleasesOnlyObsoleteBindingsAfterPublish(t *testing.T) {
 		t.Fatalf("registered=%s removed=%s err=%v", registered, removed, err)
 	}
 }
+
+// Re-entering capture used to cancel the task that owns the user's edits.
+func TestCaptureIgnoresRepeatedShortcuts(t *testing.T) {
+	a := &application{cfg: config.Default(), hotkeys: map[string]string{
+		"screenshot": "F1", "ocr": "F2", bubble.TriggerOCRText: "F3",
+	}}
+	for action := range a.hotkeys {
+		task := a.beginEntry(action)
+		for _, key := range []string{"F1", "F1", "F2", "F3"} {
+			a.onShortcut(key)()
+			if !task.Valid() || !a.entry.capturing() {
+				t.Fatalf("%s interrupted %s", key, action)
+			}
+		}
+		task.Cancel()
+		if a.entry.capturing() {
+			t.Fatal("canceled capture blocked the next shortcut")
+		}
+	}
+}
+
+// Background OCR must not block new captures or unlock another task's editor.
+func TestCaptureEndsBeforeOutput(t *testing.T) {
+	a := &application{cfg: config.Default()}
+	first := a.beginEntry("ocr")
+	finishCapture(first)
+	if a.entry.capturing() || !first.Valid() {
+		t.Fatal("output still owns capture or was canceled")
+	}
+	second := a.beginEntry("screenshot")
+	defer second.Cancel()
+	finishCapture(first)
+	if !a.entry.capturing() {
+		t.Fatal("stale completion unlocked the new editor")
+	}
+}

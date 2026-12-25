@@ -21,6 +21,8 @@ var settingsHotkeys = []hotkeyItem{
 	{"ocrText", "截图识字", "提取框选区域的文字"},
 	{"minimalTranslation", "简约翻译模式", "开启后仅显示译文"},
 	{"history", "翻译历史", "查看和搜索翻译记录"},
+	{"screenshot", "截图", "框选、标注、复制或保存图片"},
+	{"pin", "贴图", "框选后贴出当前截图，平时贴出剪贴板图片"},
 }
 
 func displayHotkey(value string) string { return hotkeyDisplayForPlatform(value, runtime.GOOS) }
@@ -35,7 +37,7 @@ func hotkeyDisplayForPlatform(value, goos string) string {
 	return strings.NewReplacer("Ctrl+", "⌃", "Option+", "⌥", "Shift+", "⇧", "Cmd+", "⌘").Replace(value)
 }
 func capturedHotkey(mods ui.Modifiers, key, goos string) string {
-	if key == "" || mods&(ui.Ctrl|ui.Alt|ui.Shift|ui.Super) == 0 {
+	if key == "" || mods&(ui.Ctrl|ui.Alt|ui.Shift|ui.Super) == 0 && !hotkey.FunctionKey(key) {
 		return ""
 	}
 	s := hotkey.Shortcut{Key: key}

@@ -622,3 +622,23 @@ func TestUnboundHotkeyWithCopyOnlyToolbar(t *testing.T) {
 		t.Fatal("stale translation hint")
 	}
 }
+
+func TestScreenshotFunctionKeys(t *testing.T) {
+	v := NewView(TabHotkeys, testSettingsConfig(), Actions{})
+	defer v.Dispose()
+	tt := ui.NewTester(v.Render, 820, 1000)
+	for _, tc := range []struct {
+		label    string
+		key      ui.Key
+		id, want string
+	}{{"截图", ui.KeyF1, "screenshot", "F1"}, {"贴图", ui.KeyF3, "pin", "F3"}} {
+		if err := tt.Click(tc.label + "快捷键"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Key(0, tc.key)
+		drainSettingsTasks(v)
+		if got := v.settings.Hotkeys.Get(tc.id); got != tc.want {
+			t.Fatalf("got %s", got)
+		}
+	}
+}

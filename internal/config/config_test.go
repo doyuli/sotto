@@ -243,6 +243,7 @@ func TestNormalizePreservesExplicitHotkeys(t *testing.T) {
 
 func TestSavePreservesExplicitHotkeysAcrossReloads(t *testing.T) {
 	for _, h := range []HotkeySettings{
+		{Screenshot: "F1", Pin: "F3"},
 		{Panel: "Alt+A", Ocr: "Alt+S", Selection: "Alt+D", MinimalTranslation: "Alt+F", History: "Alt+J"},
 		{Panel: "Ctrl+Alt+A", Ocr: "Ctrl+Alt+S", Selection: "Ctrl+Alt+D", MinimalTranslation: "Ctrl+Alt+F", History: "Ctrl+Alt+J"},
 	} {

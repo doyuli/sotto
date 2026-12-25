@@ -67,11 +67,11 @@ const (
 )
 
 const (
-	SnipVeil        = "#10141c1a"
-	SnipBorder      = "#4cc2ff"
-	SnipFill        = SnipBorder + "26"
+	SnipVeil        = "#080c1466"
+	SnipBorder      = "#2898ff"
+	SnipPanel       = "#171c25f5"
 	SnipLabelText   = "#ffffff"
-	SnipLabelSize   = 11
-	SnipLabelRadius = 4
-	SnipBorderWidth = 1
+	SnipLabelSize   = 12
+	SnipLabelRadius = 6
+	SnipBorderWidth = 1.5
 )

@@ -404,3 +404,5 @@ func readMacCopy(ctx context.Context, source macSource, watch *copyInputState, b
 		}
 	}
 }
+
+func ClipboardVersion() int64 { return pasteboardChange() }
