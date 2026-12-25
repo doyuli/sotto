@@ -7,7 +7,6 @@ import (
 	"maps"
 	"math"
 	"slices"
-	"strings"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -41,9 +40,7 @@ type editor struct {
 	selected                     int
 	marks, before                []mark
 	undo, redo                   [][]mark
-	typing                       bool
-	text                         string
-	textAt                       image.Point
+	draft                        *textDraft
 	canvas                       ui.Handle
 	action                       string
 	filters                      map[effectKey]*ui.Bitmap
@@ -129,24 +126,21 @@ func (e *editor) start(q image.Point) {
 			return
 		}
 		if q.In(e.box) {
-			if e.tool == selectTool {
-				if i := e.markAt(q); i >= 0 {
-					e.drag = movingMark
-					e.selected = i
-					return
+			if e.tool == selectTool || e.tool == textTool {
+				if i := e.draggableMarkAt(q); i >= 0 {
+					e.drag, e.selected = movingMark, i
+				} else if e.tool == textTool {
+					e.beginText(q, -1)
+				} else {
+					e.drag = moving
 				}
-				e.drag = moving
-				return
-			}
-			if e.tool == textTool {
-				e.typing = true
-				e.hideTools = false
-				e.textAt = q
-				e.text = ""
 				return
 			}
 			e.drag = drawing
 			m := mark{kind: e.tool, points: []image.Point{q, q}, width: e.strokeWidth(e.tool, e.size), ink: ui.Hex(inks[e.color])}
+			if m.kind.freehand() {
+				m.points = m.points[:1]
+			}
 			e.marks = append(e.marks, m)
 			return
 		}
@@ -189,7 +183,7 @@ func (e *editor) move(q image.Point, shift bool) {
 		if shift {
 			q = constrain(m.kind, e.anchor, q)
 		}
-		if m.kind == pen {
+		if m.kind.freehand() {
 			if q != m.points[len(m.points)-1] {
 				m.points = append(m.points, q)
 			}
@@ -219,7 +213,7 @@ func (e *editor) release(canceled bool) {
 	case drawing:
 		m := e.marks[len(e.marks)-1]
 		r := m.bounds()
-		if (r.Empty() && (m.effect() || m.kind == rectangle || m.kind == ellipse)) || (r.Dx() == 0 && r.Dy() == 0) {
+		if (r.Empty() && (m.kind == rectangle || m.kind == ellipse)) || (r.Dx() == 0 && r.Dy() == 0) {
 			e.marks = e.before
 			return
 		}
@@ -250,25 +244,6 @@ func (e *editor) history(redo bool) {
 		*from = (*from)[:n-1]
 		e.selected = -1
 	}
-}
-
-func (e *editor) commitText() {
-	if !e.typing {
-		return
-	}
-	e.typing = false
-	if e.selected >= 0 {
-		if strings.TrimSpace(e.text) != "" && e.text != e.marks[e.selected].text {
-			e.record(e.marks)
-			e.marks[e.selected].text = e.text
-		}
-		return
-	}
-	if strings.TrimSpace(e.text) == "" {
-		return
-	}
-	e.record(e.marks)
-	e.marks = append(e.marks, mark{kind: textTool, points: []image.Point{e.textAt}, ink: ui.Hex(inks[e.color]), width: e.strokeWidth(textTool, e.size), text: e.text})
 }
 
 func (e *editor) colorAt(f *snapshotFrame) string {
@@ -347,16 +322,14 @@ func (s *snipScreen) editInput(r *snipRound, ev ui.InputEvent) bool {
 			if ev.Button != 0 || e.drag != idle {
 				return false
 			}
-			if e.typing {
+			if e.draft != nil {
 				e.commitText()
 				return true
 			}
-			if q.In(e.box) && (e.tool == textTool || ev.Clicks == 2 && e.tool == selectTool) {
+			if ev.Clicks == 2 && q.In(e.box) && (e.tool == selectTool || e.tool == textTool) {
 				i := e.markAt(q)
 				if i >= 0 && e.marks[i].kind == textTool {
-					e.selected = i
-					e.hideTools = false
-					e.textAt, e.text, e.typing = e.marks[i].points[0], e.marks[i].text, true
+					e.beginText(e.marks[i].points[0], i)
 					return true
 				}
 				if e.tool == selectTool && i < 0 && e.resizeEdge(q) == (image.Point{}) {
@@ -460,7 +433,13 @@ func (s *snipScreen) editInput(r *snipRound, ev ui.InputEvent) bool {
 // and an obsolete worker cannot publish into a later selection.
 func (s *snipScreen) refreshEffects(r *snipRound) {
 	e := r.editor
-	next, pending := planEffects(e.marks, e.box, e.filters)
+	// Prepare one filtered crop per brush setting. Its sampling grid stays
+	// fixed as the stroke grows or overlaps earlier strokes.
+	var active effectKey
+	if e.tool.effect() {
+		active = effectKey{e.box, e.tool, e.strokeWidth(e.tool, e.size)}
+	}
+	next, pending := planEffects(e.marks, e.box, e.filters, active)
 	// An unrelated edit must not restart an in-flight filter.
 	if maps.Equal(next, e.filters) {
 		return

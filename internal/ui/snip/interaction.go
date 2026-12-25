@@ -36,6 +36,9 @@ func (e *editor) pointer() ui.Cursor {
 		case selectTool:
 			return ui.CursorGrab
 		case textTool:
+			if e.draft == nil && e.draggableMarkAt(e.cursor) >= 0 {
+				return ui.CursorGrab
+			}
 			return ui.CursorText
 		}
 	}
@@ -58,6 +61,14 @@ func (e *editor) markAt(q image.Point) int {
 		}
 	}
 	return -1
+}
+
+func (e *editor) draggableMarkAt(q image.Point) int {
+	i := e.markAt(q)
+	if e.tool == textTool && i >= 0 && e.marks[i].kind != textTool {
+		return -1
+	}
+	return i
 }
 
 func (e *editor) selectDisplay() {
@@ -86,9 +97,14 @@ func constrain(kind tool, origin, point image.Point) image.Point {
 	return origin.Add(image.Pt(int(math.Copysign(side, float64(d.X))), int(math.Copysign(side, float64(d.Y)))))
 }
 
+var textSizes = [...]int{14, 20, 26}
+
 func (e *editor) strokeWidth(kind tool, size int) int {
+	if kind.effect() {
+		return e.scale([...]int{20, 36, 60}[size])
+	}
 	if kind == textTool {
-		return e.scale(14 + 6*size)
+		return e.scale(textSizes[size])
 	}
 	return e.scale(widths[size])
 }
@@ -100,12 +116,26 @@ func (s *snipScreen) restyle(r *snipRound, inkIndex, sizeIndex int) {
 		return
 	}
 	e := r.editor
+	if d := e.draft; d != nil {
+		if inkIndex >= 0 {
+			d.ink = ui.Hex(inks[inkIndex])
+		}
+		if sizeIndex >= 0 {
+			d.width = e.strokeWidth(textTool, sizeIndex)
+		}
+		if e.selected >= 0 {
+			return
+		}
+	}
 	if e.selected < 0 {
 		if inkIndex >= 0 {
 			e.color = inkIndex
 		}
 		if sizeIndex >= 0 {
 			e.size = sizeIndex
+			if e.tool.effect() {
+				s.refreshEffects(r)
+			}
 		}
 		return
 	}
@@ -120,9 +150,12 @@ func (s *snipScreen) restyle(r *snipRound, inkIndex, sizeIndex int) {
 	if old.ink == m.ink && old.width == m.width {
 		return
 	}
+	if m.kind == textTool && m.width != old.width {
+		e.layoutText(&m, m.points[0], ui.Rect{})
+	}
 	e.record(e.marks)
 	e.marks[e.selected] = m
-	if m.effect() {
+	if m.kind.effect() {
 		s.refreshEffects(r)
 	}
 }

@@ -93,7 +93,7 @@ func TestEditorAnnotations(t *testing.T) {
 	tt.Type("你好")
 	tt.Key(0, ui.KeyEnter)
 	if len(e.marks) != 2 || e.marks[1].text != "你好" {
-		t.Fatal(e.marks, e.text)
+		t.Fatal(e.marks, e.draft)
 	}
 	click("贴图")
 	if len(*out) != 1 || e.action != "pin" {
@@ -128,6 +128,10 @@ func TestEditorOutput(t *testing.T) {
 	for _, kind := range []tool{rectangle, ellipse, line, pen, arrow, textTool, mosaic, blur} {
 		m := mark{kind: kind, points: []image.Point{{60, 60}, {110, 100}}, width: 4, ink: ui.Hex("#ff0000"), text: "Hello"}
 		shot := Capture{Action: "save", pixels: image.Rect(50, 50, 140, 130), image: img, marks: []mark{m}}
+		if kind == textTool {
+			e := editor{box: shot.pixels, view: projection{sx: 1, sy: 1}}
+			e.layoutText(&shot.marks[0], m.points[0], ui.Rect{})
+		}
 		got, err := shot.Crop(context.Background())
 		if err != nil {
 			t.Fatal(err)
@@ -314,7 +318,7 @@ func TestEffectsSampleOnlySelectedPixels(t *testing.T) {
 	draw.Draw(img, img.Bounds(), image.White, image.Point{}, draw.Src)
 	draw.Draw(img, box, image.Black, image.Point{}, draw.Src)
 	for _, kind := range []tool{mosaic, blur} {
-		m := mark{kind: kind, points: []image.Point{{20, 30}, {80, 70}}, width: 4}
+		m := mark{kind: kind, points: []image.Point{{20, 40}, {80, 40}}, width: 24}
 		shot := Capture{Action: "copy", pixels: box, image: img, marks: []mark{m}}
 		got, err := shot.Crop(t.Context())
 		if err != nil {
@@ -326,13 +330,12 @@ func TestEffectsSampleOnlySelectedPixels(t *testing.T) {
 	}
 }
 
-// Releasing an old filter job after a recrop must not replace the new preview.
-func TestRecropEffectPreview(t *testing.T) {
-	s, tt, _ := editScreen(t)
+func watchFilterUpdates(t *testing.T, s *snipScreen) func() func() {
+	t.Helper()
 	updates := make(chan func(), 2)
 	s.update = func(fn func()) { updates <- fn }
 	t.Cleanup(s.clearRound)
-	nextUpdate := func() func() {
+	return func() func() {
 		t.Helper()
 		select {
 		case fn := <-updates:
@@ -342,12 +345,18 @@ func TestRecropEffectPreview(t *testing.T) {
 			return nil
 		}
 	}
+}
+
+// Releasing an old filter job after a recrop must not replace the new preview.
+func TestRecropEffectPreview(t *testing.T) {
+	s, tt, _ := editScreen(t)
+	nextUpdate := watchFilterUpdates(t, s)
 	tt.Key(ui.Super, ui.KeyA)
 	if err := tt.Click("马赛克"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Press(100, 100)
-	tt.Move(350, 300)
+	tt.Move(240, 200)
 	tt.Release(350, 300)
 	old := nextUpdate()
 	if err := tt.Click("选择"); err != nil {

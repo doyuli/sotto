@@ -78,8 +78,8 @@ func TestReopenText(t *testing.T) {
 		tt.Advance(time.Second)
 		tt.ClickAt(150, 137)
 		tt.ClickAt(150, 137)
-		if !e.typing || len(*out) > 0 {
-			t.Fatal("did not edit in place", e.typing, *out)
+		if e.draft == nil || len(*out) > 0 {
+			t.Fatal("did not edit in place", e.draft, *out)
 		}
 		tt.Command("selectAll")
 		tt.Type("译文")
@@ -181,5 +181,118 @@ func TestToolbarAtDisplayEdge(t *testing.T) {
 	tt.Release(350, 380)
 	if err := tt.Click("撤销"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Drawing and dragging used to dismiss and rebuild the toolbar on every stroke.
+func TestToolbarStaysVisibleDuringGestures(t *testing.T) {
+	s, tt, out := editScreen(t)
+	tt.Press(100, 90)
+	tt.Move(650, 380)
+	if _, ok := tt.Find("复制"); ok {
+		t.Fatal("tools appeared before the first crop was complete")
+	}
+	tt.Release(650, 380)
+	if err := tt.Click("画笔"); err != nil {
+		t.Fatal(err)
+	}
+	copyButton, ok := tt.Find("复制")
+	if !ok {
+		t.Fatal("missing copy action")
+	}
+	check := func() {
+		t.Helper()
+		if b, ok := tt.Find("复制"); !ok || b != copyButton {
+			t.Fatal("toolbar disappeared or moved during drag", b)
+		}
+	}
+	tt.Press(200, 200)
+	check()
+	x, y := copyButton.X+copyButton.W/2, copyButton.Y+copyButton.H/2
+	tt.Move(x, y)
+	check()
+	if _, ok := tt.Find("粗"); !ok {
+		t.Fatal("brush palette disappeared")
+	}
+	tt.Release(x, y)
+	if len(*out) != 0 || len(s.round.editor.marks) != 1 {
+		t.Fatal("release over the toolbar triggered a command or lost the stroke")
+	}
+	if err := tt.Click("选择"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Press(200, 200)
+	tt.Move(190, 200)
+	check()
+	tt.Release(190, 200)
+	tt.Press(100, 90)
+	tt.Move(60, 50)
+	check()
+	tt.Release(60, 50)
+	tt.Press(150, 300)
+	tt.Move(180, 400)
+	check()
+	tt.Release(180, 400)
+	if b, ok := tt.Find("复制"); !ok || b == copyButton {
+		t.Fatal("toolbar did not follow the finished crop")
+	}
+}
+
+// A toolbar action must not discard the text being edited or steal focus
+// when only the text style changes.
+func TestToolbarWhileEditingText(t *testing.T) {
+	s, tt, out := editScreen(t)
+	tt.Command("selectAll")
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	click("文字")
+	tt.ClickAt(140, 160)
+	tt.Type("第一")
+	click("蓝色")
+	tt.Type("行")
+	click("画笔")
+	e := s.round.editor
+	if len(e.marks) != 1 || e.marks[0].text != "第一行" || e.marks[0].ink != ui.Hex(inks[3]) || e.draft != nil || e.tool != pen {
+		t.Fatal("lost draft or focus on tool change", e.marks)
+	}
+	click("文字")
+	tt.ClickAt(620, 530)
+	tt.Type("第二行")
+	field, found := tt.Find("标注文字")
+	copyButton, visible := tt.Find("复制")
+	if !found || !visible || field.Y+field.H > copyButton.Y {
+		t.Fatal("text field covers the toolbar", field, copyButton)
+	}
+	click("复制")
+	if len(*out) != 1 || e.action != "copy" || len(e.marks) != 2 || e.marks[1].text != "第二行" {
+		t.Fatal("copy did not include the pending text", e.marks)
+	}
+}
+
+// Undo from the visible toolbar must act on the draft before earlier marks.
+func TestToolbarUndoPendingText(t *testing.T) {
+	s, tt, _ := editScreen(t)
+	tt.Command("selectAll")
+	if err := tt.Click("文字"); err != nil {
+		t.Fatal(err)
+	}
+	tt.ClickAt(120, 100)
+	tt.Type("待确认")
+	if err := tt.Click("撤销"); err != nil {
+		t.Fatal(err)
+	}
+	e := s.round.editor
+	if e.draft != nil || len(e.marks) != 0 {
+		t.Fatal("undo left the text draft in the editor")
+	}
+	if err := tt.Click("重做"); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.marks) != 1 || e.marks[0].text != "待确认" {
+		t.Fatal("redo lost the draft", e.marks)
 	}
 }

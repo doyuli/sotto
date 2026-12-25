@@ -14,27 +14,44 @@ func (s *snipScreen) editorView(c *ui.Context, r *snipRound) {
 	w, h := c.Size()
 	dark := c.Theme().Dark
 	area := e.project(r)
-	ui.Box(c.Key(r.task.ID())).Fill().Cursor(e.pointer()).Focusable().AutoFocus().Bind(&e.canvas).Label("截图编辑").
-		HandleInput(func(ev ui.InputEvent) bool { return s.editInput(r, ev) }).
-		Draw(func(p *ui.Painter, b ui.Rect) {
-			if r.frame == nil {
-				return
-			}
-			p.ImageRegion(r.frame.bitmap, ui.Rect{}, area, ui.ImageOptions{})
-			e.paint(p, b, r.frame, dark)
-		})
-	if e.typing {
-		x, y := e.view.point(e.textAt)
-		width := min(w, 300)
-		ui.TextInput(c.Key("annotation"), &e.text).Absolute().Left(max(0, min(w-width, x))).Top(max(0, min(h-40, y))).Width(width).
-			Label("标注文字").AutoFocus().OnSubmit(func() { e.commitText(); e.canvas.Focus(c) })
-		c.OnShortcut(0, ui.KeyEscape, func() { e.typing = false; e.canvas.Focus(c) })
+	canvas := ui.Box(c.Key(r.task.ID())).Fill().Cursor(e.pointer()).Focusable().AutoFocus().Bind(&e.canvas).Label("截图编辑").
+		HandleInput(func(ev ui.InputEvent) bool { return s.editInput(r, ev) })
+	showBrush := e.tool.effect() && e.hasCursor && e.cursor.In(e.box) && (e.drag == drawing || e.drag == idle && canvas.Hovered() && !e.hideTools)
+	if showBrush {
+		canvas.Cursor(ui.CursorNone)
+	}
+	canvas.Draw(func(p *ui.Painter, b ui.Rect) {
+		if r.frame == nil {
+			return
+		}
+		p.ImageRegion(r.frame.bitmap, ui.Rect{}, area, ui.ImageOptions{})
+		e.paint(p, b, r.frame, dark)
+		if showBrush {
+			e.brushCursor(p)
+		}
+	})
+	anchor := e.toolbarAnchor()
+	if anchor.W <= 0 || anchor.H <= 0 {
 		return
 	}
-	if e.box.Empty() || e.drag != idle || e.hideTools {
-		return
+	bar := s.toolbar(c, r, anchor, w, h)
+	if e.draft != nil {
+		e.textInput(c, bar)
 	}
-	s.toolbar(c, r, w, h)
+}
+
+// Hold the toolbar at the last committed crop while the pointer is down.
+// The first selection has no committed crop yet.
+func (e *editor) toolbarAnchor() ui.Rect {
+	if e.hideTools {
+		return ui.Rect{}
+	}
+	switch e.drag {
+	case framing, moving, resizing:
+		return e.view.rect(e.original)
+	default:
+		return e.view.rect(e.box)
+	}
 }
 
 func (e *editor) paint(p *ui.Painter, b ui.Rect, f *snapshotFrame, dark bool) {
@@ -51,7 +68,7 @@ func (e *editor) paint(p *ui.Painter, b ui.Rect, f *snapshotFrame, dark bool) {
 		if !e.box.Empty() {
 			p.Clip(box, 0, func() {
 				for i, m := range e.marks {
-					if e.typing && i == e.selected {
+					if e.draft != nil && i == e.selected {
 						continue
 					}
 					m.paint(p, e.view, e.box, e.filters)
@@ -63,7 +80,7 @@ func (e *editor) paint(p *ui.Painter, b ui.Rect, f *snapshotFrame, dark bool) {
 			})
 		}
 		drawCropBorder(p, b, box, e.box.Empty())
-		if !e.box.Empty() && e.drag == idle && !e.hideTools {
+		if !e.box.Empty() && (e.drag == idle || e.drag == drawing || e.drag == movingMark) && !e.hideTools {
 			drawGrips(p, b, box)
 		}
 		if e.hideTools && e.drag == idle {
@@ -72,9 +89,9 @@ func (e *editor) paint(p *ui.Painter, b ui.Rect, f *snapshotFrame, dark bool) {
 		label := fmt.Sprintf("%d × %d px", rect.Dx(), rect.Dy())
 		lw, _ := p.MeasureText(0, ui.Span{Text: label, Size: design.SnipLabelSize})
 		x, y := max(4, min(b.W-lw-20, box.X)), box.Y-31
-		if !e.box.Empty() && e.drag == idle {
+		if anchor := e.toolbarAnchor(); anchor.W > 0 && anchor.H > 0 {
 			height := toolbarHeight(b.W)
-			barY, _ := toolbarPosition(box, b.H, height)
+			barY, _ := toolbarPosition(anchor, b.H, height)
 			if barY < box.Y && barY+height > y {
 				y = box.Y + box.H + 7
 			}
