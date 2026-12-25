@@ -166,9 +166,6 @@ func (s *snipScreen) restyle(r *snipRound, inkIndex, sizeIndex int) {
 		}
 		if sizeIndex >= 0 {
 			e.size = sizeIndex
-			if e.tool == mosaic {
-				s.refreshEffects(r)
-			}
 		}
 		return
 	}

@@ -50,12 +50,17 @@ func TestMosaicTexture(t *testing.T) {
 			t.Fatalf("texture changed with stripe position or overlapping strokes at %d", column)
 		}
 		if column < 120 {
-			shades[pixel.(color.RGBA).R] = true
+			// High-contrast detail used to produce distracting bright and dark speckles.
+			shade := pixel.(color.RGBA).R
+			if shade < 115 || shade > 140 {
+				t.Fatalf("excessive grain on averaged stripes: %v", pixel)
+			}
+			shades[shade] = true
 		} else if pixel != background {
 			t.Fatalf("added noise to a solid background at %d: %v", column, pixel)
 		}
 	}
-	if len(shades) < 2 || shades[0] || shades[255] {
+	if len(shades) < 2 {
 		t.Fatalf("expected distinct averaged shades, got %v", shades)
 	}
 }
@@ -172,9 +177,13 @@ func TestEffectBrushStroke(t *testing.T) {
 	if tt.Image().RGBAAt(300, 210) != img.RGBAAt(300, 210) || tt.Image().RGBAAt(300, 270) == img.RGBAAt(300, 270) {
 		t.Fatal("moving the stroke did not move its effect")
 	}
+	// Resizing used to change the texture even inside the original stroke.
+	before := tt.Image().RGBAAt(300, 270)
 	click("粗")
-	next()()
 	tt.Frame()
+	if tt.Image().RGBAAt(300, 270) != before {
+		t.Fatal("wider brush changed the existing texture")
+	}
 	if tt.Image().RGBAAt(300, 300) == img.RGBAAt(300, 300) {
 		t.Fatal("wider brush did not extend the stroke")
 	}

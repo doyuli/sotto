@@ -146,6 +146,9 @@ func (e *editor) start(q image.Point) {
 			}
 			e.drag = drawing
 			m := mark{kind: e.tool, points: []image.Point{q, q}, width: e.strokeWidth(e.tool, e.size), ink: ui.Hex(inks[e.color])}
+			if m.kind == mosaic {
+				m.mosaicStep = e.scale(mosaicStepDIP)
+			}
 			if m.kind.freehand() {
 				m.points = m.points[:1]
 			}
@@ -463,15 +466,16 @@ func (s *snipScreen) editInput(r *snipRound, ev ui.InputEvent) bool {
 	return false
 }
 
+const mosaicStepDIP = 12
+
 // Use a separate cache for the live preview. History retains only geometry,
 // and an obsolete worker cannot publish into a later selection.
 func (s *snipScreen) refreshEffects(r *snipRound) {
 	e := r.editor
-	// Prepare one filtered crop per brush setting. Its sampling grid stays
-	// fixed as the stroke grows or overlaps earlier strokes.
+	// All brush widths share one grid, including overlapping strokes.
 	var active effectKey
 	if e.tool == mosaic {
-		active = mosaicKey(e.box, e.strokeWidth(e.tool, e.size))
+		active = effectKey{e.box, e.scale(mosaicStepDIP)}
 	}
 	next, pending := planEffects(e.marks, e.box, e.filters, active)
 	// An unrelated edit must not restart an in-flight filter.

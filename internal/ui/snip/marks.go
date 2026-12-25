@@ -1,6 +1,7 @@
 package snip
 
 import (
+	"cmp"
 	"context"
 	"image"
 	"image/color"
@@ -29,12 +30,13 @@ const (
 // Marks and their history use snapshot pixels, so a one-pixel nudge survives
 // both fractional display scaling and a subsequent change of crop.
 type mark struct {
-	kind   tool
-	points []image.Point
-	ink    ui.Color
-	width  int
-	text   string
-	layout *textLayout
+	kind       tool
+	points     []image.Point
+	ink        ui.Color
+	width      int
+	mosaicStep int
+	text       string
+	layout     *textLayout
 }
 
 func (m mark) bounds() image.Rectangle {
@@ -105,8 +107,8 @@ type effectKey struct {
 }
 
 // Use the same clipped area for sampling and placement in preview and export.
-func mosaicKey(box image.Rectangle, width int) effectKey {
-	return effectKey{box, max(8, (2*width+2)/5)}
+func (m mark) mosaicKey(box image.Rectangle) effectKey {
+	return effectKey{box, cmp.Or(m.mosaicStep, mosaicStepDIP)}
 }
 
 // Nil entries reserve a preview slot while its worker is running. Export
@@ -129,7 +131,7 @@ func planEffects(marks []mark, box image.Rectangle, cached map[effectKey]*ui.Bit
 	add(active)
 	for _, m := range marks {
 		if m.kind == mosaic && m.bounds().Overlaps(box) {
-			add(mosaicKey(box, m.width))
+			add(m.mosaicKey(box))
 		}
 	}
 	return next, pending
@@ -151,7 +153,7 @@ func (m mark) paint(p *ui.Painter, v projection, box image.Rectangle, filters ma
 		if !m.bounds().Overlaps(box) {
 			return
 		}
-		key := mosaicKey(box, m.width)
+		key := m.mosaicKey(box)
 		filter := filters[key]
 		r := v.rect(box)
 		if filter != nil {
@@ -233,10 +235,12 @@ func (m effectKey) filter(ctx context.Context, src image.Image) *ui.Bitmap {
 			base, mean, contrast := mosaicSample(strip, left, width)
 			// Give each sample four shades without resolving finer source detail.
 			// Bias text away from its background; flat colors have zero contrast.
-			bias := (128 - mean) / 320
+			bias := contrast * (128 - mean) / 640
 			for dy := range 2 {
 				for dx := range 2 {
-					tone := int(contrast * (bias + .7*(texture.Float64()-.5)))
+					// Cap grain on high-contrast edges so text does not sparkle.
+					grain := min(12., .11*contrast) * (2*texture.Float64() - 1)
+					tone := int(bias + grain)
 					channel := func(value uint8) uint8 { return uint8(max(0, min(255, int(value)+tone))) }
 					img.SetRGBA(x*2+dx, y*2+dy, color.RGBA{channel(base.R), channel(base.G), channel(base.B), 255})
 				}
