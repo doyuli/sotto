@@ -24,14 +24,8 @@ const shortcuts = [
     mac: "未绑定",
   },
   {
-    name: "截图识字",
-    description: "框选文字，按回车复制原文",
-    windows: "未绑定",
-    mac: "未绑定",
-  },
-  {
     name: "简约模式",
-    description: "划词或截图后只显示译文，再按一次切回气泡模式",
+    description: "划词翻译或截图翻译时只显示译文，再按一次切回气泡模式",
     windows: "Ctrl + Alt + F",
     mac: "⌥ F",
   },
@@ -40,6 +34,24 @@ const shortcuts = [
     description: "按关键词查找记录，复制原文或译文",
     windows: "Ctrl + Alt + H",
     mac: "⌥ H",
+  },
+  {
+    name: "截图",
+    description: "截取区域或窗口，标注后复制或保存",
+    windows: "未绑定",
+    mac: "未绑定",
+  },
+  {
+    name: "贴图",
+    description: "截图时将选区置顶，平时将剪贴板中的图片置顶",
+    windows: "未绑定",
+    mac: "未绑定",
+  },
+  {
+    name: "截图识字",
+    description: "框选文字，按回车复制原文",
+    windows: "未绑定",
+    mac: "未绑定",
   },
 ];
 

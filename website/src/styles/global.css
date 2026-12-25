@@ -1072,15 +1072,70 @@ header .icon {
   background: var(--sample-mint);
   border-radius: 17px;
 }
-.poster {
+.poster,
+.itinerary {
   position: relative;
   display: grid;
-  place-items: center;
   min-height: 185px;
   border-radius: 9px;
+}
+.poster {
+  place-items: center;
+}
+.poster,
+.pinned-crop {
   background:
     linear-gradient(#1028402b, #10284061),
     url("../assets/lake.webp") center/cover;
+}
+.itinerary {
+  container-type: inline-size;
+  background: var(--card-bg);
+  padding: 14px 5%;
+  color: var(--demo-text);
+  font-size: 13px;
+  align-items: center;
+}
+.itinerary strong {
+  color: var(--demo-strong);
+  font: bold 19px var(--serif);
+}
+.itinerary .stop {
+  border-top: 1px solid var(--edge);
+  padding-top: 7px;
+}
+.itinerary .stop span {
+  display: inline-block;
+  width: clamp(3.25em, 14cqw, 4em);
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+}
+.pinned-crop {
+  position: absolute;
+  top: 28px;
+  right: 4%;
+  padding: 26px clamp(12px, 5cqw, 20px);
+  border-radius: 4px;
+  box-shadow: var(--demo-shadow);
+  background-color: #153e5938;
+  background-blend-mode: multiply;
+  color: white;
+  text-shadow: 0 1px 4px #16354e;
+  font: clamp(14px, 5.8cqw, 23px)/1.5 Georgia, serif;
+  white-space: nowrap;
+}
+.circled {
+  position: relative;
+}
+.circled svg {
+  position: absolute;
+  width: 140%;
+  height: auto;
+  left: -20%;
+  top: 50%;
+  transform: translateY(-50%) rotate(-5deg);
+  stroke: #ffdc58;
+  stroke-width: 3;
 }
 .frame {
   position: relative;
@@ -1121,7 +1176,8 @@ header .icon {
 }
 .scan button {
   font-size: 13px;
-  padding: 6px 15px;
+  padding: 6px clamp(8px, 3vw, 15px);
+  white-space: nowrap;
   border-radius: 22px;
   color: var(--mint-fg);
 }
