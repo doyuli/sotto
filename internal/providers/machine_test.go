@@ -8,9 +8,18 @@ import (
 	"testing"
 
 	"sotto/internal/providers/aliyun"
+	"sotto/internal/providers/azure"
+	"sotto/internal/providers/baidu"
 	"sotto/internal/providers/caiyun"
+	"sotto/internal/providers/deepl"
+	"sotto/internal/providers/deeplx"
+	"sotto/internal/providers/google"
 	"sotto/internal/providers/internal/testhttp"
 	"sotto/internal/providers/niutrans"
+	"sotto/internal/providers/tencent"
+	"sotto/internal/providers/volcengine"
+	"sotto/internal/providers/youdao"
+	"sotto/internal/providers/youdaoweb"
 	"sotto/internal/service"
 )
 
@@ -73,28 +82,39 @@ func TestMachineTranslationRequests(t *testing.T) {
 }
 
 func TestMachineTranslationRejectsUnsupportedDirections(t *testing.T) {
-	// The old ISO conversion silently sent unmapped explicit sources as auto.
-	client := &http.Client{Transport: testhttp.Transport(func(*http.Request) (*http.Response, error) {
-		t.Fatal("unsupported language pair sent to provider")
+	// Providers used to send unmapped explicit sources as auto or omit them.
+	client := &http.Client{Transport: testhttp.Transport(func(r *http.Request) (*http.Response, error) {
+		t.Fatalf("unsupported pair reached %s", r.URL.Host)
 		return nil, nil
 	})}
-	ali, niu, cai := aliyun.Provider{Client: client}, niutrans.Provider{Client: client}, caiyun.Provider{Client: client}
-	for _, tc := range []struct {
-		p              service.Translator
-		source, target string
-	}{
-		{ali, "th", "zh-HANS"}, {ali, "en", "th"},
-		{niu, "th", "zh-HANS"}, {niu, "en", "th"},
-		{cai, "th", "zh-HANS"}, {cai, "en", "ja"},
+	for _, p := range []service.Translator{
+		aliyun.Provider{Client: client}, azure.Provider{Client: client},
+		baidu.Provider{Client: client}, caiyun.Provider{Client: client},
+		deepl.Provider{Client: client}, deeplx.Provider{Client: client},
+		google.Provider{Client: client}, niutrans.Provider{Client: client},
+		tencent.Provider{Client: client}, volcengine.Provider{Client: client},
+		youdao.Provider{Client: client}, youdaoweb.Provider{Client: client},
 	} {
-		d := tc.p.Definition()
-		conn := service.Connection{Credentials: d.Credentials.Scope(func(string) string { return "fixture" })}
-		req := service.Request{Text: "hello", SourceLang: tc.source, TargetLang: tc.target}
-		if d.CanTranslate(tc.source, tc.target) {
-			t.Errorf("%s allowed %s -> %s", d.ID, tc.source, tc.target)
+		d := p.Definition()
+		conn := service.Connection{
+			Credentials:    d.Credentials.Scope(func(string) string { return "fixture" }),
+			ServiceOptions: service.ServiceOptions{BaseURL: "https://example.invalid"},
 		}
-		if _, err := tc.p.Translate(t.Context(), req, conn); !errors.Is(err, service.ErrUnsupportedDirection) {
-			t.Errorf("%s: expected direction rejection, got %v", d.ID, err)
+		check := func(source, target string) {
+			t.Helper()
+			req := service.Request{Text: "hello", SourceLang: source, TargetLang: target}
+			if d.CanTranslate(source, target) {
+				t.Errorf("%s allowed %s -> %s", d.ID, source, target)
+			}
+			if _, err := p.Translate(t.Context(), req, conn); !errors.Is(err, service.ErrUnsupportedDirection) {
+				t.Errorf("%s: %s -> %s: expected direction rejection, got %v", d.ID, source, target, err)
+			}
+		}
+		check("unmapped", "zh-HANS")
+		check("en", "unmapped")
+		check("en", "auto")
+		if d.ID == "caiyun" {
+			check("en", "ja")
 		}
 	}
 }

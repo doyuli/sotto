@@ -78,11 +78,11 @@ func TestBaiduErrors(t *testing.T) {
 
 func TestLanguageMapping(t *testing.T) {
 	for _, code := range []string{"zh-HANS", "en", "ja", "ko", "fr", "de", "ru", "es", "pt", "it"} {
-		if codes[code] == "" {
+		if _, to, ok := languageCodes.Resolve("auto", code); !ok || to == "" {
 			t.Errorf("missing code for %s", code)
 		}
 	}
-	if got := codes["ja"]; got != "jp" {
+	if _, got, _ := languageCodes.Resolve("auto", "ja"); got != "jp" {
 		t.Errorf("mapped code = %q", got)
 	}
 	for code, want := range map[string]string{"jp": "ja"} {

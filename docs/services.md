@@ -39,9 +39,13 @@ Configuration and scheduling both consume the explicit lists in `providers`. Tha
 Create `internal/providers/<name>/provider.go`. Use a stable ID and a Chinese display label where appropriate. This is [DeepLX's definition](../internal/providers/deeplx/provider.go) with form hints omitted.
 
 ```go
+var languageCodes = service.LanguageCodes{
+    Source: langcode.DeepLBase("auto"),
+}
+
 func (Provider) Definition() service.ServiceDefinition {
     return service.ServiceDefinition{
-        ID: "deeplx", Name: "DeepLX",
+        ID: "deeplx", Name: "DeepLX", Languages: &languageCodes,
         Address: service.AddressField{
             Label: "接口地址", Required: true, Resolve: resolveEndpoint,
         },
@@ -96,7 +100,7 @@ Each row can have its own name, model, credentials, prompts, enabled flag and ma
 - [Index Translate](../internal/providers/indextranslate/provider.go) and [SiliconFlow](../internal/providers/siliconflow/provider.go) supply their own single-message format. Model reasoning controls belong to each provider. The editor and chat share [built-in templates](../internal/service/prompt.go).
 - For fixed protocols, declare [LanguageCodes](../internal/service/languages.go) on `ServiceDefinition.Languages`. List accepted app codes in `Source`, including `"auto"` if supported (map it to `""` to omit the field). Set `Target` only when its codes or coverage differ. Use `AllowPair` for restrictions between mapped languages, as in [Caiyun](../internal/providers/caiyun/provider.go). Leave `Languages` nil for models without a fixed list.
 - The [request plan](../internal/translate/plan.go) calls `CanTranslate` before reading credentials. Use the same `Languages.Resolve` when encoding the request. Reject unmapped explicit sources instead of switching them to automatic detection. Return `service.ErrUnsupportedDirection` for unsupported pairs or explicit server rejections. Missing text, account errors and connectivity failures do not establish a direction rejection.
-- [languages](../internal/languages) defines app codes and names. Keep provider-specific maps beside the protocol. [langcode](../internal/providers/internal/langcode/languages.go) shares non-regional DeepL source and DeepLX target codes, plus the two Youdao protocols' mappings. DeepL has regional targets and its own usage URL rules. Each service owns its reverse map unless the two protocols agree.
+- [languages](../internal/languages) defines app codes and names. Keep provider-specific maps beside the protocol. [langcode](../internal/providers/internal/langcode/languages.go) shares the non-regional codes for DeepL sources and both sides of DeepLX, plus the two Youdao protocols' mappings. DeepL uses regional targets and omits the automatic source field. DeepLX sends `"auto"` explicitly. Each service owns its reverse map unless the two protocols agree.
 - Keep state at its intended lifetime. `baidu.New()` shares the process-wide budget. YoudaoWeb uses `ForRun` to share a session only across one job's sequential chunks. Magpie resolves the local gateway once for that job.
 - The [dictionary provider](../internal/providers/dictionary) searches the imported [MDict library](../internal/dictionary/mdict) and falls back to [ECDICT](../internal/dictionary/ecdict) for eligible English lookups. OCR uses the same ECDICT index to check words split across lines, even when dictionary translation is disabled.
 

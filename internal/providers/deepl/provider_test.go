@@ -29,9 +29,9 @@ func TestDeepLTranslate(t *testing.T) {
 			t.Errorf("auth = %q", got)
 		}
 		var in struct {
-			Text       []string `json:"text"`
-			TargetLang string   `json:"target_lang"`
-			SourceLang string   `json:"source_lang"`
+			Text       []string        `json:"text"`
+			TargetLang string          `json:"target_lang"`
+			SourceLang json.RawMessage `json:"source_lang"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			t.Errorf("bad request: %v", err)
@@ -42,7 +42,7 @@ func TestDeepLTranslate(t *testing.T) {
 		if in.TargetLang != "ZH-HANS" {
 			t.Errorf("target = %q, want ZH-HANS", in.TargetLang)
 		}
-		if in.SourceLang != "" { // auto detection omits source_lang
+		if in.SourceLang != nil { // auto detection omits source_lang
 			t.Errorf("source = %q, want omitted", in.SourceLang)
 		}
 		fmt.Fprint(w, `{"translations":[{"detected_source_language":"EN","text":"你好"}]}`)
@@ -287,11 +287,11 @@ func TestDeepLEndpoints(t *testing.T) {
 
 func TestLanguageMapping(t *testing.T) {
 	for _, code := range []string{"zh-HANS", "en", "ja", "ko", "fr", "de", "ru", "es", "pt", "it"} {
-		if codes[code] == "" {
+		if _, to, ok := languageCodes.Resolve("auto", code); !ok || to == "" {
 			t.Errorf("missing code for %s", code)
 		}
 	}
-	if got := codes["zh-HANS"]; got != "ZH-HANS" {
+	if _, got, _ := languageCodes.Resolve("auto", "zh-HANS"); got != "ZH-HANS" {
 		t.Errorf("mapped code = %q", got)
 	}
 	for code, want := range map[string]string{"ZH": "zh-HANS", "EN": "en", "XX": ""} {

@@ -28,7 +28,7 @@ type Provider struct {
 
 func (Provider) Definition() service.ServiceDefinition {
 	return service.ServiceDefinition{
-		ID: "deepl", Name: "DeepL",
+		ID: "deepl", Name: "DeepL", Languages: &languageCodes,
 		Credentials: service.CredentialFields{
 			{Name: "key", Label: "API Key", Placeholder: "免费版以 :fx 结尾"},
 		},
@@ -51,18 +51,16 @@ func (d Provider) Translate(ctx context.Context, req service.Request, conn servi
 	if err != nil {
 		return service.Result{}, usermessage.Explain(err, usermessage.Format("DeepL", err))
 	}
-	target, ok := codes[req.TargetLang]
+	source, target, ok := languageCodes.Resolve(req.SourceLang, req.TargetLang)
 	if !ok {
-		return service.Result{}, service.UnsupportedLanguage("DeepL", req.TargetLang)
+		return service.Result{}, fmt.Errorf("DeepL: %q -> %q: %w", req.SourceLang, req.TargetLang, service.ErrUnsupportedDirection)
 	}
 	payload := map[string]any{
 		"text":        []string{req.Text},
 		"target_lang": target,
 	}
-	if req.SourceLang != "" && req.SourceLang != "auto" {
-		if src, ok := langcode.DeepLBase(req.SourceLang); ok {
-			payload["source_lang"] = src
-		}
+	if source != "" {
+		payload["source_lang"] = source
 	}
 	// 429 and 529 ask for a pause; Retry-After counts the seconds. 456 is
 	// the quota running out, which is a stop condition, not a retry one.
@@ -266,17 +264,20 @@ func resolveEndpoint(raw string, pro, usage bool) (*url.URL, bool, error) {
 	}
 }
 
-var codes = map[string]string{
-	"zh-HANS": "ZH-HANS",
-	"en":      "EN-US",
-	"ja":      "JA",
-	"ko":      "KO",
-	"fr":      "FR",
-	"de":      "DE",
-	"ru":      "RU",
-	"es":      "ES",
-	"pt":      "PT-BR",
-	"it":      "IT",
+var languageCodes = service.LanguageCodes{
+	Source: langcode.DeepLBase(""),
+	Target: map[string]string{
+		"zh-HANS": "ZH-HANS",
+		"en":      "EN-US",
+		"ja":      "JA",
+		"ko":      "KO",
+		"fr":      "FR",
+		"de":      "DE",
+		"ru":      "RU",
+		"es":      "ES",
+		"pt":      "PT-BR",
+		"it":      "IT",
+	},
 }
 
 var detectedCodes = map[string]string{

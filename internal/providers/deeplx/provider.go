@@ -20,9 +20,13 @@ type Provider struct {
 	Client *http.Client // nil: the shared client with a 10s timeout
 }
 
+var languageCodes = service.LanguageCodes{
+	Source: langcode.DeepLBase("auto"),
+}
+
 func (Provider) Definition() service.ServiceDefinition {
 	return service.ServiceDefinition{
-		ID: "deeplx", Name: "DeepLX",
+		ID: "deeplx", Name: "DeepLX", Languages: &languageCodes,
 		Credentials: service.CredentialFields{
 			{Name: "token", Label: "Token", Placeholder: "无需认证时可留空", Optional: true,
 				Help: "密钥会作为 Bearer Token 发送"},
@@ -44,15 +48,9 @@ func (d Provider) Translate(ctx context.Context, req service.Request, conn servi
 	if err != nil {
 		return service.Result{}, usermessage.Explain(err, usermessage.Format("DeepLX", err))
 	}
-	target, ok := langcode.DeepLBase(req.TargetLang)
+	source, target, ok := languageCodes.Resolve(req.SourceLang, req.TargetLang)
 	if !ok {
-		return service.Result{}, service.UnsupportedLanguage("DeepLX", req.TargetLang)
-	}
-	source := "auto"
-	if req.SourceLang != "" && req.SourceLang != "auto" {
-		if mapped, ok := langcode.DeepLBase(req.SourceLang); ok {
-			source = mapped
-		}
+		return service.Result{}, service.ErrUnsupportedDirection
 	}
 	payload := map[string]string{
 		"text":        req.Text,

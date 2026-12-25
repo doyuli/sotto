@@ -16,7 +16,7 @@ func TestOversizedInputNeverStartsTranslation(t *testing.T) {
 	cfg.Services = config.ServiceSettings{{ID: "google", Provider: "google", Enabled: true}, {ID: "index-translate", Provider: "index-translate", Enabled: true}}
 	one, two := &recordingTranslator{name: "google"}, &recordingTranslator{name: "index-translate"}
 	got := 0
-	RunWith(context.Background(), []service.Translator{one, two}, cfg, nil, Request{Text: strings.Repeat("字", MaxInputRunes+1)}, func(r Result) {
+	RunWith(context.Background(), []service.Translator{one, two}, cfg, nil, Request{TargetLang: "zh-HANS", Text: strings.Repeat("字", MaxInputRunes+1)}, func(r Result) {
 		got++
 		if r.Streaming || r.Text != "" || r.Err != UserMessage(ErrInputLimit) {
 			t.Error(r)
@@ -57,7 +57,7 @@ func TestCumulativeResultLimitCancelsAndKeepsSafeText(t *testing.T) {
 	cfg := config.Default()
 	cfg.Services = config.ServiceSettings{{ID: "google", Provider: "google", Enabled: true}}
 	var res Result
-	RunWith(context.Background(), []service.Translator{engine}, cfg, nil, Request{Text: strings.Repeat("x", maxChunkRunes*2+1)}, func(r Result) {
+	RunWith(context.Background(), []service.Translator{engine}, cfg, nil, Request{TargetLang: "zh-HANS", Text: strings.Repeat("x", maxChunkRunes*2+1)}, func(r Result) {
 		if len(r.Text) > maxResultBytes {
 			t.Error("published over-budget output")
 		}

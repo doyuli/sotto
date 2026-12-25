@@ -21,8 +21,8 @@ func TestAzureTranslate(t *testing.T) {
 		if got := q.Get("to"); got != "zh-Hans" {
 			t.Errorf("to = %q, want zh-Hans", got)
 		}
-		if got := q.Get("from"); got != "" {
-			t.Errorf("from = %q, want absent for auto", got)
+		if q.Has("from") {
+			t.Errorf("from = %q, want absent for auto", q.Get("from"))
 		}
 		if got := r.Header.Get("Ocp-Apim-Subscription-Key"); got != "k" {
 			t.Errorf("key header = %q", got)

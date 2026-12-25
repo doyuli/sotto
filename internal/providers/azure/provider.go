@@ -26,7 +26,7 @@ type Provider struct {
 
 func (Provider) Definition() service.ServiceDefinition {
 	return service.ServiceDefinition{
-		ID: "azure", Name: "微软翻译",
+		ID: "azure", Name: "微软翻译", Languages: &languageCodes,
 		Credentials: service.CredentialFields{
 			{Name: "key", Label: "订阅密钥", Placeholder: "Key 1 或 Key 2"},
 			{Name: "region", Label: "区域", Placeholder: "如 eastasia", Optional: true,
@@ -41,19 +41,17 @@ func (a Provider) Translate(ctx context.Context, req service.Request, conn servi
 	if !a.Definition().Credentials.Complete(conn.Credentials.Get) {
 		return service.Result{}, service.ErrNotConfigured
 	}
-	target, ok := codes[req.TargetLang]
+	source, target, ok := languageCodes.Resolve(req.SourceLang, req.TargetLang)
 	if !ok {
-		return service.Result{}, service.UnsupportedLanguage("微软翻译", req.TargetLang)
+		return service.Result{}, service.ErrUnsupportedDirection
 	}
 	endpoint := a.Endpoint
 	if endpoint == "" {
 		endpoint = azureEndpoint
 	}
 	q := url.Values{"api-version": {"3.0"}, "to": {target}}
-	if req.SourceLang != "" && req.SourceLang != "auto" {
-		if src, ok := codes[req.SourceLang]; ok {
-			q.Set("from", src)
-		}
+	if source != "" {
+		q.Set("from", source)
 	}
 	payload, err := json.Marshal([]map[string]string{{"Text": req.Text}})
 	if err != nil {
@@ -119,17 +117,20 @@ func azureError(status int) error {
 	}
 }
 
-var codes = map[string]string{
-	"zh-HANS": "zh-Hans",
-	"en":      "en",
-	"ja":      "ja",
-	"ko":      "ko",
-	"fr":      "fr",
-	"de":      "de",
-	"ru":      "ru",
-	"es":      "es",
-	"pt":      "pt",
-	"it":      "it",
+var languageCodes = service.LanguageCodes{
+	Source: map[string]string{
+		"auto":    "",
+		"zh-HANS": "zh-Hans",
+		"en":      "en",
+		"ja":      "ja",
+		"ko":      "ko",
+		"fr":      "fr",
+		"de":      "de",
+		"ru":      "ru",
+		"es":      "es",
+		"pt":      "pt",
+		"it":      "it",
+	},
 }
 
 var detectedCodes = map[string]string{

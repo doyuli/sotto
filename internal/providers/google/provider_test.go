@@ -43,11 +43,11 @@ func TestGoogleTranslate(t *testing.T) {
 
 func TestLanguageMapping(t *testing.T) {
 	for _, code := range []string{"zh-HANS", "en", "ja", "ko", "fr", "de", "ru", "es", "pt", "it"} {
-		if codes[code] == "" {
+		if _, to, ok := languageCodes.Resolve("auto", code); !ok || to == "" {
 			t.Errorf("missing code for %s", code)
 		}
 	}
-	if got := codes["zh-HANS"]; got != "zh-CN" {
+	if _, got, _ := languageCodes.Resolve("auto", "zh-HANS"); got != "zh-CN" {
 		t.Errorf("mapped code = %q", got)
 	}
 	for code, want := range map[string]string{"zh-CN": "zh-HANS"} {

@@ -80,7 +80,7 @@ func TestRunTranslatorsFollowSettingsOrder(t *testing.T) {
 		fakeTranslator{name: "index-translate"},
 		fakeTranslator{name: "youdaoweb"},
 	}
-	got := buildPlan(all, config.Default().Services.WithEnabled("youdaoweb", "google").Reorder("youdaoweb", "google"), Request{}).Running
+	got := buildPlan(all, config.Default().Services.WithEnabled("youdaoweb", "google").Reorder("youdaoweb", "google"), Request{TargetLang: "zh-HANS"}).Running
 	var names []string
 	for _, t := range got {
 		names = append(names, t.ID)
@@ -93,7 +93,7 @@ func TestRunTranslatorsFollowSettingsOrder(t *testing.T) {
 func TestPlanNextClassifiesWrappedDirectionFailure(t *testing.T) {
 	cfg := config.Default()
 	cfg.Services = cfg.Services.WithEnabled("google")
-	plan := buildPlan([]service.Translator{fakeTranslator{name: "google"}}, cfg.Services, Request{})
+	plan := buildPlan([]service.Translator{fakeTranslator{name: "google"}}, cfg.Services, Request{TargetLang: "zh-HANS"})
 	_, err := plan.NextMinimal(cfg.Services, map[string]error{"google": fmt.Errorf("remote: %w", service.ErrUnsupportedDirection)})
 	if err == nil || err.Error() != NoSupportedDirection {
 		t.Fatalf("error = %v, want %q", err, NoSupportedDirection)
@@ -162,7 +162,7 @@ func TestFanOutPreservesWholeDocument(t *testing.T) {
 	google, summary, polish := &recordingTranslator{name: "google"}, &recordingTranslator{name: "openai"}, &recordingTranslator{name: "zhipu"}
 	original := strings.Repeat("## Paragraph\n", 500)
 	cleaned := strings.Repeat("Paragraph ", 500)
-	RunWith(t.Context(), []service.Translator{google, summary, polish}, cfg, fakeKeys{keys.OpenAIKey: "test", keys.ZhipuKey: "test"}, Request{Text: cleaned, Original: original}, func(Result) {})
+	RunWith(t.Context(), []service.Translator{google, summary, polish}, cfg, fakeKeys{keys.OpenAIKey: "test", keys.ZhipuKey: "test"}, Request{TargetLang: "zh-HANS", Text: cleaned, Original: original}, func(Result) {})
 	if len(google.texts) < 2 || strings.Join(google.texts, "") != cleaned || !reflect.DeepEqual(summary.texts, []string{original}) || !reflect.DeepEqual(polish.texts, summary.texts) {
 		t.Fatalf("requests: %d %d %d", len(google.texts), len(summary.texts), len(polish.texts))
 	}
@@ -207,7 +207,7 @@ func TestManualServiceDispatch(t *testing.T) {
 	cfg.Services.Find("openai").Manual = true
 	summary, google := &recordingTranslator{name: "openai"}, &recordingTranslator{name: "google"}
 	run := func(only string) {
-		RunWith(t.Context(), []service.Translator{summary, google}, cfg, fakeKeys{keys.OpenAIKey: "test", keys.ZhipuKey: "test"}, Request{OnlyService: only, Text: "clean", Original: "  original"}, func(Result) {})
+		RunWith(t.Context(), []service.Translator{summary, google}, cfg, fakeKeys{keys.OpenAIKey: "test", keys.ZhipuKey: "test"}, Request{TargetLang: "zh-HANS", OnlyService: only, Text: "clean", Original: "  original"}, func(Result) {})
 	}
 	run("")
 	if len(summary.texts) != 0 || !reflect.DeepEqual(google.texts, []string{"clean"}) {
@@ -229,7 +229,7 @@ func TestRunWithOmitsDictionaryMissAlongsideTranslation(t *testing.T) {
 	cfg := config.Default()
 	cfg.Services = config.ServiceSettings{{ID: "google", Provider: "google", Enabled: true}, {ID: "dictionary", Provider: "dictionary", Enabled: true}}
 	results := make(chan Result, len(all))
-	RunWith(t.Context(), all, cfg, fakeKeys{"google": "1"}, Request{Text: "zzznodictionaryentry"}, func(r Result) {
+	RunWith(t.Context(), all, cfg, fakeKeys{"google": "1"}, Request{TargetLang: "zh-HANS", Text: "zzznodictionaryentry"}, func(r Result) {
 		results <- r
 	})
 	close(results)
@@ -272,7 +272,7 @@ func TestChunkSessionScope(t *testing.T) {
 	const last = "classical"
 	for run := 1; run <= 2; run++ {
 		var got Result
-		RunWith(t.Context(), []service.Translator{provider}, cfg, nil, Request{Text: first + last}, func(r Result) { got = r })
+		RunWith(t.Context(), []service.Translator{provider}, cfg, nil, Request{TargetLang: "zh-HANS", Text: first + last}, func(r Result) { got = r })
 		if got.Err != "" || len(provider.runs) != run {
 			t.Fatalf("sessions=%d, err=%q", len(provider.runs), got.Err)
 		}
@@ -295,7 +295,7 @@ func TestKeyringFailureDoesNotBlockKeylessTranslation(t *testing.T) {
 	all := []service.Translator{fakeTranslator{name: "openai", res: Result{Service: "openai", Text: "should not run"}}, fakeTranslator{name: "google", res: Result{Service: "google", Text: "translated"}}}
 	var mu sync.Mutex
 	got := map[string]Result{}
-	RunWith(context.Background(), all, cfg, unavailableKeys{}, Request{Text: "hello"}, func(r Result) { mu.Lock(); defer mu.Unlock(); got[r.Service] = r })
+	RunWith(context.Background(), all, cfg, unavailableKeys{}, Request{TargetLang: "zh-HANS", Text: "hello"}, func(r Result) { mu.Lock(); defer mu.Unlock(); got[r.Service] = r })
 	if got["google"].Text != "translated" || got["openai"].Text != "" || !strings.Contains(got["openai"].Err, "凭据") {
 		t.Fatal(got)
 	}

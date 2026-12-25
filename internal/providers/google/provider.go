@@ -27,21 +27,15 @@ type Provider struct {
 
 func (Provider) Definition() service.ServiceDefinition {
 	return service.ServiceDefinition{
-		ID: "google", Name: "Google",
+		ID: "google", Name: "Google", Languages: &languageCodes,
 		Description: "内置 Google 翻译服务，无需配置凭证，打开左侧开关即可启用",
 	}
 }
 
 func (g Provider) Translate(ctx context.Context, req service.Request, conn service.Connection) (service.Result, error) {
-	target, ok := codes[req.TargetLang]
+	source, target, ok := languageCodes.Resolve(req.SourceLang, req.TargetLang)
 	if !ok {
-		return service.Result{}, service.UnsupportedLanguage("Google", req.TargetLang)
-	}
-	source := "auto"
-	if req.SourceLang != "" && req.SourceLang != "auto" {
-		if src, ok := codes[req.SourceLang]; ok {
-			source = src
-		}
+		return service.Result{}, service.ErrUnsupportedDirection
 	}
 	endpoint := g.Endpoint
 	if endpoint == "" {
@@ -103,17 +97,20 @@ func (g Provider) Translate(ctx context.Context, req service.Request, conn servi
 	return service.Result{Service: "google", Text: text, DetectedLang: detected}, nil
 }
 
-var codes = map[string]string{
-	"zh-HANS": "zh-CN",
-	"en":      "en",
-	"ja":      "ja",
-	"ko":      "ko",
-	"fr":      "fr",
-	"de":      "de",
-	"ru":      "ru",
-	"es":      "es",
-	"pt":      "pt",
-	"it":      "it",
+var languageCodes = service.LanguageCodes{
+	Source: map[string]string{
+		"auto":    "auto",
+		"zh-HANS": "zh-CN",
+		"en":      "en",
+		"ja":      "ja",
+		"ko":      "ko",
+		"fr":      "fr",
+		"de":      "de",
+		"ru":      "ru",
+		"es":      "es",
+		"pt":      "pt",
+		"it":      "it",
+	},
 }
 
 var detectedCodes = map[string]string{

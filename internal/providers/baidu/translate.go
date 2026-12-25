@@ -35,7 +35,7 @@ func New() Provider { return Provider{Limiter: baiduLimiter} }
 
 func (Provider) Definition() service.ServiceDefinition {
 	return service.ServiceDefinition{
-		ID: "baidu", Name: "百度翻译",
+		ID: "baidu", Name: "百度翻译", Languages: &languageCodes,
 		Credentials: service.CredentialFields{
 			{Name: "appid", Label: "APP ID", Placeholder: "控制台 APP ID"},
 			{Name: "key", Label: "密钥", Placeholder: "控制台密钥"},
@@ -50,15 +50,9 @@ func (b Provider) Translate(ctx context.Context, req service.Request, conn servi
 	if !b.Definition().Credentials.Complete(conn.Credentials.Get) {
 		return service.Result{}, service.ErrNotConfigured
 	}
-	target, ok := codes[req.TargetLang]
+	from, target, ok := languageCodes.Resolve(req.SourceLang, req.TargetLang)
 	if !ok {
-		return service.Result{}, service.UnsupportedLanguage("百度", req.TargetLang)
-	}
-	from := "auto"
-	if req.SourceLang != "" && req.SourceLang != "auto" {
-		if src, ok := codes[req.SourceLang]; ok {
-			from = src
-		}
+		return service.Result{}, service.ErrUnsupportedDirection
 	}
 	if b.Limiter != nil {
 		if err := b.Limiter.Wait(ctx); err != nil {
@@ -157,17 +151,20 @@ func baiduError(code string) error {
 	}
 }
 
-var codes = map[string]string{
-	"zh-HANS": "zh",
-	"en":      "en",
-	"ja":      "jp",
-	"ko":      "kor",
-	"fr":      "fra",
-	"de":      "de",
-	"ru":      "ru",
-	"es":      "spa",
-	"pt":      "pt",
-	"it":      "it",
+var languageCodes = service.LanguageCodes{
+	Source: map[string]string{
+		"auto":    "auto",
+		"zh-HANS": "zh",
+		"en":      "en",
+		"ja":      "jp",
+		"ko":      "kor",
+		"fr":      "fra",
+		"de":      "de",
+		"ru":      "ru",
+		"es":      "spa",
+		"pt":      "pt",
+		"it":      "it",
+	},
 }
 
 var detectedCodes = map[string]string{

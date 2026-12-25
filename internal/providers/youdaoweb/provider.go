@@ -52,7 +52,7 @@ type youdaoWebSession struct {
 
 func (Provider) Definition() service.ServiceDefinition {
 	return service.ServiceDefinition{
-		ID: "youdaoweb", Name: "有道查词与翻译",
+		ID: "youdaoweb", Name: "有道查词与翻译", Languages: &langcode.Youdao,
 		EnabledByDefault: true,
 		Description:      "内置有道查词与翻译服务，无需配置凭证，在完整气泡中可查看英文单词释义",
 	}
@@ -149,14 +149,9 @@ func (y Provider) lookup(ctx context.Context, word string) (service.Result, erro
 }
 
 func (y Provider) translateText(ctx context.Context, req service.Request) (service.Result, error) {
-	// Both Youdao APIs use the same codes for Sotto's supported languages.
-	to, ok := langcode.Youdao(req.TargetLang)
+	from, to, ok := langcode.Youdao.Resolve(req.SourceLang, req.TargetLang)
 	if !ok {
-		return service.Result{}, service.UnsupportedLanguage(youdaoWebName, req.TargetLang)
-	}
-	from := "auto"
-	if code, ok := langcode.Youdao(req.SourceLang); ok {
-		from = code
+		return service.Result{}, service.ErrUnsupportedDirection
 	}
 
 	session := y.session

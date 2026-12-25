@@ -41,7 +41,7 @@ func TestKeylessTranslationDoesNotWaitForSettingsCredentialRead(t *testing.T) {
 		}
 		done := make(chan error, 1)
 		go func() {
-			_, _, err := a.translationPlan(t.Context(), &cfg, translate.Request{OnlyService: retry})
+			_, _, err := a.translationPlan(t.Context(), &cfg, translate.Request{OnlyService: retry, TargetLang: "zh-HANS"})
 			done <- err
 		}()
 		select {
@@ -583,7 +583,7 @@ func TestManualServiceSettingsAndCredentials(t *testing.T) {
 	if !slices.Equal(auto, []string{"google"}) || !slices.Equal(waiting, []string{"openai"}) || cfg.Services.IsManual("openai") {
 		t.Fatalf("automatic=%v manual=%v", auto, waiting)
 	}
-	if _, _, err := a.translationPlan(t.Context(), &saved, translate.Request{}); err != nil {
+	if _, _, err := a.translationPlan(t.Context(), &saved, translate.Request{TargetLang: "zh-HANS"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := translate.NewPlan(saved.Services, nil, translate.Request{OnlyService: "openai"}).CredentialNames(); !slices.Equal(got, []string{keys.OpenAIKey}) {
@@ -597,7 +597,7 @@ func TestManualServiceSettingsAndCredentials(t *testing.T) {
 	if _, err := svc.SaveService("openai", settings.ServiceChanges{Manual: &manual}); err != nil {
 		t.Fatal(err)
 	}
-	if got := translate.NewPlan(a.settings().Services, nil, translate.Request{}).CredentialNames(); !slices.Equal(got, []string{keys.OpenAIKey}) {
+	if got := translate.NewPlan(a.settings().Services, nil, translate.Request{TargetLang: "zh-HANS"}).CredentialNames(); !slices.Equal(got, []string{keys.OpenAIKey}) {
 		t.Fatalf("automatic credentials=%v", got)
 	}
 }
@@ -696,11 +696,12 @@ func TestClearCredentialOnIncompleteRelay(t *testing.T) {
 func TestUnmappedSourceSkipsCredentials(t *testing.T) {
 	// An unavailable language from an older request should not unlock any accounts.
 	cfg := config.Default()
-	cfg.Services = cfg.Services.WithEnabled("aliyun", "caiyun", "niutrans")
+	providers := []string{"aliyun", "caiyun", "niutrans", "deepl", "azure", "baidu", "google"}
+	cfg.Services = cfg.Services.WithEnabled(providers...)
 	a := &application{cfg: cfg, keys: &unusedKeyring{t: t}}
-	req := translate.Request{SourceLang: "th", TargetLang: "zh-HANS", Text: "สวัสดี"}
+	req := translate.Request{SourceLang: "unmapped", TargetLang: "zh-HANS", Text: "สวัสดี"}
 	plan, _, err := a.translationPlan(t.Context(), &cfg, req)
-	if err != nil || len(plan.Running) != 0 || len(plan.Skipped) != 3 {
+	if err != nil || len(plan.Running) != 0 || len(plan.Skipped) != len(providers) {
 		t.Fatalf("running %v, skipped %v, err %v", plan.IDs(), plan.Skipped, err)
 	}
 }

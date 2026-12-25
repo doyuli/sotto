@@ -27,7 +27,7 @@ type Provider struct {
 
 func (Provider) Definition() service.ServiceDefinition {
 	return service.ServiceDefinition{
-		ID: "volcengine", Name: "火山引擎",
+		ID: "volcengine", Name: "火山引擎", Languages: &languageCodes,
 		Credentials: service.CredentialFields{
 			{Name: "access-key", Label: "Access Key ID", Placeholder: "AKLT…"},
 			{Name: "secret-key", Label: "Secret Access Key", Placeholder: "控制台生成的密钥"},
@@ -43,11 +43,10 @@ func (v Provider) Translate(ctx context.Context, req service.Request, conn servi
 	if !v.Definition().Credentials.Complete(conn.Credentials.Get) {
 		return service.Result{}, service.ErrNotConfigured
 	}
-	target, ok := codes[req.TargetLang]
+	source, target, ok := languageCodes.Resolve(req.SourceLang, req.TargetLang)
 	if !ok {
-		return service.Result{}, service.UnsupportedLanguage("火山引擎", req.TargetLang)
+		return service.Result{}, service.ErrUnsupportedDirection
 	}
-	source, _ := codes[req.SourceLang]
 	body, err := json.Marshal(struct {
 		SourceLanguage string `json:"SourceLanguage,omitempty"`
 		TargetLanguage string
@@ -136,17 +135,20 @@ func volcError(status int, code string, number int) error {
 	}
 }
 
-var codes = map[string]string{
-	"zh-HANS": "zh",
-	"en":      "en",
-	"ja":      "ja",
-	"ko":      "ko",
-	"fr":      "fr",
-	"de":      "de",
-	"ru":      "ru",
-	"es":      "es",
-	"pt":      "pt",
-	"it":      "it",
+var languageCodes = service.LanguageCodes{
+	Source: map[string]string{
+		"auto":    "",
+		"zh-HANS": "zh",
+		"en":      "en",
+		"ja":      "ja",
+		"ko":      "ko",
+		"fr":      "fr",
+		"de":      "de",
+		"ru":      "ru",
+		"es":      "es",
+		"pt":      "pt",
+		"it":      "it",
+	},
 }
 
 var detectedCodes = map[string]string{

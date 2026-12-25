@@ -380,7 +380,7 @@ func TestMinimalTranslationUsesUpdatedEnabledServices(t *testing.T) {
 	current.Services = current.Services.WithEnabled("youdaoweb")
 	a := &application{cfg: current, keys: &unusedKeyring{t: t}}
 
-	prepared := minimalRequest{settings: original}
+	prepared := minimalRequest{settings: original, request: translate.Request{TargetLang: "zh-HANS"}}
 	err := a.pickMinimalProvider(t.Context(), &prepared)
 	provider := prepared.instance
 	if err != nil || provider == nil || provider.ID != "youdaoweb" {

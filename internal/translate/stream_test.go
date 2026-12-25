@@ -42,7 +42,7 @@ func TestStreamingLongTextMergesProgressAndErrors(t *testing.T) {
 		cfg := config.Default()
 		cfg.Services = config.ServiceSettings{{ID: "google", Provider: "google", Enabled: true}}
 		var res Result
-		RunWith(context.Background(), []service.Translator{s}, cfg, nil, Request{Text: strings.Repeat("字", maxChunkRunes+1)}, func(r Result) {
+		RunWith(context.Background(), []service.Translator{s}, cfg, nil, Request{TargetLang: "zh-HANS", Text: strings.Repeat("字", maxChunkRunes+1)}, func(r Result) {
 			if r.Streaming {
 				got = append(got, r.Text)
 			}

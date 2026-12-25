@@ -12,6 +12,7 @@ import (
 
 	"sotto/internal/cloudsign"
 	"sotto/internal/providers/internal/httpx"
+	"sotto/internal/providers/internal/langcode"
 	"sotto/internal/service"
 )
 
@@ -37,7 +38,7 @@ type Provider struct {
 
 func (Provider) Definition() service.ServiceDefinition {
 	return service.ServiceDefinition{
-		ID: "tencent", Name: "腾讯云",
+		ID: "tencent", Name: "腾讯云", Languages: &languageCodes,
 		Credentials: service.CredentialFields{
 			{Name: "secretid", Label: "SecretId", Placeholder: "AKID…"},
 			{Name: "secretkey", Label: "SecretKey", Placeholder: "控制台密钥"},
@@ -51,15 +52,9 @@ func (t Provider) Translate(ctx context.Context, req service.Request, conn servi
 	if !t.Definition().Credentials.Complete(conn.Credentials.Get) {
 		return service.Result{}, service.ErrNotConfigured
 	}
-	target, ok := codes[req.TargetLang]
+	from, target, ok := languageCodes.Resolve(req.SourceLang, req.TargetLang)
 	if !ok {
-		return service.Result{}, service.UnsupportedLanguage("腾讯云", req.TargetLang)
-	}
-	from := "auto"
-	if req.SourceLang != "" && req.SourceLang != "auto" {
-		if src, ok := codes[req.SourceLang]; ok {
-			from = src
-		}
+		return service.Result{}, service.ErrUnsupportedDirection
 	}
 	payload, err := json.Marshal(map[string]any{
 		"Source":    from,
@@ -154,17 +149,8 @@ func (t Provider) now() time.Time {
 	return time.Now()
 }
 
-var codes = map[string]string{
-	"zh-HANS": "zh",
-	"en":      "en",
-	"ja":      "ja",
-	"ko":      "ko",
-	"fr":      "fr",
-	"de":      "de",
-	"ru":      "ru",
-	"es":      "es",
-	"pt":      "pt",
-	"it":      "it",
+var languageCodes = service.LanguageCodes{
+	Source: langcode.ISO("auto", "zh-HANS", "en", "ja", "ko", "fr", "de", "ru", "es", "pt", "it"),
 }
 
 var detectedCodes = map[string]string{
