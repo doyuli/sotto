@@ -62,6 +62,7 @@ var builtinServiceOrder = func() []string {
 func TranslationDefinition(id string) ServiceDefinition {
 	d := translationDefinition(id)
 	d.Credentials = d.Credentials.Bind(id)
+	d.Selects = d.Selects.Clone()
 	return d
 }
 
@@ -92,6 +93,7 @@ func (s Service) Definition() ServiceDefinition {
 		return ServiceDefinition{}
 	}
 	d.Credentials = slices.Clone(d.Credentials)
+	d.Selects = d.Selects.Clone()
 	return d
 }
 

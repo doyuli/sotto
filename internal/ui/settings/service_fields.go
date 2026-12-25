@@ -1,12 +1,14 @@
 package settings
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/config"
+	"sotto/internal/service"
 )
 
 func credentialFieldsFor(name string) config.CredentialFields {
@@ -20,25 +22,17 @@ func officialOpenAIEndpoint(base string) bool {
 	return strings.TrimRight(strings.TrimSpace(base), "/") == config.DefaultOpenAIBaseURL
 }
 
-func savedBaseURL(saved config.ServiceSettings, svc string) string {
-	if item := saved.Find(svc); item != nil {
-		return item.BaseURL
-	}
-	return ""
-}
-
-func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc string, saved config.ServiceSettings, draft serviceDraft, stored []string, magpie magpieStatus, locked bool) {
-	def := config.TranslationDefinition(svc)
+func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc string, def config.ServiceDefinition, saved config.ServiceSettings, draft serviceDraft, stored []string, magpie magpieStatus, locked bool) {
 	console := svc
 	if def.Console == "" {
 		console = ""
 	}
 	opts := saved.Find(svc)
+	var name, baseURL string
+	if opts != nil {
+		name, baseURL = opts.Name, opts.BaseURL
+	}
 	if def.InstancePrefix != "" {
-		var name string
-		if opts != nil {
-			name = opts.Name
-		}
 		v.renderServiceField(c.Key("name"), p, svc, serviceEditorField{
 			label: "服务名称", optional: true, help: "显示在左侧列表、译文卡片与历史记录中",
 			placeholder: def.Name, value: draftValue(draft.name, name),
@@ -46,7 +40,7 @@ func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc stri
 	}
 	address := def.Address
 	renderAddress := func() {
-		value := draftValue(draft.baseURL, savedBaseURL(saved, svc))
+		value := draftValue(draft.baseURL, baseURL)
 		base := serviceEditorField{label: address.Label, optional: !address.Required, help: address.Help, placeholder: address.Placeholder, value: value}
 		if config.IsOpenAICompatibleID(svc) {
 			console = ""
@@ -75,6 +69,16 @@ func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc stri
 			field.placeholder = def.Defaults.Model
 		}
 		v.renderServiceField(c.Key("model"), p, svc, field, locked, func(value string) { v.editServiceModel(svc, value) })
+	}
+
+	for _, field := range def.Selects {
+		value, edited := draft.selections[field.Name]
+		if !edited {
+			value = savedSelection(field, opts, def.Defaults)
+		}
+		renderOptionSelect(c.Key("select:"+field.Name), p, def.Name, field, value, locked, func(value string) {
+			v.editServiceSelection(svc, field, value)
+		})
 	}
 
 	for i, spec := range def.Credentials {
@@ -108,6 +112,26 @@ func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc stri
 	if def.Note != "" {
 		ui.Text(c, def.Note).FontSize(12).TextColor(p.muted)
 	}
+}
+
+func savedSelection(field service.SelectField, item *config.Service, defaults config.ServiceOptions) string {
+	if item != nil {
+		return field.Value(&item.ServiceOptions, &defaults)
+	}
+	return field.Value(nil, &defaults)
+}
+
+func renderOptionSelect(c *ui.Context, p settingsPalette, provider string, field service.SelectField, value string, locked bool, onChange func(string)) {
+	selected, _ := field.Choice(value)
+	title := provider + " " + field.Label
+	ui.Column(c).FillWidth().Gap(4).Children(func() {
+		renderServiceFieldLabel(c, p, field.Label, false)
+		renderSelect(c.Key("picker"), p, selected, field.Choices, func(choice service.Choice) string {
+			return cmp.Or(choice.Label, choice.Value)
+		}, selectOptions{
+			label: "选择 " + title, popup: title + "选项", disabled: locked, menuWidth: 210,
+		}, func(choice service.Choice) { onChange(choice.Value) }).FillWidth()
+	})
 }
 
 type serviceEditorField struct {

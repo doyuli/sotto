@@ -47,20 +47,20 @@ func renderPromptVariables(c *ui.Context, p settingsPalette, input ui.Element, l
 }
 
 // Use the same model and prompt for the mode selector, validation and save eligibility.
-func (v *View) renderPrompt(c *ui.Context, p settingsPalette, id string, saved config.ServiceSettings, draft serviceDraft, locked bool) bool {
-	item := config.Service{ID: id}
+func (v *View) renderPrompt(c *ui.Context, p settingsPalette, id string, def config.ServiceDefinition, saved config.ServiceSettings, draft serviceDraft, locked bool) bool {
+	item := config.Service{ID: id, ServiceOptions: def.Defaults}
 	if current := saved.Find(id); current != nil {
 		item = *current
 	}
 	if draft.prompt != nil {
 		item.Prompt = *draft.prompt
 	}
-	if draft.model != nil {
-		item.Model = *draft.model
-	}
+	err := def.ApplyOptionEdits(&item.ServiceOptions, draft.model, draft.selections)
 	prompt := item.Prompt
 	multi := config.SupportsPromptModes(id, item.Model)
-	err := item.ValidatePrompt()
+	if err == nil {
+		err = item.ValidatePrompt()
+	}
 	ui.Column(c).FillWidth().Gap(6).Children(func() {
 		if multi || prompt.Mode != config.Translate {
 			modes := []config.PromptMode{config.Translate, config.Polish, config.Summarize, config.Custom}
@@ -75,7 +75,7 @@ func (v *View) renderPrompt(c *ui.Context, p settingsPalette, id string, saved c
 				prompt.Mode = modes[index]
 				v.editServicePrompt(id, prompt)
 			}
-		} else if config.TranslationDefinition(id).ModeFilter != nil {
+		} else if def.ModeFilter != nil {
 			ui.Text(c, "当前模型仅支持翻译，换用通用对话模型可选择其他模式").FontSize(12).TextColor(p.muted)
 		}
 		title, help := "自定义翻译指令", "仅对当前服务生效，留空沿用默认设置"

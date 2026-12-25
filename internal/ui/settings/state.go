@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"sotto/internal/hotkey"
 	"sotto/internal/keys"
 	"sotto/internal/providers/magpie"
+	"sotto/internal/service"
 	"sotto/internal/ui/shared"
 	"sotto/internal/usermessage"
 )
@@ -76,6 +78,7 @@ type ServiceChanges struct {
 	BaseURL     *string
 	Port        *string
 	Model       *string
+	Selections  map[string]string
 	Prompt      *config.PromptSettings
 	Manual      *bool
 	Credentials map[string]string
@@ -91,6 +94,7 @@ type serviceDraft struct {
 	baseURL     *string
 	port        *string
 	model       *string
+	selections  map[string]string
 	prompt      *config.PromptSettings
 	credentials map[string]credentialDraft
 }
@@ -103,7 +107,7 @@ func draftValue(value *string, fallback string) string {
 }
 
 func (d serviceDraft) connectionChanged() bool {
-	return d.name != nil || d.baseURL != nil || d.port != nil || d.model != nil || len(d.credentials) != 0
+	return d.name != nil || d.baseURL != nil || d.port != nil || d.model != nil || len(d.selections) != 0 || len(d.credentials) != 0
 }
 
 type credentialDraft struct {
@@ -894,6 +898,14 @@ func (v *View) canEditServiceLocked(name string) bool {
 	return !v.disposed && v.activeTab == TabServices && !v.serviceSaving[name] && !v.testStatuses[name].testing
 }
 
+// Render callbacks run after the view lock is released.
+func (v *View) snapshotServiceDraftLocked(name string) (serviceDraft, bool) {
+	draft, dirty := v.serviceDrafts[name]
+	draft.credentials = maps.Clone(draft.credentials)
+	draft.selections = maps.Clone(draft.selections)
+	return draft, dirty
+}
+
 func (v *View) updateServiceDraftLocked(name string, draft serviceDraft) {
 	if draft.prompt == nil && !draft.connectionChanged() {
 		delete(v.serviceDrafts, name)
@@ -959,6 +971,25 @@ func (v *View) editServiceModel(name, value string) {
 		draft.name = &label
 	}
 	draft.model = changedOption(value, saved)
+	v.updateServiceDraftLocked(name, draft)
+}
+
+func (v *View) editServiceSelection(name string, field service.SelectField, value string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if !v.canEditServiceLocked(name) {
+		return
+	}
+	draft := v.serviceDrafts[name]
+	saved := savedSelection(field, v.settings.Services.Find(name), config.TranslationDefinition(name).Defaults)
+	if value == saved {
+		delete(draft.selections, field.Name)
+	} else {
+		if draft.selections == nil {
+			draft.selections = make(map[string]string)
+		}
+		draft.selections[field.Name] = value
+	}
 	v.updateServiceDraftLocked(name, draft)
 }
 
@@ -1094,7 +1125,7 @@ func (v *View) saveService(name string) {
 	changes := ServiceChanges{
 		Create: create,
 		Name:   draft.name, BaseURL: draft.baseURL, Port: draft.port, Model: draft.model,
-		Prompt: draft.prompt,
+		Prompt: draft.prompt, Selections: maps.Clone(draft.selections),
 	}
 	if len(draft.credentials) != 0 {
 		changes.Credentials = make(map[string]string, len(draft.credentials))

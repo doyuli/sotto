@@ -1059,6 +1059,71 @@ func TestSettingsServiceDraftSavesOnlyOnExplicitAction(t *testing.T) {
 	}
 }
 
+func TestProviderSelectValues(t *testing.T) {
+	// Different controls can share labels but must save their own provider values.
+	fields := service.SelectFields{
+		{Name: "thinking", Label: "思考", Choices: []service.Choice{{Value: "off", Label: "关闭"}, {Value: "on", Label: "开启"}}},
+		{Name: "detail", Label: "详细输出", Choices: []service.Choice{{Value: "0", Label: "关闭"}, {Value: "1", Label: "开启"}}},
+	}
+	values := map[string]string{"thinking": "off", "detail": "0"}
+	tt := ui.NewTester(func(c *ui.Context) {
+		p := settingsPaletteForTheme(c.Theme())
+		ui.Column(c).FillWidth().Children(func() {
+			for _, field := range fields {
+				renderOptionSelect(c.Key(field.Name), p, "测试", field, values[field.Name], false, func(value string) {
+					values[field.Name] = value
+				})
+			}
+		})
+	}, 400, 400)
+	tt.Frame()
+	settingsClick(t, tt, "选择 测试 思考")
+	settingsClick(t, tt, "开启")
+	if values["thinking"] != "on" || values["detail"] != "0" {
+		t.Fatalf("unexpected provider selections: %v", values)
+	}
+}
+
+func TestSettingsBilibiliModel(t *testing.T) {
+	// Bilibili used to send a fixed model regardless of service settings.
+	current := testSettingsConfig()
+	current.Services = current.Services.Reorder("index-translate")
+	current.Services.Find("index-translate").Model = "removed-model"
+	v := NewView(TabServices, current, Actions{
+		GetSettings: func() config.Settings { return current },
+		SaveService: func(name string, changes ServiceChanges) (ServiceSaveResult, error) {
+			current = current.Clone()
+			err := config.TranslationDefinition(name).ApplyOptionEdits(&current.Services.Find(name).ServiceOptions, changes.Model, changes.Selections)
+			return ServiceSaveResult{}, err
+		},
+	})
+	defer v.Dispose()
+	waitSettingsIdle(t, v)
+	tt := ui.NewTester(v.Render, 780, 660)
+	tt.Frame()
+	settingsClick(t, tt, "Bilibili")
+	// A stale model must display the same fallback that requests will use.
+	if _, ok := tt.Find("Index-Translate-9B"); !ok {
+		t.Fatal("the editor did not show the effective model")
+	}
+	choose := func(model string) {
+		t.Helper()
+		settingsClick(t, tt, "选择 Bilibili 模型")
+		settingsClick(t, tt, model)
+	}
+	choose("Index-Translate-2B")
+	choose("Index-Translate-9B")
+	if save, ok := tt.AccessByRole(ui.RoleButton, "保存配置"); !ok || !save.Disabled {
+		t.Fatal("returning to the effective model left a pending edit")
+	}
+	choose("Index-Translate-2B")
+	settingsClick(t, tt, "保存配置")
+	drainSettingsTasks(v)
+	if got := current.Services.ModelName("index-translate"); got != "Index-Translate-2B" {
+		t.Fatalf("saved Bilibili model = %q", got)
+	}
+}
+
 func TestSettingsServiceTranslationInstructions(t *testing.T) {
 	// The shared editor must load and save only the expanded service's instructions.
 	current := testSettingsConfig()
@@ -3138,6 +3203,60 @@ func TestPromptModeDraftsAndVariables(t *testing.T) {
 	want.Custom = service.BuiltinTemplate(config.Summarize)
 	if got := cfg.Services.Find("openai").Prompt; got != want {
 		t.Fatalf("saved template %+v, want %+v", got, want)
+	}
+}
+
+func TestPromptModeRechecksSelectedModel(t *testing.T) {
+	// The prompt editor used to see only free-text model edits. Exercise a
+	// fixed list with SiliconFlow's model filter without changing its real UI.
+	const id = "siliconflow"
+	cfg := config.Default()
+	item := cfg.Services.Find(id)
+	item.Model, item.Prompt.Mode = "chat", config.Summarize
+	def := config.TranslationDefinition(id)
+	def.Model = false
+	def.Selects = service.SelectFields{
+		service.ModelSelect(
+			service.Choice{Value: "chat", Label: "通用对话"},
+			service.Choice{Value: config.DefaultSiliconFlowModel, Label: "专用翻译"},
+		),
+	}
+	v := NewView(TabServices, cfg, Actions{})
+	defer v.Dispose()
+	waitSettingsIdle(t, v)
+	var valid bool
+	tt := ui.NewTester(func(c *ui.Context) {
+		p := settingsPaletteForTheme(c.Theme())
+		v.mu.Lock()
+		draft, _ := v.snapshotServiceDraftLocked(id)
+		v.mu.Unlock()
+		ui.Column(c).FillWidth().Children(func() {
+			v.renderConnectionFields(c, p, id, def, cfg.Services, draft, nil, magpieStatus{}, false)
+			valid = v.renderPrompt(c.Key("prompt"), p, id, def, cfg.Services, draft, false)
+		})
+	}, 500, 720)
+	tt.Frame()
+	choose := func(label string) {
+		t.Helper()
+		settingsClick(t, tt, "选择 "+def.Name+" 模型")
+		settingsClick(t, tt, label)
+		tt.Frame()
+	}
+	choose("专用翻译")
+	// Display labels must never replace model IDs in the saved options.
+	edited := item.ServiceOptions
+	v.mu.Lock()
+	err := def.ApplyOptionEdits(&edited, nil, v.serviceDrafts[id].selections)
+	v.mu.Unlock()
+	if err != nil || edited.Model != config.DefaultSiliconFlowModel {
+		t.Fatalf("selected model = %q, err = %v", edited.Model, err)
+	}
+	if valid || item.Model != "chat" {
+		t.Fatal("a translation-only selection must block summary before saving")
+	}
+	choose("通用对话")
+	if !valid {
+		t.Fatal("reverting the selection did not restore summary")
 	}
 }
 

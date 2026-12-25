@@ -82,7 +82,11 @@ func TestChatModelIsolation(t *testing.T) {
 			t.Errorf("mixed connection for %s", id)
 		}
 	}
-	if c := connection(cfg, "index-translate", store); len(c.Credentials) != 0 || c.Model != "" || c.BaseURL != "" {
+	// Unrelated options from a restored settings file must stay out of requests.
+	cfg.Services.Find("index-translate").ServiceOptions = config.ServiceOptions{
+		Model: "Index-Translate-2B", BaseURL: "https://unrelated.example", Port: 1234,
+	}
+	if c := connection(config.Normalize(cfg), "index-translate", store); len(c.Credentials) != 0 || c.ServiceOptions != (config.ServiceOptions{Model: "Index-Translate-2B"}) {
 		t.Error("anonymous connection inherited another account")
 	}
 }

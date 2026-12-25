@@ -28,6 +28,7 @@ type ServiceDefinition struct {
 	Address                                                  AddressField
 	Defaults                                                 ServiceOptions
 	Languages                                                *LanguageCodes
+	Selects                                                  SelectFields // Fixed choices, independent of the free-form Model field.
 	ModeFilter                                               func(model string) bool
 	EnabledByDefault, Model, Port, Instructions, Modes       bool
 }
@@ -43,19 +44,37 @@ func (d ServiceDefinition) CanTranslate(source, target string) bool {
 	return ok
 }
 
-// EffectiveOptions applies only the defaults and controls this provider owns.
+// Stored rows retain unrelated options, including those of unknown providers.
+func (d ServiceDefinition) NormalizeOptions(o *ServiceOptions) {
+	d.copyOptions(o, o)
+}
+
+// Only options owned by this provider may reach a request.
 func (d ServiceDefinition) EffectiveOptions(o ServiceOptions) ServiceOptions {
 	var out ServiceOptions
+	d.copyOptions(&out, &o)
+	return out
+}
+
+func (d ServiceDefinition) copyOptions(dst, src *ServiceOptions) {
 	if d.Address.Resolve != nil {
-		out.BaseURL = cmp.Or(strings.TrimSpace(o.BaseURL), d.Defaults.BaseURL)
+		dst.BaseURL = cmp.Or(strings.TrimSpace(src.BaseURL), d.Defaults.BaseURL)
 	}
 	if d.Model {
-		out.Model = cmp.Or(strings.TrimSpace(o.Model), d.Defaults.Model)
+		dst.Model = cmp.Or(strings.TrimSpace(src.Model), d.Defaults.Model)
 	}
-	if d.Port && o.Port >= 0 && o.Port <= 65535 {
-		out.Port = o.Port
+	if len(d.Selects) != 0 {
+		defaults := d.Defaults
+		for _, field := range d.Selects {
+			*field.Bind(dst) = field.Value(src, &defaults)
+		}
 	}
-	return out
+	if d.Port {
+		dst.Port = src.Port
+		if dst.Port < 0 || dst.Port > 65535 {
+			dst.Port = 0
+		}
+	}
 }
 
 func (d ServiceDefinition) Resettable() bool {

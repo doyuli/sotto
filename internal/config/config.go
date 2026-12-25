@@ -603,16 +603,7 @@ func (s *Settings) normalizeFields() {
 		if d.InstancePrefix != "" {
 			item.Name = strings.TrimSpace(item.Name)
 		}
-		effective := d.EffectiveOptions(item.ServiceOptions)
-		if d.Address.Resolve != nil {
-			item.BaseURL = effective.BaseURL
-		}
-		if d.Model {
-			item.Model = effective.Model
-		}
-		if d.Port {
-			item.Port = effective.Port
-		}
+		d.NormalizeOptions(&item.ServiceOptions)
 		normalizePrompt(&item.Prompt)
 	}
 	s.normalizePreferences()
@@ -692,8 +683,8 @@ func (s *ServiceSettings) RemoveOrReset(id string) {
 }
 
 func (s ServiceSettings) ModelName(id string) string {
-	if model := s.Model(id); model != nil {
-		return *model
+	if item := s.Find(id); item != nil {
+		return translationDefinition(id).EffectiveOptions(item.ServiceOptions).Model
 	}
 	return ""
 }

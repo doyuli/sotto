@@ -137,12 +137,8 @@ func (s ConfigSvc) SaveService(name string, changes settings.ServiceChanges) (se
 		}
 		item.Port = port
 	}
-	if changes.Model != nil {
-		model := next.Services.Model(name)
-		if model == nil {
-			return settings.ServiceSaveResult{}, errors.New("该服务不支持修改模型")
-		}
-		*model = strings.TrimSpace(*changes.Model)
+	if err := def.ApplyOptionEdits(&item.ServiceOptions, changes.Model, changes.Selections); err != nil {
+		return settings.ServiceSaveResult{}, err
 	}
 	if changes.Manual != nil {
 		item.Manual = *changes.Manual
@@ -154,7 +150,7 @@ func (s ConfigSvc) SaveService(name string, changes settings.ServiceChanges) (se
 		item.Prompt = *changes.Prompt
 	}
 	// A broken local prompt must not prevent turning off automatic execution.
-	if changes.Create || changes.Model != nil || changes.Prompt != nil {
+	if changes.Create || changes.Model != nil || before.Model != item.Model || changes.Prompt != nil {
 		if err := item.ValidatePrompt(); err != nil {
 			return settings.ServiceSaveResult{}, err
 		}

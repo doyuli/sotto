@@ -1,7 +1,6 @@
 package settings
 
 import (
-	"maps"
 	"slices"
 	"strings"
 
@@ -248,15 +247,14 @@ func (v *View) renderAddServiceDialogForm(c *ui.Context, p settingsPalette, cfg 
 	if config.IsServiceInstance(svc) {
 		title += "服务"
 	}
+	def := config.TranslationDefinition(svc)
 	v.mu.Lock()
 	busy := v.serviceSaving[svc]
-	fields := credentialFieldsFor(svc)
 	status := v.testStatuses[svc]
 	credErr := v.credentialErrors[svc]
 	readingCredentials := v.credentialReads[svc]
 	locked := busy || status.testing
-	draft, dirty := v.serviceDrafts[svc]
-	draft.credentials = maps.Clone(draft.credentials)
+	draft, dirty := v.snapshotServiceDraftLocked(svc)
 	stored := v.credentials.Stored
 	magpie := v.magpie
 	v.mu.Unlock()
@@ -266,7 +264,7 @@ func (v *View) renderAddServiceDialogForm(c *ui.Context, p settingsPalette, cfg 
 	ui.Column(c.Key("add-form:" + svc)).FillWidth().Gap(12).Children(func() {
 		ui.Scroll(c.Key("add-form-scroll:" + svc)).FillWidth().MaxHeight(max(float32(150), maxH-148)).Children(func() {
 			ui.Column(c).FillWidth().Padding(2, 12, 2, 2).Gap(12).Children(func() {
-				if len(fields) != 0 {
+				if len(def.Credentials) != 0 {
 					ui.Text(c, "凭证保存在系统密钥环").FontSize(12).TextColor(p.muted).SingleLine()
 				}
 
@@ -279,9 +277,9 @@ func (v *View) renderAddServiceDialogForm(c *ui.Context, p settingsPalette, cfg 
 					})
 				}
 
-				v.renderConnectionFields(c, p, svc, cfg.Services, draft, stored, magpie, locked)
-				if config.SupportsTranslationInstructions(svc) {
-					promptValid = v.renderPrompt(c.Key("prompt:"+svc), p, svc, cfg.Services, draft, locked)
+				v.renderConnectionFields(c, p, svc, def, cfg.Services, draft, stored, magpie, locked)
+				if def.Instructions {
+					promptValid = v.renderPrompt(c.Key("prompt:"+svc), p, svc, def, cfg.Services, draft, locked)
 				}
 			})
 		})

@@ -341,6 +341,21 @@ func TestMinimalTranslationRoundTrip(t *testing.T) {
 	}
 }
 
+func TestBilibiliModelNormalization(t *testing.T) {
+	// Older settings have no model and imported settings may contain an unsupported ID.
+	for model, want := range map[string]string{
+		"":                          "Index-Translate-9B",
+		"unknown":                   "Index-Translate-9B",
+		" Index-Translate-35B-A3B ": "Index-Translate-35B-A3B",
+	} {
+		cfg := Default()
+		cfg.Services.Find("index-translate").Model = model
+		if got := Normalize(cfg).Services.Find("index-translate").Model; got != want {
+			t.Errorf("normalized Bilibili model %q = %q, want %q", model, got, want)
+		}
+	}
+}
+
 func TestServiceModelsNormalizeAndRoundTrip(t *testing.T) {
 	for _, tc := range []struct {
 		name, siliconFlow, zhipu, wantSiliconFlow, wantZhipu string

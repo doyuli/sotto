@@ -12,21 +12,33 @@ import (
 
 const (
 	indexEndpoint = "https://index-translate.bilibili.com/v1/chat/completions"
-	indexModel    = "Index-Translate-35B-A3B"
+	DefaultModel  = "Index-Translate-9B"
 )
 
-// IndexTranslate uses Bilibili's public, unauthenticated translation API.
+// Provider uses Bilibili's public, unauthenticated translation API.
 type Provider struct {
 	Client   *http.Client
 	Endpoint string // overrides the endpoint (tests)
 }
 
+var definition = service.ServiceDefinition{
+	ID: "index-translate", Name: "Bilibili",
+	EnabledByDefault: true, Instructions: true,
+	Defaults: service.ServiceOptions{Model: DefaultModel},
+	Selects: service.SelectFields{
+		service.ModelSelect(
+			service.Choice{Value: "Index-Translate-2B"},
+			service.Choice{Value: DefaultModel},
+			service.Choice{Value: "Index-Translate-35B-A3B"},
+		),
+	},
+	Description: "内置 Bilibili 翻译接口，无需配置凭证",
+}
+
 func (Provider) Definition() service.ServiceDefinition {
-	return service.ServiceDefinition{
-		ID: "index-translate", Name: "Bilibili",
-		EnabledByDefault: true, Instructions: true,
-		Description: "内置 Bilibili 翻译接口，无需配置凭证，可在下方设置专属翻译指令",
-	}
+	d := definition
+	d.Selects = d.Selects.Clone()
+	return d
 }
 
 func (t Provider) Translate(ctx context.Context, req service.Request, conn service.Connection) (service.Result, error) {
@@ -44,7 +56,7 @@ func (t Provider) translate(ctx context.Context, req service.Request, conn servi
 		return service.Result{}, err
 	}
 	payload := map[string]any{
-		"model":       indexModel,
+		"model":       definition.EffectiveOptions(conn.ServiceOptions).Model,
 		"temperature": 0,
 		// The public API's reasoning output can otherwise replace the translation.
 		"chat_template_kwargs": map[string]bool{"enable_thinking": false},

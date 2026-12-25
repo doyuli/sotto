@@ -33,7 +33,7 @@ func TestIndexTranslate(t *testing.T) {
 		if input.Stream {
 			t.Error("Translate must use a non-streaming request")
 		}
-		if input.Model != "Index-Translate-35B-A3B" {
+		if input.Model != "Index-Translate-9B" {
 			t.Errorf("unexpected model: %s", input.Model)
 		}
 		if thinking, ok := input.Options["enable_thinking"]; !ok || thinking {

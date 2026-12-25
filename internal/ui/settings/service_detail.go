@@ -2,7 +2,6 @@ package settings
 
 import (
 	"fmt"
-	"maps"
 	"slices"
 
 	"github.com/egoist/mygo/ui"
@@ -46,15 +45,15 @@ func (v *View) renderDetailBoxAndActions(c *ui.Context, p settingsPalette, cfg c
 	credErr := v.credentialErrors[svc]
 	readingCredentials := v.credentialReads[svc]
 	locked := busy || status.testing
-	draft, dirty := v.serviceDrafts[svc]
-	draft.credentials = maps.Clone(draft.credentials)
+	draft, dirty := v.snapshotServiceDraftLocked(svc)
 	stored := v.credentials.Stored
 	deeplText := v.deeplUsageText
 	deeplPct := v.deeplUsagePct
 	magpie := v.magpie
 	v.mu.Unlock()
 
-	willDisable := cfg.Services.IsEnabled(svc) && readiness.ready && slices.ContainsFunc(credentialFieldsFor(svc), func(field config.CredentialField) bool {
+	def := config.TranslationDefinition(svc)
+	willDisable := cfg.Services.IsEnabled(svc) && readiness.ready && slices.ContainsFunc(def.Credentials, func(field config.CredentialField) bool {
 		return draft.credentials[field.Name].remove && !field.Optional
 	})
 
@@ -65,9 +64,8 @@ func (v *View) renderDetailBoxAndActions(c *ui.Context, p settingsPalette, cfg c
 		detail.Grow(1)
 	}
 	expanded := ui.Local(detail, "connection", func() bool { return false })
-	def := config.TranslationDefinition(svc)
 	collapsible := def.Modes
-	editable := def.Resettable() || def.Instructions
+	editable := def.Resettable() || len(def.Selects) != 0 || def.Instructions
 	// Keep connection edits and failed probes visible. A prompt-only error belongs in the editor.
 	pinned := draft.connectionChanged() || (status.isError && !dirty)
 	if pinned {
@@ -138,13 +136,13 @@ func (v *View) renderDetailBoxAndActions(c *ui.Context, p settingsPalette, cfg c
 				})
 			}
 			if showFields {
-				v.renderConnectionFields(c, p, svc, cfg.Services, draft, stored, magpie, locked)
+				v.renderConnectionFields(c, p, svc, def, cfg.Services, draft, stored, magpie, locked)
 			}
-			if config.SupportsTranslationInstructions(svc) {
+			if def.Instructions {
 				if collapsible {
 					ui.Box(c).FillWidth().Height(1).Background(p.divider)
 				}
-				promptValid = v.renderPrompt(c.Key("prompt:"+svc), p, svc, cfg.Services, draft, locked)
+				promptValid = v.renderPrompt(c.Key("prompt:"+svc), p, svc, def, cfg.Services, draft, locked)
 			}
 
 			if svc == "deepl" && slices.Contains(stored, keys.DeeplKey) && cfg.Services.SupportsDeepLUsage() {

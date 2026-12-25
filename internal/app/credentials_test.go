@@ -188,6 +188,27 @@ func TestServiceCredentialsIgnoreUnrelatedKeyringFailure(t *testing.T) {
 	}
 }
 
+func TestSaveServiceSelections(t *testing.T) {
+	// Only the provider's declared values can reach settings, even from a stale editor.
+	a := &application{cfg: config.Default(), cfgPath: filepath.Join(t.TempDir(), "settings.json"), keys: &unusedKeyring{t: t}, bubbles: bubble.NewManager(nil, bubble.Actions{})}
+	svc := ConfigSvc{a}
+	const id = "index-translate"
+	save := func(values map[string]string) error {
+		_, err := svc.SaveService(id, settings.ServiceChanges{Selections: values})
+		return err
+	}
+	if err := save(map[string]string{"model": "Index-Translate-2B"}); err != nil {
+		t.Fatal(err)
+	}
+	if save(map[string]string{"model": "unknown"}) == nil || save(map[string]string{"thinking": "on"}) == nil {
+		t.Fatal("accepted an unsupported selection")
+	}
+	saved, err := config.Load(a.cfgPath)
+	if err != nil || saved.Services.Find(id).Model != "Index-Translate-2B" {
+		t.Fatalf("lost saved selection: %v, %v", saved.Services.Find(id), err)
+	}
+}
+
 func TestSaveMagpieServiceOptionsWithoutCredentials(t *testing.T) {
 	// Saving local gateway settings must not overwrite OpenAI or open the keyring.
 	cfg := config.Default()
