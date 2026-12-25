@@ -29,6 +29,7 @@ type Task interface {
 // Manager owns the pending snapshot and selection on the UI thread.
 type Manager struct {
 	screens        map[int64]*snipScreen
+	owner          *snipScreen
 	task           Task
 	releaseEscape  func()
 	shownAt        time.Time
@@ -49,48 +50,55 @@ func (s *Manager) Show(task Task, engine *ocr.Screenshot) {
 	s.show(task, engine, false)
 }
 
-// PinSelection follows the toolbar path, including uncommitted text and
-// the original display coordinates. A lone crop can be on a non-key panel.
+// PinSelection follows the crop even if another panel received focus.
 func (s *Manager) PinSelection() {
-	if s.task == nil || !s.task.Valid() {
+	target := s.owner
+	if target == nil || s.task == nil || !s.task.Valid() {
 		return
 	}
-	var target *snipScreen
-	var candidates int
-	for _, screen := range s.screens {
-		r := screen.round
-		if r == nil || r.task != s.task || r.editor == nil || r.selection.submitted {
-			continue
-		}
-		if r.pending != nil {
-			if r.pending.up == nil && !r.pending.selectAll {
-				continue
-			}
-		} else if r.editor.drag != idle || r.editor.box.Empty() {
-			continue
-		}
-		target = screen
-		candidates++
-		// Never choose between multiple crops by map iteration order.
-		if screen.win != nil && screen.win.IsFocused() {
-			screen.pinSelection()
-			return
-		}
+	r := target.round
+	if r == nil || r.task != s.task || r.selection.submitted {
+		return
 	}
-	if candidates == 1 {
-		target.pinSelection()
+	if g := r.pending; g != nil {
+		if g.output == "" && (g.up != nil || g.selectAll) {
+			g.output = "pin"
+		}
+		return
+	}
+	if r.editor.drag == idle && !r.editor.box.Empty() {
+		target.complete(r, "pin")
 	}
 }
 
-func (target *snipScreen) pinSelection() {
-	r := target.round
-	if r.pending != nil {
-		if r.pending.output == "" {
-			r.pending.output = "pin"
-		}
+// Each display has its own overlay, but only one editor can own the gesture
+// and crop. On the UI thread, publish changes before another panel gets input.
+func (s *Manager) setOwner(owner *snipScreen) {
+	if s.owner == owner {
 		return
 	}
-	target.complete(r, "pin")
+	s.owner = owner
+	for _, screen := range s.screens {
+		if screen != owner && screen.win != nil {
+			screen.win.Invalidate()
+		}
+	}
+}
+
+func (s *snipScreen) syncSelection(r *snipRound) {
+	m := s.manager
+	if m == nil || s.round != r || r.editor == nil || m.task != r.task {
+		return
+	}
+	claimed := r.editor.drag != idle || !r.editor.box.Empty()
+	if g := r.pending; g != nil {
+		claimed = g.down != nil || g.selectAll || g.output != ""
+	}
+	if claimed && m.owner == nil {
+		m.setOwner(s)
+	} else if !claimed && m.owner == s {
+		m.setOwner(nil)
+	}
 }
 
 func (s *Manager) ShowEditor(task Task) { s.show(task, nil, true) }
@@ -288,12 +296,15 @@ func (s *Manager) showFrames(displays []mygo.Display, frames map[int64]*snapshot
 		s.cancelCurrent()
 		return
 	}
+	if s.owner != nil {
+		active = s.owner
+	}
 	s.shownAt = time.Now()
 	active.win.Show()
 }
 
 func (s *Manager) newScreen(display mygo.Display, round *snipRound) (*snipScreen, error) {
-	screen := &snipScreen{round: round}
+	screen := &snipScreen{manager: s, round: round}
 	w := mygo.NewWindow(mygo.WindowOptions{
 		Title: "Sotto 截图", Hidden: true, Frameless: true,
 		Panel: true, SkipTaskbar: true, AlwaysOnTop: true, DisableResize: true,
@@ -373,6 +384,7 @@ func (s *Manager) prepareOCR(task Task) {
 
 func (s *Manager) Hide() {
 	s.task = nil
+	s.owner = nil
 	s.ocr.Cancel()
 	s.ocr = nil
 	s.stopPendingEscape()

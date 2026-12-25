@@ -20,6 +20,7 @@ type snipRound struct {
 }
 
 type snipScreen struct {
+	manager   *Manager
 	win       *mygo.Window
 	update    func(func())
 	round     *snipRound
@@ -29,6 +30,9 @@ type snipScreen struct {
 
 // The last UI frame can still retain the round until the renderer detaches.
 func (s *snipScreen) clearRound() {
+	if s.manager != nil && s.manager.owner == s {
+		s.manager.setOwner(nil)
+	}
 	if s.round != nil {
 		if e := s.round.editor; e != nil && e.cancelFilter != nil {
 			e.cancelFilter()
@@ -36,6 +40,25 @@ func (s *snipScreen) clearRound() {
 		s.round.frame = nil
 		s.round = nil
 	}
+}
+
+func (s *snipScreen) blocked() bool {
+	return s.manager != nil && s.manager.owner != nil && s.manager.owner != s
+}
+
+// Keep the other displays masked and intercept clicks rather than passing
+// them to the desktop. Cancellation still works anywhere.
+func (s *snipScreen) blockedInput(ev ui.InputEvent) bool {
+	if !s.blocked() {
+		return false
+	}
+	owner := s.manager.owner
+	if ev.Kind == ui.InputKeyDown && ev.Key == ui.KeyEscape || ev.Kind == ui.InputPointerDown && ev.Button == 1 {
+		owner.complete(owner.round, "")
+	} else if ev.Kind == ui.InputPointerDown && owner.win != nil {
+		owner.win.Focus()
+	}
+	return true
 }
 
 func (s *snipScreen) view(c *ui.Context) {

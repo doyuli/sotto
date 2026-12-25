@@ -98,6 +98,7 @@ func TestPendingFullDisplayOutput(t *testing.T) {
 	for _, action := range []string{"copy", "save", "pin"} {
 		t.Run(action, func(t *testing.T) {
 			s, tt, frame, out := waitingScreen(t, true)
+			m := joinEditScreens(s)
 			switch action {
 			case "copy":
 				tt.Command("selectAll")
@@ -107,7 +108,6 @@ func TestPendingFullDisplayOutput(t *testing.T) {
 				tt.Key(ui.Ctrl, ui.KeyS)
 			case "pin":
 				tt.Key(ui.Super, ui.KeyA)
-				m := Manager{task: s.round.task, screens: map[int64]*snipScreen{1: s}}
 				m.PinSelection()
 			}
 			s.attachFrame(frame)

@@ -16,7 +16,11 @@ type pendingGesture struct {
 
 func (s *snipScreen) pendingView(c *ui.Context, r *snipRound) {
 	r.selection.width, r.selection.height = c.Size()
-	ui.Box(c.Key(r.task.ID())).Fill().Focusable().AutoFocus().Cursor(ui.CursorCrosshair).Label("截图框选").
+	cursor := ui.CursorCrosshair
+	if s.blocked() {
+		cursor = ui.CursorDefault
+	}
+	ui.Box(c.Key(r.task.ID())).Fill().Focusable().AutoFocus().Cursor(cursor).Label("截图框选").
 		HandleInput(func(ev ui.InputEvent) bool {
 			if s.round != r || !r.task.Valid() {
 				return false
@@ -24,6 +28,10 @@ func (s *snipScreen) pendingView(c *ui.Context, r *snipRound) {
 			if r.pending == nil {
 				return s.readyInput(r, ev)
 			}
+			if s.blockedInput(ev) {
+				return true
+			}
+			defer s.syncSelection(r)
 			g := r.pending
 			if ev.Kind == ui.InputKeyDown && ev.Key == ui.KeyEscape || ev.Kind == ui.InputPointerDown && ev.Button == 1 {
 				s.submit(r, nil)
@@ -108,9 +116,10 @@ func (s *snipScreen) attachFrame(f *snapshotFrame) {
 	if r.editor != nil {
 		r.editor.project(r)
 	}
-	if g == nil {
+	if g == nil || s.blocked() {
 		return
 	}
+	defer s.syncSelection(r)
 	for _, ev := range []*ui.InputEvent{g.down, g.move, g.up} {
 		if ev != nil && s.round == r && !r.selection.submitted {
 			s.readyInput(r, *ev)

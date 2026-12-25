@@ -329,6 +329,10 @@ func (s *snipScreen) editInput(r *snipRound, ev ui.InputEvent) bool {
 	if s.round != r || !r.task.Valid() || r.selection.submitted {
 		return false
 	}
+	if s.blockedInput(ev) {
+		return true
+	}
+	defer s.syncSelection(r)
 	e := r.editor
 	switch ev.Kind {
 	case ui.InputPointerDown, ui.InputPointerMove, ui.InputPointerUp:

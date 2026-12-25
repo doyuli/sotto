@@ -16,6 +16,15 @@ func (s *snipScreen) editorView(c *ui.Context, r *snipRound) {
 	area := e.project(r)
 	canvas := ui.Box(c.Key(r.task.ID())).Fill().Cursor(e.pointer()).Focusable().AutoFocus().Bind(&e.canvas).Label("截图编辑").
 		HandleInput(func(ev ui.InputEvent) bool { return s.editInput(r, ev) })
+	if s.blocked() {
+		canvas.Cursor(ui.CursorDefault).Draw(func(p *ui.Painter, b ui.Rect) {
+			if r.frame != nil {
+				p.ImageRegion(r.frame.bitmap, ui.Rect{}, area, ui.ImageOptions{})
+			}
+			p.Fill(b, ui.Hex(design.SnipVeil), 0)
+		})
+		return
+	}
 	showBrush := e.tool.effect() && e.hasCursor && e.cursor.In(e.box) && (e.drag == drawing || e.drag == idle && canvas.Hovered() && !e.hideTools)
 	if showBrush {
 		canvas.Cursor(ui.CursorNone)

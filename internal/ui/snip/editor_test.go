@@ -241,7 +241,7 @@ func TestEditorBorderOutsideCrop(t *testing.T) {
 // The global shortcut used to bypass the editor and pin clipboard contents.
 func TestPinSelectionShortcut(t *testing.T) {
 	s, tt, out := editScreen(t)
-	m := Manager{task: s.round.task, screens: map[int64]*snipScreen{1: s}}
+	m := joinEditScreens(s)
 	m.PinSelection()
 	tt.Press(80, 100)
 	tt.Move(500, 350)
@@ -267,7 +267,7 @@ func TestPinSelectionShortcut(t *testing.T) {
 // A quick selection can finish before the display snapshot arrives.
 func TestPinPendingSelection(t *testing.T) {
 	s, tt, frame, out := waitingScreen(t, true)
-	m := Manager{task: s.round.task, screens: map[int64]*snipScreen{1: s}}
+	m := joinEditScreens(s)
 	tt.Press(80, 100)
 	tt.Move(500, 350)
 	tt.Release(500, 350)
