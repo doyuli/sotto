@@ -80,26 +80,32 @@ Sotto replaces `{{source}}` with the source language (`auto` for automatic detec
 
 ## Shortcuts & Usage
 
-You can change or clear each global shortcut in **Settings → Shortcuts**. **Translate and Replace**, **Screen OCR**, **Screenshot** and **Pin** have no default shortcuts.
+Set or clear individual global shortcuts in **Settings → Shortcuts**.
 
 | Action | Windows Default | macOS Default | Description |
 | :--- | :--- | :--- | :--- |
 | Translation Panel | `Ctrl + Alt + A` | `⌥ Option + A` | Toggle the input bubble (`Enter` to translate, `Shift + Enter` for newline) |
-| Screenshot | Unassigned | Unassigned | Drag a region or click a window, annotate, copy, save as PNG, pin, recognize text or translate |
-| Pin | Unassigned | Unassigned | Pin the selected screenshot with annotations, or a clipboard image outside capture |
 | Screenshot Translation | `Ctrl + Alt + S` | `⌥ Option + S` | Capture any screen region for OCR and instant translation |
 | Selection Translation | `Ctrl + Alt + D` | `⌥ Option + D` | Read highlighted text in the active app and pop up results beside it |
 | Translate and Replace | Unassigned | Unassigned | Select editable text and press the shortcut to replace it with its translation in the same app |
-| Screen OCR | Unassigned | Unassigned | Select a region, then press `Enter` to copy the text and close the bubble, or click **Copy Original** to keep it open |
 | Minimal Translation Mode | `Ctrl + Alt + F` | `⌥ Option + F` | Switch future selection/snip results between full Bubble and text-only Overlay |
 | Translation History | `Ctrl + Alt + H` | `⌥ Option + H` | Toggle Translation History to search, copy, or retranslate with another service |
+| Screenshot | Unassigned | Unassigned | Capture a region or window to annotate, copy, save, or pin |
+| Pin | Unassigned | Unassigned | Pin the selected region during capture. Otherwise, pin the clipboard image |
+| Screen OCR | Unassigned | Unassigned | Select a region to extract text. Press `Enter` to copy and close the bubble or click **Copy Original** to keep it open |
 
-- Start Screenshot from the tray or assign keys such as `F1` for Screenshot and `F3` for Pin. After selecting a region, use the Pin shortcut or the toolbar to pin it. Press `C` to copy a hex color. Arrow keys nudge the selection or selected mark by one pixel. Hold Shift to resize. Press Enter to copy, Ctrl/Cmd+S to save, or Esc to cancel. Only explicit OCR and translation actions pass the annotated crop to the chosen OCR engine.
-- Press Ctrl/Cmd+A for the current display or hold Space to hide the toolbar. After drawing a shape or confirming text, you can immediately move or edit any mark. The toolbar highlights the selected mark’s tool and shows its style. Click empty space to clear the selection. Pen, Mosaic and Blur stay active for repeated strokes.
-- Select a shape to change its color or stroke width. Drag its outline to move it. Drag square handles to resize rectangles and ellipses or adjust either end of a line or arrow. Hold Shift while drawing or dragging a corner or endpoint for squares, circles or lines and arrows at 45° intervals.
-- Choose Text and click in the selection to type. Adjust the color and font size as you type. Press Shift+Enter for a new line, Enter to confirm, or Esc to discard the edit. Drag existing text to move it or double-click to edit it.
-- With Mosaic or Blur selected, click to dab or drag to paint. The circular cursor shows the brush size. You can undo, move or delete individual strokes.
-- Drag pins to move them. Scroll or press `+` / `-` to zoom, double-click or press `0` to reset the initial size, and hold Ctrl/Cmd while scrolling to adjust opacity. Right-click a pin to see its current opacity, choose a preset, zoom, copy or save the original image, enable click-through, or close the pin. When click-through is active, choose **关闭鼠标穿透** in the tray to restore pointer input for all pins.
+### Screenshots and pins
+
+Choose **Screenshot** from the tray menu. Drag to select a region or click a window. Each capture is limited to one display.
+
+- **Annotate** — Drag annotations to move them, drag handles to adjust shapes, or double-click text to edit it. Paint with **Mosaic** or **Blur** and undo each stroke separately.
+- **Copy or save** — Press `Enter` to copy the image, `Ctrl/Cmd + S` to save a PNG, or `Esc` to cancel.
+- **Pin** — Click **Pin** in the toolbar to keep the selection on top. Drag to move, scroll to zoom, or double-click to reset the size. Right-click to adjust opacity or enable click-through. Choose **关闭鼠标穿透** (Disable Click-Through) in the tray to restore mouse input for all pins.
+
+Sotto processes screenshots locally. Only **OCR** and **Translate** pass the annotated selection to your configured OCR engine.
+
+### Text selection and translation windows
+
 - Select text before using **Translate and Replace**. Switching windows, typing or changing the selection while waiting cancels the write. If Sotto cannot confirm the original selection, you can copy the translation from the result overlay. Showing the toolbar never simulates Copy. If native selection APIs cannot read the text, Sotto waits until you choose an action that needs it.
 - Selection toolbar — Enable it under **Settings → Selection Assistance** and drag actions to reorder them. Translate and Translate & Replace are selected by default. You can also enable Read Aloud, Copy and Paste. Copy and Paste use the source app’s shortcuts. Replacement and paste are hidden for known read-only selections and may appear when an editor does not report editability. Exclude apps or enable the toolbar only in selected apps. Right-click the toolbar to disable it for the current app. Manual shortcuts remain available.
 - Bubble Window: Automatically hides on blur, or click the pin icon to keep it visible; press `Esc` to close.
@@ -136,7 +142,7 @@ Download the package for your platform from [GitHub Releases](https://github.com
 <summary>macOS First-Launch Guide (Gatekeeper & Permissions)</summary>
 
 1. Gatekeeper Approval: The macOS build uses ad-hoc signing. After dragging Sotto to `Applications`, if Gatekeeper blocks the first launch, open System Settings → Privacy & Security and click "Open Anyway" ([Apple Support](https://support.apple.com/en-us/102445)).
-2. Permissions: Selection translation requires Accessibility permission; screen snip OCR requires Screen Recording permission.
+2. Selection translation requires Accessibility permission. Screenshots require Screen Recording permission.
 
 </details>
 

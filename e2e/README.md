@@ -12,15 +12,17 @@ Tester does not create native windows; symbol loading does not prove actual sele
 
 ## Screenshot editor and pins
 
-1. On each desktop, start **截图** from the tray and from an assigned shortcut. Hover over overlapping windows and check that the frontmost visible window wins. Check transparent overlays, narrow cross-display slivers and the bare desktop. Click to select a window, then reselect by dragging. Check resize handles, one-pixel nudging and color sampling at each display edge, including mixed scales and negative origins.
-   - With two displays, select a crop on A, then try dragging, clicking a window and pressing Ctrl/Cmd+A on B. B must stay dimmed with no second crop or loupe. Check that the original crop remains editable and Pin uses A. Cancel from B with Esc or right-click, then start a new capture on B. Repeat with a quick drag before the snapshot appears.
-2. Draw shapes, arrows, Chinese text and freehand strokes.
-   - Verify each completed shape shows its handles. Click different marks and confirm the highlighted tool and style follow the selection. Click empty space to restore the Select highlight. Move a mark by its outline, resize rectangles and ellipses from corners and sides, and drag both ends of lines and arrows. Check Shift constraints, Esc cancellation and undo. Drag a handle to the crop edge and back without resizing the crop.
-   - In a small crop, type near the bottom right with a Chinese IME. Check that choosing a candidate keeps the text editable. Change size and color, let text wrap, then press Shift+Enter for a new line and Enter to confirm. Compare line breaks and placement in the saved PNG. Without switching tools, drag the last line to move the whole annotation. Draw a rectangle around the text and verify the text can still be selected. Double-click to edit, change its style and press Esc to restore the original.
-   - With both Mosaic and Blur, tap once, then drag a curved stroke at each size. Check that the preview follows the circular cursor, the inside of the curve stays clear and one undo removes only the last stroke.
-   - Repeat the screenshot shortcut during capture and after drawing. Verify the selection and marks survive, then cancel and immediately start a new capture. Move and delete a mark, undo and redo. Paste into another app and compare with the saved PNG at original resolution. Verify no handles or toolbar appear. Cancel a save and check that existing files stay intact.
-3. Copy a distinct image to the clipboard. Select and annotate a crop, press the Pin shortcut and verify the annotated crop appears at its original position. Press Pin again outside capture and verify the clipboard image appears. Drag, zoom and adjust opacity. Right-click to check the current percentage, choose 50% opacity and reopen the menu to verify the check mark. Zoom in, reset the size and verify that opacity is unchanged. Confirm that copying and saving still use the original image. Check that **关闭鼠标穿透** appears in the tray only after enabling click-through. Enable it on both pins, restore both via the tray and verify the command disappears. Start and cancel another screenshot, confirm both pins disappear and return without focus changes, then quit with both open.
-4. Check that ordinary screenshots never contact an OCR provider. Test explicit OCR and translation using a disposable sample. Repeat the original direct shortcuts in both translation modes. Cancel before capture completes and change displays mid-selection.
+Run on Windows and macOS with non-sensitive sample content.
+
+- **Capture** — Start from the tray and the shortcut. Click the frontmost window, then drag to reselect. Check edge resizing, pixel nudges and color sampling on displays with different scales and negative coordinates.
+- **Multiple displays** — Select on A, including before the snapshot loads. Drag, click and try `Ctrl/Cmd + A` on B. B stays dimmed without a second selection or loupe. Edit and pin on A. Repeat, cancel from B and start a new capture there.
+- **Session** — Repeating the shortcut preserves edits. Cancel and reopen immediately. Check cancellation during capture and display changes mid-selection.
+- **Annotations** — Select, move and resize shapes, adjust line and arrow endpoints, and check tool and style changes. Test `Shift` constraints, deletion, undo and redo.
+- **Text** — Near a crop edge, choose a Chinese IME candidate, insert a line break with `Shift + Enter` and confirm with `Enter`. Drag without switching tools. Double-click to edit, then press `Esc` to restore the original.
+- **Mosaic and blur** — Dab and draw a curve with each brush. The interior stays clear. Undo removes one stroke.
+- **Export** — Compare pasted and saved PNGs at original resolution. Check text wrapping, placement and absence of editing controls. Canceling a save leaves existing files intact.
+- **Pins** — Pin an annotated crop in place, then pin a different clipboard image. Zoom and opacity must not affect exports. Enable click-through on both and restore both from the tray. Pins hide during capture and return without stealing focus after cancellation.
+- **OCR** — Ordinary screenshots make no OCR requests. Test explicit OCR and translation on the annotated crop, then the direct shortcuts in both translation modes.
 
 ## Selection toolbar
 
