@@ -975,30 +975,30 @@ func (a *application) runTranslation(win *mygo.Window, req bubble.RunReq) {
 	defer writes.Wait() // release the request only after its accepted writes finish
 	defer a.bubbles.FinishRun(win, req.ReqID)
 
-	credentials, err := a.translationCredentials(ctx, &cfg, req.Service)
+	plan, credentials, err := a.translationPlan(ctx, &cfg, request)
 	if err != nil {
 		return
 	}
 	meta := bubble.RunMetaMsg{ReqID: req.ReqID, SourceLang: request.SourceLang, TargetLang: request.TargetLang}
-	meta.Services, meta.Manual = cfg.Services.RunIDs(req.Service)
+	meta.Services, meta.Manual, meta.Skipped = plan.IDs(), plan.Manual, plan.Skipped
 	// Publish idle cards and unavailable retries even when there is no work to start.
 	if !a.bubbles.PushMeta(win, meta, req.Service) || len(meta.Services) == 0 {
 		return
 	}
-	emit := a.bubbleResultHandler(ctx, record, &writes, req.ReqID, func(msg bubble.TranslationUpdateMsg) bool {
+	emit := a.bubbleResultHandler(ctx, record, &writes, req, func(msg bubble.TranslationUpdateMsg) bool {
 		return a.bubbles.PushResult(win, msg)
 	})
-	translate.Run(ctx, cfg, credentials, a.mdict, request, emit)
+	plan.Run(ctx, cfg, credentials, emit)
 }
 
-func (a *application) bubbleResultHandler(ctx context.Context, record *history.Request, writes *sync.WaitGroup, reqID string, push func(bubble.TranslationUpdateMsg) bool) func(translate.Result) {
+func (a *application) bubbleResultHandler(ctx context.Context, record *history.Request, writes *sync.WaitGroup, req bubble.RunReq, push func(bubble.TranslationUpdateMsg) bool) func(translate.Result) {
 	return func(res translate.Result) {
 		if ctx.Err() != nil {
 			return
 		}
 		accepted := push(bubble.TranslationUpdateMsg{
-			ReqID: reqID, Service: res.Service, Mode: res.Mode, Text: res.Text, DetectedLang: res.DetectedLang,
-			Err: res.Err, Streaming: res.Streaming, Dictionary: res.Dictionary, MDict: res.MDict,
+			ReqID: req.ReqID, Service: res.Service, Mode: res.Mode, Text: res.Text, DetectedLang: res.DetectedLang,
+			SkippedDirection: req.Service == "" && res.UnsupportedDirection, Err: res.Err, Streaming: res.Streaming, Dictionary: res.Dictionary, MDict: res.MDict,
 		})
 		if accepted && record != nil {
 			text, kind := completedHistoryResult(res)

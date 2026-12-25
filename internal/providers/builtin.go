@@ -3,14 +3,17 @@ package providers
 
 import (
 	"sotto/internal/dictionary/mdict"
+	"sotto/internal/providers/aliyun"
 	"sotto/internal/providers/azure"
 	"sotto/internal/providers/baidu"
+	"sotto/internal/providers/caiyun"
 	"sotto/internal/providers/deepl"
 	"sotto/internal/providers/deeplx"
 	"sotto/internal/providers/dictionary"
 	"sotto/internal/providers/google"
 	"sotto/internal/providers/indextranslate"
 	"sotto/internal/providers/magpie"
+	"sotto/internal/providers/niutrans"
 	"sotto/internal/providers/openai"
 	"sotto/internal/providers/siliconflow"
 	"sotto/internal/providers/tencent"
@@ -38,6 +41,9 @@ func Translations(library *mdict.Library) []service.Translator {
 		tencent.Provider{},
 		youdao.Provider{},
 		youdaoweb.Provider{},
+		aliyun.Provider{},
+		caiyun.Provider{},
+		niutrans.Provider{},
 		azure.Provider{},
 		dictionary.Provider{MDict: library},
 		magpie.Provider{},

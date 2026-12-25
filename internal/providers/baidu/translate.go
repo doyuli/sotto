@@ -146,6 +146,8 @@ func baiduError(code string) error {
 		return fmt.Errorf("百度: 请求过于频繁")
 	case "54004":
 		return fmt.Errorf("百度翻译账户余额不足，请前往控制台检查")
+	case "58001":
+		return service.ErrUnsupportedDirection
 	case "58002":
 		return service.ErrAccess
 	case "58003":

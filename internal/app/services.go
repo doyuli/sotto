@@ -243,33 +243,35 @@ func (a *application) writeCredentials(original keys.Snapshot, credentials map[s
 	return nil
 }
 
-// translationCredentials keeps the saved options and credentials in step for
-// keyed requests. Keyless requests can use the in-memory config they already have.
-func (a *application) translationCredentials(ctx context.Context, cfg *config.Settings, retry string) (keys.Snapshot, error) {
-	if len(translationCredentialNames(cfg.Services, retry)) == 0 {
+// Prepare once for keyless jobs. If the request needs secrets, refresh the
+// settings and rebuild the plan under the same lock as the credential snapshot.
+func (a *application) translationPlan(ctx context.Context, cfg *config.Settings, req translate.Request) (translate.Plan, keys.Snapshot, error) {
+	var plan translate.Plan
+	credentials, err := a.translationCredentials(ctx, cfg, func() []string {
+		plan = translate.NewPlan(cfg.Services, a.mdict, req)
+		return plan.CredentialNames()
+	})
+	return plan, credentials, err
+}
+
+func (a *application) translationCredentials(ctx context.Context, cfg *config.Settings, namesForSnapshot func() []string) (keys.Snapshot, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(namesForSnapshot()) == 0 {
 		return nil, ctx.Err()
 	}
-
 	a.configWriteMu.Lock()
 	defer a.configWriteMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	*cfg = a.settings()
-	names := translationCredentialNames(cfg.Services, retry)
-	if len(names) == 0 {
-		return nil, nil
+	names := namesForSnapshot()
+	if len(names) == 0 || ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 	return a.keys.Snapshot(names), nil
-}
-
-func translationCredentialNames(services config.ServiceSettings, only string) []string {
-	// A connection probe can explicitly target a disabled service.
-	if only != "" {
-		return keys.ForServices(only)
-	}
-	running, _ := services.RunIDs("")
-	return keys.ForServices(running...)
 }
 
 // Credentials reports presence and enablement eligibility for one service,
@@ -310,7 +312,7 @@ func (s ConfigSvc) TestService(ctx context.Context, name string) string {
 	defer cancel()
 	a := s.app
 	cfg := a.settings()
-	credentials, err := a.translationCredentials(ctx, &cfg, name)
+	credentials, err := a.translationCredentials(ctx, &cfg, func() []string { return keys.ForServices(name) })
 	if err != nil {
 		return translate.UserMessage(err)
 	}

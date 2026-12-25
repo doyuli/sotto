@@ -109,3 +109,21 @@ func TestCustomModeStream(t *testing.T) {
 		}
 	}
 }
+
+type rejectedStream struct{ fakeTranslator }
+
+func (rejectedStream) Stream(_ context.Context, _ service.Request, _ service.Connection, emit func(Result)) (Result, error) {
+	emit(Result{Text: "已有译文"})
+	return Result{}, service.ErrUnsupportedDirection
+}
+
+func TestDirectionPreservesStream(t *testing.T) {
+	// A terminal rejection must not hide text already accepted from the stream.
+	cfg := config.Default()
+	cfg.Services = cfg.Services.WithEnabled("google")
+	var final Result
+	RunWith(t.Context(), []service.Translator{rejectedStream{fakeTranslator{name: "google"}}}, cfg, nil, Request{Text: "hello", TargetLang: "zh-HANS"}, func(r Result) { final = r })
+	if final.Text != "已有译文" || final.Err == "" || final.UnsupportedDirection || final.Streaming {
+		t.Fatalf("final=%+v", final)
+	}
+}

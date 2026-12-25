@@ -219,7 +219,7 @@ func TestNormalizeFillsAndDrops(t *testing.T) {
 	if !reflect.DeepEqual(got.Services.EnabledIDs(), []string{"deepl", "potato"}) {
 		t.Errorf("enabled = %v", got.Services.EnabledIDs())
 	}
-	if !reflect.DeepEqual(got.Services.IDs(), []string{"deepl", "potato", "index-translate", "google", "siliconflow", "zhipu", "baidu", "volcengine", "deeplx", "openai", "tencent", "youdao", "youdaoweb", "azure", "dictionary", "magpie"}) {
+	if !reflect.DeepEqual(got.Services.IDs(), []string{"deepl", "potato", "index-translate", "google", "siliconflow", "zhipu", "baidu", "volcengine", "deeplx", "openai", "tencent", "youdao", "youdaoweb", "aliyun", "caiyun", "niutrans", "azure", "dictionary", "magpie"}) {
 		t.Errorf("order = %v, want enabled and built-in services appended", got.Services.IDs())
 	}
 }

@@ -132,6 +132,8 @@ func youdaoSign(appKey, q, salt, curtime, secret string) string {
 // get their own error.
 func youdaoError(code string) error {
 	switch code {
+	case "102":
+		return service.ErrUnsupportedDirection
 	case "103", "108", "110", "111":
 		return service.ErrAuth
 	case "112":

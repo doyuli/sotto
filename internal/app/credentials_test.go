@@ -41,7 +41,7 @@ func TestKeylessTranslationDoesNotWaitForSettingsCredentialRead(t *testing.T) {
 		}
 		done := make(chan error, 1)
 		go func() {
-			_, err := a.translationCredentials(t.Context(), &cfg, retry)
+			_, _, err := a.translationPlan(t.Context(), &cfg, translate.Request{OnlyService: retry})
 			done <- err
 		}()
 		select {
@@ -68,7 +68,7 @@ func TestCanceledTranslationSkipsKeyringAfterAcquiringLock(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		close(started)
-		_, err := a.translationCredentials(ctx, &cfg, "")
+		_, _, err := a.translationPlan(ctx, &cfg, translate.Request{})
 		done <- err
 	}()
 	<-started
@@ -500,11 +500,13 @@ func TestTranslationRefreshesInstructionsWithCredentials(t *testing.T) {
 		var err error
 		switch mode {
 		case "full":
-			credentials, err = a.translationCredentials(t.Context(), &cfg, "")
+			_, credentials, err = a.translationPlan(t.Context(), &cfg, translate.Request{})
 		case "retry":
-			credentials, err = a.translationCredentials(t.Context(), &cfg, "openai")
+			_, credentials, err = a.translationPlan(t.Context(), &cfg, translate.Request{OnlyService: "openai"})
 		case "minimal":
-			_, credentials, err = a.pickMinimalProvider(t.Context(), &cfg)
+			prepared := minimalRequest{settings: cfg}
+			err = a.pickMinimalProvider(t.Context(), &prepared)
+			cfg, credentials = prepared.settings, prepared.credentials
 		}
 		if err != nil || credentials == nil || credentials.Get(keys.OpenAIKey) != "new" ||
 			cfg.Services.Find("openai").BaseURL != current.Services.Find("openai").BaseURL ||
@@ -581,10 +583,10 @@ func TestManualServiceSettingsAndCredentials(t *testing.T) {
 	if !slices.Equal(auto, []string{"google"}) || !slices.Equal(waiting, []string{"openai"}) || cfg.Services.IsManual("openai") {
 		t.Fatalf("automatic=%v manual=%v", auto, waiting)
 	}
-	if _, err := a.translationCredentials(t.Context(), &saved, ""); err != nil {
+	if _, _, err := a.translationPlan(t.Context(), &saved, translate.Request{}); err != nil {
 		t.Fatal(err)
 	}
-	if got := translationCredentialNames(saved.Services, "openai"); !slices.Equal(got, []string{keys.OpenAIKey}) {
+	if got := translate.NewPlan(saved.Services, nil, translate.Request{OnlyService: "openai"}).CredentialNames(); !slices.Equal(got, []string{keys.OpenAIKey}) {
 		t.Fatalf("explicit credentials=%v", got)
 	}
 	minimal, err := a.prepareMinimalRequest(t.Context(), "Example")
@@ -595,7 +597,7 @@ func TestManualServiceSettingsAndCredentials(t *testing.T) {
 	if _, err := svc.SaveService("openai", settings.ServiceChanges{Manual: &manual}); err != nil {
 		t.Fatal(err)
 	}
-	if got := translationCredentialNames(a.settings().Services, ""); !slices.Equal(got, []string{keys.OpenAIKey}) {
+	if got := translate.NewPlan(a.settings().Services, nil, translate.Request{}).CredentialNames(); !slices.Equal(got, []string{keys.OpenAIKey}) {
 		t.Fatalf("automatic credentials=%v", got)
 	}
 }
@@ -688,5 +690,20 @@ func TestClearCredentialOnIncompleteRelay(t *testing.T) {
 	result, err := svc.SaveService(relay.ID, settings.ServiceChanges{Credentials: map[string]string{key: ""}})
 	if err != nil || !result.Disabled || a.cfg.Services.IsEnabled(relay.ID) || store.values[key] != "" {
 		t.Fatal("could not clear a detached credential", err)
+	}
+}
+
+func TestDirectionFiltersCredentialSnapshot(t *testing.T) {
+	// Rebuilding a plan under the settings lock must not reintroduce a rejected account.
+	before := config.Default()
+	before.Services = before.Services.WithEnabled("openai", "caiyun")
+	current := before.Clone()
+	current.Services = current.Services.WithEnabled("azure", "caiyun", "openai")
+	current.Services.Find("openai").Manual = true
+	ring := &minimalTestKeyring{}
+	a := &application{cfg: current, keys: ring}
+	plan, _, err := a.translationPlan(t.Context(), &before, translate.Request{SourceLang: "auto", TargetLang: "en", Text: "今日はいい天気です"})
+	if err != nil || !slices.Equal(ring.read, []string{keys.AzureKey, keys.AzureRegion}) || !slices.Equal(plan.IDs(), []string{"azure"}) || !slices.Equal(plan.Manual, []string{"openai"}) || !slices.Equal(plan.Skipped, []string{"caiyun"}) {
+		t.Fatalf("read %v, running %v, manual %v, skipped %v, err %v", ring.read, plan.IDs(), plan.Manual, plan.Skipped, err)
 	}
 }

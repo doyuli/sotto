@@ -129,6 +129,8 @@ func (t Provider) Translate(ctx context.Context, req service.Request, conn servi
 // part users can act on.
 func tencentError(code string, status int) error {
 	switch {
+	case code == "UnsupportedOperation.UnsupportedLanguage" || code == "UnsupportedOperation.UnsupportedSourceLanguage" || code == "UnsupportedOperation.UnSupportedTargetLanguage":
+		return service.ErrUnsupportedDirection
 	case strings.HasPrefix(code, "AuthFailure"), strings.HasPrefix(code, "UnauthorizedOperation"):
 		return service.ErrAuth
 	case strings.HasPrefix(code, "LimitExceeded"), strings.HasPrefix(code, "RequestLimitExceeded"):

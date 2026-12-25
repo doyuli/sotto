@@ -114,13 +114,13 @@ func volcError(status int, code string, number int) error {
 	case "InvalidTimestamp":
 		return fmt.Errorf("火山引擎：请检查系统时间后重试")
 	case "-415":
-		return fmt.Errorf("火山引擎：不支持当前语种组合")
+		return service.ErrUnsupportedDirection
 	case "-429", "FlowLimitExceeded":
 		return fmt.Errorf("火山引擎：请求过于频繁，请稍后重试")
 	}
 	switch {
 	case number == -415:
-		return fmt.Errorf("火山引擎：不支持当前语种组合")
+		return service.ErrUnsupportedDirection
 	case status == http.StatusUnauthorized:
 		return service.ErrAuth
 	case status == http.StatusForbidden:

@@ -31,15 +31,16 @@ type BubbleState struct {
 // TranslationUpdateMsg carries cumulative text for one service and request.
 // Streaming is true until completion; Err settles a failure without losing text.
 type TranslationUpdateMsg struct {
-	Mode         config.PromptMode          `json:"mode,omitempty"`
-	Dictionary   *translate.DictionaryEntry `json:"dictionary,omitempty"`
-	MDict        *translate.MDictResult     `json:"mdict,omitempty"`
-	Streaming    bool                       `json:"streaming"`
-	ReqID        string                     `json:"reqID"`
-	Service      string                     `json:"service"`
-	Text         string                     `json:"text"`
-	DetectedLang string                     `json:"detectedLang"`
-	Err          string                     `json:"err"`
+	Mode             config.PromptMode          `json:"mode,omitempty"`
+	Dictionary       *translate.DictionaryEntry `json:"dictionary,omitempty"`
+	MDict            *translate.MDictResult     `json:"mdict,omitempty"`
+	SkippedDirection bool                       `json:"skippedDirection,omitempty"`
+	Streaming        bool                       `json:"streaming"`
+	ReqID            string                     `json:"reqID"`
+	Service          string                     `json:"service"`
+	Text             string                     `json:"text"`
+	DetectedLang     string                     `json:"detectedLang"`
+	Err              string                     `json:"err"`
 }
 
 // RunMetaMsg tells the page the languages a request resolved to, so its
@@ -51,7 +52,8 @@ type RunMetaMsg struct {
 	SourceLang string   `json:"sourceLang"`
 	TargetLang string   `json:"targetLang"`
 	Services   []string `json:"services"`
-	Manual     []string `json:"manual,omitempty"` // visible cards without a worker
+	Skipped    []string `json:"skipped,omitempty"` // unsupported automatic directions
+	Manual     []string `json:"manual,omitempty"`  // visible cards without a worker
 	InputError string   `json:"inputError,omitempty"`
 }
 

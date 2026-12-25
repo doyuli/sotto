@@ -21,6 +21,8 @@ type AddressField struct {
 // Definitions are static and contain no runtime clients or user state.
 // ID is the built-in ID. Repeatable providers also own an instance prefix.
 type ServiceDefinition struct {
+	// Direction, when set, evaluates the whole cleaned input before chunking.
+	Direction                                                func(Request) DirectionSupport
 	ID, Provider, Name                                       string
 	InstancePrefix, InstanceName, InstanceHelp, InstanceHint string
 	Credentials                                              CredentialFields

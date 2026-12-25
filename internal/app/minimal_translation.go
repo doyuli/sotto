@@ -14,6 +14,7 @@ import (
 	"sotto/internal/keys"
 	"sotto/internal/platform"
 	"sotto/internal/selection"
+	"sotto/internal/service"
 	"sotto/internal/translate"
 	"sotto/internal/ui/overlay"
 	"sotto/internal/ui/snip"
@@ -227,22 +228,36 @@ func (a *application) minimalTranslation(ctx context.Context, text string, progr
 	if err != nil {
 		return translate.Result{Err: translate.UserMessage(err)}
 	}
-	if prepared.instance == nil {
-		record.Done()
-		return translate.Result{Err: "请在「设置 → 翻译服务」中启用至少一个自动执行的翻译服务"}
-	}
 	var final translate.Result
 	var partial string
-	prepared.instance.Run(ctx, prepared.settings, prepared.credentials, prepared.request, func(result translate.Result) {
-		if result.Streaming {
-			if result.Text != partial && strings.TrimSpace(result.Text) != "" {
-				partial = result.Text
-				progress(partial)
-			}
-			return
+	for {
+		// The user may disable every remaining service while a request is in flight.
+		if prepared.instance == nil {
+			record.Done()
+			return translate.Result{Err: "请在「设置 → 翻译服务」中启用至少一个自动执行的翻译服务"}
 		}
-		final = result
-	})
+		prepared.instance.Run(ctx, prepared.settings, prepared.credentials, prepared.request, func(result translate.Result) {
+			if result.Streaming {
+				if result.Text != partial && strings.TrimSpace(result.Text) != "" {
+					partial = result.Text
+					progress(partial)
+				}
+				return
+			}
+			final = result
+		})
+		if !final.UnsupportedDirection || ctx.Err() != nil {
+			break
+		}
+		// A server can reject a pair only after detecting the source. Never mix
+		// partial results or retry an unrelated failure with a different provider.
+		prepared.tried[prepared.instance.ID] = service.ErrUnsupportedDirection
+		final, partial = translate.Result{}, ""
+		if err := a.pickMinimalProvider(ctx, &prepared); err != nil {
+			record.Done()
+			return translate.Result{Err: translate.UserMessage(err)}
+		}
+	}
 	if ctx.Err() != nil {
 		record.Done()
 		return translate.Result{}
@@ -271,6 +286,7 @@ type minimalRequest struct {
 	credentials keys.Snapshot
 	instance    *translate.Instance
 	history     *history.Request
+	tried       map[string]error
 }
 
 func (a *application) prepareMinimalRequest(ctx context.Context, text string) (_ minimalRequest, err error) {
@@ -291,61 +307,55 @@ func (a *application) prepareMinimalRequest(ctx context.Context, text string) (_
 			record.Done()
 		}
 	}()
-	service, credentials, err := a.pickMinimalProvider(ctx, &cfg)
-	if err != nil {
+	prepared := minimalRequest{request: request, settings: cfg, history: record}
+	if err = a.pickMinimalProvider(ctx, &prepared); err != nil {
 		return minimalRequest{}, err
 	}
-	return minimalRequest{request: request, settings: cfg, credentials: credentials, instance: service, history: record}, nil
+	return prepared, nil
 }
 
-func (a *application) pickMinimalProvider(ctx context.Context, cfg *config.Settings) (*translate.Instance, keys.Snapshot, error) {
-	tried := make(map[string]bool)
-	// Rebuild the remaining candidates after a settings write or a failed probe.
-	next := func() (*translate.Instance, []string) {
-		*cfg = a.settings()
-		for _, service := range translate.EnabledProviders(cfg.Services) {
-			if !tried[service.ID] {
-				return &service, keys.ForServices(service.ID)
-			}
-		}
-		return nil, nil
+func (a *application) pickMinimalProvider(ctx context.Context, prepared *minimalRequest) error {
+	cfg := &prepared.settings
+	if prepared.tried == nil {
+		prepared.tried = make(map[string]error)
 	}
-	var discoveryErr error
+	prepared.instance, prepared.credentials = nil, nil
 	for ctx.Err() == nil {
-		service, names := next()
-		var credentials keys.Snapshot
-		if len(names) != 0 {
-			// A writer may have changed the first provider while we waited for the keyring.
-			a.configWriteMu.Lock()
-			service, names = next()
-			if len(names) != 0 && ctx.Err() == nil {
-				credentials = a.keys.Snapshot(names)
+		// Settings may have changed during a previous gateway probe.
+		*cfg = a.settings()
+		var candidate *translate.Instance
+		var exhausted error
+		var names []string
+		credentials, err := a.translationCredentials(ctx, cfg, func() []string {
+			plan := translate.NewPlan(cfg.Services, nil, prepared.request)
+			candidate, exhausted = plan.Next(prepared.tried)
+			if candidate == nil {
+				return nil
 			}
-			a.configWriteMu.Unlock()
-			if err := ctx.Err(); err != nil {
-				return nil, nil, err
-			}
-			if credentials != nil {
-				if err := credentials.Err(names...); err != nil {
-					return nil, nil, err
-				}
+			names = keys.ForServices(candidate.ID)
+			return names
+		})
+		if err != nil {
+			return err
+		}
+		if candidate == nil {
+			return exhausted
+		}
+		if credentials != nil {
+			if err := credentials.Err(names...); err != nil {
+				return err
 			}
 		}
-		if service == nil {
-			if cfg.Services.IsEnabled("magpie") {
-				return nil, nil, discoveryErr
-			}
-			return nil, nil, nil
-		}
-		tried[service.ID] = true
-		if !translate.Available(service.ID, credentials, *cfg) {
+		if !translate.Available(candidate.ID, credentials, *cfg) {
+			prepared.tried[candidate.ID] = service.ErrNotConfigured
 			continue
 		}
-		if err := service.PrepareMagpie(ctx, cfg.Services); err != nil {
-			discoveryErr = err
+		if err := candidate.PrepareMagpie(ctx, cfg.Services); err != nil {
+			prepared.tried[candidate.ID] = err
 			continue
 		}
-		return service, credentials, nil
+		prepared.instance, prepared.credentials = candidate, credentials
+		return nil
 	}
-	return nil, nil, ctx.Err()
+	return ctx.Err()
 }

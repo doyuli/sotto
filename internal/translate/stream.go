@@ -123,6 +123,10 @@ func translateParts(ctx context.Context, t service.Translator, req Request, conn
 			}
 			return result, ErrResultLimit
 		}
+		// Some streams return an empty terminal error after publishing text.
+		if err != nil && res.Text == "" {
+			res.Text = lastSafe
+		}
 		if len(parts) == 1 {
 			result.Text = res.Text
 		} else if res.Text != "" {

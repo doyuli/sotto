@@ -145,3 +145,69 @@ func TestManualDictionarySurvivesLanguageDetection(t *testing.T) {
 		t.Fatal("language detection hid the requested dictionary entry")
 	}
 }
+
+func TestBubbleUnsupportedDirection(t *testing.T) {
+	// A skipped worker must settle its loading card without hiding a peer or
+	// suppressing a manual failure on the same language pair.
+	cfg := testBubbleConfig()
+	cfg.Services = cfg.Services.WithEnabled("caiyun", "niutrans")
+	v := newBubbleView(1, cfg, bubbleViewActions{})
+	v.applyState(BubbleState{SessionID: "session", ReqID: "full", Trigger: "selection", Text: "Hello", Settings: cfg}, false)
+	v.applyMeta(RunMetaMsg{ReqID: "full", Services: []string{"caiyun", "niutrans"}, TargetLang: "ja"})
+	tt := ui.NewTester(v.render, 480, 700)
+	tt.Frame()
+	v.applyResult(TranslationUpdateMsg{ReqID: "full", Service: "caiyun", SkippedDirection: true})
+	tt.Frame()
+	if tt.HasText(translate.NoSupportedDirection) || len(v.showingServices()) != 1 {
+		t.Fatalf("pending peer lost: %v", tt.Texts())
+	}
+	v.applyResult(TranslationUpdateMsg{ReqID: "full", Service: "niutrans", SkippedDirection: true})
+	tt.Frame()
+	if !tt.HasText(translate.NoSupportedDirection) || len(v.showingServices()) != 0 {
+		t.Fatalf("missing empty state: %v", tt.Texts())
+	}
+	cfg.Services.Find("caiyun").Manual = true
+	var run RunReq
+	v.actions.run = func(req RunReq) { run = req }
+	v.applyState(BubbleState{SessionID: "second", ReqID: "next", Trigger: "selection", Text: "Hello", Settings: cfg}, false)
+	v.applyMeta(RunMetaMsg{ReqID: "next", Services: []string{"niutrans"}, Manual: []string{"caiyun"}, TargetLang: "ja"})
+	v.applyResult(TranslationUpdateMsg{ReqID: "next", Service: "niutrans", Text: "こんにちは"})
+	tt.Frame()
+	if err := tt.Click("执行 彩云小译"); err != nil {
+		t.Fatal(err)
+	}
+	v.applyResult(TranslationUpdateMsg{ReqID: run.ReqID, Service: "caiyun", Err: "不支持该翻译方向"})
+	tt.Frame()
+	if !tt.HasText("不支持该翻译方向") || !tt.HasText("こんにちは") || tt.HasText(translate.NoSupportedDirection) {
+		t.Fatalf("manual failure: %v", tt.Texts())
+	}
+}
+
+func TestBubbleDirectionPlan(t *testing.T) {
+	// A locally rejected service used to flash a loading card before disappearing.
+	cfg := testBubbleConfig()
+	cfg.Services = cfg.Services.WithEnabled("caiyun")
+	v := newBubbleView(1, cfg, bubbleViewActions{})
+	v.applyState(BubbleState{SessionID: "session", ReqID: "full", Trigger: "selection", Text: "Hello", Settings: cfg}, false)
+	tt := ui.NewTester(v.render, 480, 700)
+	tt.Frame()
+	if len(v.showingServices()) != 0 {
+		t.Fatalf("unexpected pending service: %v", v.showingServices())
+	}
+	v.applyMeta(RunMetaMsg{ReqID: "full", Skipped: []string{"caiyun"}, TargetLang: "ja"})
+	tt.Frame()
+	if !tt.HasText(translate.NoSupportedDirection) {
+		t.Fatalf("missing skipped state: %v", tt.Texts())
+	}
+	v.StartRun("Hello", "")
+	v.applyMeta(RunMetaMsg{ReqID: v.reqID, Services: []string{"caiyun"}, TargetLang: "zh-HANS"})
+	tt.Frame()
+	if len(v.showingServices()) != 1 || tt.HasText(translate.NoSupportedDirection) {
+		t.Fatalf("eligible service missing: %v", tt.Texts())
+	}
+	v.applyResult(TranslationUpdateMsg{ReqID: v.reqID, Service: "caiyun", Text: "部分译文", Err: "不支持该翻译方向"})
+	tt.Frame()
+	if !tt.HasText("部分译文") || !tt.HasText("生成未完成：不支持该翻译方向") {
+		t.Fatalf("lost partial translation: %v", tt.Texts())
+	}
+}

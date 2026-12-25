@@ -6,15 +6,17 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"strings"
 	"sync"
 
 	"sotto/internal/config"
 	"sotto/internal/dictionary/mdict"
 	"sotto/internal/keys"
-	"sotto/internal/providers"
 	"sotto/internal/providers/dictionary"
 	"sotto/internal/service"
 )
+
+const NoSupportedDirection = "当前启用的服务均不支持该翻译方向"
 
 // Request holds dispatch policy and both forms of the input.
 type Request struct {
@@ -57,17 +59,21 @@ func AllowsEnglishLookup(text, lang string) bool {
 // emit for each result as it arrives. It blocks until all have reported,
 // so callers run it on a goroutine of its own.
 func Run(ctx context.Context, cfg config.Settings, k KeyStore, library *mdict.Library, req Request, emit func(Result)) {
-	RunWith(ctx, providers.Translations(library), cfg, k, req, emit)
+	NewPlan(cfg.Services, library, req).Run(ctx, cfg, k, emit)
 }
 
 // RunWith runs the configured members of the supplied service list.
 func RunWith(ctx context.Context, all []service.Translator, cfg config.Settings, k KeyStore, req Request, emit func(Result)) {
+	buildPlan(all, cfg.Services, req).Run(ctx, cfg, k, emit)
+}
+
+func runInstances(ctx context.Context, jobs []Instance, cfg config.Settings, k KeyStore, req Request, emit func(Result)) {
 	// Prepare each input only if a service needs it, sharing the split across translators.
 	var chunks, document []string
 	translationErr := req.TranslationErr
 	var documentErr error
 	var wg sync.WaitGroup
-	for _, t := range runTranslators(all, cfg.Services, req.OnlyService) {
+	for _, t := range jobs {
 		id := t.ID
 		mode := cfg.Services.PromptFor(id).Mode
 		var parts []string
@@ -85,6 +91,9 @@ func RunWith(ctx context.Context, all []service.Translator, cfg config.Settings,
 			parts, err = document, documentErr
 		}
 		var conn service.Connection
+		if err == nil && t.direction == service.DirectionUnsupported {
+			err = service.ErrUnsupportedDirection
+		}
 		if err == nil {
 			conn, err = prepareConnection(cfg, id, k)
 		}
@@ -96,7 +105,7 @@ func RunWith(ctx context.Context, all []service.Translator, cfg config.Settings,
 			}
 		}
 		if err != nil {
-			publish(Result{Err: UserMessage(err)})
+			publish(Result{Err: UserMessage(err), UnsupportedDirection: errors.Is(err, service.ErrUnsupportedDirection)})
 			continue
 		}
 		wg.Go(func() {
@@ -113,6 +122,9 @@ func RunWith(ctx context.Context, all []service.Translator, cfg config.Settings,
 			}
 			if err != nil {
 				res.Err, res.Streaming = UserMessage(err), false
+				// A partial translation is an incomplete result, never a reason to
+				// hide the card or send the whole document to another service.
+				res.UnsupportedDirection = errors.Is(err, service.ErrUnsupportedDirection) && strings.TrimSpace(res.Text) == ""
 			}
 			publish(res)
 		})

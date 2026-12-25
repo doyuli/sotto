@@ -80,13 +80,23 @@ func TestRunTranslatorsFollowSettingsOrder(t *testing.T) {
 		fakeTranslator{name: "index-translate"},
 		fakeTranslator{name: "youdaoweb"},
 	}
-	got := runTranslators(all, config.Default().Services.WithEnabled("youdaoweb", "google").Reorder("youdaoweb", "google"), "")
+	got := buildPlan(all, config.Default().Services.WithEnabled("youdaoweb", "google").Reorder("youdaoweb", "google"), Request{}).Running
 	var names []string
 	for _, t := range got {
 		names = append(names, t.ID)
 	}
 	if !reflect.DeepEqual(names, []string{"youdaoweb", "google"}) {
 		t.Errorf("order = %v", names)
+	}
+}
+
+func TestPlanNextClassifiesWrappedDirectionFailure(t *testing.T) {
+	cfg := config.Default()
+	cfg.Services = cfg.Services.WithEnabled("google")
+	plan := buildPlan([]service.Translator{fakeTranslator{name: "google"}}, cfg.Services, Request{})
+	_, err := plan.Next(map[string]error{"google": fmt.Errorf("remote: %w", service.ErrUnsupportedDirection)})
+	if err == nil || err.Error() != NoSupportedDirection {
+		t.Fatalf("error = %v, want %q", err, NoSupportedDirection)
 	}
 }
 

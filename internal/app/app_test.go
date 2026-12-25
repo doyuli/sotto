@@ -465,3 +465,29 @@ func TestScreenshotKeepsEngineAtEntry(t *testing.T) {
 		}
 	}
 }
+
+func TestUnsupportedDirectionDispatch(t *testing.T) {
+	// An explicit request needs an explanation even when automatic runs hide the card.
+	cfg := config.Default()
+	cfg.Services = cfg.Services.WithEnabled("caiyun")
+	a := &application{cfg: cfg, keys: &unusedKeyring{t}}
+	for _, only := range []string{"", "caiyun"} {
+		req := bubble.RunReq{ReqID: "run", Service: only}
+		var got bubble.TranslationUpdateMsg
+		emit := a.bubbleResultHandler(t.Context(), nil, nil, req, func(msg bubble.TranslationUpdateMsg) bool { got = msg; return true })
+		plan, credentials, err := a.translationPlan(t.Context(), &cfg, translate.Request{OnlyService: only, SourceLang: "en", TargetLang: "ja", Text: "Hello"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan.Run(t.Context(), cfg, credentials, emit)
+		if only == "" {
+			if len(plan.Running) != 0 || !slices.Equal(plan.Skipped, []string{"caiyun"}) || got.Service != "" {
+				t.Fatalf("unexpected automatic run: %+v %+v", plan, got)
+			}
+			continue
+		}
+		if got.Service != "caiyun" || got.SkippedDirection || got.Err != "不支持该翻译方向" {
+			t.Fatalf("only %q: %+v", only, got)
+		}
+	}
+}

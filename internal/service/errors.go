@@ -8,6 +8,8 @@ import (
 
 func UserMessage(err error) string {
 	switch {
+	case errors.Is(err, ErrUnsupportedDirection):
+		return "不支持该翻译方向"
 	case errors.Is(err, ErrQuota):
 		return "本月额度已用完"
 	case errors.Is(err, ErrAuth):

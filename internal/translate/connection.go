@@ -21,15 +21,16 @@ var ErrNotConfigured = service.ErrNotConfigured
 // Instance pairs an installed row with the implementation of its declared provider.
 // It never retains credentials or a settings snapshot.
 type Instance struct {
-	ID       string
-	provider service.Translator
+	ID        string
+	provider  service.Translator
+	direction service.DirectionSupport
 }
 
 // Run restricts a single-result surface to the chosen row, even when
 // other enabled rows share this protocol.
 func (i Instance) Run(ctx context.Context, cfg config.Settings, k KeyStore, req Request, emit func(Result)) {
 	req.OnlyService = i.ID
-	RunWith(ctx, []service.Translator{i.provider}, cfg, k, req, emit)
+	runInstances(ctx, []Instance{i}, cfg, k, req, emit)
 }
 
 // PrepareMagpie skips discovery for ordinary services. Minimal mode needs
@@ -114,15 +115,6 @@ func Configured(cfg config.Settings, k KeyStore) []string {
 	return out
 }
 
-// EnabledProviders lists translation candidates for the minimal overlay in card order.
-func EnabledProviders(settings config.ServiceSettings) []Instance {
-	return instances(providers.Translations(nil), settings, func(s config.Service) bool {
-		// Minimal mode has only one result. Skip incomplete relays before
-		// touching their credentials and leave diagnostics to the bubble.
-		return s.RunsFor("") && s.ID != "dictionary" && s.Prompt.Mode == config.Translate && s.ValidateEndpoint() == nil
-	})
-}
-
 // Test runs a fixed translation probe, including for disabled services.
 func Test(ctx context.Context, name string, cfg config.Settings, k KeyStore) error {
 	targets := instances(providers.Translations(nil), cfg.Services, func(s config.Service) bool { return s.ID == name })
@@ -144,11 +136,6 @@ func Test(ctx context.Context, name string, cfg config.Settings, k KeyStore) err
 		_, err = provider.Translate(ctx, probe, conn)
 	}
 	return err
-}
-
-// runTranslators matches configured entries to available implementations.
-func runTranslators(all []service.Translator, services config.ServiceSettings, only string) []Instance {
-	return instances(all, services, func(s config.Service) bool { return s.RunsFor(only) })
 }
 
 func credentialError(k KeyStore, service string) error {

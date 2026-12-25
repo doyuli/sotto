@@ -59,14 +59,14 @@ Toggle engines, drag to reorder cards, or configure custom LLM endpoints right i
 | :--- | :--- | :--- |
 | No separate API key | Offline Dictionary, Youdao Dictionary & Translation, Bilibili (Index), Google Translate, Magpie | Bundled and imported MDX/MDD dictionaries work offline. Online lookups include UK/US pronunciations and bilingual examples. Start the local gateway before using Magpie. |
 | AI LLMs | OpenAI-Compatible, SiliconFlow, Zhipu AI | Streaming responses, custom models and global or per-service translation instructions. OpenAI-compatible services also support custom base URLs. |
-| Machine Translation APIs | DeepL (Free / Pro), Volcengine (ByteDance), Baidu Translate, Tencent Cloud (TMT), Youdao, Microsoft Azure | Bring your own API keys for fast, reliable side-by-side comparison |
+| Machine Translation APIs | DeepL (Free / Pro), Volcengine (ByteDance), Baidu Translate, Tencent Cloud (TMT), Youdao, Microsoft Azure, Alibaba Cloud Machine Translation, Caiyun, NiuTrans | Bring your own API keys for fast, reliable side-by-side comparison |
 | Self-hosted or third-party endpoints | DeepLX | Requires an endpoint URL. The token is optional. |
 
 ### Translate automatically and summarize on demand
 
 New services run automatically by default. In **Settings → Translation Services**, you can leave Google Translate on automatic, set an AI service to **Summarize**, and turn off **Automatic execution** for that service. When you select text for translation, the translation appears first. Click **Run** on the AI service’s card in the full bubble whenever you need a summary.
 
-Minimal mode uses the first available translation service set to run automatically. It skips manual services, offline dictionaries, and services in other modes.
+Full mode hides automatic services that do not support the language pair. Running one manually shows the reason. Minimal mode tries automatic translation services in order, skipping manual services, offline dictionaries, and services in other modes. It moves to the next service when the language pair is known to be unsupported and no translation has been produced.
 
 ### AI modes and prompts
 

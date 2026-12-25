@@ -343,24 +343,34 @@ func (a *application) retranslateHistory(ctx context.Context, selected history.E
 		return historyview.RetryResult{}, err
 	}
 	defer record.Done()
-	credentials, err := a.translationCredentials(ctx, &cfg, provider)
+	var plan translate.Plan
+	var prepErr error
+	credentials, err := a.translationCredentials(ctx, &cfg, func() []string {
+		if !cfg.Services.IsEnabled(provider) {
+			return nil
+		}
+		// Resolve the stored task against the same options as its credentials.
+		cfg.Services = cfg.Services.Clone()
+		cfg.Services.Find(provider).Prompt.Mode = task.Mode
+		var request translate.Request
+		request, prepErr = prepareHistoryRequest(entry, provider, cfg, a.mdict)
+		if prepErr != nil {
+			return nil
+		}
+		plan = translate.NewPlan(cfg.Services, a.mdict, request)
+		return plan.CredentialNames()
+	})
 	if err != nil {
 		return historyview.RetryResult{}, errors.New(translate.UserMessage(err))
 	}
-	// Settings may have changed while the worker was waiting for credentials.
 	if !a.settings().Services.IsEnabled(provider) || !cfg.Services.IsEnabled(provider) {
 		return historyview.RetryResult{}, errors.New("请在设置里启用此翻译源后重试")
 	}
-	// Resolve the saved task against the latest credential-paired options.
-	cfg.Services = cfg.Services.Clone()
-	cfg.Services.Find(provider).Prompt.Mode = task.Mode
-	request, err := prepareHistoryRequest(entry, provider, cfg, a.mdict)
-	if err != nil {
-		return historyview.RetryResult{}, err
+	if prepErr != nil {
+		return historyview.RetryResult{}, prepErr
 	}
-
 	var final translate.Result
-	translate.Run(ctx, cfg, credentials, a.mdict, request, func(result translate.Result) {
+	plan.Run(ctx, cfg, credentials, func(result translate.Result) {
 		if !result.Streaming {
 			final = result
 		}

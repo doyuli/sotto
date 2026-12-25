@@ -221,7 +221,7 @@ func TestHistoryBubbleDismissalAfterAcceptance(t *testing.T) {
 	defer dismiss()
 	// A stale provider callback is rejected, but closing immediately after accepting a result cannot undo it.
 	var writes sync.WaitGroup
-	emit := a.bubbleResultHandler(ctx, r, &writes, "run", func(msg bubble.TranslationUpdateMsg) bool {
+	emit := a.bubbleResultHandler(ctx, r, &writes, bubble.RunReq{ReqID: "run"}, func(msg bubble.TranslationUpdateMsg) bool {
 		if msg.Service == "stale" {
 			return false
 		}
@@ -334,6 +334,14 @@ func TestHistoryRetranslatesOnlyChosenProvider(t *testing.T) {
 	if _, err := a.retranslateHistory(ctx, entry, history.Task{Provider: "openai"}); err == nil || calls.Load() != 0 {
 		t.Fatalf("a disabled provider was dispatched: calls=%d, err=%v", calls.Load(), err)
 	}
+	// Retrying an impossible pair should not prompt for a key or switch accounts.
+	a.cfg.Services = cfg.Services.WithEnabled("caiyun")
+	savedKeys := a.keys
+	a.keys = &unusedKeyring{t}
+	if _, err := a.retranslateHistory(ctx, entry, history.Task{Provider: "caiyun"}); err == nil || !strings.Contains(err.Error(), "不支持该翻译方向") {
+		t.Fatalf("unsupported history request: %v", err)
+	}
+	a.keys = savedKeys
 	// A saved translation still retries as translation after the service changes mode.
 	cfg.Services.Find("openai").Prompt.Mode = config.Summarize
 	cfg.Services = cfg.Services.WithEnabled("openai", "dictionary")

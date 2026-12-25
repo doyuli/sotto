@@ -380,7 +380,9 @@ func TestMinimalTranslationUsesUpdatedEnabledServices(t *testing.T) {
 	current.Services = current.Services.WithEnabled("youdaoweb")
 	a := &application{cfg: current, keys: &unusedKeyring{t: t}}
 
-	provider, _, err := a.pickMinimalProvider(t.Context(), &original)
+	prepared := minimalRequest{settings: original}
+	err := a.pickMinimalProvider(t.Context(), &prepared)
+	provider := prepared.instance
 	if err != nil || provider == nil || provider.ID != "youdaoweb" {
 		t.Fatalf("provider = %v, err = %v", provider, err)
 	}
@@ -658,5 +660,164 @@ func TestMinimalUsesOnlySelectedInstance(t *testing.T) {
 	got := a.minimalTranslation(t.Context(), "review", func(string) {})
 	if got.Service != "openai-first" || got.Text != "selected" || got.Err != "" {
 		t.Fatalf("result = %+v", got)
+	}
+}
+
+func TestMinimalDirectionSelection(t *testing.T) {
+	// An incompatible first service used to block every later translation.
+	cfg := config.Default()
+	cfg.Services = cfg.Services.WithEnabled("caiyun", "google").Reorder("caiyun", "google")
+	cfg.Translation.TargetLanguage = "ja"
+	ring := &minimalTestKeyring{serviceTestKeyring: serviceTestKeyring{values: map[string]string{"caiyun-token": "token"}}}
+	a := &application{cfg: cfg, keys: ring}
+	prepared, err := a.prepareMinimalRequest(t.Context(), "Hello world")
+	if err != nil || prepared.instance == nil || prepared.instance.ID != "google" || len(ring.read) != 0 {
+		t.Fatalf("provider %v, keys %v, error %v", prepared.instance, ring.read, err)
+	}
+	prepared, err = a.prepareMinimalRequest(t.Context(), "你好 Sotto")
+	if err != nil || prepared.instance == nil || prepared.instance.ID != "caiyun" {
+		t.Fatalf("supported source skipped: %v %v", prepared.instance, err)
+	}
+	a.cfg.Services = a.cfg.Services.WithEnabled("caiyun")
+	if got := a.minimalTranslation(t.Context(), "Hello world", nil); got.Err != translate.NoSupportedDirection || got.Text != "" {
+		t.Fatalf("unexpected result %+v", got)
+	}
+}
+
+type directionTransport func(*http.Request) (*http.Response, error)
+
+func (f directionTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestMinimalServerDirectionFallback(t *testing.T) {
+	// Only a confirmed direction rejection may send the input to the next service.
+	original := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = original })
+	cfg := config.Default()
+	cfg.Services = cfg.Services.WithEnabled("niutrans", "openai").Reorder("niutrans", "openai")
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		io.WriteString(w, `{"choices":[{"message":{"content":"你好"}}]}`)
+	}))
+	t.Cleanup(server.Close)
+	cfg.Services.Find("openai").BaseURL = server.URL
+	a := &application{cfg: cfg, keys: &serviceTestKeyring{values: map[string]string{"niutrans-key": "test", keys.OpenAIKey: "test"}}}
+	for _, tc := range []struct {
+		code     string
+		fallback bool
+	}{{"13007", true}, {"13001", false}} {
+		calls.Store(0)
+		var requests []string
+		http.DefaultTransport = directionTransport(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Host != "api.niutrans.com" {
+				return original.RoundTrip(r)
+			}
+			requests = append(requests, r.URL.Host)
+			body := `{"error_code":"` + tc.code + `"}`
+			return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+		})
+		got := a.minimalTranslation(t.Context(), "Hello", func(string) {})
+		if len(requests) != 1 {
+			t.Fatalf("NiuTrans requests: %v", requests)
+		}
+		if tc.fallback {
+			if calls.Load() != 1 || got.Service != "openai" || got.Text != "你好" || got.Err != "" {
+				t.Fatalf("calls %v, result %+v", calls.Load(), got)
+			}
+		} else if calls.Load() != 0 || got.Err == "" {
+			t.Fatalf("unexpected retry: %v %+v", calls.Load(), got)
+		}
+	}
+}
+
+func TestMinimalDirectionMixedFailures(t *testing.T) {
+	// A rejected pair used to mask a missing credential or an invalid endpoint.
+	for _, id := range []string{"openai", "deeplx"} {
+		cfg := config.Default()
+		cfg.Services = cfg.Services.WithEnabled("caiyun", id).Reorder("caiyun", id)
+		cfg.Translation.TargetLanguage = "ja"
+		a := &application{cfg: cfg, keys: &minimalTestKeyring{}}
+		got := a.minimalTranslation(t.Context(), "Hello", nil)
+		if !strings.Contains(got.Err, "配置") {
+			t.Errorf("%s: %q", id, got.Err)
+		}
+	}
+}
+
+func TestMinimalPartialDirectionFailure(t *testing.T) {
+	// A rejected second chunk must not discard the first or resend the document.
+	original := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = original })
+	calls := 0
+	http.DefaultTransport = directionTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		if r.URL.Host != "api.niutrans.com" {
+			return nil, errors.New("unexpected fallback")
+		}
+		body := `{"tgt_text":"第一段"}`
+		if calls > 1 {
+			body = `{"error_code":"13007"}`
+		}
+		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	cfg := config.Default()
+	cfg.Services = cfg.Services.WithEnabled("niutrans", "google").Reorder("niutrans", "google")
+	a := &application{cfg: cfg, keys: &serviceTestKeyring{values: map[string]string{"niutrans-key": "fake"}}}
+	got := a.minimalTranslation(t.Context(), strings.Repeat("a", 2000), func(string) {})
+	if calls != 2 || got.Text != "第一段" || got.Err == "" || got.UnsupportedDirection {
+		t.Fatalf("requests=%d result=%+v", calls, got)
+	}
+}
+
+func TestCaiyunMixedDocumentDirection(t *testing.T) {
+	// A Latin-only tail used to reject an otherwise eligible mixed document after
+	// paying for its first chunk. Keep the original automatic direction throughout.
+	original := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = original })
+	var chunks []string
+	http.DefaultTransport = directionTransport(func(r *http.Request) (*http.Response, error) {
+		var in struct {
+			Source    []string
+			Direction string `json:"trans_type"`
+			Detect    bool
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			return nil, err
+		}
+		if r.URL.Host != "api.interpreter.caiyunai.com" || len(in.Source) != 1 || !in.Detect || in.Direction != "auto2en" {
+			return nil, errors.New("unexpected direction")
+		}
+		chunks = append(chunks, in.Source[0])
+		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"target":["part"]}`))}, nil
+	})
+	cfg := config.Default()
+	cfg.Services = cfg.Services.WithEnabled("caiyun")
+	cfg.Translation.TargetLanguage = "en"
+	a := &application{cfg: cfg, keys: &serviceTestKeyring{values: map[string]string{"caiyun-token": "fake"}}}
+	input := strings.Repeat("中", 1799) + "\nEnglish line"
+	got := a.minimalTranslation(t.Context(), input, func(string) {})
+	if len(chunks) != 2 || strings.Join(chunks, "") != input || got.Err != "" || got.Text != "part\npart" {
+		t.Fatalf("requests=%d result=%+v", len(chunks), got)
+	}
+}
+
+func TestMinimalDirectionFallbackAfterDisable(t *testing.T) {
+	// A request can outlive its last enabled candidate. Never run a nil instance.
+	cfg := config.Default()
+	cfg.Services = cfg.Services.WithEnabled("niutrans", "google").Reorder("niutrans", "google")
+	a := &application{cfg: cfg, keys: &serviceTestKeyring{values: map[string]string{"niutrans-key": "fake"}}}
+	original := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = original })
+	calls := 0
+	http.DefaultTransport = directionTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		a.mu.Lock()
+		a.cfg.Services = a.cfg.Services.WithEnabled()
+		a.mu.Unlock()
+		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"error_code":"13007"}`))}, nil
+	})
+	got := a.minimalTranslation(t.Context(), "Hello", func(string) {})
+	if calls != 1 || !strings.Contains(got.Err, "启用至少一个") {
+		t.Fatalf("calls=%d, result=%+v", calls, got)
 	}
 }
