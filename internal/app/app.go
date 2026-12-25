@@ -706,15 +706,18 @@ func (a *application) trayTranslationItems() []*mygo.MenuItem {
 			a.startEntry("ocr")
 		}},
 		selectionHint,
-		{Label: "截图", Accelerator: shotKey, Click: func(*mygo.MenuItem, *mygo.Window) { a.startEntry("screenshot") }},
+		{ID: "history", Label: hotkeyLabels["history"], Accelerator: historyKey, Click: func(*mygo.MenuItem, *mygo.Window) {
+			a.showHistory()
+		}},
+		mygo.Separator(),
+		{Label: hotkeyLabels["screenshot"], Accelerator: shotKey, Click: func(*mygo.MenuItem, *mygo.Window) {
+			a.startEntry("screenshot")
+		}},
 	}
 	if restore := a.pins.RestoreMenuItem(); restore != nil {
 		items = append(items, restore)
 	}
 	return append(items,
-		&mygo.MenuItem{ID: "history", Label: hotkeyLabels["history"], Accelerator: historyKey, Click: func(*mygo.MenuItem, *mygo.Window) {
-			a.showHistory()
-		}},
 		mygo.Separator(),
 		&mygo.MenuItem{ID: "minimalTranslation", Label: hotkeyLabels["minimalTranslation"], Accelerator: modeKey,
 			Type: mygo.MenuItemCheckbox, Checked: minimal, Click: func(*mygo.MenuItem, *mygo.Window) {

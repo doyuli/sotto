@@ -3,6 +3,7 @@ package pin
 import (
 	"image"
 	"image/draw"
+	"strings"
 	"testing"
 	"time"
 
@@ -85,6 +86,81 @@ func TestPinControls(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	if !w.closed {
 		t.Fatal("pin did not close")
+	}
+}
+
+// The pin menu used to offer only half and full opacity, without reflecting
+// wheel changes. Reopening it should show the state of this particular pin.
+func TestPinContextMenu(t *testing.T) {
+	original := mygo.Rectangle{X: -240, Y: 120, Width: 200, Height: 100}
+	w := &testPanel{bounds: original}
+	img := image.NewRGBA(image.Rect(0, 0, 400, 200))
+	var copied, saved image.Image
+	m := &Manager{Changed: func() {}, Export: func(i image.Image, save bool) {
+		if save {
+			saved = i
+		} else {
+			copied = i
+		}
+	}}
+	p := &panel{owner: m, win: w, img: img, bitmap: ui.NewBitmap(img), initial: image.Pt(200, 100), opacity: 1}
+	m.panels = []*panel{p}
+	var menu *mygo.Menu
+	p.popup = func() { menu = p.contextMenu() }
+	tt := ui.NewTester(p.view, 200+2*shadowMargin, 100+2*shadowMargin)
+	open := func() {
+		t.Helper()
+		menu = nil
+		tt.RightClickAt(80, 60)
+		if menu == nil {
+			t.Fatal("right click did not open the pin menu")
+		}
+	}
+	choose := func(id string) {
+		t.Helper()
+		item := menu.ItemByID(id)
+		if item == nil || !item.IsEnabled() {
+			t.Fatal("unavailable pin action", id)
+		}
+		item.Click(item, nil)
+	}
+	open()
+	if menu.ItemByID("resetZoom").IsEnabled() {
+		t.Fatal("unmodified size offered a redundant reset")
+	}
+	choose("zoomIn")
+	if w.bounds != (mygo.Rectangle{X: -260, Y: 110, Width: 240, Height: 120}) {
+		t.Fatal("menu zoom moved the center", w.bounds)
+	}
+	tt.HoldModifiers(ui.Ctrl)
+	tt.Scroll(80, 60, 0, 100)
+	tt.HoldModifiers(0)
+	open()
+	if !strings.Contains(menu.ItemByID("opacity").Label, "70%") || menu.ItemByID("opacity100").IsChecked() {
+		t.Fatal("opacity did not follow the wheel")
+	}
+	choose("opacity50")
+	open()
+	if w.opacity != .5 || !menu.ItemByID("opacity50").IsChecked() {
+		t.Fatal("opacity preset not applied", w.opacity)
+	}
+	choose("copy")
+	choose("save")
+	if copied != img || saved != img {
+		t.Fatal("display settings changed the exported image")
+	}
+	choose("resetZoom")
+	if w.bounds != original || w.opacity != .5 {
+		t.Fatal("reset changed more than zoom", w.bounds, w.opacity)
+	}
+	choose("passThrough")
+	if !w.ignored || m.RestoreMenuItem() == nil {
+		t.Fatal("click-through did not provide a tray recovery action")
+	}
+	p.closed()
+	choose("opacity100")
+	if w.opacity != .5 {
+		t.Fatal("stale menu changed a closed pin")
 	}
 }
 

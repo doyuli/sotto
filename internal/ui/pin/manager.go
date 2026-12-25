@@ -35,7 +35,12 @@ type panelWindow interface {
 
 // Keep drag and zoom in image coordinates. Only the native window includes
 // the transparent margin needed to paint the shadow.
-const shadowMargin = 16
+const (
+	shadowMargin = 16
+	minZoomSide  = 72
+	maxZoomSide  = 8192
+	zoomStep     = 1.2
+)
 
 type pinWindow struct{ *mygo.Window }
 
@@ -83,7 +88,11 @@ func (m *Manager) Show(img image.Image, bitmap *ui.Bitmap, b mygo.Rectangle) {
 	})
 	p.win = pinWindow{w}
 	p.cursor = mygo.Screen.CursorScreenPoint
-	p.popup = func() { p.menu(w) }
+	p.popup = func() {
+		if p.img != nil {
+			p.contextMenu().Popup(w)
+		}
+	}
 	platform.ConfigureOverlayWindow(w)
 	w.SetVisibleOnAllWorkspaces(false)
 	p.win.SetBounds(b)
@@ -180,7 +189,7 @@ func zoom(b mygo.Rectangle, size image.Point, x, y float32, factor float64) mygo
 	// Use the longer axis throughout. A rounded short side on a portrait
 	// image can be off by several percent before the first wheel event.
 	current := float64(max(b.Width, b.Height))
-	length := max(min(current, 72), min(8192, current*factor))
+	length := max(min(current, minZoomSide), min(maxZoomSide, current*factor))
 	scale := length / float64(max(size.X, size.Y))
 	w, h := max(1, int(math.Round(float64(size.X)*scale))), max(1, int(math.Round(float64(size.Y)*scale)))
 	return anchoredSize(b, x, y, w, h)
@@ -226,9 +235,15 @@ func (p *panel) adjustZoom(x, y float32, factor float64, at time.Time) {
 	p.showValue(float64(max(next.Width, next.Height))/float64(max(p.initial.X, p.initial.Y)), at)
 }
 
-func (p *panel) resetZoom() {
+func (p *panel) zoomCentered(factor float64, at time.Time) {
 	b := p.win.Bounds()
-	p.adjustZoom(float32(b.Width)/2, float32(b.Height)/2, 0, time.Now())
+	p.adjustZoom(float32(b.Width)/2, float32(b.Height)/2, factor, at)
+}
+
+func (p *panel) setOpacity(value float64, at time.Time) {
+	p.opacity = max(.15, min(1, value))
+	p.win.SetOpacity(p.opacity)
+	p.showValue(p.opacity, at)
 }
 
 func (p *panel) input(ev ui.InputEvent) bool {
@@ -268,9 +283,7 @@ func (p *panel) input(ev ui.InputEvent) bool {
 		return true
 	case ui.InputScroll, ui.InputZoom:
 		if ev.Kind == ui.InputScroll && ev.Mods&(ui.Ctrl|ui.Super) != 0 {
-			p.opacity = max(.15, min(1, p.opacity-float64(ev.DY)*.003))
-			w.SetOpacity(p.opacity)
-			p.showValue(p.opacity, ev.Time)
+			p.setOpacity(p.opacity-float64(ev.DY)*.003, ev.Time)
 		} else {
 			factor := math.Exp(-float64(ev.DY) * .004)
 			if ev.Kind == ui.InputZoom {
@@ -288,14 +301,13 @@ func (p *panel) input(ev ui.InputEvent) bool {
 		}
 	case ui.InputKeyDown:
 		if ev.Key == ui.Key0 || ev.Key == ui.KeyMinus || ev.Key == ui.KeyEqual {
-			b := w.Bounds()
 			factor := 0.
 			if ev.Key == ui.KeyMinus {
-				factor = 1 / 1.2
+				factor = 1 / zoomStep
 			} else if ev.Key == ui.KeyEqual {
-				factor = 1.2
+				factor = zoomStep
 			}
-			p.adjustZoom(float32(b.Width)/2, float32(b.Height)/2, factor, ev.Time)
+			p.zoomCentered(factor, ev.Time)
 			return true
 		}
 		if ev.Key == ui.KeyEscape {
@@ -310,25 +322,45 @@ func (p *panel) input(ev ui.InputEvent) bool {
 	return false
 }
 
-func (p *panel) menu(w *mygo.Window) {
-	if p.img == nil {
-		return
-	}
-	item := func(label string, run func()) *mygo.MenuItem {
-		return &mygo.MenuItem{Label: label, Click: func(*mygo.MenuItem, *mygo.Window) {
+// Rebuild on each popup so wheel and keyboard changes are reflected too.
+func (p *panel) contextMenu() *mygo.Menu {
+	item := func(id, label, key string, run func()) *mygo.MenuItem {
+		return &mygo.MenuItem{ID: id, Label: label, Accelerator: key, Click: func(*mygo.MenuItem, *mygo.Window) {
 			if p.img != nil {
 				run()
 			}
 		}}
 	}
-	mygo.NewMenu([]*mygo.MenuItem{
-		item("复制图片", func() { p.owner.Export(p.img, false) }),
-		item("保存图片", func() { p.owner.Export(p.img, true) }),
+
+	b := p.win.Bounds()
+	side := max(b.Width, b.Height)
+	larger := item("zoomIn", "放大", "Plus", func() { p.zoomCentered(zoomStep, time.Now()) })
+	larger.Disabled = side >= maxZoomSide
+	smaller := item("zoomOut", "缩小", "-", func() { p.zoomCentered(1/zoomStep, time.Now()) })
+	smaller.Disabled = side <= minZoomSide
+	reset := item("resetZoom", "恢复初始大小", "0", func() { p.zoomCentered(0, time.Now()) })
+	reset.Disabled = image.Pt(b.Width, b.Height) == p.initial
+
+	percent := int(math.RoundToEven(p.opacity * 100))
+	opacity := &mygo.MenuItem{ID: "opacity", Label: fmt.Sprintf("不透明度（%d%%）", percent)}
+	for _, n := range []int{100, 75, 50, 25, 15} {
+		option := item(fmt.Sprintf("opacity%d", n), fmt.Sprintf("%d%%", n), "", func() {
+			p.setOpacity(float64(n)/100, time.Now())
+		})
+		option.Type, option.Checked = mygo.MenuItemRadio, n == percent
+		opacity.Submenu = append(opacity.Submenu, option)
+	}
+	pass := item("passThrough", "开启鼠标穿透", "", p.passThrough)
+	pass.Subtitle = "可在托盘菜单中关闭"
+
+	return mygo.NewMenu([]*mygo.MenuItem{
+		item("copy", "复制图片", "CmdOrCtrl+C", func() { p.owner.Export(p.img, false) }),
+		item("save", "保存图片…", "CmdOrCtrl+S", func() { p.owner.Export(p.img, true) }),
 		mygo.Separator(),
-		item("恢复初始大小", p.resetZoom),
-		item("半透明", func() { p.opacity = .5; p.win.SetOpacity(.5) }),
-		item("恢复不透明", func() { p.opacity = 1; p.win.SetOpacity(1) }),
-		item("鼠标穿透（从托盘关闭）", p.passThrough),
-		mygo.Separator(), item("关闭贴图", p.win.Close),
-	}).Popup(w)
+		larger, smaller, reset, opacity,
+		mygo.Separator(),
+		pass,
+		mygo.Separator(),
+		item("close", "关闭贴图", "", p.win.Close),
+	})
 }
