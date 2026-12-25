@@ -1,6 +1,7 @@
 package bubble
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"time"
@@ -244,7 +245,7 @@ func newBubbleView(id int64, cfg config.Settings, actions bubbleViewActions) *bu
 		maxHeight:     bubbleMaxHeight,
 		settings:      cfg,
 		sourceLang:    "auto",
-		targetLang:    cfg.Translation.TargetLanguage,
+		targetLang:    cmp.Or(cfg.Translation.TargetLanguage, config.DefaultTargetLanguage),
 		serviceReqIDs: make(map[string]string),
 		cards:         make(map[string]*bubbleCard),
 		collapsed:     make(map[string]bool),
@@ -296,18 +297,8 @@ func (v *bubbleView) applyState(st BubbleState, focus bool) {
 	v.retryService = ""
 	v.refreshRuns = nil
 	v.autoTargetLang = ""
-	if st.SourceLang != "" {
-		v.sourceLang = st.SourceLang
-	} else {
-		v.sourceLang = "auto"
-	}
-	if st.TargetLang != "" {
-		v.targetLang = st.TargetLang
-	} else if st.Settings.Translation.TargetLanguage != "" {
-		v.targetLang = st.Settings.Translation.TargetLanguage
-	} else {
-		v.targetLang = "zh-HANS"
-	}
+	v.sourceLang = cmp.Or(st.SourceLang, "auto")
+	v.targetLang = cmp.Or(st.TargetLang, st.Settings.Translation.TargetLanguage, config.DefaultTargetLanguage)
 
 	v.cards = make(map[string]*bubbleCard)
 	v.serviceReqIDs = make(map[string]string)

@@ -8,6 +8,27 @@ import (
 	"sotto/internal/config"
 )
 
+func TestBubbleTargetLanguageFallback(t *testing.T) {
+	// A missing session and saved target used to force Simplified Chinese.
+	for _, tc := range []struct{ session, saved, want string }{
+		{"", "", "auto"},
+		{"", "zh-HANS", "zh-HANS"},
+		{"ja", "zh-HANS", "ja"},
+	} {
+		cfg := testBubbleConfig()
+		cfg.Translation.TargetLanguage = tc.saved
+		var req RunReq
+		v := newBubbleView(1, cfg, bubbleViewActions{run: func(r RunReq) { req = r }})
+		v.applyState(BubbleState{SessionID: "input", Trigger: "input", TargetLang: tc.session, Settings: cfg}, true)
+		tt := ui.NewTester(v.render, 480, 700)
+		tt.Type("早安")
+		tt.Key(0, ui.KeyEnter)
+		if req.TargetLang != tc.want {
+			t.Errorf("session=%q saved=%q: submitted target %q, want %q", tc.session, tc.saved, req.TargetLang, tc.want)
+		}
+	}
+}
+
 func TestBubbleAutomaticTargetAcrossSubmissions(t *testing.T) {
 	// Resolved metadata used to turn the next automatic submission into a fixed target.
 	cfg := testBubbleConfig()
