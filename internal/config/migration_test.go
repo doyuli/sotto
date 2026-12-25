@@ -24,7 +24,8 @@ func TestUpgradeReleasedSettings(t *testing.T) {
 		if err != nil || reset {
 			t.Fatalf("upgrade reset=%t, err=%v", reset, err)
 		}
-		if !slices.Equal(cfg.Services.EnabledIDs(), []string{"openai-work", "google"}) ||
+		if cfg.Translation.TargetLanguage != "zh-HANS" ||
+			!slices.Equal(cfg.Services.EnabledIDs(), []string{"openai-work", "google"}) ||
 			cfg.Services.Find("openai-work").BaseURL != "https://example.org/v1" ||
 			cfg.TranslationInstructionsFor("openai-work") != "Keep identifiers" ||
 			cfg.Translation.Instructions != "Keep formatting" ||

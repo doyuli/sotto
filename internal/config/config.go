@@ -388,6 +388,8 @@ func ocrEngineFor(goos, engine string) string {
 	return EnginePPOCR
 }
 
+const defaultTargetLanguage = "auto"
+
 type TranslationSettings struct {
 	TargetLanguage string         `json:"targetLanguage"`
 	DisplayMode    string         `json:"displayMode"`
@@ -462,7 +464,7 @@ func Default() Settings {
 		Appearance:    AppearanceSettings{Theme: ThemeSystem, BodyFontSize: DefaultBodyFontSize},
 		OCR:           OCRSettings{Engine: ocrEngineFor(runtime.GOOS, "")},
 		Translation: TranslationSettings{
-			TargetLanguage: "zh-HANS", DisplayMode: ModeBubble, Input: InputSettings{SplitIdentifiers: true},
+			TargetLanguage: defaultTargetLanguage, DisplayMode: ModeBubble, Input: InputSettings{SplitIdentifiers: true},
 			CopyFormats: slices.Clone(naming.Styles), Bubble: BubbleSettings{AutoHide: true},
 		},
 		Services: services,
@@ -620,7 +622,7 @@ func (s *Settings) normalizePreferences() {
 		t.DisplayMode = ModeBubble
 	}
 	if t.TargetLanguage != "auto" && !languages.Valid(t.TargetLanguage) {
-		t.TargetLanguage = "zh-HANS"
+		t.TargetLanguage = defaultTargetLanguage
 	}
 	if !slices.Contains(Themes, s.Appearance.Theme) {
 		s.Appearance.Theme = ThemeSystem

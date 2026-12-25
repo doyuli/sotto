@@ -12,8 +12,8 @@ import (
 
 func TestDefault(t *testing.T) {
 	s := Default()
-	if s.Translation.TargetLanguage != "zh-HANS" {
-		t.Errorf("default target = %q, want zh-HANS", s.Translation.TargetLanguage)
+	if s.Translation.TargetLanguage != "auto" {
+		t.Errorf("default target = %q, want auto", s.Translation.TargetLanguage)
 	}
 	if s.App.TrayClickAction != TrayActionPanel {
 		t.Errorf("default tray click action = %q, want %q", s.App.TrayClickAction, TrayActionPanel)
@@ -209,7 +209,7 @@ func TestNormalizeFillsAndDrops(t *testing.T) {
 	s.Translation.CopyFormats = []string{"snake", "bogus", "snake", ""}
 	s.Services = ServiceSettings{{ID: "deepl", Provider: "deepl", Enabled: true}, {ID: "potato", Provider: "potato", Enabled: true}}
 	got := Normalize(s)
-	if got.Translation.TargetLanguage != "zh-HANS" {
+	if got.Translation.TargetLanguage != "auto" {
 		t.Errorf("target = %q, want default", got.Translation.TargetLanguage)
 	}
 	if !reflect.DeepEqual(got.Translation.CopyFormats, []string{"snake"}) {
