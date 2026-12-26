@@ -2,6 +2,7 @@
 package service
 
 import (
+	"encoding/hex"
 	"slices"
 	"strings"
 )
@@ -45,7 +46,13 @@ func (fields CredentialFields) Scope(get func(string) string) Credentials {
 	return c
 }
 
-func CredentialName(id, field string) string { return id + "-" + field }
+func CredentialName(id, field string) string {
+	// Encode case-sensitive field names for the Windows credential store.
+	if strings.HasPrefix(id, "plugin-") || strings.HasPrefix(id, "ocr-plugin-") {
+		field = hex.EncodeToString([]byte(field))
+	}
+	return id + "-" + field
+}
 
 func (fields CredentialFields) Required(name string) bool {
 	return slices.ContainsFunc(fields, func(f CredentialField) bool { return f.Name == name && !f.Optional })

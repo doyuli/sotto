@@ -1,0 +1,373 @@
+package settings
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"sotto/internal/config"
+	"sotto/internal/plugin"
+	"sotto/internal/usermessage"
+)
+
+type pluginRow struct {
+	prefix, name, version, network string
+	pack                           *plugin.Package
+	count                          int
+	previous, digest               string
+	missing                        bool
+}
+
+type pluginAction int
+
+const (
+	installPlugin pluginAction = iota
+	updatePlugin
+	editPluginNetwork
+	removePlugin
+)
+
+type pluginForm struct {
+	pluginRow
+	action pluginAction
+}
+
+// Restored rows stay discoverable even if no code is present on this device.
+func pluginRows(cfg config.Settings) []pluginRow {
+	var rows []pluginRow
+	indexes := map[string]int{}
+	for _, g := range cfg.PluginGrants {
+		pack := plugin.Lookup(g.Prefix)
+		row := pluginRow{prefix: g.Prefix, network: g.Network, digest: g.Digest, pack: pack, missing: pack == nil}
+		if pack != nil {
+			row.name, row.version = pack.Name, pack.Version
+		}
+		indexes[g.Prefix] = len(rows)
+		rows = append(rows, row)
+	}
+	add := func(b plugin.Binding, capability string) {
+		key := b.Prefix()
+		i, ok := indexes[key]
+		if !ok {
+			i = len(rows)
+			indexes[key] = i
+			rows = append(rows, pluginRow{prefix: key})
+		}
+		row := &rows[i]
+		row.count++
+		if row.name == "" {
+			row.name, row.version, row.digest = b.Name, b.Version, b.Digest
+		}
+		if b.Package(capability) == nil {
+			row.missing = true
+		}
+	}
+	for _, s := range cfg.Services {
+		if s.Provider == plugin.Provider {
+			add(s.Plugin, "translate")
+		}
+	}
+	for _, s := range cfg.OCR.Services {
+		if s.Provider == plugin.Provider {
+			add(s.Plugin, "ocr")
+		}
+	}
+	return rows
+}
+
+func pluginInfo(pack *plugin.Package) string {
+	var parts []string
+	if pack.Has("translate") {
+		parts = append(parts, "文本翻译")
+	}
+	if pack.Has("ocr") {
+		parts = append(parts, "文字识别")
+	}
+	if pack.Author != "" {
+		parts = append(parts, pack.Author)
+	}
+	return strings.Join(parts, " · ")
+}
+
+func (v *View) renderPlugins(c *ui.Context, p settingsPalette) {
+	v.mu.Lock()
+	cfg, busy, problem := v.settings, v.pluginBusy, v.pluginError
+	v.mu.Unlock()
+	rows := pluginRows(cfg)
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+			renderSettingsHeading(c, p, "插件", "导入本地 .sottoplugin 或 .bobplugin 文件，重新导入即可更新", settingsPageTitleSize)
+		})
+		p.saveButton(c.Key("import"), "＋ 导入插件", false, busy, func() { v.pickPlugin("") }).Label("导入插件")
+	})
+	if problem != "" {
+		settingsDescription(c, problem, p.error)
+	}
+	renderSettingsCard(c, p, func() {
+		if len(rows) == 0 {
+			ui.Column(c).FillWidth().Padding(32, 18).AlignItems(ui.Center).Gap(6).Children(func() {
+				settingsTitle(c, p, "还没有安装插件", 14)
+				settingsDescription(c, "安装后，在「翻译服务」或「文字识别」中配置和启用", p.muted)
+			})
+		}
+		for i, r := range rows {
+			if i > 0 {
+				ui.Box(c).Height(1).FillWidth().Background(p.divider)
+			}
+			ui.Row(c.Key(r.prefix)).FillWidth().AlignItems(ui.Center).Gap(8).Padding(14, 16).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+					settingsTitle(c, p, cmp.Or(r.name, "无法加载的插件")+"  "+r.version, 13).SingleLine().Ellipsis("…")
+					if r.pack != nil {
+						settingsDescription(c, pluginInfo(r.pack), p.muted).SingleLine().Ellipsis("…")
+					}
+					if r.missing {
+						settingsDescription(c, "插件缺失或版本不匹配，已保留服务配置", p.warning)
+					}
+				})
+				if r.pack != nil {
+					p.button(c.Key("details"), "详情与权限", busy, func() { v.openPlugin(r, editPluginNetwork) }).Label("管理" + r.name)
+				}
+				if r.missing {
+					p.button(c.Key("link"), "重新导入", busy, func() { v.pickPlugin(r.prefix) })
+				}
+				label := "卸载"
+				if r.pack == nil {
+					label = "移除配置"
+				}
+				p.button(c.Key("remove"), label, busy, func() { v.openPlugin(r, removePlugin) }).Label(label + r.name)
+			})
+		}
+	})
+	settingsDescription(c, "插件可读取交给它的原文、截图和服务凭证，请只安装可信来源的插件", p.muted)
+}
+
+func (v *View) openPlugin(r pluginRow, action pluginAction) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.pluginForm = &pluginForm{r, action}
+	v.pluginError = ""
+}
+
+func (v *View) pickPlugin(expected string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.disposed || v.pluginBusy || v.actions.PickPlugin == nil {
+		return
+	}
+	generation := v.windowGeneration
+	v.pluginBusy = true
+	v.pluginError = ""
+	v.enqueueTaskLocked(func() {
+		pack, err := v.actions.PickPlugin(context.Background())
+		v.mu.Lock()
+		v.pluginBusy = false
+		if generation == v.windowGeneration && !v.disposed && v.activeTab == TabPlugins {
+			switch {
+			case err != nil:
+				v.pluginError = usermessage.Format("导入失败", err)
+			case pack == nil:
+			case expected != "" && expected != pack.Prefix():
+				v.pluginError = "插件来源或标识不匹配，请选择原插件"
+			default:
+				row := pluginRow{prefix: pack.Prefix(), name: pack.Name, version: pack.Version, pack: pack, network: strings.Join(pack.Permissions.Network, ", ")}
+				action := installPlugin
+				for _, old := range pluginRows(v.settings) {
+					if old.prefix == row.prefix {
+						row.count = old.count
+						if len(old.digest) >= 16 && old.digest != pack.Digest {
+							row.previous = "原版本 " + old.version + " · 指纹 " + old.digest[:16] + "，插件内容已改变"
+						}
+						action = updatePlugin
+						if old.pack != nil && old.pack.Digest == pack.Digest {
+							row.network = old.network
+						}
+					}
+				}
+				v.pluginForm = &pluginForm{row, action}
+			}
+		}
+		v.mu.Unlock()
+		v.invalidate()
+	})
+}
+
+func (v *View) renderPluginDialog(c *ui.Context, p settingsPalette) {
+	v.mu.Lock()
+	form := v.pluginForm
+	if form == nil {
+		v.mu.Unlock()
+		return
+	}
+	f, busy, problem := *form, v.pluginBusy, v.pluginError
+	v.mu.Unlock()
+	closeDialog := func() {
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		if !v.pluginBusy {
+			v.pluginForm = nil
+			v.pluginError = ""
+		}
+	}
+	title, confirm := "安装插件", "安装"
+	switch f.action {
+	case updatePlugin:
+		title, confirm = "更新并关联插件", "更新并关联"
+	case editPluginNetwork:
+		title, confirm = "详情与权限", "保存权限"
+	case removePlugin:
+		title, confirm = "卸载插件", "卸载"
+		if f.pack == nil {
+			title, confirm = "移除插件配置", "移除配置"
+		}
+	}
+	renderServiceDialog(c.Key("plugin-dialog"), p, title, false, closeDialog, func(_, maxH float32) {
+		settingsTitle(c, p, f.name+"  "+f.version, settingsSectionTitleSize).SingleLine().Ellipsis("…")
+		ui.Scroll(c.Key("permissions")).FillWidth().MaxHeight(maxH - 165).Children(func() {
+			ui.Column(c).FillWidth().Gap(10).Padding(2, 8, 2, 2).Children(func() {
+				if f.action == removePlugin {
+					settingsDescription(c, fmt.Sprintf("将移除关联的 %d 个服务、配置和系统密钥环中的凭证，正在使用的识别服务将切回本机", f.count), p.warning)
+					return
+				}
+				pack := f.pack
+				settingsDescription(c, pack.Source()+" 插件 · "+pack.ID, p.muted)
+				settingsDescription(c, pluginInfo(pack), p.fg)
+				if pack.Description != "" {
+					settingsDescription(c, pack.Description, p.muted).MaxLines(3).Ellipsis("…")
+				}
+				settingsDescription(c, "文件指纹  "+pack.Digest[:16], p.muted).Tooltip(pack.Digest)
+				if f.previous != "" {
+					settingsDescription(c, f.previous, p.warning)
+				}
+				var secrets []string
+				for _, key := range pack.SecretFields() {
+					secrets = append(secrets, pack.Settings[key].Label)
+				}
+				if len(secrets) > 0 {
+					settingsDescription(c, "可读取的凭证 · "+strings.Join(secrets, "、"), p.muted)
+				}
+				settingsTitle(c, p, "允许访问的地址", 13)
+				network := f.network
+				input := ui.TextArea(c.Key("network"), &network).Label("允许访问的地址").Placeholder("如 api.example.com, http://localhost:1188").PlaceholderColor(p.placeholder).FillWidth().Lines(2, 3).Padding(8, 10).FontSize(13).Radius(6).Disabled(busy)
+				if input.Changed() {
+					v.mu.Lock()
+					form.network = network
+					v.mu.Unlock()
+				}
+				settingsDescription(c, "用逗号分隔，留空禁止联网。远程服务仅支持 HTTPS，本机或内网请填写协议、IP 或 localhost 和端口", p.muted)
+				if f.action == updatePlugin && f.count > 0 {
+					settingsDescription(c, fmt.Sprintf("确认后将关联 %d 个已有服务，允许这份代码使用原有凭证，已删除字段的凭证将清除", f.count), p.warning)
+				} else {
+					settingsDescription(c, "插件可向上述地址发送原文、选区图片和当前服务的凭证，请确认来源可信", p.warning)
+				}
+			})
+		})
+		if problem != "" {
+			settingsDescription(c, problem, p.error)
+		}
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Spacer(c)
+			p.button(c.Key("cancel"), "取消", busy, closeDialog)
+			p.saveButton(c.Key("confirm"), confirm, busy, false, func() { v.commitPlugin(form) })
+		})
+	})
+}
+
+func (v *View) commitPlugin(form *pluginForm) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.pluginBusy || v.disposed || v.pluginForm != form {
+		return
+	}
+	f := *form
+	if f.action == editPluginNetwork {
+		if v.actions.SavePluginNetwork == nil {
+			return
+		}
+	} else {
+		if v.actions.ChangePlugin == nil {
+			return
+		}
+		for id := range v.serviceDrafts {
+			if strings.HasPrefix(id, form.prefix) {
+				v.pluginError = "请先保存或放弃该插件的服务更改"
+				return
+			}
+		}
+	}
+	v.pluginBusy = true
+	v.enqueueTaskLocked(func() {
+		var err error
+		switch f.action {
+		case editPluginNetwork:
+			err = v.actions.SavePluginNetwork(f.pack, f.network)
+		case removePlugin:
+			err = v.actions.ChangePlugin(f.prefix, nil, "")
+		case installPlugin, updatePlugin:
+			err = v.actions.ChangePlugin(f.prefix, f.pack, f.network)
+		}
+		v.mu.Lock()
+		v.pluginBusy = false
+		if !v.disposed {
+			if err != nil {
+				v.pluginError = usermessage.Format("操作失败", err)
+			} else {
+				v.pluginError = ""
+				v.pluginForm = nil
+				v.credentialsLoaded = false
+				v.credentials = CredentialStatus{}
+				v.resetServiceProbesLocked()
+				if v.actions.GetSettings != nil {
+					v.setSettingsLocked(v.actions.GetSettings())
+				}
+			}
+		}
+		v.mu.Unlock()
+		v.invalidate()
+	})
+}
+
+func (v *View) renderPluginFields(c *ui.Context, p settingsPalette, pack *plugin.Package, saved plugin.Values, draft *plugin.Values, busy bool, change func(plugin.Values)) {
+	if draft != nil {
+		saved = *draft
+	}
+	values := saved.Map()
+	for _, key := range pack.Fields() {
+		f := pack.Settings[key]
+		if f.Type == "secret" {
+			continue
+		}
+		value := f.Value(values, key)
+		set := func(x string) {
+			if x == fmt.Sprint(f.Default) {
+				delete(values, key)
+			} else {
+				values[key] = x
+			}
+			change(plugin.Encode(values))
+		}
+		field := c.Key(key)
+		switch f.Type {
+		case "boolean":
+			renderSwitchRow(field, p, f.Label, f.Description, "切换"+f.Label, value == "true", false, busy, func(on bool) { set(fmt.Sprint(on)) })
+			continue
+		case "select":
+			i := slices.IndexFunc(f.Options, func(o plugin.Choice) bool { return o.Value == value })
+			renderServiceFieldLabel(field, p, f.Label, !f.Required)
+			renderSelect(field.Key("select"), p, f.Options[max(i, 0)], f.Options, func(o plugin.Choice) string { return cmp.Or(o.Label, o.Value) }, selectOptions{label: "选择" + f.Label, popup: f.Label + "选项", disabled: busy, menuWidth: 220}, func(o plugin.Choice) { set(o.Value) }).FillWidth()
+		case "multiline":
+			renderServiceFieldLabel(field, p, f.Label, !f.Required)
+			if ui.TextArea(field.Key("input"), &value).Label("编辑"+f.Label).Placeholder(f.Placeholder).PlaceholderColor(p.placeholder).FillWidth().Lines(3, 5).Padding(7, 10).Radius(6).FontSize(13).Disabled(busy).Changed() {
+				set(value)
+			}
+		default:
+			v.renderServiceField(field, p, pack.Prefix(), serviceEditorField{label: f.Label, optional: !f.Required, placeholder: f.Placeholder, value: value}, busy, set)
+		}
+		if f.Description != "" {
+			settingsDescription(field.Key("help"), f.Description, p.muted).MaxLines(2).Ellipsis("…").Tooltip(f.Description)
+		}
+	}
+}

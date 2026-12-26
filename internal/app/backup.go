@@ -293,6 +293,7 @@ func (a *application) commitSettingsBackup(ctx context.Context, data config.Back
 	if scope.Has(config.BackupOCR) && data.HasOCRServices() {
 		cfg.OCR = merge.ocr(previous.OCR, cfg.OCR, data.HasOCREngine())
 	}
+	cfg.FallbackMissingOCR()
 	if len(merge.conflicts) > 0 {
 		return "", serviceConflicts{ids: merge.conflicts, local: previous, stored: original}
 	}
@@ -393,6 +394,7 @@ func (a *application) undoSettingsBackup(ctx context.Context, preview *config.Ba
 	if err != nil {
 		return "", err
 	}
+	cfg.FallbackMissingOCR()
 	// Remove credentials of services added after the snapshot. An explicit
 	// snapshot entry takes precedence, including a previously detached key.
 	writes := make(map[string]string, len(data.Credentials))

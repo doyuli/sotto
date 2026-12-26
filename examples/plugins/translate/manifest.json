@@ -1,0 +1,16 @@
+{
+  "id": "example.chat.translate",
+  "name": "示例 · 对话翻译",
+  "author": "Sotto",
+  "description": "使用兼容 Chat Completions 的服务翻译文本，可选流式输出",
+  "apiVersion": 1,
+  "version": "1.0.0",
+  "capabilities": ["translate"],
+  "permissions": { "network": ["api.openai.com"] },
+  "settings": {
+    "endpoint": { "type": "text", "label": "接口地址", "default": "https://api.openai.com/v1/chat/completions", "required": true },
+    "model": { "type": "text", "label": "模型", "default": "gpt-4o-mini", "required": true },
+    "stream": { "type": "boolean", "label": "流式输出", "default": true },
+    "apiKey": { "type": "secret", "label": "API Key", "placeholder": "本机免认证服务可留空" }
+  }
+}

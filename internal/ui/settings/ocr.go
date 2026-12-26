@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/config"
+	"sotto/internal/plugin"
 	"sotto/internal/ui/shared"
 	"sotto/internal/usermessage"
 )
@@ -161,6 +162,10 @@ func (v *View) renderOCR(c *ui.Context, p settingsPalette, goos string) {
 				if i > 0 {
 					ui.Box(c).FillWidth().Height(1).Background(p.border)
 				}
+				if s.Provider == plugin.Provider && !s.Supported() {
+					option(s.ID, s.DisplayName(), "插件 · 未安装或已更改，请在插件页重新导入", false, nil)
+					continue
+				}
 				if !s.Supported() {
 					option(s.ID, s.DisplayName(), "当前版本不支持此识别服务", false, nil)
 					continue
@@ -221,7 +226,7 @@ func (v *View) renderOCRDialog(c *ui.Context, p settingsPalette) {
 	if exists {
 		title = "编辑 " + old.DisplayName()
 	} else if s.ID != "" {
-		title = "添加 " + (config.OCRService{Provider: s.Provider}).DisplayName()
+		title = "添加 " + s.DisplayName()
 	}
 	renderServiceDialog(c.Key("ocr-dialog"), p, title, s.ID == "", closeDialog, func(panelW, maxH float32) {
 		if s.ID == "" {
@@ -270,6 +275,9 @@ func (v *View) renderOCRCatalog(c *ui.Context, p settingsPalette, cfg config.OCR
 	renderCatalogHeader(c, p, "添加在线识别服务", "识别凭证与翻译服务分开保存，添加后可在列表中选择使用", closeDialog)
 	providers := config.OCRProviders()
 	renderServiceCatalog(c, p, panelW, maxH, closeDialog, func() {
+		for _, pack := range plugin.Installed("ocr") {
+			renderCompatibleCard(c.Key(pack.Prefix()), p, pack.Name, "添加 "+pack.Name, "插件 · "+pack.Version, func() { v.editOCR(config.NewPluginOCR(pack)) })
+		}
 		for _, d := range providers {
 			if d.Vision {
 				renderCompatibleCard(c.Key(d.Provider), p, d.Name, "添加 "+d.Name, d.AddHint, func() { v.editOCR(config.NewOCRService(d.Provider)) })
@@ -329,7 +337,10 @@ func (v *View) renderOCRFields(c *ui.Context, p settingsPalette, old config.OCRS
 		})
 	}
 
-	if def.Vision {
+	if pack := s.Plugin.Package("ocr"); pack != nil {
+		field(serviceEditorField{label: "服务名称", optional: true, placeholder: pack.Name, value: s.Name}, func(e *OCREdit, x string) { e.Service.Name = x })
+		v.renderPluginFields(c.Key("plugin"), p, pack, s.Plugin.Values, nil, busy, func(next plugin.Values) { update(func(e *OCREdit) { e.Service.Plugin.Values = next }) })
+	} else if def.Vision {
 		field(serviceEditorField{label: "服务名称", optional: true, placeholder: "默认显示服务类型", value: s.Name}, func(e *OCREdit, x string) { e.Service.Name = x })
 		base := serviceEditorField{label: "Base URL", placeholder: def.DefaultBaseURL, value: s.BaseURL}
 		if !exists && draft.canUseMagpie() {
@@ -360,7 +371,7 @@ func (v *View) renderOCRFields(c *ui.Context, p settingsPalette, old config.OCRS
 		settingsDescription(c, hint, p.muted)
 	}
 	for i, spec := range normalized.CredentialFields() {
-		f := serviceEditorField{label: spec.Label, credential: spec.Name, optional: spec.Optional, value: draft.edit.Credentials[spec.Name]}
+		f := serviceEditorField{label: spec.Label, credential: spec.Name, help: spec.Help, optional: spec.Optional, value: draft.edit.Credentials[spec.Name]}
 		switch {
 		case exists && !endpointChanged:
 			f.placeholder = "已保存凭证时可留空沿用"

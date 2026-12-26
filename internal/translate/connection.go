@@ -6,8 +6,10 @@ import (
 
 	"sotto/internal/config"
 	"sotto/internal/keys"
+	"sotto/internal/plugin"
 	"sotto/internal/providers"
 	"sotto/internal/providers/magpie"
+	plugins "sotto/internal/providers/plugin"
 	"sotto/internal/service"
 )
 
@@ -53,6 +55,7 @@ func instances(all []service.Translator, services config.ServiceSettings, includ
 		d := p.Definition()
 		byProvider[d.ProviderID()] = p
 	}
+	byProvider[plugin.Provider] = plugins.Translator{}
 	var out []Instance
 	for _, s := range services {
 		if p := byProvider[s.Provider]; p != nil && s.Supported() && include(s) {
@@ -123,6 +126,14 @@ func Test(ctx context.Context, name string, cfg config.Settings, k KeyStore) err
 	conn, err := prepareConnection(cfg, name, k)
 	if err != nil {
 		return err
+	}
+	if conn.Plugin.ID != "" {
+		var stop func()
+		ctx, stop = plugin.Watch(ctx, name)
+		defer stop()
+		if handled, err := conn.Plugin.Probe(ctx, "translate", conn.Credentials); handled {
+			return err
+		}
 	}
 	probe := service.Request{Text: "Hello world", SourceLang: "en", TargetLang: "zh-HANS"}
 	if name == "dictionary" {

@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/config"
+	"sotto/internal/plugin"
 	"sotto/internal/service"
 )
 
@@ -37,6 +38,25 @@ func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc stri
 			label: "服务名称", optional: true, help: "显示在左侧列表、译文卡片与历史记录中",
 			placeholder: def.Name, value: draftValue(draft.name, name),
 		}, locked, func(value string) { v.editServiceName(svc, value) })
+	}
+	if pack := plugin.Lookup(svc); pack != nil {
+		var values plugin.Values
+		if opts != nil {
+			values = opts.Plugin.Values
+		}
+		v.renderPluginFields(c.Key("plugin"), p, pack, values, draft.pluginValues, locked, func(next plugin.Values) {
+			v.mu.Lock()
+			defer v.mu.Unlock()
+			if !v.canEditServiceLocked(svc) {
+				return
+			}
+			d := v.serviceDrafts[svc]
+			d.pluginValues = &next
+			if opts != nil && opts.Plugin.Values == next {
+				d.pluginValues = nil
+			}
+			v.updateServiceDraftLocked(svc, d)
+		})
 	}
 	address := def.Address
 	renderAddress := func() {

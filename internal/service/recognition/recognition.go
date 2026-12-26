@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"sotto/internal/ocr/pipeline"
+	"sotto/internal/plugin"
 	"sotto/internal/service"
 )
 
@@ -33,6 +34,7 @@ type Request struct {
 }
 
 type Connection struct {
+	Plugin         plugin.Binding
 	BaseURL, Model string
 	Credentials    service.Credentials
 	Client         *http.Client

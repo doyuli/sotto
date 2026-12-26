@@ -4,12 +4,15 @@ import (
 	"cmp"
 	"net/url"
 	"strings"
+
+	"sotto/internal/plugin"
 )
 
 type ServiceOptions struct {
-	BaseURL string `json:"baseURL,omitempty"`
-	Model   string `json:"model,omitempty"`
-	Port    int    `json:"port,omitzero"`
+	Plugin  plugin.Binding `json:"plugin,omitzero"`
+	BaseURL string         `json:"baseURL,omitempty"`
+	Model   string         `json:"model,omitempty"`
+	Port    int            `json:"port,omitzero"`
 }
 
 type AddressField struct {
@@ -57,6 +60,9 @@ func (d ServiceDefinition) EffectiveOptions(o ServiceOptions) ServiceOptions {
 }
 
 func (d ServiceDefinition) copyOptions(dst, src *ServiceOptions) {
+	if d.Provider == plugin.Provider {
+		dst.Plugin = src.Plugin
+	}
 	if d.Address.Resolve != nil {
 		dst.BaseURL = cmp.Or(strings.TrimSpace(src.BaseURL), d.Defaults.BaseURL)
 	}
@@ -78,7 +84,7 @@ func (d ServiceDefinition) copyOptions(dst, src *ServiceOptions) {
 }
 
 func (d ServiceDefinition) Resettable() bool {
-	return d.HasAccountSettings() || d.Port || d.Model
+	return d.Provider == plugin.Provider || d.HasAccountSettings() || d.Port || d.Model
 }
 
 func (d ServiceDefinition) HasAccountSettings() bool {

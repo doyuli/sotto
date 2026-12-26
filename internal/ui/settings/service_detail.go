@@ -32,6 +32,10 @@ func (v *View) renderServicesDetailColumn(c *ui.Context, p settingsPalette, cfg 
 			return
 		}
 
+		if cfg.Services.Find(selected).PluginMissing() {
+			settingsDescription(c, "插件未安装或代码已更改，请前往「插件」重新导入并确认关联", p.warning)
+			return
+		}
 		v.renderDetailBoxAndActions(c, p, cfg, selected)
 	})
 }

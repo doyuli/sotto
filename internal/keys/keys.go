@@ -112,6 +112,9 @@ func snapshot(names []string, read func(string) ([]byte, error)) snapshotData {
 
 // ForOCR returns the secret first, followed by the account ID for signed APIs.
 func ForOCR(s config.OCRService) []string {
+	if s.Provider == "plugin" {
+		return s.PluginKeys()
+	}
 	var names []string
 	for _, field := range slices.Backward(s.CredentialFields()) {
 		names = append(names, s.CredentialName(field.Name))
@@ -127,6 +130,12 @@ func BackupKeysFor(cfg config.Settings, scope config.BackupScope) BackupKeys {
 	groups := make(BackupKeys)
 	if scope.Has(config.BackupServices) {
 		for _, s := range cfg.Services {
+			if s.Provider == "plugin" {
+				for _, name := range s.PluginKeys() {
+					groups[name] = config.BackupServices
+				}
+				continue
+			}
 			if !s.Supported() {
 				continue
 			}

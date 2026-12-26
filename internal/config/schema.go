@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"sotto/internal/plugin"
 	"sotto/internal/usermessage"
 )
 
@@ -116,7 +117,7 @@ func (s *Service) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	item := Service{ID: ref.ID, Provider: ref.Provider, Name: ref.Name}
-	if item.Supported() {
+	if ref.Provider == plugin.Provider || item.Supported() {
 		type document Service
 		if err := jsonv2.Unmarshal(data, (*document)(&item)); err != nil {
 			return err
@@ -131,6 +132,15 @@ func (s *Service) UnmarshalJSON(data []byte) error {
 func (s Service) validateStored() error {
 	if s.ID == "" || strings.TrimSpace(s.ID) != s.ID || strings.TrimSpace(s.Provider) == "" {
 		return usermessage.New("设置包含无效的服务")
+	}
+	if s.Provider == plugin.Provider {
+		if !s.Plugin.Valid(s.ID) {
+			return usermessage.New("插件服务标识无效")
+		}
+		return nil
+	}
+	if strings.HasPrefix(s.ID, "plugin-") || s.Plugin != (plugin.Binding{}) {
+		return usermessage.New("插件提供方无效")
 	}
 	d := translationDefinition(s.ID)
 	// Keep unknown pairs for newer versions, but never let either half of a

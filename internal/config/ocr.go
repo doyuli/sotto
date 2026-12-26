@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"sotto/internal/plugin"
 	"sotto/internal/providers"
 	"sotto/internal/providers/baidu"
 	"sotto/internal/providers/openai"
@@ -41,8 +42,9 @@ type OCRService struct {
 
 // Keep provider options separate from prompt overrides, as in Service.
 type OCRServiceOptions struct {
-	BaseURL string `json:"baseURL,omitempty"`
-	Model   string `json:"model,omitempty"`
+	Plugin  plugin.Binding `json:"plugin,omitzero"`
+	BaseURL string         `json:"baseURL,omitempty"`
+	Model   string         `json:"model,omitempty"`
 }
 
 type OCRPromptSettings struct {
@@ -55,7 +57,7 @@ func (s *OCRService) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	item := OCRService{ID: identity.ID, Provider: identity.Provider, Name: identity.Name}
-	if item.Supported() {
+	if identity.Provider == plugin.Provider || item.Supported() {
 		type document OCRService
 		if err := jsonv2.Unmarshal(data, (*document)(&item)); err != nil {
 			return err
@@ -113,6 +115,12 @@ func (s OCRService) Definition() OCRDefinition {
 }
 
 func (s OCRService) definition() OCRDefinition {
+	if s.Provider == plugin.Provider {
+		if p := s.Plugin.Package("ocr"); p != nil {
+			return OCRDefinition{Provider: plugin.Provider, Name: p.Name, Summary: "插件 · " + p.Name + " " + p.Version, InstancePrefix: p.Prefix(), Credentials: pluginCredentials(p), ImageLimit: 12 << 20}
+		}
+		return OCRDefinition{Name: s.Plugin.Name}
+	}
 	for _, d := range ocrDefinitions {
 		if d.Provider == s.Provider {
 			return d
@@ -122,6 +130,10 @@ func (s OCRService) definition() OCRDefinition {
 }
 
 func (s OCRService) Supported() bool {
+	if s.Provider == plugin.Provider {
+		id, ok := strings.CutPrefix(s.ID, "ocr-")
+		return ok && s.Plugin.Valid(id) && s.Plugin.Package("ocr") != nil
+	}
 	d := s.definition()
 	id, ok := strings.CutPrefix(s.ID, "ocr-")
 	if !ok || d.Provider == "" {
@@ -177,10 +189,18 @@ func (s OCRService) LocalEndpoint() bool { return openai.LocalEndpoint(s.BaseURL
 
 // The chat request appends its path after removing any trailing slashes.
 func (s OCRService) SameEndpoint(other OCRService) bool {
-	return s.Provider == other.Provider && strings.TrimRight(s.BaseURL, "/") == strings.TrimRight(other.BaseURL, "/")
+	return s.Plugin == other.Plugin && s.Provider == other.Provider && strings.TrimRight(s.BaseURL, "/") == strings.TrimRight(other.BaseURL, "/")
 }
 
 func (s OCRService) Validate() error {
+	if s.Provider == plugin.Provider {
+		p := s.Plugin.Package("ocr")
+		id, ok := strings.CutPrefix(s.ID, "ocr-")
+		if p == nil || !ok || !s.Plugin.Valid(id) {
+			return errPlugin
+		}
+		return p.Validate(s.Plugin.Values)
+	}
 	if !s.Supported() {
 		return usermessage.New("当前版本不支持此识别服务")
 	}
@@ -207,6 +227,15 @@ func (s OCRService) validateStored() error {
 	invalid := usermessage.New("文字识别服务配置无效")
 	id, ok := strings.CutPrefix(s.ID, "ocr-")
 	if !ok || id == "" || strings.TrimSpace(id) != id || strings.TrimSpace(s.Provider) == "" {
+		return invalid
+	}
+	if s.Provider == plugin.Provider {
+		if !s.Plugin.Valid(id) {
+			return invalid
+		}
+		return nil
+	}
+	if strings.HasPrefix(id, "plugin-") || s.Plugin != (plugin.Binding{}) {
 		return invalid
 	}
 	d := s.definition()

@@ -26,6 +26,7 @@ import (
 	"sotto/internal/langdetect"
 	"sotto/internal/naming"
 	"sotto/internal/platform"
+	"sotto/internal/plugin"
 	"sotto/internal/providers/magpie"
 	"sotto/internal/selection"
 	"sotto/internal/speech"
@@ -129,6 +130,7 @@ func (a *application) ready() {
 	}
 	cfg, path, reset, err := loadUserSettings(dir, pathErr)
 	a.cfgPath = path
+	loadPlugins(dir, &cfg)
 	if err != nil {
 		log.Printf("settings: %v", err)
 		a.notify("Sotto", usermessage.Format("无法加载设置", err))
@@ -156,6 +158,7 @@ func (a *application) ready() {
 		a.quitting = true
 		sv := a.settingsView
 		a.mu.Unlock()
+		plugin.Close()
 		a.entry.cancel()
 		a.selectionButton.dismiss()
 		a.stopMinimalJobs()
@@ -226,6 +229,7 @@ func (a *application) updateSettings(s config.Settings) error {
 	s.Translation.Instructions = current.Translation.Instructions
 	s.App.OpenAtLogin = current.App.OpenAtLogin
 	s.History = current.History
+	s.PluginGrants = current.PluginGrants
 	requested, online := s.OCR.Find(s.OCR.Engine)
 	actual, _ := current.OCR.Find(s.OCR.Engine)
 	if requested != actual {
@@ -295,6 +299,20 @@ func (a *application) applySettings(s config.Settings) {
 	a.cfg = s
 	a.mu.Unlock()
 
+	for _, item := range old.Services {
+		if item.Provider == plugin.Provider {
+			if next := s.Services.Find(item.ID); next == nil || *next != item {
+				plugin.CancelInstance(item.ID)
+			}
+		}
+	}
+	for _, item := range old.OCR.Services {
+		if item.Provider == plugin.Provider {
+			if next, ok := s.OCR.Find(item.ID); !ok || next != item || old.OCR.Engine != s.OCR.Engine {
+				plugin.CancelInstance(item.ID)
+			}
+		}
+	}
 	if s.App.AutoUpdate != old.App.AutoUpdate {
 		updater.SetAutomaticChecks(s.App.AutoUpdate)
 	}
@@ -917,6 +935,9 @@ func (a *application) settingsController() *settings.View {
 	svc := ConfigSvc{a}
 	actions := settings.Actions{
 		GetSettings:            svc.Get,
+		PickPlugin:             a.pickPlugin,
+		ChangePlugin:           a.changePlugin,
+		SavePluginNetwork:      a.savePluginNetwork,
 		SaveSettings:           svc.Set,
 		SelectionApps:          a.selectionApps,
 		SaveMinimalTranslation: a.setMinimalTranslation,

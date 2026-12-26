@@ -78,6 +78,12 @@ Sotto replaces `{{source}}` with the source language (`auto` for automatic detec
 
 > Polish, Summarize, and Custom send the full input to the service. Backups include prompts, so keep secrets out of them.
 
+## Plugins
+
+Import a local `.sottoplugin` or compatible `.bobplugin` in **Settings → 插件**, review network access, then configure the service in **翻译服务** or **文字识别**. Only install code you trust. Plugins can read the text, cropped image and credentials supplied to them. Backups include service settings and exclude code and local permissions.
+
+See the [plugin guide in Chinese](docs/plugins.md) and [translation and OCR examples](examples/plugins).
+
 ## Shortcuts & Usage
 
 Set or clear individual global shortcuts in **Settings → Shortcuts**.

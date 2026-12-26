@@ -26,6 +26,9 @@ func (v *View) renderAddServiceDialog(c *ui.Context, p settingsPalette) {
 	var unconfigured []string
 	if addingService == "" {
 		for _, svc := range cfg.Services.IDs() {
+			if cfg.Services.Find(svc).PluginMissing() {
+				continue
+			}
 			if len(credentialFieldsFor(svc)) != 0 && (!loaded || credErr != "") {
 				continue
 			}

@@ -207,6 +207,9 @@ func backupTranslationHosts(services config.ServiceSettings) string {
 			continue
 		}
 		host := s.CustomHost()
+		if s.Provider == "plugin" && s.Supported() {
+			host = "插件「" + s.DisplayName() + "」获准访问的地址"
+		}
 		if host == "" {
 			continue
 		}

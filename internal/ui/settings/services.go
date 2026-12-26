@@ -23,6 +23,11 @@ func (v *View) renderServices(c *ui.Context, p settingsPalette) {
 
 	var enabledNames, configuredDisabled, keylessDisabled, pending []string
 	for _, svc := range cfg.Services.IDs() {
+		item := cfg.Services.Find(svc)
+		if item.Provider == "plugin" && (!item.Supported() || !item.Enabled && !v.serviceReadinessLocked(svc).ready) {
+			pending = append(pending, svc)
+			continue
+		}
 		if !cfg.Services.KnowsService(svc) {
 			continue
 		}
@@ -363,6 +368,9 @@ func (v *View) renderLeftServiceRow(c *ui.Context, p settingsPalette, cfg config
 				if name.Truncated() {
 					name.Tooltip(title)
 				}
+				if cfg.Services.Find(svc).Provider == "plugin" {
+					ui.Text(c, "  插件").Shrink(0).FontSize(11).TextColor(p.muted).SingleLine()
+				}
 				if mode != config.Translate {
 					ui.Text(c, " · "+shared.PromptLabel(mode)).Shrink(0).FontSize(12).TextColor(p.muted).SingleLine()
 				}
@@ -372,7 +380,7 @@ func (v *View) renderLeftServiceRow(c *ui.Context, p settingsPalette, cfg config
 			}
 		})
 
-		showSwitch := enabled || (readiness.ready && !credentialError)
+		showSwitch := !cfg.Services.Find(svc).PluginMissing() && (enabled || (readiness.ready && !credentialError))
 		if !showSwitch {
 			return
 		}
