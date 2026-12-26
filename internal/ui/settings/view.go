@@ -36,8 +36,8 @@ var settingsNavItems = []settingsNavItem{
 	{id: TabOCR, label: "文字识别"},
 
 	{id: TabGeneral, label: "通用", groupHeading: "应用"},
-	{id: TabHotkeys, label: "快捷键"},
 	{id: TabPlugins, label: "插件"},
+	{id: TabHotkeys, label: "快捷键"},
 }
 
 const (
