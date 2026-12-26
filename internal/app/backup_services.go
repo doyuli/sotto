@@ -66,7 +66,7 @@ func (m *serviceMerge) translations(local, incoming config.Settings) config.Serv
 	for _, s := range incoming.Services {
 		old := local.Services.Find(s.ID)
 		names := backupNames(s)
-		if old != nil && old.Plugin.Secrets != s.Plugin.Secrets {
+		if old != nil && old.Plugin.Data().Secrets != s.Plugin.Data().Secrets {
 			names = append(names, old.PluginKeys()...)
 		}
 		hasIncoming := slices.ContainsFunc(names, func(k string) bool { return m.get(k) != "" })
@@ -121,7 +121,7 @@ func (m *serviceMerge) ocr(local, incoming config.OCRSettings, selected bool) co
 		complete := s.Complete(m.get)
 		localComplete := exists && old.Complete(m.local.Get)
 		names := keys.ForOCR(s)
-		if exists && old.Plugin.Secrets != s.Plugin.Secrets {
+		if exists && old.Plugin.Data().Secrets != s.Plugin.Data().Secrets {
 			names = append(names, old.PluginKeys()...)
 		}
 		if !m.take(s.ID, names, exists, old == s, localComplete, complete) {

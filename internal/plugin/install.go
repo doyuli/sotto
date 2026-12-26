@@ -39,6 +39,7 @@ type Package struct {
 	Manifest
 	Digest     string
 	archive    []byte
+	reload     func() (*Package, error)
 	files      map[string]*zip.File
 	once       sync.Once
 	module     *moejs.Module
@@ -62,11 +63,7 @@ func Read(filename, app string) (*Package, error) {
 	if err != nil || !stat.Mode().IsRegular() || stat.Size() > maxArchive {
 		return nil, usermessage.New("请选择不超过 8 MB 的插件文件")
 	}
-	raw, err := io.ReadAll(io.LimitReader(f, maxArchive+1))
-	if err != nil || len(raw) > maxArchive {
-		return nil, usermessage.New("无法读取插件包")
-	}
-	p, err := parse(raw, ext == bob.Extension, app)
+	p, err := readArchive(f, stat.Size(), ext == bob.Extension, app)
 	if err != nil {
 		return nil, err
 	}
@@ -76,13 +73,35 @@ func Read(filename, app string) (*Package, error) {
 	return p, nil
 }
 
+// Compile and store only a bounded snapshot, never a mutable file.
+func readArchive(f *os.File, size int64, isBob bool, app string) (*Package, error) {
+	// The extra byte detects a file that grew since Stat. A stable file
+	// ends exactly one byte short of filling the buffer.
+	raw := make([]byte, size+1)
+	n, err := io.ReadFull(f, raw)
+	if int64(n) != size || err != io.ErrUnexpectedEOF {
+		return nil, usermessage.New("无法读取插件包")
+	}
+	return parse(raw[:n], isBob, app)
+}
+
 func parse(raw []byte, isBob bool, app string) (*Package, error) {
+	p, err := parseManifest(bytes.NewReader(raw), int64(len(raw)), isBob, app)
+	if err != nil {
+		return nil, err
+	}
+	p.Digest = fmt.Sprintf("%x", sha256.Sum256(raw))
+	p.archive = raw
+	return p, nil
+}
+
+func parseManifest(r io.ReaderAt, size int64, isBob bool, app string) (*Package, error) {
 	invalid := usermessage.New("插件包损坏、文件路径无效或超过大小限制")
-	z, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
-	if err != nil || len(z.File) > 256 || len(raw) > maxArchive {
+	z, err := zip.NewReader(r, size)
+	if err != nil || len(z.File) > 256 || size > maxArchive {
 		return nil, invalid
 	}
-	p := &Package{Digest: fmt.Sprintf("%x", sha256.Sum256(raw)), archive: raw, files: map[string]*zip.File{}}
+	p := &Package{files: map[string]*zip.File{}}
 	seen := map[string]bool{}
 	total := uint64(0)
 	for _, f := range z.File {
@@ -175,9 +194,14 @@ func (p *Package) compile() error {
 	p.once.Do(func() {
 		p.compileErr = usermessage.New("插件脚本编译失败")
 		defer func() { _ = recover() }()
+		source, err := p.source()
+		if err != nil {
+			p.compileErr = err
+			return
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		if err := p.link(ctx); err != nil {
+		if err := p.link(ctx, source); err != nil {
 			p.compileErr = usermessage.New("插件编译失败，请检查入口、导出函数和模块路径")
 			return
 		}
@@ -186,10 +210,17 @@ func (p *Package) compile() error {
 	return p.compileErr
 }
 
-func (p *Package) link(ctx context.Context) error {
+func (p *Package) source() (*Package, error) {
+	if p.reload != nil {
+		return p.reload()
+	}
+	return p, nil
+}
+
+func (p *Package) link(ctx context.Context, source *Package) error {
 	if p.Bob {
 		var err error
-		p.bobProgram, err = bob.Compile(ctx, p.Manifest, maps.Keys(p.files), p.read)
+		p.bobProgram, err = bob.Compile(ctx, p.Manifest, maps.Keys(source.files), source.read)
 		return err
 	}
 	opts := moejs.CompileOptions{Context: ctx}
@@ -201,7 +232,7 @@ func (p *Package) link(ctx context.Context) error {
 		if !strings.HasSuffix(name, ".js") {
 			return nil, usermessage.New("仅支持 JS 模块")
 		}
-		data, err := p.read(name)
+		data, err := source.read(name)
 		if err != nil {
 			return nil, err
 		}
@@ -234,6 +265,10 @@ func (p *Package) link(ctx context.Context) error {
 // Store the exact verified archive. The atomic settings write selects its
 // digest, so a failed update cannot replace the previous installation.
 func (p *Package) Store(dir string) error {
+	source, err := p.source()
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return fmt.Errorf("create plugin directory: %w", err)
 	}
@@ -242,7 +277,7 @@ func (p *Package) Store(dir string) error {
 		return fmt.Errorf("stage plugin: %w", err)
 	}
 	defer os.Remove(f.Name())
-	_, err = f.Write(p.archive)
+	_, err = f.Write(source.archive)
 	closeErr := f.Close()
 	if err != nil {
 		return fmt.Errorf("write plugin: %w", err)
@@ -274,7 +309,13 @@ func (g Grant) Remove(dir string) error {
 	return err
 }
 
+// At startup retain just the manifest. The first invocation reopens and
+// verifies the snapshot under the package's compile-once guard.
 func (g Grant) Load(dir, app string) (*Package, error) {
+	return g.load(dir, app, true)
+}
+
+func (g Grant) load(dir, app string, metadataOnly bool) (*Package, error) {
 	invalid := usermessage.New("插件缺失或内容已更改，请重新导入")
 	if !validDigest(g.Digest) {
 		return nil, invalid
@@ -293,11 +334,25 @@ func (g Grant) Load(dir, app string) (*Package, error) {
 		return nil, invalid
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, maxArchive+1))
-	if err != nil {
-		return nil, invalid
+	if metadataOnly {
+		hash := sha256.New()
+		n, err := io.Copy(hash, io.LimitReader(f, maxArchive+1))
+		if err != nil || n != info.Size() || fmt.Sprintf("%x", hash.Sum(nil)) != g.Digest {
+			return nil, invalid
+		}
+		p, err := parseManifest(f, n, g.Bob, app)
+		if err != nil {
+			return nil, err
+		}
+		if p.Prefix() != g.Prefix {
+			return nil, invalid
+		}
+		p.Digest = g.Digest
+		p.files = nil
+		p.reload = func() (*Package, error) { return g.load(dir, app, false) }
+		return p, nil
 	}
-	p, err := parse(data, g.Bob, app)
+	p, err := readArchive(f, info.Size(), g.Bob, app)
 	if err != nil {
 		return nil, err
 	}

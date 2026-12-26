@@ -81,7 +81,7 @@ func (b Binding) Run(ctx context.Context, capability string, input map[string]an
 		return Result{}, context.Canceled
 	}
 	h := host{ctx: ctx, origins: i.origins, client: pluginHTTP}
-	result, err := h.run(i.pkg, b.Values, capability, input, credentials, emit)
+	result, err := h.run(i.pkg, b.Data().Values, capability, input, credentials, emit)
 	if i.ctx.Err() != nil {
 		return Result{}, context.Canceled
 	}

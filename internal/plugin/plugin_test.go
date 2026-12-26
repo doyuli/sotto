@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -277,7 +278,7 @@ func TestExamples(t *testing.T) {
 			} else {
 				settings["stream"] = stream
 			}
-			b.Values = Encode(settings)
+			b = b.WithValues(Encode(settings))
 			res, err := b.Run(t.Context(), capability, input, map[string]string{"apiKey": "test"}, nil)
 			if err != nil || res.Text != want {
 				t.Fatal(capability, stream, res, err)
@@ -426,5 +427,49 @@ func TestNetworkChangeCancelsWholeJob(t *testing.T) {
 	Publish(b.Prefix(), p, "")
 	if ctx.Err() != context.Canceled || other.Err() != nil || p.NetworkAllowed() {
 		t.Fatal("wrong job canceled")
+	}
+}
+
+// Discovery may discard ZIP contents. The first call must verify the actual
+// bytes it compiles, even if the replacement has the same plugin identity.
+func TestInstalledArchiveChangedBeforeFirstUse(t *testing.T) {
+	dir := t.TempDir()
+	first := native(t, `export function translate(){return "first"}`, "").Package("translate")
+	if err := first.Store(dir); err != nil {
+		t.Fatal(err)
+	}
+	g := Grant{Prefix: first.Prefix(), Digest: first.Digest}
+	loaded, err := g.Load(dir, "dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	Publish(g.Prefix, loaded, "")
+	b := loaded.Bind("")
+	other := archive(t, map[string]string{"manifest.json": manifest, "index.js": `export function translate(){return "other"}`})
+	if err := os.WriteFile(filepath.Join(dir, archiveName(g.Digest, false)), other, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := b.Run(t.Context(), "translate", nil, nil, nil); err == nil || got.Text != "" {
+		t.Fatalf("changed archive accepted: %v, %v", got, err)
+	}
+}
+
+// Account equality controls credential reuse, so decoding an existing
+// profile must preserve identity while editing a clone must isolate it.
+func TestBindingSnapshots(t *testing.T) {
+	p := &Package{Digest: strings.Repeat("a", 64), Manifest: Manifest{ID: "test", Name: "Demo", Version: "1", Settings: map[string]Field{"model": {Type: "text"}, "key": {Type: "secret"}}}}
+	initial := p.Bind(Encode(map[string]string{"model": "small"}))
+	id := p.Prefix() + strings.Repeat("A", 26)
+	raw := fmt.Sprintf(`{"id":"test","source":"Sotto","name":"Demo","version":"1","digest":%q,"secrets":"key","values":{"model":"small"}}`, p.Digest)
+	var restored Binding
+	if err := json.Unmarshal([]byte(raw), &restored); err != nil || restored != initial || !restored.Valid(id) {
+		t.Fatal("account changed after restore", err)
+	}
+	edited := restored.WithValues(Encode(map[string]string{"model": "large"}))
+	if edited == restored || restored.Data().Values.Map()["model"] != "small" || !edited.Valid(id) {
+		t.Fatal("edit was not isolated")
+	}
+	if edited.WithValues(Encode(map[string]string{"key": "secret"})).Valid(id) {
+		t.Fatal("allowed a secret in ordinary settings")
 	}
 }

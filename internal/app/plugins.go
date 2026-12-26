@@ -83,12 +83,7 @@ func (a *application) changePlugin(prefix string, p *plugin.Package, network str
 	}
 	next := a.settings().Clone()
 	dir := filepath.Join(filepath.Dir(a.cfgPath), "plugins")
-	var old plugin.Grant
-	for _, g := range next.PluginGrants {
-		if g.Prefix == prefix {
-			old = g
-		}
-	}
+	old := next.PluginGrant(prefix)
 	if p != nil {
 		if p.Prefix() != prefix {
 			return usermessage.New("插件标识不匹配")

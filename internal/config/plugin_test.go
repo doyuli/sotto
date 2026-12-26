@@ -49,7 +49,7 @@ func TestPluginUpdateKeepsMissingCapability(t *testing.T) {
 	cfg := Default()
 	prefix := old.Prefix()
 	cfg.ChangePlugin(prefix, old, "")
-	cfg.OCR.Services[0].Plugin.Values = plugin.Encode(map[string]string{"model": "vision"})
+	cfg.OCR.Services[0].Plugin = cfg.OCR.Services[0].Plugin.WithValues(plugin.Encode(map[string]string{"model": "vision"}))
 	ocr := cfg.OCR.Services[0]
 	cfg.OCR.Engine = ocr.ID
 	removed := cfg.ChangePlugin(prefix, next, "")

@@ -139,7 +139,7 @@ func (s Service) validateStored() error {
 		}
 		return nil
 	}
-	if strings.HasPrefix(s.ID, "plugin-") || s.Plugin != (plugin.Binding{}) {
+	if strings.HasPrefix(s.ID, "plugin-") || !s.Plugin.IsZero() {
 		return usermessage.New("插件提供方无效")
 	}
 	d := translationDefinition(s.ID)

@@ -60,7 +60,8 @@ func pluginRows(cfg config.Settings) []pluginRow {
 		row := &rows[i]
 		row.count++
 		if row.name == "" {
-			row.name, row.version, row.digest = b.Name, b.Version, b.Digest
+			d := b.Data()
+			row.name, row.version, row.digest = d.Name, d.Version, d.Digest
 		}
 		if b.Package(capability) == nil {
 			row.missing = true

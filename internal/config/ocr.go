@@ -119,7 +119,7 @@ func (s OCRService) definition() OCRDefinition {
 		if p := s.Plugin.Package("ocr"); p != nil {
 			return OCRDefinition{Provider: plugin.Provider, Name: p.Name, Summary: "插件 · " + p.Name + " " + p.Version, InstancePrefix: p.Prefix(), Credentials: pluginCredentials(p), ImageLimit: 12 << 20}
 		}
-		return OCRDefinition{Name: s.Plugin.Name}
+		return OCRDefinition{Name: s.Plugin.Data().Name}
 	}
 	for _, d := range ocrDefinitions {
 		if d.Provider == s.Provider {
@@ -199,7 +199,7 @@ func (s OCRService) Validate() error {
 		if p == nil || !ok || !s.Plugin.Valid(id) {
 			return errPlugin
 		}
-		return p.Validate(s.Plugin.Values)
+		return p.Validate(s.Plugin.Data().Values)
 	}
 	if !s.Supported() {
 		return usermessage.New("当前版本不支持此识别服务")
@@ -235,7 +235,7 @@ func (s OCRService) validateStored() error {
 		}
 		return nil
 	}
-	if strings.HasPrefix(id, "plugin-") || s.Plugin != (plugin.Binding{}) {
+	if strings.HasPrefix(id, "plugin-") || !s.Plugin.IsZero() {
 		return invalid
 	}
 	d := s.definition()

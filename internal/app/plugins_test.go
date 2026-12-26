@@ -114,7 +114,7 @@ func TestPluginAccountLifecycle(t *testing.T) {
 	}
 	loaded, err := config.Load(a.cfgPath)
 	must(err)
-	if loaded.Services.Find(s.ID) == nil || loaded.Services.Find(s.ID).Plugin.Values != values || loaded.OCR.Engine != o.ID || len(loaded.PluginGrants) != 1 {
+	if loaded.Services.Find(s.ID) == nil || loaded.Services.Find(s.ID).Plugin.Data().Values != values || loaded.OCR.Engine != o.ID || len(loaded.PluginGrants) != 1 {
 		t.Fatalf("settings reload failed: %+v", loaded.Services.Find(s.ID))
 	}
 	run := func(only, text string) map[string]string {
@@ -298,5 +298,35 @@ func TestPluginCredentialCommitCancelsOnlyOwner(t *testing.T) {
 	err = a.writeCredentials(original, edit, func() error { return nil })
 	if err != nil || ctx.Err() != context.Canceled || other.Err() != nil {
 		t.Fatal(err, ctx.Err(), other.Err())
+	}
+}
+
+// A queued selection from before a permission change must not re-enable
+// screenshot uploads to the newly approved destinations.
+func TestPluginOCRRejectsStaleNetworkSelection(t *testing.T) {
+	t.Cleanup(plugin.Close)
+	ring := &serviceTestKeyring{values: map[string]string{}}
+	a := &application{cfg: config.Default(), cfgPath: filepath.Join(t.TempDir(), "settings.json"), keys: ring, bubbles: bubble.NewManager(nil, bubble.Actions{})}
+	p := testPlugin(t, `export function translate(){} export function ocr(){return "ok"}`)
+	if err := a.changePlugin(p.Prefix(), p, "one.example"); err != nil {
+		t.Fatal(err)
+	}
+	selected := a.settings().Clone()
+	s := selected.OCR.Services[0]
+	ring.values[s.CredentialName("apiKey")] = "test"
+	selected.OCR.Engine = s.ID
+	if err := a.updateSettings(selected); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.savePluginNetwork(p, "two.example"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.updateSettings(selected); err == nil || a.settings().OCR.Engine == s.ID {
+		t.Fatal("stale selection re-enabled OCR after a permission change")
+	}
+	current := a.settings().Clone()
+	current.OCR.Engine = s.ID
+	if err := a.updateSettings(current); err != nil || a.settings().OCR.Engine != s.ID {
+		t.Fatal("fresh selection failed", err)
 	}
 }

@@ -26,7 +26,10 @@ Use `build:win:arm64` for Windows ARM64. See the [build instructions](README_EN.
 1. **Do not invent mygo APIs.** Consult the local source: `go list -m -f '{{.Dir}}' github.com/egoist/mygo`
    from this checkout. Before using common window/event/clipboard/hotkey signatures, read
    `window.go`, `ipc.go`, `clipboard.go`, and `modules.go` in the resolved directory.
-2. **Dependency allowlist**: `egoist/mygo`, `ebitengine/purego` (including `purego/objc`), `golang.org/x/sys`, `golang.org/x/time`, and `go-ole/go-ole`. Use the standard library for everything else. Report the need for a new dependency before adding one. Bridge macOS system capabilities directly in this project; do not modify mygo.
+2. **Dependency allowlist**
+   - Allowed direct dependencies are `github.com/egoist/mygo`, `github.com/ebitengine/purego` (including `purego/objc`), `golang.org/x/sys`, `golang.org/x/time`, and `github.com/go-ole/go-ole`.
+   - JavaScript plugins may also use `github.com/MoeForge/moejs` (including `moejs/eventloop`). Keep `github.com/MoeForge/moego` as an indirect dependency through MoeJS.
+   - Use the standard library for everything else. Report the need for a new dependency before adding one. Bridge macOS system capabilities directly in this project. Do not modify mygo.
 3. **Always use CGO_ENABLED=0.** Put platform code in `*_windows.go` / `*_darwin.go`; keep stubs with the appropriate build tags for unimplemented platforms.
 4. **Threading model**:
    - GlobalShortcut/tray/menu callbacks run on the **main thread**: dispatch only, never block; move expensive work into a goroutine.

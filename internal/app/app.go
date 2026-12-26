@@ -229,7 +229,6 @@ func (a *application) updateSettings(s config.Settings) error {
 	s.Translation.Instructions = current.Translation.Instructions
 	s.App.OpenAtLogin = current.App.OpenAtLogin
 	s.History = current.History
-	s.PluginGrants = current.PluginGrants
 	requested, online := s.OCR.Find(s.OCR.Engine)
 	actual, _ := current.OCR.Find(s.OCR.Engine)
 	if requested != actual {
@@ -237,10 +236,18 @@ func (a *application) updateSettings(s config.Settings) error {
 	}
 	// A settings-only restore may have imported the endpoint without its keys.
 	if online && s.OCR.Engine != current.OCR.Engine {
+		// A network edit leaves the account unchanged but revokes the old selection.
+		if actual.Provider == plugin.Provider {
+			prefix := actual.Plugin.Prefix()
+			if s.PluginGrant(prefix) != current.PluginGrant(prefix) {
+				return usermessage.New("插件网络权限已更改，请重新选择文字识别服务")
+			}
+		}
 		if _, err := a.ocrCredentials(context.Background(), settings.OCREdit{Service: actual}); err != nil {
 			return err
 		}
 	}
+	s.PluginGrants = current.PluginGrants
 	s.OCR.Services = current.OCR.Services
 	s.Hotkeys = current.Hotkeys
 	s.Appearance.BodyFontSize = current.Appearance.BodyFontSize

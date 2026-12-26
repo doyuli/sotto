@@ -108,7 +108,7 @@ func runInstances(ctx context.Context, jobs []Instance, cfg config.Settings, k K
 		}
 		wg.Go(func() {
 			runCtx := ctx
-			if conn.Plugin.ID != "" {
+			if !conn.Plugin.IsZero() {
 				var stop func()
 				runCtx, stop = plugin.Watch(ctx, id)
 				defer stop()

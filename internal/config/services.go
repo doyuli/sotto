@@ -73,21 +73,24 @@ func TranslationDefinition(id string) ServiceDefinition {
 // Only identity resolution understands legacy ID prefixes. Protocols and
 // scheduling use the provider declared on the validated row.
 func translationDefinition(id string) ServiceDefinition {
-	if p := plugin.Lookup(id); p != nil && p.Has("translate") {
-		return pluginDefinition(p)
-	}
-	for _, d := range translationDefinitions {
-		if id == d.ID {
-			return d
+	for i := range translationDefinitions {
+		entry := &translationDefinitions[i]
+		if id == entry.ID {
+			return *entry
 		}
-		if d.InstancePrefix == "" || id == d.InstancePrefix || !strings.HasPrefix(id, d.InstancePrefix) {
+		prefix := entry.InstancePrefix
+		if prefix == "" || id == prefix || !strings.HasPrefix(id, prefix) {
 			continue
 		}
+		d := *entry
 		d.Name = d.InstanceName
 		d.Defaults.BaseURL = ""
 		d.Address.Required = d.Address.Resolve != nil
 		d.Address.Help = d.InstanceHelp
 		return d
+	}
+	if p := plugin.Lookup(id); p != nil && p.Has("translate") {
+		return pluginDefinition(p)
 	}
 	return ServiceDefinition{}
 }
@@ -134,7 +137,7 @@ func (s Service) ValidateEndpoint() error {
 		if p == nil || !s.Plugin.Valid(s.ID) {
 			return errPlugin
 		}
-		return p.Validate(s.Plugin.Values)
+		return p.Validate(s.Plugin.Data().Values)
 	}
 	_, err := s.ResolveEndpoint()
 	return err

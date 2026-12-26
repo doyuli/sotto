@@ -33,13 +33,13 @@ const compatibleProvider = openai.CompatibleProvider
 type ServiceSettings []Service
 
 type Service struct {
+	ID       string `json:"id"`
+	Provider string `json:"provider"`
+	Enabled  bool   `json:"enabled"`
+	Manual   bool   `json:"manual"`
 	// Keep configured accounts distinguishable from unused built-in templates
 	// when a settings-only backup moves to a machine without the key.
 	HasAccount     bool           `json:"hasAccount,omitzero"`
-	ID             string         `json:"id"`
-	Provider       string         `json:"provider"`
-	Enabled        bool           `json:"enabled"`
-	Manual         bool           `json:"manual"`
 	Name           string         `json:"name,omitempty"`
 	Prompt         PromptSettings `json:"prompt,omitzero"`
 	ServiceOptions `json:"options,omitempty"`
@@ -198,7 +198,10 @@ func (s Service) DisplayName() string {
 			return name
 		}
 	}
-	return cmp.Or(s.Plugin.Name, def.Name, s.ID)
+	if s.Provider == plugin.Provider {
+		return cmp.Or(s.Plugin.Data().Name, def.Name, s.ID)
+	}
+	return cmp.Or(def.Name, s.ID)
 }
 
 func (s Service) Supported() bool {

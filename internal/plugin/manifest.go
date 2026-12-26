@@ -4,10 +4,13 @@ package plugin
 import (
 	"encoding/hex"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"unique"
 
 	"sotto/internal/plugin/spec"
 	"sotto/internal/usermessage"
@@ -20,13 +23,18 @@ type Manifest = spec.Manifest
 type Field = spec.Field
 type Choice = spec.Choice
 
-var identifier = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
-var fieldName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$`)
-var sensitive = regexp.MustCompile(`(?i)(api[ _-]?keys?|access[ _-]?key|secret|password|token\b|authorization|cookie|密钥|密码|令牌|^key$)`)
-var versionPattern = regexp.MustCompile(`^v?([0-9]+)\.([0-9]+)\.([0-9]+)(?:[-+].*)?$`)
+// Most launches never inspect a plugin manifest or account.
+func lazyRegexp(pattern string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(pattern) })
+}
+
+var identifier = lazyRegexp(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
+var fieldName = lazyRegexp(`^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$`)
+var sensitive = lazyRegexp(`(?i)(api[ _-]?keys?|access[ _-]?key|secret|password|token\b|authorization|cookie|密钥|密码|令牌|^key$)`)
+var versionPattern = lazyRegexp(`^v?([0-9]+)\.([0-9]+)\.([0-9]+)(?:[-+].*)?$`)
 
 func version(v string) ([]int, bool) {
-	parts := versionPattern.FindStringSubmatch(v)
+	parts := versionPattern().FindStringSubmatch(v)
 	if parts == nil {
 		return nil, false
 	}
@@ -54,7 +62,7 @@ func validateManifest(m Manifest, app string) error {
 			return usermessage.New("请升级 Sotto 后再安装此插件")
 		}
 	}
-	if !identifier.MatchString(m.ID) || strings.TrimSpace(m.Name) == "" || len(m.Name) > 160 || !identifier.MatchString(m.Version) || len(m.Settings) > 64 || len(m.Permissions.Network) > 32 {
+	if !identifier().MatchString(m.ID) || strings.TrimSpace(m.Name) == "" || len(m.Name) > 160 || !identifier().MatchString(m.Version) || len(m.Settings) > 64 || len(m.Permissions.Network) > 32 {
 		return usermessage.New("插件信息不完整或标识无效")
 	}
 	if len(m.Capabilities) == 0 || len(m.Capabilities) > 2 {
@@ -72,7 +80,7 @@ func validateManifest(m Manifest, app string) error {
 	}
 	invalid := usermessage.New("插件配置项无效，请检查类型、默认值和选项")
 	for k, f := range m.Settings {
-		if !fieldName.MatchString(k) || f.Label == "" || k == "constructor" || k == "prototype" {
+		if !fieldName().MatchString(k) || f.Label == "" || k == "constructor" || k == "prototype" {
 			return invalid
 		}
 		if f.Type == "boolean" {
@@ -92,7 +100,7 @@ func validateManifest(m Manifest, app string) error {
 			}
 			switch f.Type {
 			case "text", "multiline":
-				if sensitive.MatchString(k) || sensitive.MatchString(f.Label) {
+				if sensitive().MatchString(k) || sensitive().MatchString(f.Label) {
 					f.Type = "secret"
 					f.Default = ""
 				}
@@ -119,9 +127,21 @@ func validateManifest(m Manifest, app string) error {
 	return nil
 }
 
-// Binding remains comparable across service snapshots. Only non-secret values
-// are serialized. Secret field names survive a restore without the package.
+// Binding costs one pointer on built-in services. Intern the immutable
+// snapshot so equality survives independent loads of the same account.
 type Binding struct {
+	data unique.Handle[bindingRecord]
+}
+
+type bindingRecord struct {
+	BindingData
+	prefix string
+	valid  bool
+}
+
+// BindingData is the portable account. Only the names of secret fields
+// survive a restore without the package, never the credentials themselves.
+type BindingData struct {
 	ID      string `json:"id"`
 	Source  string `json:"source"`
 	Name    string `json:"name"`
@@ -160,10 +180,51 @@ func Encode(values map[string]string) Values {
 }
 
 func Prefix(source, id string) string { return spec.Prefix(source, id) }
-func (b Binding) Prefix() string      { return Prefix(b.Source, b.ID) }
+
+func newBinding(d BindingData) Binding {
+	if d == (BindingData{}) {
+		return Binding{}
+	}
+	return Binding{unique.Make(bindingRecord{d, Prefix(d.Source, d.ID), d.valid()})}
+}
+
+func (b Binding) IsZero() bool { return b == (Binding{}) }
+
+func (b Binding) record() bindingRecord {
+	if b.IsZero() {
+		return bindingRecord{}
+	}
+	return b.data.Value()
+}
+
+func (b Binding) Data() BindingData { return b.record().BindingData }
+func (b Binding) Prefix() string    { return b.record().prefix }
+
+func (b Binding) WithValues(values Values) Binding {
+	d := b.Data()
+	d.Values = values
+	return newBinding(d)
+}
+
+func (b Binding) MarshalJSON() ([]byte, error) { return jsonv2.Marshal(b.Data()) }
+
+func (b *Binding) UnmarshalJSON(data []byte) error {
+	var d BindingData
+	if err := jsonv2.Unmarshal(data, &d); err != nil {
+		return err
+	}
+	*b = newBinding(d)
+	return nil
+}
+
 func (b Binding) Valid(id string) bool {
-	suffix, ok := strings.CutPrefix(id, b.Prefix())
-	if !ok || len(suffix) != 26 || strings.Trim(suffix, "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567") != "" || !identifier.MatchString(b.ID) || (b.Source != "Bob" && b.Source != "Sotto") || !validDigest(b.Digest) {
+	r := b.record()
+	suffix, ok := strings.CutPrefix(id, r.prefix)
+	return r.valid && ok && len(suffix) == 26 && strings.Trim(suffix, "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567") == ""
+}
+
+func (b BindingData) valid() bool {
+	if !identifier().MatchString(b.ID) || (b.Source != "Bob" && b.Source != "Sotto") || !validDigest(b.Digest) {
 		return false
 	}
 	fields := strings.Fields(b.Secrets)
@@ -171,12 +232,12 @@ func (b Binding) Valid(id string) bool {
 		return false
 	}
 	for i, k := range fields {
-		if !fieldName.MatchString(k) || slices.Contains(fields[:i], k) {
+		if !fieldName().MatchString(k) || slices.Contains(fields[:i], k) {
 			return false
 		}
 	}
 	for k := range b.Values.Map() {
-		if !fieldName.MatchString(k) || slices.Contains(fields, k) {
+		if !fieldName().MatchString(k) || slices.Contains(fields, k) {
 			return false
 		}
 	}
@@ -215,7 +276,7 @@ func (p *Package) Bind(old Values) Binding {
 			delete(values, k)
 		}
 	}
-	return Binding{ID: p.ID, Source: p.Source(), Name: p.Name, Version: p.Version, Digest: p.Digest, Secrets: p.secretNames(), Values: Encode(values)}
+	return newBinding(BindingData{ID: p.ID, Source: p.Source(), Name: p.Name, Version: p.Version, Digest: p.Digest, Secrets: p.secretNames(), Values: Encode(values)})
 }
 
 func (b Binding) Package(capability string) *Package {
@@ -226,11 +287,12 @@ func (b Binding) Package(capability string) *Package {
 }
 
 func (b Binding) installation(capability string) *installation {
-	if b.ID == "" {
+	r := b.record()
+	if !r.valid {
 		return nil
 	}
-	i := lookup(b.Prefix())
-	if i == nil || i.pkg.Digest != b.Digest || !i.pkg.Has(capability) || i.pkg.secretNames() != b.Secrets {
+	i := lookup(r.prefix)
+	if i == nil || i.pkg.Digest != r.Digest || !i.pkg.Has(capability) || i.pkg.secretNames() != r.Secrets {
 		return nil
 	}
 	return i

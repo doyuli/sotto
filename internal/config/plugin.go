@@ -38,7 +38,7 @@ func (s Service) PluginMissing() bool { return s.Provider == plugin.Provider && 
 
 func pluginKeys(id string, b plugin.Binding) []string {
 	var keys []string
-	for _, k := range strings.Fields(b.Secrets) {
+	for _, k := range strings.Fields(b.Data().Secrets) {
 		keys = append(keys, service.CredentialName(id, k))
 	}
 	return keys
@@ -59,10 +59,20 @@ func (s OCRService) PluginKeys() []string {
 	return nil
 }
 
+func (cfg Settings) PluginGrant(prefix string) plugin.Grant {
+	for _, g := range cfg.PluginGrants {
+		if g.Prefix == prefix {
+			return g
+		}
+	}
+	return plugin.Grant{}
+}
+
 // Relink only after explicit confirmation, including for a restored account.
 // Report keys absent from the new schema so the same transaction deletes them.
 func (cfg *Settings) ChangePlugin(prefix string, p *plugin.Package, network string) map[string]string {
-	unchanged := p != nil && slices.ContainsFunc(cfg.PluginGrants, func(g plugin.Grant) bool { return g.Prefix == prefix && g.Digest == p.Digest && g.Network == network })
+	old := cfg.PluginGrant(prefix)
+	unchanged := p != nil && old.Digest == p.Digest && old.Network == network
 	cfg.PluginGrants = slices.DeleteFunc(cfg.PluginGrants, func(g plugin.Grant) bool { return g.Prefix == prefix })
 	if p != nil {
 		cfg.PluginGrants = append(cfg.PluginGrants, plugin.Grant{Prefix: prefix, Digest: p.Digest, Bob: p.Bob, Network: network})
@@ -80,7 +90,7 @@ func (cfg *Settings) ChangePlugin(prefix string, p *plugin.Package, network stri
 		if p == nil {
 			return false
 		}
-		*b = p.Bind(b.Values)
+		*b = p.Bind(b.Data().Values)
 		for _, k := range pluginKeys(id, *b) {
 			delete(removed, k)
 		}
@@ -93,7 +103,7 @@ func (cfg *Settings) ChangePlugin(prefix string, p *plugin.Package, network stri
 			continue
 		}
 		hasTranslation = true
-		if !relink(s.ID, "translate", &s.Plugin) || p.Validate(s.Plugin.Values) != nil {
+		if !relink(s.ID, "translate", &s.Plugin) || p.Validate(s.Plugin.Data().Values) != nil {
 			s.Enabled = false
 		}
 	}

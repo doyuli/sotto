@@ -42,7 +42,7 @@ func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc stri
 	if pack := plugin.Lookup(svc); pack != nil {
 		var values plugin.Values
 		if opts != nil {
-			values = opts.Plugin.Values
+			values = opts.Plugin.Data().Values
 		}
 		v.renderPluginFields(c.Key("plugin"), p, pack, values, draft.pluginValues, locked, func(next plugin.Values) {
 			v.mu.Lock()
@@ -52,7 +52,7 @@ func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc stri
 			}
 			d := v.serviceDrafts[svc]
 			d.pluginValues = &next
-			if opts != nil && opts.Plugin.Values == next {
+			if opts != nil && opts.Plugin.Data().Values == next {
 				d.pluginValues = nil
 			}
 			v.updateServiceDraftLocked(svc, d)

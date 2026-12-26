@@ -100,10 +100,10 @@ func (s ConfigSvc) SaveService(name string, changes settings.ServiceChanges) (se
 			return settings.ServiceSaveResult{}, usermessage.New("插件已更改，请重新编辑")
 		}
 		if changes.PluginValues != nil {
-			item.Plugin.Values = *changes.PluginValues
+			item.Plugin = item.Plugin.WithValues(*changes.PluginValues)
 		}
 		if changes.Create || changes.PluginValues != nil {
-			if err := p.Validate(item.Plugin.Values); err != nil {
+			if err := p.Validate(item.Plugin.Data().Values); err != nil {
 				return settings.ServiceSaveResult{}, err
 			}
 		}

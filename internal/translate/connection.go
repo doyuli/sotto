@@ -7,9 +7,7 @@ import (
 	"sotto/internal/config"
 	"sotto/internal/keys"
 	"sotto/internal/plugin"
-	"sotto/internal/providers"
 	"sotto/internal/providers/magpie"
-	plugins "sotto/internal/providers/plugin"
 	"sotto/internal/service"
 )
 
@@ -55,7 +53,6 @@ func instances(all []service.Translator, services config.ServiceSettings, includ
 		d := p.Definition()
 		byProvider[d.ProviderID()] = p
 	}
-	byProvider[plugin.Provider] = plugins.Translator{}
 	var out []Instance
 	for _, s := range services {
 		if p := byProvider[s.Provider]; p != nil && s.Supported() && include(s) {
@@ -119,7 +116,7 @@ func Configured(cfg config.Settings, k KeyStore) []string {
 
 // Test runs a fixed translation probe, including for disabled services.
 func Test(ctx context.Context, name string, cfg config.Settings, k KeyStore) error {
-	targets := instances(providers.Translations(nil), cfg.Services, func(s config.Service) bool { return s.ID == name })
+	targets := instances(translators(cfg.Services, nil), cfg.Services, func(s config.Service) bool { return s.ID == name })
 	if len(targets) == 0 {
 		return fmt.Errorf("未知的翻译服务")
 	}
@@ -127,7 +124,7 @@ func Test(ctx context.Context, name string, cfg config.Settings, k KeyStore) err
 	if err != nil {
 		return err
 	}
-	if conn.Plugin.ID != "" {
+	if !conn.Plugin.IsZero() {
 		var stop func()
 		ctx, stop = plugin.Watch(ctx, name)
 		defer stop()
