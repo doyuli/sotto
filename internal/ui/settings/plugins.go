@@ -11,6 +11,7 @@ import (
 
 	"sotto/internal/config"
 	"sotto/internal/plugin"
+	"sotto/internal/ui/shared"
 	"sotto/internal/usermessage"
 )
 
@@ -80,7 +81,7 @@ func pluginRows(cfg config.Settings) []pluginRow {
 	return rows
 }
 
-func pluginInfo(pack *plugin.Package) string {
+func pluginCapabilities(pack *plugin.Package) string {
 	var parts []string
 	if pack.Has("translate") {
 		parts = append(parts, "文本翻译")
@@ -88,62 +89,95 @@ func pluginInfo(pack *plugin.Package) string {
 	if pack.Has("ocr") {
 		parts = append(parts, "文字识别")
 	}
-	if pack.Author != "" {
-		parts = append(parts, pack.Author)
-	}
 	return strings.Join(parts, " · ")
 }
 
 func (v *View) renderPlugins(c *ui.Context, p settingsPalette) {
 	v.mu.Lock()
 	cfg, busy, problem := v.settings, v.pluginBusy, v.pluginError
+	dialogOpen := v.pluginForm != nil
 	v.mu.Unlock()
+
 	rows := pluginRows(cfg)
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-			renderSettingsHeading(c, p, "插件", "导入本地 .sottoplugin 或 .bobplugin 文件，重新导入即可更新", settingsPageTitleSize)
-		})
-		p.saveButton(c.Key("import"), "＋ 导入插件", false, busy, func() { v.pickPlugin("") }).Label("导入插件")
-	})
-	if problem != "" {
-		settingsDescription(c, problem, p.error)
-	}
-	renderSettingsCard(c, p, func() {
-		if len(rows) == 0 {
-			ui.Column(c).FillWidth().Padding(32, 18).AlignItems(ui.Center).Gap(6).Children(func() {
-				settingsTitle(c, p, "还没有安装插件", 14)
-				settingsDescription(c, "安装后，在「翻译服务」或「文字识别」中配置和启用", p.muted)
+	renderSettingsHeading(c, p, "插件", "安装后，前往「翻译服务」或「文字识别」配置并启用服务", settingsPageTitleSize)
+	ui.Column(c).FillWidth().Gap(settingsSectionGap).Children(func() {
+		renderSettingsCard(c, p, func() {
+			title := "安装与更新"
+			if len(rows) == 0 {
+				title = "尚未安装插件"
+			}
+			renderSettingRow(c, p, title, "选择本地 .sottoplugin 或 .bobplugin 文件，重新导入即可更新", false, func() {
+				p.saveButton(c.Key("import"), "导入插件", false, busy, func() { v.pickPlugin("") })
 			})
+		})
+		settingsDescription(c, "插件可读取交给它的原文、截图和服务凭证，请只安装来源可信的插件", p.muted)
+		if problem != "" && !dialogOpen {
+			settingsDescription(c, problem, p.error)
 		}
+	})
+
+	var installed, missing []pluginRow
+	for _, r := range rows {
+		if r.missing {
+			missing = append(missing, r)
+		} else {
+			installed = append(installed, r)
+		}
+	}
+	if len(missing) > 0 {
+		v.renderPluginGroup(c.Key("missing"), p, "待恢复", "插件缺失或版本不匹配，已保留服务配置，请重新导入原插件", missing, busy)
+	}
+	if len(installed) > 0 {
+		v.renderPluginGroup(c.Key("installed"), p, "已安装", "", installed, busy)
+	}
+}
+
+func (v *View) renderPluginGroup(c *ui.Context, p settingsPalette, title, hint string, rows []pluginRow, busy bool) {
+	renderSettingsSection(c, p, title, hint, func() {
 		for i, r := range rows {
 			if i > 0 {
-				ui.Box(c).Height(1).FillWidth().Background(p.divider)
+				ui.Box(c).Height(1).FillWidth().Background(p.border)
 			}
-			ui.Row(c.Key(r.prefix)).FillWidth().AlignItems(ui.Center).Gap(8).Padding(14, 16).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-					settingsTitle(c, p, cmp.Or(r.name, "无法加载的插件")+"  "+r.version, 13).SingleLine().Ellipsis("…")
+			ui.Row(c.Key(r.prefix)).FillWidth().AlignItems(ui.Center).Gap(8).Padding(12, 16).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+					renderPluginName(c, p, r)
+					detail := fmt.Sprintf("%d 个关联服务", r.count)
 					if r.pack != nil {
-						settingsDescription(c, pluginInfo(r.pack), p.muted).SingleLine().Ellipsis("…")
+						access := "禁止联网"
+						if r.pack.NetworkAllowed() {
+							access = "允许联网"
+						}
+						detail = pluginCapabilities(r.pack) + " · " + detail + " · " + access
 					}
-					if r.missing {
-						settingsDescription(c, "插件缺失或版本不匹配，已保留服务配置", p.warning)
+					line := settingsDescription(c, detail, p.muted).SingleLine().Ellipsis("…")
+					if line.Truncated() {
+						line.Tooltip(detail)
 					}
 				})
+				if r.missing {
+					p.button(c.Key("link"), "重新导入", busy, func() { v.pickPlugin(r.prefix) }).Label("重新导入" + r.name)
+				}
 				if r.pack != nil {
 					p.button(c.Key("details"), "详情与权限", busy, func() { v.openPlugin(r, editPluginNetwork) }).Label("管理" + r.name)
+				} else {
+					p.button(c.Key("remove"), "移除配置", busy, func() { v.openPlugin(r, removePlugin) }).Label("移除配置" + r.name)
 				}
-				if r.missing {
-					p.button(c.Key("link"), "重新导入", busy, func() { v.pickPlugin(r.prefix) })
-				}
-				label := "卸载"
-				if r.pack == nil {
-					label = "移除配置"
-				}
-				p.button(c.Key("remove"), label, busy, func() { v.openPlugin(r, removePlugin) }).Label(label + r.name)
 			})
 		}
 	})
-	settingsDescription(c, "插件可读取交给它的原文、截图和服务凭证，请只安装可信来源的插件", p.muted)
+}
+
+func renderPluginName(c *ui.Context, p settingsPalette, r pluginRow) {
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+		name := cmp.Or(r.name, "无法加载的插件")
+		title := settingsTitle(c, p, name, 13).MinWidth(0).SingleLine().Ellipsis("…")
+		if title.Truncated() {
+			title.Tooltip(name)
+		}
+		if r.version != "" {
+			ui.Text(c, r.version).FontSize(12).TextColor(p.muted).MaxWidth(110).Shrink(0).SingleLine().Ellipsis("…").Tooltip(r.version)
+		}
+	})
 }
 
 func (v *View) openPlugin(r pluginRow, action pluginAction) {
@@ -220,60 +254,107 @@ func (v *View) renderPluginDialog(c *ui.Context, p settingsPalette) {
 	case editPluginNetwork:
 		title, confirm = "详情与权限", "保存权限"
 	case removePlugin:
-		title, confirm = "卸载插件", "卸载"
-		if f.pack == nil {
-			title, confirm = "移除插件配置", "移除配置"
+		cancel := closeDialog
+		confirm = "移除配置"
+		if f.pack != nil {
+			confirm = "卸载"
+			// Canceling removal should return to the unsaved permissions draft.
+			cancel = func() { v.openPlugin(f.pluginRow, editPluginNetwork) }
 		}
+		open := true
+		shared.ConfirmDialog(c.Key("remove-plugin"), &open, shared.ConfirmDialogOptions{
+			Title:   confirm + "「" + cmp.Or(f.name, "无法加载的插件") + "」？",
+			Message: fmt.Sprintf("将删除 %d 个关联服务及其配置和凭证。若正在使用该插件识别文字，将切回本机识别。", f.count),
+			Colors:  shared.ConfirmDialogColors{Dark: p.dark, Panel: p.panel, Border: p.border, Text: p.fg, Muted: p.muted},
+			Content: func() {
+				if problem != "" {
+					settingsDescription(c, problem, p.error)
+				}
+			},
+			CancelLabel: "取消", ConfirmLabel: confirm, Disabled: busy,
+			OnCancel: func() {
+				if !busy {
+					cancel()
+				}
+			},
+			OnConfirm: func() { v.commitPlugin(form) },
+		})
+		return
 	}
 	renderServiceDialog(c.Key("plugin-dialog"), p, title, false, closeDialog, func(_, maxH float32) {
-		settingsTitle(c, p, f.name+"  "+f.version, settingsSectionTitleSize).SingleLine().Ellipsis("…")
-		ui.Scroll(c.Key("permissions")).FillWidth().MaxHeight(maxH - 165).Children(func() {
-			ui.Column(c).FillWidth().Gap(10).Padding(2, 8, 2, 2).Children(func() {
-				if f.action == removePlugin {
-					settingsDescription(c, fmt.Sprintf("将移除关联的 %d 个服务、配置和系统密钥环中的凭证，正在使用的识别服务将切回本机", f.count), p.warning)
-					return
-				}
-				pack := f.pack
-				settingsDescription(c, pack.Source()+" 插件 · "+pack.ID, p.muted)
-				settingsDescription(c, pluginInfo(pack), p.fg)
-				if pack.Description != "" {
-					settingsDescription(c, pack.Description, p.muted).MaxLines(3).Ellipsis("…")
-				}
-				settingsDescription(c, "文件指纹  "+pack.Digest[:16], p.muted).Tooltip(pack.Digest)
-				if f.previous != "" {
-					settingsDescription(c, f.previous, p.warning)
-				}
-				var secrets []string
-				for _, key := range pack.SecretFields() {
-					secrets = append(secrets, pack.Settings[key].Label)
-				}
-				if len(secrets) > 0 {
-					settingsDescription(c, "可读取的凭证 · "+strings.Join(secrets, "、"), p.muted)
-				}
-				settingsTitle(c, p, "允许访问的地址", 13)
-				network := f.network
-				input := ui.TextArea(c.Key("network"), &network).Label("允许访问的地址").Placeholder("如 api.example.com, http://localhost:1188").PlaceholderColor(p.placeholder).FillWidth().Lines(2, 3).Padding(8, 10).FontSize(13).Radius(6).Disabled(busy)
-				if input.Changed() {
-					v.mu.Lock()
-					form.network = network
-					v.mu.Unlock()
-				}
-				settingsDescription(c, "用逗号分隔，留空禁止联网。远程服务仅支持 HTTPS，本机或内网请填写协议、IP 或 localhost 和端口", p.muted)
-				if f.action == updatePlugin && f.count > 0 {
-					settingsDescription(c, fmt.Sprintf("确认后将关联 %d 个已有服务，允许这份代码使用原有凭证，已删除字段的凭证将清除", f.count), p.warning)
-				} else {
-					settingsDescription(c, "插件可向上述地址发送原文、选区图片和当前服务的凭证，请确认来源可信", p.warning)
-				}
+		renderFormHeader(c, p, title, "关闭"+title, busy, nil, closeDialog)
+		scrollH := maxH - 196
+		if problem != "" {
+			scrollH -= 48
+		}
+		ui.Scroll(c.Key("permissions")).FillWidth().MaxHeight(max(100, scrollH)).Children(func() {
+			ui.Column(c).FillWidth().Gap(12).Padding(2, 12, 2, 2).Children(func() {
+				renderPluginDetails(c, p, f)
+				ui.Column(c).FillWidth().Gap(4).Children(func() {
+					settingsTitle(c, p, "允许访问的地址", 13)
+					network := f.network
+					input := ui.TextArea(c.Key("network"), &network).Label("编辑允许访问的地址").Placeholder("如 api.example.com, http://localhost:1188").PlaceholderColor(p.placeholder).FillWidth().Lines(2, 3).Padding(8, 10).FontSize(13).Radius(6).Disabled(busy)
+					if input.Changed() {
+						v.mu.Lock()
+						form.network = network
+						v.mu.Unlock()
+					}
+					settingsDescription(c, "多个地址用逗号分隔，留空禁止联网。远程服务仅支持 HTTPS，本机或内网需填写协议、IP 或 localhost 和端口", p.muted)
+				})
 			})
 		})
+		ui.Box(c).FillWidth().Height(1).Background(p.divider)
 		if problem != "" {
-			settingsDescription(c, problem, p.error)
+			settingsDescription(c, problem, p.error).MaxLines(2).Ellipsis("…").Tooltip(problem)
+		}
+		if f.action == updatePlugin && f.count > 0 {
+			settingsDescription(c, fmt.Sprintf("确认后将关联 %d 个已有服务，允许新版插件使用原有凭证，已删除字段的凭证将清除", f.count), p.warning)
+		} else {
+			settingsDescription(c, "插件可向上述地址发送原文、截图和当前服务的凭证，请确认来源可信", p.warning)
 		}
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			if f.action == editPluginNetwork {
+				p.button(c.Key("remove"), "卸载插件", busy, func() { v.openPlugin(f.pluginRow, removePlugin) }).Label("卸载" + f.name)
+			}
 			ui.Spacer(c)
 			p.button(c.Key("cancel"), "取消", busy, closeDialog)
 			p.saveButton(c.Key("confirm"), confirm, busy, false, func() { v.commitPlugin(form) })
 		})
+	})
+}
+
+func renderPluginDetails(c *ui.Context, p settingsPalette, f pluginForm) {
+	pack := f.pack
+	ui.Column(c).FillWidth().Gap(4).Children(func() {
+		renderPluginName(c, p, f.pluginRow)
+		info := pluginCapabilities(pack)
+		if pack.Author != "" {
+			info += " · " + pack.Author
+		}
+		settingsDescription(c, info, p.muted).MaxLines(2).Ellipsis("…").Tooltip(info)
+		if pack.Description != "" {
+			settingsDescription(c, pack.Description, p.muted).MaxLines(3).Ellipsis("…").Tooltip(pack.Description)
+		}
+	})
+	ui.Column(c).FillWidth().Gap(4).Children(func() {
+		detail := func(label, value, tooltip string) {
+			ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(12).Children(func() {
+				ui.Text(c, label).Width(72).FontSize(12).LineHeight(1.5).TextColor(p.muted)
+				ui.Text(c, value).Grow(1).MinWidth(0).FontSize(12).LineHeight(1.5).TextColor(p.fg).Tooltip(cmp.Or(tooltip, value))
+			})
+		}
+		detail("插件标识", pack.Source()+" · "+pack.ID, "")
+		detail("文件指纹", pack.Digest[:16], pack.Digest)
+		var secrets []string
+		for _, key := range pack.SecretFields() {
+			secrets = append(secrets, pack.Settings[key].Label)
+		}
+		if len(secrets) > 0 {
+			detail("可读取的凭证", strings.Join(secrets, "、"), "")
+		}
+		if f.previous != "" {
+			settingsDescription(c, f.previous, p.warning)
+		}
 	})
 }
 

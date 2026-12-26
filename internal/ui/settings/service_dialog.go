@@ -316,6 +316,14 @@ func (v *View) renderAddServiceDialogForm(c *ui.Context, p settingsPalette, cfg 
 }
 
 func renderServiceFormHeader(c *ui.Context, p settingsPalette, title string, busy bool, back, closeDialog func()) {
+	closeLabel := "关闭添加服务"
+	if back == nil {
+		closeLabel = "关闭编辑服务"
+	}
+	renderFormHeader(c, p, title, closeLabel, busy, back, closeDialog)
+}
+
+func renderFormHeader(c *ui.Context, p settingsPalette, title, closeLabel string, busy bool, back, closeDialog func()) {
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
 		if back != nil {
 			backBtn := ui.ButtonBase(c.Key("back")).
@@ -343,10 +351,6 @@ func renderServiceFormHeader(c *ui.Context, p settingsPalette, title string, bus
 			})
 		}
 		ui.Text(c, title).FontSize(16).FontWeight(600).TextColor(p.fg).Grow(1).SingleLine().Ellipsis("…")
-		closeLabel := "关闭添加服务"
-		if back == nil {
-			closeLabel = "关闭编辑服务"
-		}
 		closeBtn := ui.ButtonBase(c.Key("close-add")).
 			Label(closeLabel).
 			Disabled(busy).

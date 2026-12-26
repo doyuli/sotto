@@ -330,3 +330,39 @@ func TestPluginOCRRejectsStaleNetworkSelection(t *testing.T) {
 		t.Fatal("fresh selection failed", err)
 	}
 }
+
+// Changing an OCR plugin option used to report an API address change.
+// A failed edit must leave the running engine and both secrets intact.
+func TestPluginOCRCredentialChange(t *testing.T) {
+	t.Cleanup(plugin.Close)
+	a, ring := ocrApp(t)
+	p := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{
+		ID: "test.reader", Name: "Reader", Version: "1.0", Capabilities: []string{"ocr"},
+		Settings: map[string]plugin.Field{
+			"token": {Type: "secret", Label: "Token", Required: true},
+			"extra": {Type: "secret", Label: "Extra"},
+			"model": {Type: "text", Label: "Model", Default: ""},
+		},
+	}}
+	a.cfg.ChangePlugin(p.Prefix(), p, "")
+	plugin.Publish(p.Prefix(), p, "")
+	s := a.cfg.OCR.Services[0]
+	a.cfg.OCR.Engine = s.ID
+	required, optional := s.CredentialName("token"), s.CredentialName("extra")
+	ring.values[required], ring.values[optional] = "old", "extra"
+	s.Plugin = s.Plugin.WithValues(plugin.Encode(map[string]string{"model": "new"}))
+	edit := settings.OCREdit{Service: s}
+	if err := a.saveOCR(edit); err == nil || !strings.Contains(err.Error(), "插件配置") {
+		t.Fatalf("expected plugin credential warning, got %v", err)
+	}
+	if a.cfg.OCR.Engine != s.ID || ring.values[required] != "old" || ring.values[optional] != "extra" {
+		t.Fatal("rejected edit changed activation or stored secrets")
+	}
+	edit.Credentials = map[string]string{"token": "replacement"}
+	if err := a.saveOCR(edit); err != nil {
+		t.Fatal(err)
+	}
+	if a.cfg.OCR.Engine != config.Default().OCR.Engine || ring.values[required] != "replacement" || ring.values[optional] != "" {
+		t.Fatal("saved plugin edit did not reset activation and clear omitted secrets")
+	}
+}

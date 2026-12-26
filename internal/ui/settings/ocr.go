@@ -405,11 +405,11 @@ func (v *View) renderOCRFields(c *ui.Context, p settingsPalette, old config.OCRS
 	}
 	if endpointChanged && s.Provider == plugin.Provider {
 		message := "插件配置已更改"
-		if len(fields) > 0 {
-			message += "，请重新填写所需凭证"
+		if !fields.Complete(nil) {
+			message += "，请重新填写必填凭证"
 		}
 		if hasOptional {
-			message += "，可选凭证留空保存将清除原值"
+			message += "，选填凭证留空保存将清除原值"
 		}
 		settingsDescription(c, message+"，使用中的服务需重新启用", p.warning)
 	} else if endpointChanged {
