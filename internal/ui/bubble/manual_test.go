@@ -117,6 +117,7 @@ func TestManualOnlyBubble(t *testing.T) {
 	if btn, ok := tt.AccessByRole(ui.RoleButton, "执行 Google"); !ok || !btn.Disabled {
 		t.Fatal("edited source still allows dispatch of the old text")
 	}
+	hoverComposerActions(t, tt)
 	if err := tt.Click("清空"); err != nil {
 		t.Fatal(err)
 	}

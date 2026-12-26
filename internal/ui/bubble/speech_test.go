@@ -18,6 +18,7 @@ func TestBubbleSpeechTogglesAndUsesCurrentLanguages(t *testing.T) {
 	}})
 	v.applyState(BubbleState{ID: 1, Generation: 1, SessionID: "speech", ShowID: 1, ReqID: "req", Trigger: "selection", Text: " hello ", SourceLang: "en", TargetLang: "zh-HANS", Settings: cfg}, false)
 	tt := ui.NewTester(v.render, 480, 700)
+	hoverComposerActions(t, tt)
 	if err := tt.Click("朗读输入"); err != nil {
 		t.Fatal(err)
 	}
@@ -36,6 +37,7 @@ func TestBubbleSpeechTogglesAndUsesCurrentLanguages(t *testing.T) {
 	if len(spoken) != 1 {
 		t.Fatal("streaming card spoke")
 	}
+	hoverComposerActions(t, tt)
 	if err := tt.Click("朗读输入"); err != nil {
 		t.Fatal(err)
 	}
@@ -72,6 +74,7 @@ func TestBubbleClearStopsSpeech(t *testing.T) {
 	}})
 	v.applyState(BubbleState{ID: 1, SessionID: "speech", ShowID: 1, Text: "hello", Settings: cfg}, false)
 	tt := ui.NewTester(v.render, 480, 420)
+	hoverComposerActions(t, tt)
 	if err := tt.Click("朗读输入"); err != nil {
 		t.Fatal(err)
 	}
@@ -96,6 +99,7 @@ func TestBubbleSpeechStopsWhenHiddenAndIgnoresLateCompletion(t *testing.T) {
 	tt := ui.NewTester(v.render, 480, 420)
 	clickPlay := func() {
 		t.Helper()
+		hoverComposerActions(t, tt)
 		if err := tt.Click("朗读输入"); err != nil {
 			t.Fatal(err)
 		}

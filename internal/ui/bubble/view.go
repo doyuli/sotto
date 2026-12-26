@@ -25,6 +25,8 @@ var (
 	brandLetterSVG = ui.MustParseSVG(resources.BubbleMarkLetter)
 	pinOutlineSVG  = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24"><path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`))
 	pinFilledSVG   = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24"><path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1z" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`))
+	retranslateSVG = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24"><path d="M21 11a9 9 0 1 0-2.7 7.5M21 4v7h-7" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"/></svg>`))
+	submitSVG      = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`))
 	swapSVG        = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24"><path d="m16 3 4 4-4 4M20 7H4M8 21l-4-4 4-4M4 17h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`))
 	directionSVG   = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24"><path d="M5 12h14m-7-7 7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`))
 	chevronLeftSVG = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`))
@@ -962,8 +964,12 @@ func (v *bubbleView) render(c *ui.Context) {
 			ui.Themed(c, theme).Grow(1).Children(func() {
 				ui.Scroll(c).TrackScroll(&v.scroll).KeepScrollbars(true).Grow(1).Children(func() {
 					ui.Column(c).Padding(4, 14, 14, 14).Gap(6).Bind(&v.bodyHandle).Children(func() {
-						v.renderComposer(c, p)
-						v.renderComposerTools(c, p)
+						// Keep retranslation visible while crossing the gap from the editor.
+						composer := ui.Column(c.Key("source-area")).Margin(0, -4, 0, -5).Gap(6)
+						composer.Children(func() {
+							v.renderComposer(c, p)
+							v.renderComposerTools(c, p, composer.Hovered())
+						})
 						v.renderBanners(c, p)
 						if v.trigger != TriggerOCRText {
 							hasResult = v.renderResults(c, p)
@@ -1159,7 +1165,7 @@ func (v *bubbleView) renderComposer(c *ui.Context, p bubblePalette) {
 	if v.isRecognizing() {
 		placeholder = "识别完成后可修改原文"
 	}
-	box := ui.Column(c.Key("composer")).Padding(2, 0, 2, 0)
+	box := ui.Column(c.Key("composer")).Margin(0, 4, 0, 5).Padding(2, 0, 2, 0)
 	box.Children(func() {
 		theme := v.inputScrollbar.themed(c, &v.composerScroll, p.theme)
 		services := c.Services()
@@ -1203,12 +1209,16 @@ func (v *bubbleView) renderComposer(c *ui.Context, p bubblePalette) {
 	})
 }
 
-func (v *bubbleView) renderComposerTools(c *ui.Context, p bubblePalette) {
-	ui.Row(c).Padding(0).Margin(0, -4, 0, -5).MinHeight(26).AlignItems(ui.Center).Gap(2).Children(func() {
-		if v.trigger != TriggerOCRText {
+func (v *bubbleView) renderComposerTools(c *ui.Context, p bubblePalette, hovered bool) {
+	ui.Row(c).MinHeight(26).AlignItems(ui.Center).Gap(2).Children(func() {
+		ocrOnly := v.trigger == TriggerOCRText
+		reveal := ocrOnly || !c.Preferences().Hover()
+		if !ocrOnly {
 			v.renderLanguageMenu(c.Key("source"), p, true)
 			v.renderSwapButton(c, p)
-			v.renderLanguageMenu(c.Key("target"), p, false)
+			// Reveal before Tab leaves the last language control, but not on mouse focus.
+			target := v.renderLanguageMenu(c.Key("target"), p, false)
+			reveal = reveal || target.FocusVisible()
 		}
 		ui.Spacer(c.Key("actions-spacer"))
 		hasText := strings.TrimSpace(v.composerText) != ""
@@ -1216,35 +1226,99 @@ func (v *bubbleView) renderComposerTools(c *ui.Context, p bubblePalette) {
 		if !hasText && !hasClear {
 			return
 		}
-		ui.Row(c.Key("composer-actions")).AlignItems(ui.Center).Gap(2).Children(func() {
-			if hasText {
-				lang := v.detected
-				if lang == "" {
-					lang = v.sourceLang
-				}
-				v.renderSpeakButton(c.Key("speak"), p, "source", "朗读输入", "朗读输入", strings.TrimSpace(v.composerText), lang, true)
-				renderCopyButton(c.Key("copy"), p, "复制原文", "复制原文", true, func() {
-					v.copyAndToast(c, v.composerText, "已复制原文")
-				})
+		actions := ui.Row(c.Key("composer-actions")).AlignItems(ui.Center).Gap(2).KeepFocus()
+		reveal = actions.Hovered() || reveal || actions.FocusWithin()
+		actions.Children(func() {
+			aux := ui.Row(c.Key("auxiliary")).AlignItems(ui.Center).Gap(2)
+			if !ocrOnly {
+				aux.Background(p.control).Radius(design.IconButtonSize/2).Padding(0, 3)
 			}
-			if !hasClear {
-				return
-			}
-			if hasText {
-				ui.Box(c.Key("clear-sep")).Size(1, 12).Margin(0, 2).Background(p.pill)
-			}
-			clearBtn := ui.ButtonBase(c.Key("clear")).Label("清空").Tooltip("清空").
-				Cursor(ui.CursorPointer).Size(design.IconButtonSize, design.IconButtonSize).Radius(design.IconButtonRadius).Center().
-				OnClick(func() { v.clearComposer(c) })
-			color := p.icon
-			if clearBtn.Hovered() {
-				clearBtn.Background(p.hover)
-				color = p.iconStrong
-			}
-			clearBtn.Children(func() {
-				ui.Icon(c, shared.CloseIcon).Size(design.ActionIconSize, design.ActionIconSize).TextColor(color)
+			fadeComposerActions(aux, reveal)
+			aux.Children(func() {
+				v.renderSourceActions(c, p, hasText, hasClear)
 			})
+			if hasText && hasClear && !ocrOnly {
+				v.renderTranslateButton(c.Key("translate"), p, hovered || reveal)
+			}
 		})
+	})
+}
+
+func (v *bubbleView) renderSourceActions(c *ui.Context, p bubblePalette, hasText, hasClear bool) {
+	if hasText {
+		lang := v.detected
+		if lang == "" {
+			lang = v.sourceLang
+		}
+		v.renderSpeakButton(c.Key("speak"), p, "source", "朗读输入", "朗读输入", strings.TrimSpace(v.composerText), lang, true)
+		renderCopyButton(c.Key("copy"), p, "复制原文", "复制原文", true, func() {
+			v.copyAndToast(c, v.composerText, "已复制原文")
+		})
+	}
+	if !hasClear {
+		return
+	}
+	if hasText && v.trigger == TriggerOCRText {
+		ui.Box(c.Key("clear-sep")).Size(1, 12).Margin(0, 2).Background(p.pill)
+	}
+	clearBtn := ui.ButtonBase(c.Key("clear")).Label("清空").Tooltip("清空").
+		Cursor(ui.CursorPointer).Size(design.IconButtonSize, design.IconButtonSize).Radius(design.IconButtonRadius).Center().
+		OnClick(func() { v.clearComposer(c) })
+	color := p.icon
+	if clearBtn.Hovered() {
+		clearBtn.Background(p.hover)
+		color = p.iconStrong
+	}
+	clearBtn.Children(func() {
+		ui.Icon(c, shared.CloseIcon).Size(design.ActionIconSize, design.ActionIconSize).TextColor(color)
+	})
+}
+
+// Keep the space reserved, but remove fading controls from input immediately.
+func fadeComposerActions(group ui.Element, visible bool) {
+	var target float32
+	if visible {
+		target = 1
+	}
+	alpha := group.Animate("visibility", target, design.StateTransition)
+	if !visible && alpha == 0 {
+		group.Invisible()
+	} else if alpha < 1 {
+		group.Opacity(alpha)
+	}
+	group.Disabled(!visible).DimDisabled(false)
+}
+
+func (v *bubbleView) renderTranslateButton(c *ui.Context, p bubblePalette, reveal bool) {
+	const size = design.IconButtonSize
+	draft := v.composerText != v.submittedText
+	label := "翻译"
+	if !draft {
+		label = "重新翻译"
+	}
+	btn := ui.ButtonBase(c).Label(label).Tooltip(label+" (Enter)").Cursor(ui.CursorPointer).
+		Size(size, size).Radius(size/2).Margin(0, 0, 0, 5).Center().
+		OnClick(func() { v.submitComposer(v.composerText) })
+	fadeComposerActions(btn, draft || reveal)
+	if !draft {
+		ink := p.muted
+		if btn.Hovered() {
+			btn.Background(p.hover)
+			ink = p.iconStrong
+		}
+		btn.Children(func() {
+			ui.Icon(c, retranslateSVG).Size(15, 15).TextColor(ink)
+		})
+		return
+	}
+	bg := p.accent
+	if btn.Pressed() {
+		bg = bg.Alpha(0.72)
+	} else if btn.Hovered() {
+		bg = bg.Alpha(0.86)
+	}
+	btn.Background(bg).Children(func() {
+		ui.Icon(c, submitSVG).Size(16, 16).TextColor(p.theme.AccentText)
 	})
 }
 
@@ -1269,7 +1343,7 @@ func (v *bubbleView) renderSwapButton(c *ui.Context, p bubblePalette) {
 	})
 }
 
-func (v *bubbleView) renderLanguageMenu(c *ui.Context, p bubblePalette, source bool) {
+func (v *bubbleView) renderLanguageMenu(c *ui.Context, p bubblePalette, source bool) ui.Element {
 	selected, current, label, automatic := v.targetLang, v.resultTargetLang(), "目标语言", "自动互译"
 	selectLanguage := v.setTargetLang
 	if source {
@@ -1344,6 +1418,7 @@ func (v *bubbleView) renderLanguageMenu(c *ui.Context, p bubblePalette, source b
 			}
 		}
 	})
+	return trigger
 }
 
 func (v *bubbleView) renderResults(c *ui.Context, p bubblePalette) bool {

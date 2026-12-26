@@ -25,6 +25,7 @@ func TestComposerRejectsOversizedSubmissionAndRecovers(t *testing.T) {
 	if len(runs) != 0 || v.composerText != text || !strings.Contains(v.message, "18000") {
 		t.Fatal("oversized submission was sent or silently truncated")
 	}
+	hoverComposerActions(t, tt)
 	if err := tt.Click("清空"); err != nil {
 		t.Fatal(err)
 	}
