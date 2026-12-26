@@ -779,6 +779,45 @@ func TestBubbleOCRTextWaitsForSubmission(t *testing.T) {
 	}
 }
 
+func TestBubbleOCRDraftLanguageChanges(t *testing.T) {
+	// Changing the direction used to send recognized text before explicit submission.
+	cfg := testBubbleConfig()
+	var runs []RunReq
+	view := newBubbleView(1, cfg, bubbleViewActions{run: func(req RunReq) { runs = append(runs, req) }})
+	view.applyState(BubbleState{
+		SessionID: "draft", Trigger: TriggerOCRText, Text: "bonjour", TargetLang: "zh-HANS", Settings: cfg,
+	}, true)
+	tester := ui.NewTester(view.render, 480, 420)
+	choose := func(label, language string) {
+		t.Helper()
+		if err := tester.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		if err := tester.ChooseMenuItem(language); err != nil {
+			t.Fatal(err)
+		}
+	}
+	choose("源语言", "英语")
+	choose("目标语言", "法语")
+	if err := tester.Click("交换语言"); err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 0 {
+		t.Fatalf("language changes submitted the draft: %+v", runs)
+	}
+	if err := tester.Click("要翻译的原文"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Key(0, ui.KeyEnter)
+	if len(runs) != 1 || runs[0].Text != "bonjour" || runs[0].SourceLang != "fr" || runs[0].TargetLang != "en" {
+		t.Fatalf("first submission: %+v", runs)
+	}
+	choose("目标语言", "日语")
+	if len(runs) != 2 || runs[1].SourceLang != "fr" || runs[1].TargetLang != "ja" {
+		t.Fatalf("retranslation: %+v", runs)
+	}
+}
+
 func TestBubbleOCRCopyShortcuts(t *testing.T) {
 	// Copy with just a caret used to do nothing. A selection still belongs to the editor.
 	cfg := testBubbleConfig()

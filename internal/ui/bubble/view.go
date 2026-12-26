@@ -2,6 +2,7 @@ package bubble
 
 import (
 	"cmp"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -516,6 +517,10 @@ func (v *bubbleView) isScreenshot() bool {
 	return v.trigger == "ocr" || v.trigger == TriggerOCRText
 }
 
+func (v *bubbleView) isOCRDraft() bool {
+	return v.trigger == TriggerOCRText && v.submittedText == ""
+}
+
 func (v *bubbleView) editHintInHeader() bool {
 	return v.isDirty() && !v.isRecognizing() && v.message == "" && !v.isScreenshot()
 }
@@ -529,6 +534,15 @@ func (v *bubbleView) statusMessage() string {
 	}
 	if v.message != "" {
 		return v.message
+	}
+	if v.isOCRDraft() {
+		if strings.TrimSpace(v.composerText) == "" {
+			return "可重新框选或输入文字"
+		}
+		if runtime.GOOS == "darwin" {
+			return "Enter 翻译 · ⌘Enter 复制并关闭"
+		}
+		return "Enter 翻译 · Ctrl+Enter 复制并关闭"
 	}
 	if v.isScreenshot() {
 		return "识别文字可直接修改，按 Enter 重新翻译"
@@ -750,11 +764,7 @@ func (v *bubbleView) setSourceLang(code string) {
 	}
 	v.sourceLang = code
 	v.detected = ""
-	if strings.TrimSpace(v.composerText) != "" {
-		v.StartRun(v.composerText, "")
-	} else {
-		v.bumpContent()
-	}
+	v.onLanguageChanged()
 }
 
 func (v *bubbleView) setTargetLang(code string) {
@@ -762,11 +772,7 @@ func (v *bubbleView) setTargetLang(code string) {
 		return
 	}
 	v.targetLang = code
-	if strings.TrimSpace(v.composerText) != "" {
-		v.StartRun(v.composerText, "")
-	} else {
-		v.bumpContent()
-	}
+	v.onLanguageChanged()
 }
 
 func (v *bubbleView) swapLanguages() {
@@ -789,11 +795,15 @@ func (v *bubbleView) swapLanguages() {
 	v.sourceLang = v.resultTargetLang()
 	v.targetLang = nextTarget
 	v.detected = ""
-	if strings.TrimSpace(v.composerText) != "" {
-		v.StartRun(v.composerText, "")
-	} else {
+	v.onLanguageChanged()
+}
+
+func (v *bubbleView) onLanguageChanged() {
+	if v.isOCRDraft() || strings.TrimSpace(v.composerText) == "" {
 		v.bumpContent()
+		return
 	}
+	v.StartRun(v.composerText, "")
 }
 
 func (v *bubbleView) togglePin() {
