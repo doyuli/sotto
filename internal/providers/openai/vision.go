@@ -3,12 +3,14 @@ package openai
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
 
 	"sotto/internal/ocr/pipeline"
+	"sotto/internal/providers/internal/chat"
 	"sotto/internal/providers/internal/ocrwire"
 	"sotto/internal/service"
 	"sotto/internal/service/recognition"
@@ -54,14 +56,11 @@ func visionChat(ctx context.Context, req recognition.Request, conn recognition.C
 			Finish  string `json:"finish_reason"`
 		}
 	}
-	err := ocrwire.Post(ctx, conn.Client, strings.TrimRight(conn.BaseURL, "/")+"/chat/completions", "application/json", body, func(r *http.Request) {
+	err := ocrwire.PostWithErrorMapper(ctx, conn.Client, strings.TrimRight(conn.BaseURL, "/")+"/chat/completions", "application/json", body, func(r *http.Request) {
 		if key != "" {
 			r.Header.Set("Authorization", "Bearer "+key)
 		}
-	}, &out)
-	if err == ocrwire.Status(http.StatusBadRequest) || err == ocrwire.Status(http.StatusNotFound) {
-		return recognition.Result{}, recognition.ErrModel
-	}
+	}, &out, visionHTTPError)
 	if err != nil {
 		return recognition.Result{}, err
 	}
@@ -72,6 +71,19 @@ func visionChat(ctx context.Context, req recognition.Request, conn recognition.C
 		return recognition.Result{}, pipeline.ErrLimit
 	}
 	return recognition.Result{Text: *out.Choices[0].Message.Content, PreserveLayout: true}, nil
+}
+
+func visionHTTPError(status int, body io.Reader) error {
+	switch status {
+	case http.StatusBadRequest, http.StatusNotFound:
+		return recognition.ErrModel
+	case http.StatusTooManyRequests:
+		code, kind := chat.ReadErrorCodes(body)
+		if isQuotaError(code, kind) {
+			return recognition.ErrQuota
+		}
+	}
+	return nil
 }
 
 func LocalEndpoint(raw string) bool {

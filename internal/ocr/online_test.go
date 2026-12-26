@@ -155,6 +155,41 @@ func TestOnlineMissingGeometry(t *testing.T) {
 		t.Fatalf("%+v %v", got, err)
 	}
 }
+
+func TestVisionLimitFeedback(t *testing.T) {
+	// Magpie reports exhausted credits as HTTP 429, just like temporary throttling.
+	for _, tc := range []struct {
+		name, body string
+		want       recognition.Error
+	}{
+		{"Magpie quota", `{"error":{"type":"insufficient_quota","code":null,"message":"private details"}}`, recognition.ErrQuota},
+		{"quota code", `{"error":{"code":"insufficient_quota"}}`, recognition.ErrQuota},
+		{"empty balance", `{"error":{"code":"credit_balance_exhausted"}}`, recognition.ErrQuota},
+		{"project limit", `{"code":"project_spend_limit_exceeded"}`, recognition.ErrQuota},
+		{"rate limit", `{"error":{"code":"rate_limit_exceeded"}}`, recognition.ErrRate},
+		{"untrusted message", `{"error":{"message":"insufficient_quota"}}`, recognition.ErrRate},
+		{"truncated", `{"error":{"type":"insufficient_quota"}`, recognition.ErrRate},
+		{"oversized", `{"error":{"type":"insufficient_quota","message":"` + strings.Repeat("x", 20<<10) + `"}}`, recognition.ErrRate},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fakeOnline(t, func(*http.Request) (*http.Response, error) {
+				return response(http.StatusTooManyRequests, tc.body), nil
+			})
+			s := visionService()
+			s.BaseURL = "http://127.0.0.1:3425/v1"
+			shot := NewOnlineScreenshot(s, func(context.Context) (Credentials, error) {
+				return Credentials{config.OCRSecret: "test"}, nil
+			})
+			img := image.NewRGBA(image.Rect(0, 0, 64, 24))
+			img.Set(0, 0, color.White)
+			_, err := shot.Recognize(t.Context(), img)
+			if message, retry := FailureFeedback(err); message != tc.want.Error() || retry {
+				t.Fatalf("feedback = %q, retry = %v, want %q without retry", message, retry, tc.want)
+			}
+		})
+	}
+}
+
 func TestOnlineErrors(t *testing.T) {
 	for _, tc := range []struct {
 		status int

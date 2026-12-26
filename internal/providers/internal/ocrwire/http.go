@@ -27,6 +27,12 @@ func (r Rect) Quad() pipeline.Quad {
 }
 
 func Post(ctx context.Context, client *http.Client, endpoint, contentType string, body []byte, sign func(*http.Request), out any) error {
+	return PostWithErrorMapper(ctx, client, endpoint, contentType, body, sign, out, nil)
+}
+
+// PostWithErrorMapper lets providers disambiguate HTTP failures before the
+// shared status mapping. A nil result keeps the default feedback.
+func PostWithErrorMapper(ctx context.Context, client *http.Client, endpoint, contentType string, body []byte, sign func(*http.Request), out any, mapError func(int, io.Reader) error) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return recognition.ErrNetwork
@@ -43,6 +49,15 @@ func Post(ctx context.Context, client *http.Client, endpoint, contentType string
 		return recognition.ErrNetwork
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK && mapError != nil {
+		mapped := mapError(resp.StatusCode, resp.Body)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if mapped != nil {
+			return mapped
+		}
+	}
 	switch resp.StatusCode {
 	case 401, 403:
 		return recognition.ErrAuth
