@@ -90,6 +90,9 @@ func (a *application) ocrCredentials(ctx context.Context, edit settings.OCREdit)
 	}
 	if !fields.Complete(func(name string) string { return creds[name] }) {
 		if exists && !reuse {
+			if !s.Plugin.IsZero() {
+				return nil, usermessage.New("插件配置已更改，请重新填写必填凭证")
+			}
 			return nil, usermessage.New("更改地址后请重新输入 API Key")
 		}
 		return nil, usermessage.New("请填写完整的文字识别服务凭证")

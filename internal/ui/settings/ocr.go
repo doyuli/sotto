@@ -372,7 +372,10 @@ func (v *View) renderOCRFields(c *ui.Context, p settingsPalette, old config.OCRS
 		}
 		settingsDescription(c, hint, p.muted)
 	}
-	for i, spec := range normalized.CredentialFields() {
+	fields := normalized.CredentialFields()
+	hasOptional := false
+	for i, spec := range fields {
+		hasOptional = hasOptional || spec.Optional
 		f := serviceEditorField{label: spec.Label, credential: spec.Name, help: spec.Help, optional: spec.Optional, value: draft.edit.Credentials[spec.Name]}
 		switch {
 		case exists && !endpointChanged:
@@ -400,7 +403,16 @@ func (v *View) renderOCRFields(c *ui.Context, p settingsPalette, old config.OCRS
 			}
 		})
 	}
-	if endpointChanged {
+	if endpointChanged && s.Provider == plugin.Provider {
+		message := "插件配置已更改"
+		if len(fields) > 0 {
+			message += "，请重新填写所需凭证"
+		}
+		if hasOptional {
+			message += "，可选凭证留空保存将清除原值"
+		}
+		settingsDescription(c, message+"，使用中的服务需重新启用", p.warning)
+	} else if endpointChanged {
 		settingsDescription(c, "地址已更改，原凭证不会沿用，使用中的服务需重新启用", p.warning)
 	}
 }
