@@ -142,7 +142,7 @@ func OCR() recognition.Provider {
 - Settings-only exports omit keyring entries. They include URLs and prompts, so never put credentials in either. Exporting keyring values requires encryption. See [Backup and restore decisions](#backup-and-restore-decisions) for merge rules.
 - Portable backups require usable destinations for configured services. An untouched built-in template can omit a required URL. The local undo snapshot can preserve a missing required address with no fallback, or a vision draft without a model or address. This lets a restore repair an incomplete account. Both formats validate service identities, explicit addresses and prompt modes.
 - Unknown services retain only safe identity and name data. Discard opaque JSON, skip credential enumeration and exclude unsupported rows from execution and missing-credential prompts. New option types, identity rules, native engines, lifecycle policies or special operations such as DeepL usage and Magpie discovery may require explicit changes to storage, validation, scheduling and UI.
-- This is a compiled-in Go extension point. Scoped inputs do not sandbox code. Untrusted plugins would need process isolation, permissions and a versioned storage and execution contract.
+- For local JavaScript providers, see the [plugin guide](plugins.md). The host binds the archive digest to a local network grant and creates a separate MoeJS runtime per call. Only install trusted packages, since these runtimes share the app process.
 
 ## Backup and restore decisions
 

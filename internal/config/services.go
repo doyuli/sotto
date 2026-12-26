@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"sotto/internal/plugin"
 	"sotto/internal/providers"
 	"sotto/internal/service"
 	"sotto/internal/usermessage"
@@ -33,6 +34,9 @@ func RepeatableServices() []ServiceDefinition {
 		if d.InstancePrefix != "" {
 			defs = append(defs, TranslationDefinition(d.ID))
 		}
+	}
+	for _, p := range plugin.Installed("translate") {
+		defs = append(defs, pluginDefinition(p))
 	}
 	return defs
 }
@@ -69,18 +73,24 @@ func TranslationDefinition(id string) ServiceDefinition {
 // Only identity resolution understands legacy ID prefixes. Protocols and
 // scheduling use the provider declared on the validated row.
 func translationDefinition(id string) ServiceDefinition {
-	for _, d := range translationDefinitions {
-		if id == d.ID {
-			return d
+	for i := range translationDefinitions {
+		entry := &translationDefinitions[i]
+		if id == entry.ID {
+			return *entry
 		}
-		if d.InstancePrefix == "" || id == d.InstancePrefix || !strings.HasPrefix(id, d.InstancePrefix) {
+		prefix := entry.InstancePrefix
+		if prefix == "" || id == prefix || !strings.HasPrefix(id, prefix) {
 			continue
 		}
+		d := *entry
 		d.Name = d.InstanceName
 		d.Defaults.BaseURL = ""
 		d.Address.Required = d.Address.Resolve != nil
 		d.Address.Help = d.InstanceHelp
 		return d
+	}
+	if p := plugin.Lookup(id); p != nil && p.Has("translate") {
+		return pluginDefinition(p)
 	}
 	return ServiceDefinition{}
 }
@@ -122,6 +132,13 @@ func (s Service) ResolveEndpoint() (*url.URL, error) {
 }
 
 func (s Service) ValidateEndpoint() error {
+	if s.Provider == plugin.Provider {
+		p := s.Plugin.Package("translate")
+		if p == nil || !s.Plugin.Valid(s.ID) {
+			return errPlugin
+		}
+		return p.Validate(s.Plugin.Data().Values)
+	}
 	_, err := s.ResolveEndpoint()
 	return err
 }
@@ -129,6 +146,9 @@ func (s Service) ValidateEndpoint() error {
 // A portable record must carry its destination explicitly before normalization.
 // An untouched built-in with a required address is only an empty template.
 func (s Service) validatePortableOptions() error {
+	if s.Provider == plugin.Provider {
+		return nil
+	}
 	d := translationDefinition(s.ID)
 	if d.Defaults.BaseURL != "" && strings.TrimSpace(s.BaseURL) == "" {
 		return usermessage.New("缺少服务地址")

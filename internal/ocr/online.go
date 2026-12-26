@@ -13,9 +13,12 @@ import (
 
 	"sotto/internal/config"
 	"sotto/internal/ocr/pipeline"
+	js "sotto/internal/plugin"
 	"sotto/internal/providers"
+	plugins "sotto/internal/providers/plugin"
 	"sotto/internal/service"
 	"sotto/internal/service/recognition"
+	"sotto/internal/usermessage"
 )
 
 type Credentials = service.Credentials
@@ -70,6 +73,11 @@ func NewOnlineScreenshot(s config.OCRService, read func(context.Context) (Creden
 			return Text{}, recognition.ErrResponse
 		}
 
+		if s.Provider == js.Provider {
+			var stop func()
+			ctx, stop = js.Watch(ctx, s.ID)
+			defer stop()
+		}
 		data, err := encodeCrop(ctx, img, s.Definition().ImageLimit)
 		if err != nil {
 			return Text{}, err
@@ -80,7 +88,7 @@ func NewOnlineScreenshot(s config.OCRService, read func(context.Context) (Creden
 		}
 		return requestOnline(ctx, s, creds, data)
 	}
-	return &Screenshot{online: true, onDemand: func(ctx context.Context, img image.Image, lang string) (Text, error) {
+	return &Screenshot{online: true, provider: s.Provider, onDemand: func(ctx context.Context, img image.Image, lang string) (Text, error) {
 		result, err := runEngine(ctx, img, lang, engine)
 		result.Engine = s.Provider
 		return result, err
@@ -91,6 +99,13 @@ func requestOnline(ctx context.Context, s config.OCRService, creds Credentials, 
 	fields := s.CredentialFields()
 	if !fields.Complete(creds.Get) {
 		return Text{}, recognition.ErrAuth
+	}
+	if s.Provider == js.Provider {
+		if !s.Supported() {
+			return Text{}, recognition.ErrResponse
+		}
+		result, err := plugins.Recognize(ctx, recognition.Request{PNG: data}, recognition.Connection{Plugin: s.Plugin, Credentials: fields.Scope(creds.Get)})
+		return Text{Lines: result.Lines, Text: result.Text, PreserveLayout: result.PreserveLayout}, err
 	}
 	for _, p := range providers.OCRProviders() {
 		if p.Provider != s.Provider {
@@ -112,6 +127,21 @@ var samplePNG []byte
 func TestService(ctx context.Context, s config.OCRService, creds Credentials) error {
 	if s.Validate() != nil {
 		return recognition.ErrResponse
+	}
+	if s.Provider == js.Provider {
+		var stop func()
+		ctx, stop = js.Watch(ctx, s.ID)
+		defer stop()
+		fields := s.CredentialFields()
+		if !fields.Complete(creds.Get) {
+			return recognition.ErrAuth
+		}
+		if handled, err := s.Plugin.Probe(ctx, "ocr", fields.Scope(creds.Get)); handled {
+			if err != nil {
+				return recognition.Error(usermessage.Format("插件测试失败", err))
+			}
+			return nil
+		}
 	}
 	result, err := requestOnline(ctx, s, creds, base64.StdEncoding.EncodeToString(samplePNG))
 	if err != nil {

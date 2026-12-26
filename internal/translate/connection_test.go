@@ -9,6 +9,7 @@ import (
 
 	"sotto/internal/config"
 	"sotto/internal/keys"
+	"sotto/internal/plugin"
 	"sotto/internal/service"
 )
 
@@ -196,4 +197,47 @@ func TestRelayAddressErrorReachesProbeAndBubble(t *testing.T) {
 	if result.Service != item.ID || result.Err != want {
 		t.Errorf("bubble: %+v, want %q", result, want)
 	}
+}
+
+// RunWith must never start a JS service omitted from the caller's provider list.
+func TestRunWithExcludesUnlistedPlugins(t *testing.T) {
+	t.Cleanup(plugin.Close)
+	p := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{ID: "test", Name: "Demo", Capabilities: []string{"translate"}}}
+	cfg := config.Default()
+	cfg.ChangePlugin(p.Prefix(), p, "")
+	plugin.Publish(p.Prefix(), p, "")
+	id := cfg.Services[len(cfg.Services)-1].ID
+	cfg.Services = cfg.Services.WithEnabled(id)
+	req := Request{Text: "hello", SourceLang: "en", TargetLang: "zh-HANS"}
+	if got := NewPlan(cfg.Services, nil, req).IDs(); !slices.Equal(got, []string{id}) {
+		t.Fatalf("missing plugin in normal plan: %v", got)
+	}
+	RunWith(t.Context(), nil, cfg, nil, req, func(r Result) { t.Errorf("unexpected service %q", r.Service) })
+}
+
+// Include the default service list and credential selection, without network
+// or keyring latency masking the cost of an unused provider.
+func BenchmarkNoPlugin(b *testing.B) {
+	cfg := config.Default()
+	req := Request{Text: "Testing", SourceLang: "en", TargetLang: "zh-HANS"}
+	b.Run("Clone", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			cfg.Clone()
+		}
+	})
+	b.Run("Plan", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			NewPlan(cfg.Services, nil, req).CredentialNames()
+		}
+	})
+	b.Run("Connection", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if _, err := prepareConnection(cfg, "google", nil); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"sotto/internal/plugin"
 	"sotto/internal/providers/magpie"
 	"sotto/internal/service"
 )
@@ -68,6 +69,12 @@ func streamProgressWithPrefix(ctx context.Context, emit func(Result)) (func(stri
 // results, preserving completed output when a later request fails.
 func translateParts(ctx context.Context, t service.Translator, req Request, conn service.Connection, parts []string, emit func(string, Result)) (Result, error) {
 	if len(parts) > 1 {
+		// A long document shares one ceiling across sequential plugin calls.
+		if !conn.Plugin.IsZero() {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, plugin.StreamTimeout)
+			defer cancel()
+		}
 		// Even a one-word chunk belongs to the full translation.
 		req.TranslationOnly = true
 		if gateway, ok := t.(magpie.Provider); ok {

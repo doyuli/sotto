@@ -23,6 +23,12 @@ Sotto releases runtime resources after idle intervals, at the end of a request, 
 - **Online OCR.** Only a confirmed crop reaches the selected endpoint. A drag starts no worker or network request. The engine validates the service before encoding, then the app rechecks the selection while reading credentials before submission. Online requests share the screenshot deadline, reject redirects and never retry with a different engine. Vision models supply formatted text. Cloud OCR uses local layout when all lines have boxes. [Online requests](../internal/ocr/online.go) · [Provider catalog](../internal/providers/builtin.go) · [Cloud requests](../internal/providers/internal/ocrwire/http.go)
 - **Vision calls.** macOS creates and releases `VNRecognizeTextRequest` and `VNImageRequestHandler` per call. Vision manages its internal resources. [Vision bridge](../internal/ocr/vision_darwin.go)
 
+### JavaScript plugins
+
+With no local grants, startup skips plugin file access. The app links MoeJS into the executable and initializes its Go packages at startup. It creates a JavaScript runtime and event loop only for a plugin call.
+
+For existing installations, startup verifies each archive and keeps its manifest. The first call reads and verifies the archive again before compiling it. A new import compiles during validation and retains its verified archive for the session. Compiled modules can be reused until the package is replaced, removed or the app quits. Each invocation has its own runtime, credentials and HTTP requests. Changing permissions cancels active jobs, including those waiting between translation chunks. [Loading](../internal/plugin/install.go) · [Execution](../internal/plugin/runtime.go) · [Cancellation](../internal/plugin/catalog.go)
+
 ### Windows and translation tasks
 
 - The first expanded MDict card reuses the HTML read by its lookup for the opening response. If the dictionary is reimported or relocated before the opening response, the preview reads the entry from the replacement file. Each visible bubble creates at most one WebView, once the selected entry comes into view. Switching books, collapsing the card, hiding the window, or starting a new full request destroys that view. Restoring a pinned bubble reopens its selected entry when visible. A failed preview falls back to native text until retried. The system browser manages its auxiliary processes. [MDict preview](../internal/ui/bubble/mdict.go)

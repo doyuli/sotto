@@ -1,0 +1,23 @@
+{
+  "id": "example.chat.ocr",
+  "name": "示例 · 图片识字",
+  "author": "Sotto",
+  "description": "将框选图片发送给兼容 Chat Completions 的视觉模型",
+  "apiVersion": 1,
+  "version": "1.0.0",
+  "capabilities": ["ocr"],
+  "permissions": { "network": ["api.openai.com"] },
+  "settings": {
+    "endpoint": { "type": "text", "label": "接口地址", "default": "https://api.openai.com/v1/chat/completions", "required": true },
+    "model": { "type": "text", "label": "视觉模型", "default": "gpt-4o-mini", "required": true },
+    "prompt": { "type": "multiline", "label": "识别指令", "default": "请按阅读顺序转录图片中的文字，保留原始换行，只返回原文。" },
+    "detail": {
+      "type": "select", "label": "图片细节", "default": "auto",
+      "options": [
+        { "label": "自动", "value": "auto" },
+        { "label": "高清", "value": "high" }
+      ]
+    },
+    "apiKey": { "type": "secret", "label": "API Key", "placeholder": "本机免认证服务可留空" }
+  }
+}

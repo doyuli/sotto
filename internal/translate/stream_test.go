@@ -2,6 +2,7 @@ package translate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 
 	"sotto/internal/config"
 	"sotto/internal/keys"
+	"sotto/internal/plugin"
 	"sotto/internal/service"
 )
 
@@ -126,4 +128,29 @@ func TestDirectionPreservesStream(t *testing.T) {
 	if final.Text != "已有译文" || final.Err == "" || final.UnsupportedDirection || final.Streaming {
 		t.Fatalf("final=%+v", final)
 	}
+}
+
+type slowPluginStream struct{ fakeTranslator }
+
+func (slowPluginStream) Stream(ctx context.Context, r service.Request, _ service.Connection, emit func(Result)) (Result, error) {
+	emit(Result{Text: r.Text})
+	select {
+	case <-time.After(3 * time.Minute):
+		return Result{Text: r.Text}, nil
+	case <-ctx.Done():
+		return Result{}, ctx.Err()
+	}
+}
+
+func TestPluginDocumentTimeout(t *testing.T) {
+	// Splitting a document must not give every chunk a new five-minute budget.
+	synctest.Test(t, func(t *testing.T) {
+		p := plugin.Package{Manifest: plugin.Manifest{ID: "slow"}}
+		conn := service.Connection{Plugin: p.Bind("")}
+		start := time.Now()
+		r, err := translateParts(t.Context(), slowPluginStream{}, Request{}, conn, []string{"one", "two", "three"}, nil)
+		if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != 300*time.Second || r.Text != "one\ntwo" {
+			t.Fatal(time.Since(start), r.Text, err)
+		}
+	})
 }

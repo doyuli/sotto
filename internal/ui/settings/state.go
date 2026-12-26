@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -16,6 +15,7 @@ import (
 	"sotto/internal/dictionary/mdict"
 	"sotto/internal/hotkey"
 	"sotto/internal/keys"
+	"sotto/internal/plugin"
 	"sotto/internal/providers/magpie"
 	"sotto/internal/service"
 	"sotto/internal/ui/shared"
@@ -35,6 +35,9 @@ type DeeplUsage struct {
 }
 
 type Actions struct {
+	PickPlugin             func(context.Context) (*plugin.Package, error)
+	ChangePlugin           func(string, *plugin.Package, plugin.NetworkEdit) error
+	SavePluginNetwork      func(*plugin.Package, plugin.NetworkEdit) error
 	SelectionApps          func(SelectionAppSource) ([]config.SelectionApp, error)
 	GetSettings            func() config.Settings
 	SaveSettings           func(config.Settings) error
@@ -73,15 +76,17 @@ type Actions struct {
 // ServiceChanges contains only edited fields. Nil options are unchanged,
 // empty options restore defaults, and empty credential values remove credentials.
 type ServiceChanges struct {
-	Create      bool
-	Name        *string
-	BaseURL     *string
-	Port        *string
-	Model       *string
-	Selections  map[string]string
-	Prompt      *config.PromptSettings
-	Manual      *bool
-	Credentials map[string]string
+	PluginValues *plugin.Values
+	PluginDigest string
+	Create       bool
+	Name         *string
+	BaseURL      *string
+	Port         *string
+	Model        *string
+	Selections   map[string]string
+	Prompt       *config.PromptSettings
+	Manual       *bool
+	Credentials  map[string]string
 }
 
 type ServiceSaveResult struct {
@@ -89,14 +94,15 @@ type ServiceSaveResult struct {
 }
 
 type serviceDraft struct {
-	magpie      bool
-	name        *string
-	baseURL     *string
-	port        *string
-	model       *string
-	selections  map[string]string
-	prompt      *config.PromptSettings
-	credentials map[string]credentialDraft
+	pluginValues *plugin.Values
+	magpie       bool
+	name         *string
+	baseURL      *string
+	port         *string
+	model        *string
+	selections   map[string]string
+	prompt       *config.PromptSettings
+	credentials  map[string]credentialDraft
 }
 
 func draftValue(value *string, fallback string) string {
@@ -107,7 +113,7 @@ func draftValue(value *string, fallback string) string {
 }
 
 func (d serviceDraft) connectionChanged() bool {
-	return d.name != nil || d.baseURL != nil || d.port != nil || d.model != nil || len(d.selections) != 0 || len(d.credentials) != 0
+	return d.pluginValues != nil || d.name != nil || d.baseURL != nil || d.port != nil || d.model != nil || len(d.selections) != 0 || len(d.credentials) != 0
 }
 
 type credentialDraft struct {
@@ -154,6 +160,9 @@ type View struct {
 	historyBusy              bool
 	historyPrompt            *historyConfirmation
 	mdictBooks               []mdict.Book
+	pluginForm               *pluginForm
+	pluginBusy               bool
+	pluginError              string
 	mdictCancel              context.CancelFunc
 	mdictError               string
 	ocrEditor                *ocrEditor
@@ -268,6 +277,9 @@ func (v *View) SetActiveTab(tab Tab) {
 	if tab != v.activeTab && ((v.addingMode && v.addingService != "") || (v.ocrEditor != nil && v.ocrEditor.edit.Service.ID != "")) {
 		v.mu.Unlock()
 		return
+	}
+	if tab != TabPlugins {
+		v.pluginForm = nil
 	}
 	if tab != TabSelection {
 		v.picker = nil
@@ -561,6 +573,8 @@ func (v *View) AttachWindow() {
 func (v *View) DetachWindow() {
 	v.mu.Lock()
 	v.windowGeneration++
+	v.pluginForm = nil
+	v.pluginError = ""
 	v.windowAttached = false
 	v.picker = nil
 	v.ocrIssues = nil
@@ -577,7 +591,7 @@ func (v *View) DetachWindow() {
 	v.resetUsageLocked()
 	v.cancelMagpieLocked()
 	v.magpie = magpieStatus{}
-	v.resetServiceProbesLocked()
+	v.resetServiceProbesLocked("")
 	v.hotkeyListening = ""
 	v.hotkeyEditor = ""
 	v.selectedService = ""
@@ -590,12 +604,16 @@ func (v *View) DetachWindow() {
 	v.mu.Unlock()
 }
 
-func (v *View) resetServiceProbesLocked() {
+func (v *View) resetServiceProbesLocked(prefix string) {
 	for name, cancel := range v.probeCancels {
-		cancel()
-		delete(v.probeCancels, name)
+		if strings.HasPrefix(name, prefix) {
+			cancel()
+			delete(v.probeCancels, name)
+		}
 	}
-	clear(v.testStatuses)
+	maps.DeleteFunc(v.testStatuses, func(name string, _ serviceTestStatus) bool {
+		return strings.HasPrefix(name, prefix)
+	})
 }
 
 func (v *View) RefreshCredentialsAsync() {
@@ -841,6 +859,9 @@ func (v *View) startAddingService(name string) {
 	}
 	v.addingMode = true
 	v.addingService = name
+	if plugin.Lookup(name) != nil {
+		v.serviceDrafts[name] = serviceDraft{}
+	}
 	if name == "magpie" || config.IsOpenAICompatibleID(name) {
 		v.ensureMagpieLocked()
 	}
@@ -1123,9 +1144,12 @@ func (v *View) saveService(name string) {
 		}
 	}
 	changes := ServiceChanges{
-		Create: create,
-		Name:   draft.name, BaseURL: draft.baseURL, Port: draft.port, Model: draft.model,
+		Create: create, PluginValues: draft.pluginValues,
+		Name: draft.name, BaseURL: draft.baseURL, Port: draft.port, Model: draft.model,
 		Prompt: draft.prompt, Selections: maps.Clone(draft.selections),
+	}
+	if p := plugin.Lookup(name); p != nil {
+		changes.PluginDigest = p.Digest
 	}
 	if len(draft.credentials) != 0 {
 		changes.Credentials = make(map[string]string, len(draft.credentials))
@@ -1152,7 +1176,7 @@ func (v *View) saveService(name string) {
 		}
 		var status CredentialStatus
 		var credErr error
-		readCredentials := (len(changes.Credentials) != 0 || changes.BaseURL != nil) && v.actions.Credentials != nil
+		readCredentials := (len(changes.Credentials) != 0 || changes.BaseURL != nil || changes.PluginDigest != "") && v.actions.Credentials != nil
 		if changes.Create && writeErr != nil {
 			readCredentials = false
 		}
@@ -1273,6 +1297,16 @@ func (v *View) deleteService(name string) {
 	v.mu.Unlock()
 }
 
+func (v *View) cancelConnectionTest(name string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if cancel := v.probeCancels[name]; cancel != nil {
+		cancel()
+		delete(v.probeCancels, name)
+		delete(v.testStatuses, name)
+	}
+}
+
 func (v *View) testConnection(name string) {
 	v.mu.Lock()
 	_, dirty := v.serviceDrafts[name]
@@ -1290,7 +1324,7 @@ func (v *View) testConnection(name string) {
 
 	v.enqueueTask(func() {
 		v.mu.Lock()
-		disposed := v.disposed || generation != v.windowGeneration
+		disposed := v.disposed || generation != v.windowGeneration || ctx.Err() != nil
 		v.mu.Unlock()
 		if disposed {
 			cancel()
@@ -1298,15 +1332,14 @@ func (v *View) testConnection(name string) {
 		}
 		go func() {
 			defer cancel()
-			networkCtx, networkCancel := context.WithTimeout(ctx, 12*time.Second)
-			defer networkCancel()
 			var errMsg string
 			if v.actions.TestService != nil {
-				errMsg = v.actions.TestService(networkCtx, name)
+				errMsg = v.actions.TestService(ctx, name)
 			}
 			v.mu.Lock()
 			disposed = v.disposed || generation != v.windowGeneration || ctx.Err() != nil
 			if !disposed {
+				delete(v.probeCancels, name)
 				if errMsg != "" {
 					v.testStatuses[name] = serviceTestStatus{result: errMsg, isError: true}
 				} else {

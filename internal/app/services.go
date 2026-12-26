@@ -14,6 +14,7 @@ import (
 	"sotto/internal/config"
 	"sotto/internal/keys"
 	"sotto/internal/platform"
+	"sotto/internal/plugin"
 	"sotto/internal/providers/deepl"
 	"sotto/internal/translate"
 	"sotto/internal/ui/settings"
@@ -75,13 +76,42 @@ func (s ConfigSvc) SaveService(name string, changes settings.ServiceChanges) (se
 		}
 		maps.Copy(writes, changes.Credentials)
 		changes.Credentials = writes
-		next.Services = append(next.Services, config.Service{ID: name, Provider: def.Provider})
+		row := config.Service{ID: name, Provider: def.Provider}
+		if def.Provider == plugin.Provider {
+			p := plugin.Lookup(name)
+			if p == nil {
+				return settings.ServiceSaveResult{}, errors.New("插件未安装")
+			}
+			row.Plugin = p.Bind("")
+			if !row.Plugin.Valid(name) {
+				return settings.ServiceSaveResult{}, errors.New("插件实例标识无效")
+			}
+		}
+		next.Services = append(next.Services, row)
 	} else if !next.Services.KnowsService(name) {
 		return settings.ServiceSaveResult{}, errors.New("服务不存在")
 	}
 
 	item := next.Services.Find(name)
 	before := *item
+	if item.Provider == plugin.Provider {
+		p := item.Plugin.Package("translate")
+		if p == nil || changes.PluginDigest != "" && p.Digest != changes.PluginDigest {
+			return settings.ServiceSaveResult{}, usermessage.New("插件已更改，请重新编辑")
+		}
+		if changes.PluginValues != nil {
+			item.Plugin = item.Plugin.WithValues(*changes.PluginValues)
+			origins := p.EditedEndpoints(before.Plugin.Data().Values, *changes.PluginValues)
+			if err := addPluginOrigins(&next, p, origins...); err != nil {
+				return settings.ServiceSaveResult{}, err
+			}
+		}
+		if changes.Create || changes.PluginValues != nil {
+			if err := p.Validate(item.Plugin.Data().Values); err != nil {
+				return settings.ServiceSaveResult{}, err
+			}
+		}
+	}
 	if changes.Name != nil {
 		if def.InstancePrefix == "" {
 			return settings.ServiceSaveResult{}, errors.New("该服务不支持修改名称或 Base URL")
@@ -236,6 +266,9 @@ func (a *application) writeCredentials(original keys.Snapshot, credentials map[s
 	if err := persist(); err != nil {
 		return rollback(err)
 	}
+	// Restores and undo can replace just the secret, leaving the service
+	// snapshot identical. Only committed writes invalidate ongoing requests.
+	plugin.CancelCredentials(written)
 	return nil
 }
 
@@ -304,7 +337,12 @@ func (s ConfigSvc) Credentials(name string) (settings.CredentialStatus, error) {
 
 // TestService returns a user-facing error, or an empty string on success.
 func (s ConfigSvc) TestService(ctx context.Context, name string) string {
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	var cancel context.CancelFunc
+	if plugin.Lookup(name) != nil {
+		ctx, cancel = plugin.WithProbeTimeout(ctx, "translate")
+	} else {
+		ctx, cancel = context.WithTimeout(ctx, 12*time.Second)
+	}
 	defer cancel()
 	a := s.app
 	cfg := a.settings()

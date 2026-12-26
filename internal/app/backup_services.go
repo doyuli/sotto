@@ -20,6 +20,13 @@ type serviceMerge struct {
 	added, replaced int
 }
 
+func backupNames(s config.Service) []string {
+	if s.Provider == "plugin" {
+		return s.PluginKeys()
+	}
+	return keys.ForServices(s.ID)
+}
+
 func (m *serviceMerge) get(name string) string { return m.incoming[name] }
 
 func (m *serviceMerge) take(id string, names []string, exists, same, localComplete, incomingComplete bool) bool {
@@ -58,7 +65,10 @@ func (m *serviceMerge) translations(local, incoming config.Settings) config.Serv
 	result := make(config.ServiceSettings, 0, len(incoming.Services))
 	for _, s := range incoming.Services {
 		old := local.Services.Find(s.ID)
-		names := keys.ForServices(s.ID)
+		names := backupNames(s)
+		if old != nil && old.Plugin.Data().Secrets != s.Plugin.Data().Secrets {
+			names = append(names, old.PluginKeys()...)
+		}
 		hasIncoming := slices.ContainsFunc(names, func(k string) bool { return m.get(k) != "" })
 		account := config.TranslationDefinition(s.ID).HasAccountSettings()
 		// A detached credential cannot supply a missing destination. Attaching
@@ -110,7 +120,11 @@ func (m *serviceMerge) ocr(local, incoming config.OCRSettings, selected bool) co
 		old, exists := local.Find(s.ID)
 		complete := s.Complete(m.get)
 		localComplete := exists && old.Complete(m.local.Get)
-		if !m.take(s.ID, keys.ForOCR(s), exists, old == s, localComplete, complete) {
+		names := keys.ForOCR(s)
+		if exists && old.Plugin.Data().Secrets != s.Plugin.Data().Secrets {
+			names = append(names, old.PluginKeys()...)
+		}
+		if !m.take(s.ID, names, exists, old == s, localComplete, complete) {
 			if result.Engine == s.ID && !old.SameEndpoint(s) {
 				result.Engine = local.Engine
 			}
@@ -145,7 +159,7 @@ func (m *serviceMerge) ocr(local, incoming config.OCRSettings, selected bool) co
 // Manual exports can omit the affected section and retry.
 func backupReadError(cfg config.Settings, stored keys.Snapshot, err error) error {
 	for _, s := range cfg.Services {
-		if names := keys.ForServices(s.ID); len(names) > 0 && stored.Err(names...) != nil {
+		if names := backupNames(s); len(names) > 0 && stored.Err(names...) != nil {
 			return usermessage.Explain(err, fmt.Sprintf("无法读取「%s」的凭证，请稍后重试，或取消勾选翻译服务", s.DisplayName()))
 		}
 	}
@@ -162,7 +176,7 @@ func countIncompleteAccounts(cfg config.Settings, scope config.BackupScope, valu
 	missing := 0
 	if scope.Has(config.BackupServices) {
 		for _, s := range cfg.Services {
-			group := keys.ForServices(s.ID)
+			group := backupNames(s)
 			if s.Unconfigured() && !slices.ContainsFunc(group, func(k string) bool { return values[k] != "" }) {
 				continue
 			}

@@ -251,3 +251,12 @@ func TestScreenshotAfterPreparationExpires(t *testing.T) {
 		}
 	})
 }
+
+// A 30 second outer deadline used to override even long-running OCR plugins.
+func TestPluginScreenshotDeadline(t *testing.T) {
+	regular := NewOnlineScreenshot(config.OCRService{Provider: config.OCRBaidu}, nil)
+	custom := NewOnlineScreenshot(config.OCRService{Provider: "plugin"}, nil)
+	if regular.Timeout() != 30*time.Second || custom.Timeout() != 4*time.Minute {
+		t.Fatal(regular.Timeout(), custom.Timeout())
+	}
+}

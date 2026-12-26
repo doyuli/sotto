@@ -32,6 +32,10 @@ func (v *View) renderServicesDetailColumn(c *ui.Context, p settingsPalette, cfg 
 			return
 		}
 
+		if cfg.Services.Find(selected).PluginMissing() {
+			settingsDescription(c, "插件未安装或代码已更改，请前往「插件」重新导入并确认关联", p.warning)
+			return
+		}
 		v.renderDetailBoxAndActions(c, p, cfg, selected)
 	})
 }
@@ -174,9 +178,13 @@ func (v *View) renderDetailBoxAndActions(c *ui.Context, p settingsPalette, cfg c
 	}
 
 	ui.Row(c.Key("actions")).FillWidth().MinHeight(28).Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
-		p.button(c.Key("test"), "测试连接", !readiness.ready || locked || dirty || credErr != "", func() {
-			v.testConnection(svc)
-		})
+		if status.testing {
+			p.button(c.Key("cancel-test"), "取消测试", false, func() { v.cancelConnectionTest(svc) })
+		} else {
+			p.button(c.Key("test"), "测试连接", !readiness.ready || busy || dirty || credErr != "", func() {
+				v.testConnection(svc)
+			})
+		}
 		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
 			if message != "" {
 				statusText := ui.Text(c.Key("status"), message).

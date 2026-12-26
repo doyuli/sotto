@@ -12,6 +12,7 @@ import (
 	"sotto/internal/config"
 	"sotto/internal/dictionary/mdict"
 	"sotto/internal/keys"
+	"sotto/internal/plugin"
 	"sotto/internal/providers/dictionary"
 	"sotto/internal/service"
 )
@@ -106,10 +107,20 @@ func runInstances(ctx context.Context, jobs []Instance, cfg config.Settings, k K
 			continue
 		}
 		wg.Go(func() {
-			progress, stopProgress := streamProgressWithPrefix(ctx, publish)
-			res, err := translateParts(ctx, t.provider, req, conn, parts, progress)
+			runCtx := ctx
+			if !conn.Plugin.IsZero() {
+				var stop func()
+				runCtx, stop = plugin.Watch(ctx, id)
+				defer stop()
+			}
+			progress, stopProgress := streamProgressWithPrefix(runCtx, publish)
+			res, err := translateParts(runCtx, t.provider, req, conn, parts, progress)
 			// Stop scheduled partials before the terminal result can enable actions.
 			stopProgress()
+			if runCtx.Err() != nil {
+				publish(Result{Err: "插件服务已更改，请重试"})
+				return
+			}
 			if errors.Is(err, service.ErrSkip) {
 				// Automatic dictionary misses are silent. An explicit lookup needs an answer.
 				if req.OnlyService == "dictionary" {

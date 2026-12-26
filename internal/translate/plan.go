@@ -7,7 +7,9 @@ import (
 	"sotto/internal/config"
 	"sotto/internal/dictionary/mdict"
 	"sotto/internal/keys"
+	"sotto/internal/plugin"
 	"sotto/internal/providers"
+	plugins "sotto/internal/providers/plugin"
 	"sotto/internal/service"
 	"sotto/internal/usermessage"
 )
@@ -23,7 +25,18 @@ type Plan struct {
 }
 
 func NewPlan(settings config.ServiceSettings, library *mdict.Library, req Request) Plan {
-	return buildPlan(providers.Translations(library), settings, req)
+	return buildPlan(translators(settings, library), settings, req)
+}
+
+// Only the default dispatcher and connection probes opt in to installed plugins.
+func translators(settings config.ServiceSettings, library *mdict.Library) []service.Translator {
+	all := providers.Translations(library)
+	for i := range settings {
+		if settings[i].Provider == plugin.Provider {
+			return append(all, plugins.Translator{})
+		}
+	}
+	return all
 }
 
 func buildPlan(all []service.Translator, settings config.ServiceSettings, req Request) Plan {

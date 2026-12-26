@@ -26,6 +26,7 @@ import (
 	"sotto/internal/langdetect"
 	"sotto/internal/naming"
 	"sotto/internal/platform"
+	"sotto/internal/plugin"
 	"sotto/internal/providers/magpie"
 	"sotto/internal/selection"
 	"sotto/internal/speech"
@@ -42,8 +43,9 @@ import (
 // the bubble windows and the settings window. Its mutex guards the
 // fields and is never held across a call that waits for the main thread.
 type application struct {
-	cfgPath       string // Empty when startup could not load the user settings.
-	configWriteMu sync.Mutex
+	cfgPath        string // Empty when startup could not load the user settings.
+	configWriteMu  sync.Mutex
+	pluginDialogMu sync.Mutex
 
 	mu              sync.Mutex
 	cfg             config.Settings
@@ -129,6 +131,8 @@ func (a *application) ready() {
 	}
 	cfg, path, reset, err := loadUserSettings(dir, pathErr)
 	a.cfgPath = path
+	plugin.SetNetworkPrompt(a.askPluginNetwork)
+	loadPlugins(dir, &cfg)
 	if err != nil {
 		log.Printf("settings: %v", err)
 		a.notify("Sotto", usermessage.Format("无法加载设置", err))
@@ -156,6 +160,7 @@ func (a *application) ready() {
 		a.quitting = true
 		sv := a.settingsView
 		a.mu.Unlock()
+		plugin.Close()
 		a.entry.cancel()
 		a.selectionButton.dismiss()
 		a.stopMinimalJobs()
@@ -233,10 +238,18 @@ func (a *application) updateSettings(s config.Settings) error {
 	}
 	// A settings-only restore may have imported the endpoint without its keys.
 	if online && s.OCR.Engine != current.OCR.Engine {
+		// A queued selection must still match the permissions the user saw.
+		if actual.Provider == plugin.Provider {
+			prefix := actual.Plugin.Prefix()
+			if s.PluginGrant(prefix) != current.PluginGrant(prefix) {
+				return usermessage.New("插件网络权限已更改，请重新选择文字识别服务")
+			}
+		}
 		if _, err := a.ocrCredentials(context.Background(), settings.OCREdit{Service: actual}); err != nil {
 			return err
 		}
 	}
+	s.PluginGrants = current.PluginGrants
 	s.OCR.Services = current.OCR.Services
 	s.Hotkeys = current.Hotkeys
 	s.Appearance.BodyFontSize = current.Appearance.BodyFontSize
@@ -295,6 +308,36 @@ func (a *application) applySettings(s config.Settings) {
 	a.cfg = s
 	a.mu.Unlock()
 
+	// Only publish committed grants. An install or code change is handled
+	// separately after its archive and account transaction has completed.
+	for _, g := range s.PluginGrants {
+		if prev := old.PluginGrant(g.Prefix); prev.Digest == g.Digest && prev.Network != g.Network {
+			if p := plugin.Lookup(g.Prefix); p != nil && p.Digest == g.Digest {
+				plugin.Publish(g.Prefix, p, g.Network)
+			}
+		}
+	}
+	for _, item := range old.Services {
+		if item.Provider == plugin.Provider {
+			next := s.Services.Find(item.ID)
+			// Display names are not passed to the running plugin.
+			if next != nil {
+				item.Name = next.Name
+			}
+			if next == nil || *next != item {
+				plugin.CancelInstance(item.ID)
+			}
+		}
+	}
+	for _, item := range old.OCR.Services {
+		if item.Provider == plugin.Provider {
+			next, ok := s.OCR.Find(item.ID)
+			item.Name = next.Name
+			if !ok || next != item || (old.OCR.Engine != s.OCR.Engine && item.ID == old.OCR.Engine) {
+				plugin.CancelInstance(item.ID)
+			}
+		}
+	}
 	if s.App.AutoUpdate != old.App.AutoUpdate {
 		updater.SetAutomaticChecks(s.App.AutoUpdate)
 	}
@@ -917,6 +960,9 @@ func (a *application) settingsController() *settings.View {
 	svc := ConfigSvc{a}
 	actions := settings.Actions{
 		GetSettings:            svc.Get,
+		PickPlugin:             a.pickPlugin,
+		ChangePlugin:           a.changePlugin,
+		SavePluginNetwork:      a.savePluginNetwork,
 		SaveSettings:           svc.Set,
 		SelectionApps:          a.selectionApps,
 		SaveMinimalTranslation: a.setMinimalTranslation,
