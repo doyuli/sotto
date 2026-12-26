@@ -14,6 +14,16 @@ type ErrorMapper func(code, kind string) error
 
 const maxChatErrorBytes = 16 << 10
 
+// IsOpenAIQuotaError recognizes billing errors shared by OpenAI-compatible
+// gateways. Other chat providers can use their own error codes.
+func IsOpenAIQuotaError(code, kind string) bool {
+	switch code {
+	case "credit_balance_exhausted", "insufficient_quota", "organization_spend_limit_exceeded", "project_spend_limit_exceeded", "organization_usage_limit_exceeded":
+		return true
+	}
+	return kind == "insufficient_quota"
+}
+
 // ReadErrorCodes bounds the gateway response and ignores free-form messages,
 // which may contain request data. Unreadable bodies fall back to HTTP status.
 func ReadErrorCodes(r io.Reader) (code, kind string) {

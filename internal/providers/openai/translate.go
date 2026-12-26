@@ -105,14 +105,6 @@ func chatEndpoint(raw string) (*url.URL, error) {
 	return endpoint, nil
 }
 
-func isQuotaError(code, kind string) bool {
-	switch code {
-	case "credit_balance_exhausted", "insufficient_quota", "organization_spend_limit_exceeded", "project_spend_limit_exceeded", "organization_usage_limit_exceeded":
-		return true
-	}
-	return kind == "insufficient_quota"
-}
-
 func mapError(code, kind string) error {
 	// https://developers.openai.com/api/docs/guides/error-codes
 	// Specific billing codes take priority over insufficient_quota type.
@@ -130,7 +122,7 @@ func mapError(code, kind string) error {
 	case "server_is_overloaded":
 		return errors.New("服务暂时不可用，请稍后重试")
 	}
-	if isQuotaError(code, kind) {
+	if chat.IsOpenAIQuotaError(code, kind) {
 		return errors.New("调用额度已用完，请检查服务商控制台")
 	}
 	return nil

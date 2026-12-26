@@ -79,7 +79,7 @@ func visionHTTPError(status int, body io.Reader) error {
 		return recognition.ErrModel
 	case http.StatusTooManyRequests:
 		code, kind := chat.ReadErrorCodes(body)
-		if isQuotaError(code, kind) {
+		if chat.IsOpenAIQuotaError(code, kind) {
 			return recognition.ErrQuota
 		}
 	}

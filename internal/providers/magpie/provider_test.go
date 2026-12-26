@@ -150,6 +150,23 @@ func TestMagpieDiscoversConfiguredPortAndStreams(t *testing.T) {
 	}
 }
 
+func TestMagpieQuotaFeedback(t *testing.T) {
+	// Magpie used to report exhausted upstream credits as temporary throttling.
+	const quota = "Magpie：额度不足，请检查服务商账户或切换模型"
+	prev := magpieHTTPClient
+	t.Cleanup(func() { magpieHTTPClient = prev })
+	build := func(client *http.Client) testhttp.ChatProvider {
+		magpieHTTPClient = client
+		return Provider{endpoint: testhttp.Endpoint, model: "group/translation"}
+	}
+	testhttp.CheckErrors(t, build, []testhttp.ChatError{
+		{Name: "quota type", Status: 429, Body: `{"error":{"type":"insufficient_quota","message":"private"}}`, Want: quota},
+		{Name: "balance code", Status: 429, Body: `{"error":{"code":"credit_balance_exhausted"}}`, Want: quota},
+		{Name: "rate limit", Status: 429, Body: `{"error":{"code":"rate_limit_exceeded","message":"private"}}`, Want: "Magpie：请求过于频繁，请稍后重试"},
+	})
+	testhttp.CheckStreamError(t, build, `{"error":{"code":"insufficient_quota","message":"private"}}`, quota)
+}
+
 func TestChatPrompts(t *testing.T) {
 	const model = "group/translation"
 	testhttp.CheckChatPrompts(t, model, func(endpoint string) testhttp.ChatProvider { return Provider{endpoint: endpoint, model: model} }, testhttp.CheckStandardMessages)

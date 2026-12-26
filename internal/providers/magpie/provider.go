@@ -3,6 +3,7 @@ package magpie
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -223,6 +224,7 @@ func (m Provider) translate(ctx context.Context, req service.Request, conn servi
 		return service.Result{}, err
 	}
 	prompt.TrimQuotes = true
+	prompt.MapError = mapError
 	m, err = m.Connect(ctx, Options{Port: conn.Port, Model: conn.Model})
 	if err != nil {
 		return service.Result{}, err
@@ -234,4 +236,11 @@ func (m Provider) translate(ctx context.Context, req service.Request, conn servi
 		payload["reasoning_effort"] = "none"
 	}
 	return prompt.Complete(ctx, magpieHTTPClient, m.endpoint, ClientID, payload, stream, emit)
+}
+
+func mapError(code, kind string) error {
+	if chat.IsOpenAIQuotaError(code, kind) {
+		return errors.New("额度不足，请检查服务商账户或切换模型")
+	}
+	return nil
 }
