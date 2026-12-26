@@ -266,6 +266,26 @@ func TestHistoryCustomProviderLabelAndCopyAfterRemoval(t *testing.T) {
 	}
 }
 
+func TestHistoryRemovedPluginTitleAndCopy(t *testing.T) {
+	// Uninstalling a plugin exposed its full instance ID in history titles.
+	const id = "plugin-0123456789abcdef0123456789abcdef-ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	h := newHarness(t)
+	r := h.store.Begin(history.Key{Text: "hello", SourceLang: "en", TargetLang: "zh-HANS"}, []string{id})
+	ok, err := h.store.Record(t.Context(), r, history.Task{Provider: id}, "你好", history.ResultText)
+	r.Done()
+	if err != nil || !ok {
+		t.Fatalf("fixture: %t, %v", ok, err)
+	}
+	h.open()
+	if !slices.Contains(h.ui.Texts(), "plugin-01234567") || h.ui.HasText(id) {
+		t.Fatalf("unexpected plugin title: %v", h.ui.Texts())
+	}
+	h.click("复制 plugin-01234567 译文")
+	if !slices.Equal(h.copied, []string{"你好"}) {
+		t.Fatalf("copied %q", h.copied)
+	}
+}
+
 func TestHistoryProviderCopyDoubleClickAndEscape(t *testing.T) {
 	h := newHarness(t)
 	h.put("in retrospect", "回想起来", "回顾")

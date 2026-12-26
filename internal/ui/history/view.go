@@ -537,7 +537,12 @@ func resultNoun(task history.Task) string {
 }
 
 func taskTitle(services config.ServiceSettings, task history.Task) string {
-	return shared.ResultTitle(shared.ServiceDisplayName(services, task.Provider), task.Mode)
+	name := shared.ServiceDisplayName(services, task.Provider)
+	const shortIDLen = len("plugin-") + 8
+	if name == task.Provider && strings.HasPrefix(name, "plugin-") && len(name) > shortIDLen {
+		name = name[:shortIDLen]
+	}
+	return shared.ResultTitle(name, task.Mode)
 }
 
 func (v *View) renderResult(c *ui.Context, p palette, entry history.Entry, result history.Result, cfg config.Settings, unsaved, defaultCollapsed bool) {
