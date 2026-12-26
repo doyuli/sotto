@@ -390,7 +390,7 @@ func (a *application) beginEntry(action string) *entryTask {
 	if cfg.Translation.Minimal.AutoHide {
 		a.stopMinimalJobs()
 	}
-	minimal := cfg.Translation.IsMinimal() && action != "panel" && action != bubble.TriggerOCRText && action != "screenshot"
+	minimal := cfg.Translation.IsMinimal() && (action == "selection" || action == "ocr")
 	task := a.entry.begin(minimal || action == "translateReplace")
 	task.action = action
 	task.capturing.Store(screenshotAction(action))
@@ -470,7 +470,7 @@ func (a *application) grabSelection(task *entryTask, grab func(context.Context) 
 	anchor := &bubble.Anchor{X: source.X + source.Width, Y: source.Y + source.Height}
 	shown := a.bubbles.ShowTask(cfg, "selection", text, anchor, status, task.Valid, nil)
 	if shown.Win != nil && text != "" && task.Valid() {
-		a.runTranslation(shown.Win, bubble.RunReq{ReqID: shown.ReqID, SessionID: shown.ReqID, Revision: 0, Source: "selection", Text: text})
+		a.runTranslation(shown.Win, bubble.RunReq{ReqID: shown.ReqID, SessionID: shown.ReqID, Revision: 0, Text: text})
 	}
 }
 

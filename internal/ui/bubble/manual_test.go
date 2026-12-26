@@ -42,7 +42,7 @@ func TestManualCardRunsInPlace(t *testing.T) {
 		t.Fatal("execution still offered during loading")
 	}
 	click("执行 智谱 · 润色")
-	if len(runs) != 2 || runs[0].Service != "openai" || runs[1].Service != "zhipu" || runs[0].Text != "  Example" || runs[0].Source != "selection" {
+	if len(runs) != 2 || runs[0].Service != "openai" || runs[1].Service != "zhipu" || runs[0].Text != "  Example" {
 		t.Fatalf("requests: %+v", runs)
 	}
 	v.applyMeta(RunMetaMsg{ReqID: runs[1].ReqID, Services: []string{"zhipu"}})

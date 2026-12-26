@@ -92,7 +92,9 @@ Set or clear individual global shortcuts in **Settings → Shortcuts**.
 | Translation History | `Ctrl + Alt + H` | `⌥ Option + H` | Toggle Translation History to search, copy, or retranslate with another service |
 | Screenshot | Unassigned | Unassigned | Capture a region or window to annotate, copy, save, or pin |
 | Pin | Unassigned | Unassigned | Pin the selected region during capture. Otherwise, pin the clipboard image |
-| Screen OCR | Unassigned | Unassigned | Select a region to extract text. Press `Enter` to copy and close the bubble or click **Copy Original** to keep it open |
+| Screen OCR | Unassigned | Unassigned | Extract text without automatic translation. Click **Copy Original** or press `Enter` to translate |
+
+In the Screen OCR editor, press `Ctrl/Cmd + C` to copy the selection or the full text if nothing is selected. Press `Ctrl/Cmd + Enter` to copy the full text and close the bubble.
 
 ### Screenshots and pins
 

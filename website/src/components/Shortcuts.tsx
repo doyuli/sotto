@@ -49,7 +49,7 @@ const shortcuts = [
   },
   {
     name: "截图识字",
-    description: "框选文字，按回车复制原文",
+    description: "提取文字，按回车翻译",
     windows: "未绑定",
     mac: "未绑定",
   },

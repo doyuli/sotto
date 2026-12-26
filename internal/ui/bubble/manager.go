@@ -198,16 +198,20 @@ func (b *bubble) dismissInput(visible bool) bool {
 // PhaseScreenshotRetry marks a capture failure that a new screenshot can resolve.
 const PhaseScreenshotRetry = "screenshot-retry"
 
-// TriggerOCRText displays recognized text for editing and copying.
+// TriggerOCRText opens recognized text as a draft without starting translation.
 const TriggerOCRText = "ocrText"
 
 // TaskStatus describes the banner for an entry or a completed capture.
 type TaskStatus struct {
 	Phase, Message     string
-	Focus              bool // Take the keyboard for an explicit screenshot submission.
 	KeepSourceFocus    bool // An external toolbar returns focus to the source app.
 	Replacement        *selection.Replacement
 	ReplacementContext context.Context
+}
+
+// Drafts need both window and editor focus so Enter works without a click.
+func focusComposerOnShow(trigger string) bool {
+	return trigger == "input" || trigger == TriggerOCRText
 }
 
 // Windows normally activates the result, while macOS only takes focus
@@ -247,7 +251,7 @@ func (m *Manager) ShowTask(cfg config.Settings, trigger, text string, anchor *An
 		b.present()
 		b.canShow = valid
 		b.workspace = platform.WorkspaceGeneration()
-		focus := trigger == "input" || status.Focus
+		focus := focusComposerOnShow(trigger)
 		b.showInactive = status.showInactive(runtime.GOOS, focus)
 		m.mu.Unlock()
 		// Reset geometry and native view state before presenting the reused window.

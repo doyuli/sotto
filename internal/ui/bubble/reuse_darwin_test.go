@@ -81,7 +81,7 @@ func TestMain(m *testing.M) {
 			}
 			waitForFrame(manager.ShowTask(cfg, "ocr", strings.Repeat("Previous result ", 40), nil, TaskStatus{}, nil, nil))
 			waitForFrame(manager.ShowTask(cfg, "ocr", "", nil, TaskStatus{Phase: "recognizing"}, nil, nil))
-			waitForFrame(manager.ShowTask(cfg, TriggerOCRText, "", nil, TaskStatus{Phase: "recognizing", Focus: true}, nil, nil))
+			waitForFrame(manager.ShowTask(cfg, TriggerOCRText, "", nil, TaskStatus{Phase: "recognizing"}, nil, nil))
 		}()
 	})
 	if err := mygo.App.Run(); err != nil {

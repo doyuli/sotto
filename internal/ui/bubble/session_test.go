@@ -9,15 +9,17 @@ import (
 	"sotto/internal/config"
 )
 
-func TestToolbarResultKeepsSourceFocus(t *testing.T) {
+func TestBubblePresentationFocus(t *testing.T) {
 	// Taking focus before SnipDo restores it can immediately hide the bubble.
 	for _, goos := range []string{"windows", "darwin"} {
 		toolbar := TaskStatus{KeepSourceFocus: true}
-		if !toolbar.showInactive(goos, false) {
+		if !toolbar.showInactive(goos, focusComposerOnShow("selection")) {
 			t.Errorf("%s: toolbar result would take focus", goos)
 		}
 		ordinary := TaskStatus{}
-		if ordinary.showInactive(goos, false) != (goos == "darwin") || ordinary.showInactive(goos, true) {
+		if ordinary.showInactive(goos, focusComposerOnShow("ocr")) != (goos == "darwin") ||
+			ordinary.showInactive(goos, focusComposerOnShow(TriggerOCRText)) ||
+			ordinary.showInactive(goos, focusComposerOnShow("input")) {
 			t.Errorf("%s: changed hotkey or input focus", goos)
 		}
 	}

@@ -698,129 +698,218 @@ func TestBubbleViewOCRPin(t *testing.T) {
 	}
 }
 
-func TestBubbleOCRTextCopiesAndClosesWithEnter(t *testing.T) {
-	// A fast recognition can finish before the first frame focuses the editor.
-	for _, early := range []bool{false, true} {
-		name := "progress shown"
-		if early {
-			name = "completed before first frame"
-		}
-		t.Run(name, func(t *testing.T) {
+func TestBubbleOCRTextWaitsForSubmission(t *testing.T) {
+	// A recognized draft must stay editable until submitted. Enter used to copy and close.
+	for _, tc := range []struct {
+		name               string
+		early, edit, click bool
+	}{
+		{name: "Enter"},
+		{name: "Enter after immediate recognition", early: true},
+		{name: "edit then Enter", edit: true},
+		{name: "copy then click", click: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			cfg := testBubbleConfig()
+			m := NewManager(nil, Actions{})
+			w := &mygo.Window{}
+			b := &bubble{win: w}
+			m.byID[1] = b
+			b.replaceContent(cfg, TriggerOCRText, "", "recognizing", "", nil)
+			b.present()
+			defer b.stopWork()
 			var runs []RunReq
-			var clipboardOnClose []string
-			var tt *ui.Tester
 			v := newBubbleView(1, cfg, bubbleViewActions{
-				run: func(req RunReq) { runs = append(runs, req) },
-				close: func(string, int64, int64) bool {
-					clipboardOnClose = append(clipboardOnClose, tt.Clipboard())
-					return true
+				run: func(req RunReq) {
+					if _, ok := m.StartRun(w, req); !ok {
+						t.Fatal("manager rejected manual OCR translation")
+					}
+					runs = append(runs, req)
 				},
+				close: func(string, int64, int64) bool { t.Fatal("submission closed the bubble"); return false },
 			})
-			state := BubbleState{
-				ID: 1, Generation: 1, SessionID: "ocr-text", ShowID: 1,
-				ReqID: "ocr-text", Revision: -1, Trigger: TriggerOCRText,
-				Phase: "recognizing", Settings: cfg,
-			}
-			v.applyState(state, true)
-			if early {
-				state.Phase, state.Text = "", "first"
-				v.applyState(state, false)
-			}
-			tt = ui.NewTester(v.render, 480, 420)
-			if !early {
-				tt.SetClipboard("previous")
+			v.applyState(m.state(b, cfg), focusComposerOnShow(b.trigger))
+			var tt *ui.Tester
+			if !tc.early {
+				tt = ui.NewTester(v.render, 480, 420)
 				tt.Key(0, ui.KeyEnter)
-				if got := tt.Clipboard(); got != "previous" || len(clipboardOnClose) != 0 {
-					t.Fatalf("Enter during recognition copied %q or closed the bubble: %v", got, clipboardOnClose)
-				}
-				state.Phase, state.Text = "", "first"
-				v.applyState(state, false)
+			}
+			if !m.CompleteCapture(cfg, Shown{Win: w, ReqID: b.sessionID}, "first", TaskStatus{}) {
+				t.Fatal("capture rejected")
+			}
+			v.applyState(m.state(b, cfg), false)
+			if tc.early {
+				tt = ui.NewTester(v.render, 480, 420)
+			} else {
 				tt.Frame()
 			}
-			if !tt.Focused("识别原文") {
-				t.Fatal("recognized source did not receive keyboard focus")
-			}
-			if _, found := tt.Find("目标语言"); found || tt.HasText("Google") {
-				t.Fatalf("recognition exposed translation controls: %v", tt.Texts())
+			if !tt.Focused("要翻译的原文") || tt.HasText("Google") || len(runs) != 0 {
+				t.Fatalf("expected focused draft, got %v, runs=%v", tt.Texts(), runs)
 			}
 			want := "first"
-			if !early {
+			if tc.edit {
 				tt.Key(0, ui.KeyEnd)
 				tt.Key(ui.Shift, ui.KeyEnter)
 				tt.Type("second")
-				want = "first\nsecond"
+				want += "\nsecond"
 			}
-			tt.Key(0, ui.KeyEnter)
-			if len(clipboardOnClose) != 1 || clipboardOnClose[0] != want {
-				t.Fatalf("clipboard when closing = %q, want one close with %q", clipboardOnClose, want)
+			if tc.click {
+				hoverComposerActions(t, tt)
+				if err := tt.Click("复制原文"); err != nil || tt.Clipboard() != want || len(runs) != 0 {
+					t.Fatalf("copy draft: err=%v, clipboard=%q, runs=%v", err, tt.Clipboard(), runs)
+				}
 			}
-			if len(runs) != 0 {
-				t.Fatalf("recognition started translation: %v", runs)
+			tt.SetClipboard("previous")
+			if tc.click {
+				if err := tt.Click("翻译"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				tt.Key(0, ui.KeyEnter)
+			}
+			if len(runs) != 1 || runs[0].Text != want || tt.Clipboard() != "previous" {
+				t.Fatalf("runs=%v, clipboard=%q", runs, tt.Clipboard())
+			}
+			v.applyResult(TranslationUpdateMsg{ReqID: runs[0].ReqID, Service: "google", Text: "第一"})
+			tt.Frame()
+			if !tt.HasText("第一") {
+				t.Fatalf("missing translation: %v", tt.Texts())
 			}
 		})
 	}
 }
 
-func TestBubbleOCRTextStaysOpenOnCopyFailureOrButton(t *testing.T) {
-	// Closing on a failed write would discard the text the user intended to copy.
+func TestBubbleOCRCopyShortcuts(t *testing.T) {
+	// Copy with just a caret used to do nothing. A selection still belongs to the editor.
 	cfg := testBubbleConfig()
-	var closed bool
-	var copied, retry string
-	copyErr := usermessage.Explain(errors.New("clipboard unavailable"), "请稍后重试")
+	var tt *ui.Tester
+	var closed []string
 	v := newBubbleView(1, cfg, bubbleViewActions{
-		close:    func(string, int64, int64) bool { closed = true; return true },
-		startOCR: func(trigger string) { retry = trigger },
-		copyText: func(text string) error {
-			if copyErr == nil {
-				copied = text
-			}
-			return copyErr
+		run: func(RunReq) { t.Fatal("copy submitted a translation") },
+		close: func(string, int64, int64) bool {
+			closed = append(closed, tt.Clipboard())
+			return true
 		},
 	})
-	v.applyState(BubbleState{
-		ID: 1, Generation: 1, SessionID: "ocr-text", ShowID: 1,
-		Revision: -1, Trigger: TriggerOCRText, Text: "recognized", Settings: cfg,
-	}, true)
-	tt := ui.NewTester(v.render, 480, 420)
-	tt.Key(0, ui.KeyEnter)
-	if closed || !tt.Focused("识别原文") || !tt.HasText("复制失败：请稍后重试") {
-		t.Fatalf("copy failure closed the bubble, lost focus, or hid the error: %v", tt.Texts())
+	v.applyState(BubbleState{SessionID: "draft", Trigger: TriggerOCRText, Text: "  原文", Settings: cfg}, true)
+	tt = ui.NewTester(v.render, 480, 420)
+	tt.Key(0, ui.KeyEnd)
+	tt.Key(ui.Shift, ui.KeyEnter)
+	tt.Type("新字")
+	const want = "  原文\n新字"
+	// macOS can deliver Cmd+C through the Edit menu.
+	checkCopy := func(expected string) {
+		t.Helper()
+		tt.SetClipboard("previous")
+		tt.Key(ui.Cmd, ui.KeyC)
+		if tt.Clipboard() != expected || len(closed) != 0 {
+			t.Fatalf("copy key: %q, closed=%v", tt.Clipboard(), closed)
+		}
+		tt.SetClipboard("previous")
+		tt.Command("copy")
+		if tt.Clipboard() != expected || len(closed) != 0 {
+			t.Fatalf("copy command: %q, closed=%v", tt.Clipboard(), closed)
+		}
 	}
-	copyErr = nil
-	if err := tt.Click("复制原文"); err != nil || closed || copied != "recognized" || !tt.HasText("已复制原文") {
-		t.Fatalf("copy button: closed=%t, copied=%q, error=%v, text=%v", closed, copied, err, tt.Texts())
-	}
-	if err := tt.Click("重新框选"); err != nil || retry != TriggerOCRText {
-		t.Fatalf("retry = %q, error = %v", retry, err)
+	checkCopy(want)
+	tt.Key(ui.Shift, ui.KeyLeft)
+	checkCopy("字")
+	tt.Key(ui.Cmd, ui.KeyEnter)
+	tt.Frame()
+	if len(closed) != 1 || closed[0] != want {
+		t.Fatalf("clipboard at close: %q", closed)
 	}
 }
 
-func TestBubbleOCRTextManualCorrectionAfterEmptyCapture(t *testing.T) {
-	// A failed capture used to keep showing its error after the user supplied usable text.
+func TestBubbleOCRCopyAndCloseFailure(t *testing.T) {
+	// Closing before a successful clipboard write would discard the corrected draft.
 	cfg := testBubbleConfig()
-	closed := false
+	var closed, writes int
 	v := newBubbleView(1, cfg, bubbleViewActions{
-		close: func(string, int64, int64) bool { closed = true; return true },
+		copyText: func(string) error {
+			writes++
+			return usermessage.Explain(errors.New("clipboard unavailable"), "请稍后重试")
+		},
+		close: func(string, int64, int64) bool { closed++; return true },
 	})
-	const message = "未识别到文字，请框选包含文字的区域"
-	v.applyState(BubbleState{
-		Generation: 1, SessionID: "empty-capture", ShowID: 1, Revision: -1,
-		Trigger: TriggerOCRText, Phase: PhaseScreenshotRetry, Message: message, Settings: cfg,
-	}, true)
+	v.applyState(BubbleState{SessionID: "draft", Trigger: TriggerOCRText, Text: "原文", Settings: cfg}, true)
 	tt := ui.NewTester(v.render, 480, 420)
-	tt.SetClipboard("previous")
-	tt.Key(0, ui.KeyEnter)
-	if closed || tt.Clipboard() != "previous" || !tt.HasText(message) {
-		t.Fatal("empty result changed the clipboard, closed, or lost its recovery message")
+	tt.Key(ui.Cmd, ui.KeyEnter)
+	if writes != 1 || closed != 0 || !tt.Focused("要翻译的原文") || !tt.HasText("复制失败：请稍后重试") {
+		t.Fatalf("writes=%d closed=%d texts=%v", writes, closed, tt.Texts())
 	}
-	tt.Type("corrected")
-	if tt.HasText(message) || !tt.HasText("按 Enter 复制并关闭") {
-		t.Fatalf("manual correction kept the capture error: %v", tt.Texts())
+}
+
+func TestBubbleOCRCopyShortcutScope(t *testing.T) {
+	// Incomplete input and other entry points must not overwrite the clipboard.
+	cfg := testBubbleConfig()
+	for _, tc := range []struct {
+		name, trigger, text, phase string
+		composing                  bool
+	}{
+		{name: "recognizing", trigger: TriggerOCRText, phase: "recognizing"},
+		{name: "blank", trigger: TriggerOCRText, text: "  "},
+		{name: "composing", trigger: TriggerOCRText, text: "草稿", composing: true},
+		{name: "translation", trigger: "ocr", text: "hello"},
+		{name: "panel", trigger: "input", text: "hello"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := newBubbleView(1, cfg, bubbleViewActions{
+				close: func(string, int64, int64) bool { t.Fatal("unexpected close"); return false },
+				run:   func(RunReq) { t.Fatal("unexpected translation") },
+			})
+			v.applyState(BubbleState{SessionID: "scope", Trigger: tc.trigger, Text: tc.text, Phase: tc.phase, Settings: cfg}, true)
+			tt := ui.NewTester(v.render, 480, 420)
+			tt.SetClipboard("previous")
+			for _, key := range []ui.Key{ui.KeyC, ui.KeyEnter} {
+				if tc.composing {
+					tt.Compose("han", 3)
+				}
+				tt.Key(ui.Cmd, key)
+				if tt.Clipboard() != "previous" {
+					t.Fatalf("key=%v, clipboard=%q", key, tt.Clipboard())
+				}
+			}
+		})
 	}
-	tt.Key(0, ui.KeyEnter)
-	if !closed || tt.Clipboard() != "corrected" {
-		t.Fatalf("close = %t, clipboard = %q", closed, tt.Clipboard())
+}
+
+func TestBubbleScreenshotManualCorrectionAfterEmptyCapture(t *testing.T) {
+	// A failed capture used to keep showing its error after the user supplied usable text.
+	for _, trigger := range []string{"ocr", TriggerOCRText} {
+		t.Run(trigger, func(t *testing.T) {
+			cfg := testBubbleConfig()
+			var runs []RunReq
+			var retry string
+			v := newBubbleView(1, cfg, bubbleViewActions{
+				run:      func(req RunReq) { runs = append(runs, req) },
+				startOCR: func(action string) { retry = action },
+			})
+			const message = "未识别到文字，请框选包含文字的区域"
+			v.applyState(BubbleState{
+				Generation: 1, SessionID: "empty-capture", ShowID: 1, Revision: -1,
+				Trigger: trigger, Phase: PhaseScreenshotRetry, Message: message, Settings: cfg,
+			}, false)
+			tt := ui.NewTester(v.render, 480, 420)
+			if err := tt.Click("要翻译的原文"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Key(0, ui.KeyEnter)
+			if len(runs) != 0 || !tt.HasText(message) {
+				t.Fatal("empty submission lost its recovery message or started translation")
+			}
+			tt.Type("corrected")
+			if tt.HasText(message) {
+				t.Fatalf("manual correction kept the capture error: %v", tt.Texts())
+			}
+			tt.Key(0, ui.KeyEnter)
+			if len(runs) != 1 || runs[0].Text != "corrected" {
+				t.Fatalf("runs=%v", runs)
+			}
+			if err := tt.Click("重新框选"); err != nil || retry != trigger {
+				t.Fatalf("retry = %q, error = %v", retry, err)
+			}
+		})
 	}
 }
 

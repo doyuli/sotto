@@ -144,7 +144,7 @@ func TestNewEntryDismissesAutoHidingMinimalResults(t *testing.T) {
 					t.Fatal("minimal job rejected")
 				}
 				next := a.beginEntry(action)
-				if action == "ocrText" && (next.minimal || screenshotTrigger(next) != bubble.TriggerOCRText) {
+				if action == "ocrText" && (next.minimal || next.action != bubble.TriggerOCRText) {
 					t.Fatal("screenshot recognition did not keep its own mode")
 				}
 				if canceled := ctx.Err() != nil; canceled != autoHide {

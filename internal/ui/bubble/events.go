@@ -76,7 +76,6 @@ type RunReq struct {
 	SessionID  string `json:"sessionID"`
 	Revision   int64  `json:"revision"`
 	Service    string `json:"service"`
-	Source     string `json:"source"` // "input" | "selection" | "ocr"
 	Text       string `json:"text"`
 	SourceLang string `json:"sourceLang"` // "" or "auto" detects
 	TargetLang string `json:"targetLang"` // "" uses the default

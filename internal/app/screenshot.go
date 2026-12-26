@@ -16,13 +16,6 @@ import (
 	"sotto/internal/ui/snip"
 )
 
-func screenshotTrigger(task snip.Task) string {
-	if entry, ok := task.(*entryTask); ok && entry.action == bubble.TriggerOCRText {
-		return bubble.TriggerOCRText
-	}
-	return "ocr"
-}
-
 func finishCapture(task snip.Task) *entryTask {
 	entry, _ := task.(*entryTask)
 	if entry != nil {
@@ -33,17 +26,20 @@ func finishCapture(task snip.Task) *entryTask {
 
 func (a *application) showScreenshotFailure(task snip.Task, status bubble.TaskStatus) {
 	entry := finishCapture(task)
-	if entry != nil && entry.action == "screenshot" {
+	if entry == nil {
+		return
+	}
+	if entry.action == "screenshot" {
 		if entry.Valid() {
 			a.imageStatus(status.Message)
 		}
 		return
 	}
-	if entry != nil && entry.minimal {
+	if entry.minimal {
 		a.showMinimalEntryError(entry, entry.source(), status.Message)
 		return
 	}
-	a.bubbles.ShowTask(a.settings(), screenshotTrigger(task), "", nil, status, task.Valid, task.Cancel)
+	a.bubbles.ShowTask(a.settings(), entry.action, "", nil, status, entry.Valid, entry.Cancel)
 }
 
 func (a *application) snipFailed(task snip.Task, err error) {
@@ -63,21 +59,24 @@ func snapshotFailureStatus(err error) bubble.TaskStatus {
 
 // snipDone dispatches the selected output after the overlays close.
 func (a *application) snipDone(shot *snip.Capture) {
-	task := shot.Task
-	entry := finishCapture(task)
-	trigger := screenshotTrigger(task)
+	entry := finishCapture(shot.Task)
+	if entry == nil {
+		shot.OCR.Cancel()
+		return
+	}
+	trigger := entry.action
 	if shot.Action != "" {
 		if shot.Action != "ocr" && shot.Action != bubble.TriggerOCRText {
 			a.finishImage(shot)
 			return
 		}
-		if entry == nil || !entry.Valid() {
+		if !entry.Valid() {
 			return
 		}
 		trigger = shot.Action
 		shot.OCR = a.screenshotEngine(entry.ocr)
 	}
-	if entry != nil && entry.minimal {
+	if entry.minimal {
 		ctx, ok := a.beginMinimalJob(entry)
 		if !ok {
 			shot.OCR.Cancel()
@@ -89,11 +88,11 @@ func (a *application) snipDone(shot *snip.Capture) {
 		return
 	}
 	anchor := &bubble.Anchor{X: shot.Region.X, Y: shot.Region.Y + shot.Region.Height}
-	translateText := trigger != bubble.TriggerOCRText
+	autoTranslate := trigger == "ocr"
 	go func() {
 		defer shot.OCR.Cancel()
 		img, err := shot.Grab()
-		if !task.Valid() {
+		if !entry.Valid() {
 			return
 		}
 		status := bubble.TaskStatus{Phase: "recognizing"}
@@ -101,25 +100,24 @@ func (a *application) snipDone(shot *snip.Capture) {
 			status = bubble.TaskStatus{Phase: bubble.PhaseScreenshotRetry, Message: capture.UserMessage(err)}
 			log.Printf("capture: %v", err)
 		}
-		status.Focus = !translateText
-		shown := a.bubbles.ShowTask(a.settings(), trigger, "", anchor, status, task.Valid, task.Cancel)
-		if shown.Win == nil || err != nil || !task.Valid() {
+		shown := a.bubbles.ShowTask(a.settings(), trigger, "", anchor, status, entry.Valid, entry.Cancel)
+		if shown.Win == nil || err != nil || !entry.Valid() {
 			return
 		}
-		text, status := recognizeScreenshot(task.Context(), img, shot.OCR, translateText)
-		if !task.Valid() {
+		text, status := recognizeScreenshot(entry.Context(), img, shot.OCR, autoTranslate)
+		if !entry.Valid() {
 			return
 		}
 		if !a.bubbles.CompleteCapture(a.settings(), shown, text, status) {
 			return
 		}
-		if translateText && text != "" && task.Valid() {
-			a.runTranslation(shown.Win, bubble.RunReq{ReqID: shown.ReqID, SessionID: shown.ReqID, Revision: 0, Source: "ocr", Text: text})
+		if autoTranslate && text != "" && entry.Valid() {
+			a.runTranslation(shown.Win, bubble.RunReq{ReqID: shown.ReqID, SessionID: shown.ReqID, Revision: 0, Text: text})
 		}
 	}()
 }
 
-func recognizeScreenshot(ctx context.Context, img image.Image, engine *ocr.Screenshot, translateText bool) (string, bubble.TaskStatus) {
+func recognizeScreenshot(ctx context.Context, img image.Image, engine *ocr.Screenshot, autoTranslate bool) (string, bubble.TaskStatus) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	result, err := engine.Recognize(ctx, img)
@@ -137,7 +135,8 @@ func recognizeScreenshot(ctx context.Context, img image.Image, engine *ocr.Scree
 	if strings.TrimSpace(result.Text) == "" {
 		return "", bubble.TaskStatus{Phase: bubble.PhaseScreenshotRetry, Message: "未识别到文字，请框选包含文字的区域"}
 	}
-	if translateText && translate.ValidateInput(result.Text) != nil {
+	// Drafts keep all recognized text for copying. Submission validates the edited text.
+	if autoTranslate && translate.ValidateInput(result.Text) != nil {
 		return "", bubble.TaskStatus{Phase: bubble.PhaseScreenshotRetry, Message: "识别文字过长，请缩小框选范围后重试"}
 	}
 	return result.Text, bubble.TaskStatus{}
