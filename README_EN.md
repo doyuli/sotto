@@ -82,7 +82,7 @@ Sotto replaces `{{source}}` with the source language (`auto` for automatic detec
 
 Import a local `.sottoplugin` or compatible `.bobplugin` in **Settings → 插件**, review network access, then configure the service in **翻译服务** or **文字识别**. Only install code you trust. Plugins can read the text, cropped image and credentials supplied to them. Backups include service settings and exclude code and local permissions.
 
-See the [plugin guide in Chinese](docs/plugins.md) and [translation and OCR examples](examples/plugins).
+The [plugin guide](docs/plugins.md) (in Chinese) covers installation, network permissions and [Bob plugin compatibility](docs/plugins.md#bob-兼容范围).
 
 ## Shortcuts & Usage
 
@@ -156,7 +156,9 @@ Download the package for your platform from [GitHub Releases](https://github.com
 
 ## Development & Building
 
-To add a translator or online OCR service, see the [provider guide](docs/services.md) for configuration, credentials, registration and tests.
+You can add a translation or OCR service in JavaScript without building Sotto. Follow the [plugin development guide](docs/plugins.md#开发第一个插件) (in Chinese) to package an offline plugin, or adapt the [streaming translation](examples/plugins/translate) and [OCR](examples/plugins/ocr) examples.
+
+To add a built-in service, see the [provider guide](docs/services.md) for configuration, credentials, registration and tests.
 
 Requires [Go](https://go.dev/) >= 1.27.3 and [Bun](https://bun.sh/):
 

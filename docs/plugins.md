@@ -1,40 +1,55 @@
-# Sotto 插件
+# Sotto 插件安装与开发指南
+
+插件可以为 Sotto 添加文本翻译、截图文字识别（OCR）或两种服务。Sotto 内置 MoeJS，运行插件无需安装 Node.js、Bun 或 npm，开发 JavaScript 插件也无需编译 Sotto。
+
+- **使用插件** · [安装与管理](#安装与管理) · [网络权限](#网络权限) · [Bob 兼容范围](#bob-兼容范围)
+- **编写插件** · [开发第一个插件](#开发第一个插件) · [接入在线服务](#接入在线服务) · [API 版本 1](#api-版本-1) · [测试与排错](#测试与排错)
+- **查接口** · [清单与配置](#清单与配置) · [翻译](#翻译) · [识别](#识别) · [HTTP 与流式请求](#http-与流式请求) · [运行限制](#运行限制)
 
 ## 安装与管理
 
-1. 打开「设置 → 插件 → 导入插件」，选择本地 `.sottoplugin` 或 `.bobplugin`。插件运行在 Sotto 内置的 MoeJS 中，无需安装 Node.js、Bun 或 npm。
-2. 核对来源、标识、能力和允许访问的地址。只安装你信任的代码。插件能读取当前服务的密钥以及本次提交的原文或截图，并能将它们发送到授权地址。
-3. 在「翻译服务」中配置并启用翻译，在「文字识别」中配置并选中识别服务。两者独立，安装后默认都不会自动运行。使用各页的添加入口可创建更多实例，密钥、模型、服务名称分别保存。
-4. 翻译测试使用保存后的连接。识别测试使用内置样图，可以在保存前测试。翻译测试最多等待 12 秒，识别测试最多等待 20 秒，都可以点击「取消测试」。在线测试可能产生费用。
+**只安装和更新来自可信来源的插件。** 插件可以读取交给它的原文或选区图片、当前服务的配置和凭证，并将这些内容发送到获准访问的地址。文件指纹用于核对内容，无法证明作者身份。
 
-在插件页重新导入同一来源格式、同一标识的文件即可更新。更新时会预填现有联网权限，新版需要访问的其他地址会在首次使用时询问。确认更新后，新版插件可以使用原有凭证。实例与顺序保持不变，已删除字段的凭证会被清除。如果新版本不再提供某项能力，对应服务暂停使用，保留原配置和凭证，待重新导入支持该能力的版本时关联。指纹只表示文件内容相同，无法证明作者身份。更新后配置仍有效的识别服务会保持选中。移除服务只删除该实例，卸载插件会移除对应的全部实例及凭证。
+1. 打开「设置 → 插件 → 导入插件」，选择本地 `.sottoplugin` 或[兼容的 `.bobplugin`](#bob-兼容范围) 文件。
+2. 核对插件标识、能力和建议访问的地址。想等到实际联网时再决定，可以关闭「允许访问以下地址」。
+3. 安装后，每种能力各有一个服务，默认都不会自动运行。在「翻译服务」中配置并启用翻译，在「文字识别」中配置并选中识别服务。需要使用不同的模型或账号时，可在对应页面添加更多实例，各自保存服务名称、配置和凭证。
+4. 翻译请先保存配置，再点「测试连接」。识别可在保存前点「测试识别」。测试可取消，调用在线接口可能产生费用。详见[测试的实际行为](#测试与排错)。
 
-普通备份包含服务配置，选中「包含服务凭证」后通过加密备份迁移密钥。代码和本机网络授权都不随备份迁移。请单独保留原始插件包。目标设备缺少匹配插件时，服务配置暂时保留，翻译跳过此服务，识别回退到本机。重新导入并确认关联即可继续使用。声明了联网地址的识别插件，如果本机未授权任何地址，恢复备份时会回退到本机识别。
+### 更新、卸载与迁移
+
+- **更新** · 重新导入相同格式、相同 `id` 的包，核对后点击「更新并关联」。更新时预填现有联网权限，新地址首次访问时会询问。新版会沿用已有实例、顺序和仍适用的凭证，已删除字段的凭证会被清除。配置仍有效的识别服务保持选中。
+- **能力变更** · 如果新版移除了某项能力，对应服务暂停使用，原配置和凭证保留。重新导入支持该能力的版本后可再次关联。
+- **移除** · 移除一个服务只删除该实例。在插件的「详情与权限」中卸载插件会删除它的全部实例及凭证。
+- **迁移** · 普通备份包含服务配置，勾选「包含服务凭证」后可通过加密备份迁移密钥。插件包和本机网络授权不随备份迁移，请另存原包。目标设备缺少匹配插件时会保留配置，翻译跳过该服务，识别回退到本机。到「插件 → 待恢复」重新导入并确认关联，检查权限与启用状态。如果识别插件声明了联网地址，但本机没有授权任何地址，恢复备份时也会回退到本机识别。
 
 ## 网络权限
 
-同一插件的所有服务共用联网权限。打开「插件 → 详情与权限」可添加或移除地址，多个地址建议用逗号加空格分隔。可以粘贴完整网址，保存时只保留协议、主机和端口。删除地址会中止该插件正在执行的任务，调整地址顺序不会中断任务。
+同一插件的所有服务共用联网权限，最多允许 32 个地址。到「设置 → 插件 → 详情与权限」可添加或移除地址，多个地址可用逗号加空格分隔。这里可以粘贴完整网址，保存时只保留协议、主机和端口。删除地址会中止该插件正在执行的任务，调整地址顺序不会中断任务。
 
-未预先授权的地址会在首次访问时询问。弹窗只显示目标地址的协议、主机和端口，不显示路径或查询参数。来自同一插件、等待访问同一地址的请求共用一次选择。
+首次访问未授权的地址时，弹窗会显示目标的协议、主机和端口，隐藏路径和查询参数。同一插件同时等待访问同一地址的请求共用一次选择。
 
-- **允许一次**，继续当前调用，包括后续访问同一地址的轮询。
-- **始终允许**，将地址保存到本机的插件权限中，继续当前调用。
-- **拒绝**，阻止请求，本次运行期间同一插件再次访问此地址时不再询问。需要放行时可手动添加地址。
-
-保存插件的模型、提示词、超时时间或 API 地址后，保留已保存的凭证和启用状态。对于能识别的地址字段（如 `apiUrl`、`apiBaseUrl`、`endpoint`），手动更改并保存后自动允许访问新地址，原地址仍可在权限页移除。保存前点击「测试识别」会用已有凭证访问修改后的地址，仅本次测试有效。恢复备份不会增加联网权限。
-
-| 允许访问的地址 | 可请求的目标 |
+| 选择 | 生效范围 |
 | --- | --- |
-| `api.example.com` | `https://api.example.com` 下的路径，不包含子域名 |
-| `https://api.example.com:8443` | 仅该端口 |
+| 允许一次 | 当前调用，包括后续访问该地址的轮询。长文的下一分块属于新调用 |
+| 始终允许 | 保存到本机，该插件的所有服务均可继续访问此地址 |
+| 拒绝 | 拦截请求，本次运行期间同一插件再次访问该地址时不再询问。需要放行时可手动添加地址 |
+
+| 授权地址 | 允许的目标 |
+| --- | --- |
+| `api.example.com` | `https://api.example.com` 下的所有路径，不含子域名 |
+| `https://api.example.com:8443` | 仅该协议、主机和端口 |
 | `http://localhost:1188` | 仅解析到回环地址的本机服务 |
-| `http://192.168.1.20:8080` | 明确授权的内网 IP 和端口 |
+| `http://192.168.1.20:8080` | 指定的内网 IP 和端口 |
 
-协议、主机和端口必须匹配，HTTPS 的 443 端口和 HTTP 的 80 端口可以省略。不支持通配符。远程请求仅支持 HTTPS。域名不能解析到内网或回环地址，内网服务请填写 IP。HTTP 无传输加密，仅在可信网络使用。宿主直接连接，拒绝重定向。如果识别结果需要从另一个地址下载，首次访问该地址时也会询问。请勿把密钥放在 URL、普通字段、脚本或默认值中。
+HTTPS 的 443 端口和 HTTP 的 80 端口可以省略。不支持通配符。公网仅支持 HTTPS，内网服务请填写 IP，普通域名解析到内网或回环地址时无法连接。HTTP 没有传输加密，仅在可信网络使用。Sotto 直接连接并拒绝重定向。如果识别结果需要从另一个地址下载，访问该地址也需要授权。
 
-## 从两个文件开始
+**更改接口地址前请核对目标。** 手动更改并保存可识别的地址字段后，Sotto 会允许该插件访问新地址，原地址仍可在权限页移除。已有凭证和启用状态会保留。保存前点击「测试识别」也可能使用已有凭证访问修改后的地址，此时新增的授权仅对本次测试有效。恢复备份不会增加联网权限。
 
-把以下两个文件放在同一目录中。这个离线示例只翻译一个词，可用来验证安装和调用流程。
+## 开发第一个插件
+
+这个离线插件只翻译一句问候语，适合先验证打包、导入、语言选择和结果显示。新建空目录，将下面两个文件按 UTF-8 保存到该目录。
+
+### 1. 声明能力
 
 `manifest.json`
 
@@ -48,56 +63,177 @@
 }
 ```
 
+### 2. 实现入口
+
 `index.js`
 
 ```js
-export async function translate({ text, to }) {
-  if (to === "zh-HANS" && /^hello[! ]*$/i.test(text)) return "你好"
+export function languages() {
+  return ["en", "zh-HANS"]
+}
+
+export function translate({ text, to }) {
+  if (to === "zh-HANS" && /^hello world[! ]*$/i.test(text.trim())) {
+    return "你好，世界！"
+  }
   return text
 }
 ```
 
-在文件所在目录运行 `zip hello.sottoplugin manifest.json index.js`，也可选中文件压缩为 ZIP，再修改扩展名。打开压缩包应直接看到两个文件。避免把外层目录一起打包。
+`capabilities` 中的每项能力都需要一个同名的具名导出。这个示例对其他输入原样返回，方便确认插件实际收到的文字。
 
-### 可运行的在线示例
+### 3. 打包
 
-[翻译示例](../examples/plugins/translate) 支持普通请求和 SSE，[OCR 示例](../examples/plugins/ocr) 演示静态模块和视觉输入。两者使用 Chat Completions 请求格式。可按需调整接口地址、授权域名、模型和 API Key，识别模型须支持图片。示例默认连接 OpenAI，修改接口地址后保存即可使用其他兼容服务。
+在这两个文件所在的目录运行命令。`.sottoplugin` 是改了扩展名的 ZIP，打开后应直接看到 `manifest.json` 和 `index.js`，不要把外层目录一起压进去。
 
-在仓库根目录执行以下命令，Windows 也可使用系统 ZIP 工具。
+macOS
+
+```sh
+zip hello.sottoplugin manifest.json index.js
+```
+
+Windows PowerShell
+
+```powershell
+Compress-Archive -Path manifest.json,index.js -DestinationPath hello.zip -Force
+Move-Item -Path hello.zip -Destination hello.sottoplugin -Force
+```
+
+### 4. 确认结果
+
+1. 导入 `hello.sottoplugin`，到「设置 → 翻译服务」找到「问候语」，点击「测试连接」。示例没有导出 `validate`，测试会调用 `translate`。
+2. 启用「问候语」，打开完整翻译气泡，选择英语到中文（简体），输入 `Hello world` 并回车。「问候语」卡片应显示 `你好，世界！`。如果关闭了自动执行，点击卡片上的「执行」。
+3. 修改返回值，重新打包并导入，确认更新后再次翻译。Sotto 使用导入时的副本，直接修改工作目录中的脚本不会生效。
+
+## 接入在线服务
+
+如果接口兼容 Chat Completions，可以直接从仓库里的两个完整示例开始。示例默认请求 OpenAI，测试前请确认地址、模型、密钥和费用。
+
+| 目标 | 从哪里改起 | 如何验证 |
+| --- | --- | --- |
+| [翻译](../examples/plugins/translate) | [配置](../examples/plugins/translate/manifest.json)里的 `endpoint`、`model` 和 `stream`，[入口](../examples/plugins/translate/index.js)里的提示词和响应解析 | 先关闭「流式输出」验证整段译文，再打开开关，观察同一句话是否逐步显示且没有重复 |
+| [OCR](../examples/plugins/ocr) | 选择支持图片的模型，[入口](../examples/plugins/ocr/index.js)调用[图片模块](../examples/plugins/ocr/lib/image.js)组装图片与识别指令 | 先用「测试识别」发送内置样图，再选中服务，框选两行文字检查换行与顺序 |
+
+在仓库根目录打包，输出文件在 `examples/plugins/` 下。Windows 也可按上面的 PowerShell 步骤分别打包，OCR 的 `-Path` 要包含 `manifest.json,index.js,lib`。
 
 ```sh
 (cd examples/plugins/translate && zip ../translate.sottoplugin manifest.json index.js)
 (cd examples/plugins/ocr && zip -r ../ocr.sottoplugin manifest.json index.js lib/)
 ```
 
+### 适配自己的接口
+
+假设你有一个本机翻译服务，接受 `POST /translate`，请求体为 `{"text":"Hello","from":"auto","to":"zh-HANS"}`，成功时返回 `{"translation":"你好"}`。下面两个文件展示如何把插件设置、请求与结果接起来。地址和协议仅作示例，需要换成你的服务。
+
+`manifest.json` 中，`permissions.network` 填授权地址，`endpoint` 填带路径的请求网址。分发前换成自己的稳定 `id`，避免与其他插件互相覆盖。
+
+```json
+{
+  "id": "example.local.translate",
+  "name": "本机翻译",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "capabilities": ["translate"],
+  "permissions": { "network": ["http://localhost:8080"] },
+  "settings": {
+    "endpoint": {
+      "type": "text",
+      "label": "接口地址",
+      "default": "http://localhost:8080/translate",
+      "required": true
+    },
+    "apiKey": {
+      "type": "secret",
+      "label": "API Key",
+      "placeholder": "本机免认证服务可留空"
+    }
+  }
+}
+```
+
+`index.js` 只读取当前实例的配置。按实际协议调整请求字段、鉴权头和响应路径。服务返回错误时抛出异常，避免把错误页当成译文。
+
+```js
+export async function translate({ text, from, to }, ctx) {
+  const { endpoint, apiKey } = ctx.settings
+  const response = await ctx.http.post(endpoint, {
+    headers: apiKey ? { Authorization: "Bearer " + apiKey } : {},
+    json: { text, from, to },
+    timeout: 10
+  })
+  if (response.status !== 200) throw Error()
+  const result = response.data?.translation
+  if (typeof result !== "string" || !result.trim()) throw Error()
+  return result
+}
+```
+
 ## API 版本 1
 
-| manifest 字段 | 含义 |
-| --- | --- |
-| `id` | 必填，使用稳定的反向域名标识，最长 128 个字符，字母或数字开头，可包含点、短横线、下划线 |
-| `name`、`version` | 必填，显示名称和插件版本，建议使用三段版本号 |
-| `apiVersion` | 必填，数字 1 |
-| `capabilities` | 必填，数组，支持 `translate`、`ocr` 或两者，须导出同名函数 |
-| `minSottoVersion` | 可选，最低应用版本，比较三段数字，无法确定版本的开发构建跳过比较 |
-| `author`、`description` | 可选，展示给安装者 |
-| `permissions.network` | 可选，安装时建议授权的地址数组，用户可修改 |
-| `settings` | 可选，当前服务的字段对象 |
+### 清单与配置
 
-字段按键名排序，凭证单独排列。键以英文字母开头，最长 64 个字符，可包含数字、点、短横线和下划线。每个字段填写 `type`、`label`，可补充 `required`、`placeholder`、`description` 和 `default`。普通文本用 `text`，多行用 `multiline`，开关用 `boolean`，下拉框用 `select` 和 `options: [{ "label": "默认", "value": "standard" }]`。开关默认值为布尔值，其他值为字符串。密钥用 `secret`，禁止设置非空默认值，保存到系统钥匙串。
+| `manifest.json` 字段 | 必填 | 约束和用途 |
+| --- | --- | --- |
+| `id` | 是 | 稳定的插件标识，建议使用反向域名。以英文字母或数字开头，只含英文字母、数字、点、短横线和下划线，最长 128 个字符 |
+| `name` | 是 | 非空显示名称，UTF-8 编码不超过 160 字节 |
+| `version` | 是 | 插件版本字符串，字符规则同 `id`，建议使用 `1.0.0` 这样的三段版本号 |
+| `apiVersion` | 是 | 数字 `1` |
+| `capabilities` | 是 | 数组，可选 `"translate"`、`"ocr"` 或两者，不能重复。每项都须在 `index.js` 中具名导出 |
+| `minSottoVersion` | 否 | 最低应用版本，比较三段数字。无法确定当前版本的开发构建跳过比较 |
+| `author`、`description` | 否 | 展示给安装者的作者和说明 |
+| `permissions.network` | 否 | 最多 32 项，每项一个[授权地址](#网络权限)，不含接口路径、查询参数或片段。安装时可拒绝，未列出的地址在首次访问时仍会询问 |
+| `settings` | 否 | 最多 64 个字段，按键名排序，凭证单独排列。双能力插件共用字段定义，两个服务的值各自保存 |
 
-只从 `index.js` 开始加载。支持 `import { helper } from "./lib/helper.js"`、包内 `../` 和再导出，须写明 .js 扩展名。无动态导入、原生 CommonJS、远程模块、Node.js、文件、进程、屏幕和剪贴板接口。禁用动态代码。每次调用拥有独立运行时，跨分块或实例共享的只有已编译代码。
+字段键以英文字母开头，最长 64 个字符，其余字符可用英文字母、数字、点、短横线和下划线，不能用 `constructor` 和 `prototype`。每个字段须填写 `type` 和 `label`，可补充 `required`、`placeholder`、`description` 和 `default`。通过 `ctx.settings` 按键读取，含点或短横线的键使用方括号，例如 `ctx.settings["model.name"]`。
 
-可选导出 `validate(ctx)`，返回 false 或抛出异常表示测试失败。没有此函数时，测试连接会发送内置样例。可选导出 `languages()`，返回支持的语言代码数组，自动检测源语言时仅检查目标语言。
+| `type` | JavaScript 值 | 默认值与选项 |
+| --- | --- | --- |
+| `text` | 字符串 | 单行文本，默认 `""` |
+| `multiline` | 字符串 | 多行文本，例如提示词，默认 `""` |
+| `boolean` | 布尔值 | 默认 `false`，不要写成字符串 `"false"` |
+| `select` | 字符串 | 提供 1 至 200 个选项，例如 `"options": [{"label":"标准","value":"standard"}]`，读到的是 `value`。默认选中第一项，指定的默认值须在选项中 |
+| `secret` | 字符串 | 通过系统凭据管理器或钥匙串保存，禁止设置非空默认值。未填写的可选凭证为 `""` |
+
+- 将必填字段标为 `"required": true`。密钥请显式使用 `secret`。Sotto 会将键名或标签匹配到常见密钥名称的文本字段转为凭证并清空默认值。普通字段会进入设置备份，请勿将凭证写进脚本、网址、提示词或默认值。
+- `text` 类型的 `url`、`apiUrl`、`baseUrl`、`apiBaseUrl`、`endpoint` 和 `apiEndpoint` 会被识别为接口地址，匹配时忽略大小写、短横线和下划线。手动更改并保存这些字段会影响[网络权限](#网络权限)。
+- 更新时尽量保持键名和类型稳定。重命名密钥相当于删除旧字段再新增字段，用户需要重新填写。修改下拉选项时请保留仍需兼容的 `value`。
+
+### 模块与调用
+
+Sotto 从根目录 `index.js` 加载静态 ES 模块，支持相对导入和再导出，例如 `import { imageMessage } from "./lib/image.js"`。路径可以包含 `../`，但不能离开包目录，须写明 `.js` 扩展名并匹配文件名大小写。
+
+每次调用使用独立的 JavaScript 运行时。模块变量不会跨实例或分块保留，需要的异步操作应在入口返回前 `await` 完成。入口结束或任务取消时，宿主会停止未完成的请求和脚本。`ctx.signal.aborted` 可读取取消状态。
+
+原生 Sotto 插件不支持动态导入、CommonJS、远程模块、动态代码执行或 Node.js API，也不提供文件、进程、屏幕或剪贴板接口。网络请求使用 [`ctx.http`](#http-与流式请求)。脚本与应用共享进程，资源限制不提供操作系统级隔离。
 
 ### 翻译
 
-`translate({ text, from, to, detectedFrom, detectedTo }, ctx)` 可直接返回字符串，或返回 `{ text, detectedLang }`。语言使用 [Sotto 代码](../internal/languages/languages.go)，例如 `zh-HANS`、`en`。自动源语言为 `auto`，能通过文字系统判断时提供 `detectedFrom`，否则保留 `auto`。目标已由宿主解析。长文本按现有规则分块，每次只提供当前块。
+`translate(input, ctx)` 可同步返回或返回 Promise。`input` 包含以下字段。
 
-流式服务调用 `ctx.emit(delta)` 提交**新增文字**，宿主合并为累计译文。正常结束可省略返回值，显式返回值会作为最终全文。失败时抛出异常，已发布的部分译文保留为未完成状态。
+| 字段 | 含义 |
+| --- | --- |
+| `text` | 当前原文。长文本由宿主依次分块调用，插件只处理这一块 |
+| `from` | 用户指定的源语言，自动检测时为 `"auto"` |
+| `to` | 宿主已解析的目标语言 |
+| `detectedFrom` | 指定源语言时等于 `from`，自动时提供按文字系统推测的语言，无法判断时仍为 `"auto"` |
+| `detectedTo` | 与 `to` 相同 |
+
+语言使用 [Sotto 语言代码](../internal/languages/languages.go)，例如简体中文为 `zh-HANS`，英文为 `en`。如果上游要求 `zh-CN`，请在构造请求时转换，返回时映射回 Sotto 代码。
+
+- **完整译文** · 返回非空字符串或 `{ text: "你好", detectedLang: "en" }`。`detectedLang` 是服务检测到的源语言，无法确定时可以省略，未知代码会被忽略。
+- **限制语种** · 可选导出 `languages()`，返回支持的语言代码数组。调用翻译前，宿主检查显式源语言和目标语言是否都在数组中，自动源语言只检查目标语言。该数组无法表达单向限制。
+- **流式译文** · 每次 `ctx.emit(delta)` 只传递新增字符串。例如依次提交 `"你"` 和 `"好"`，气泡会显示 `"你好"`。正常结束时可省略返回值，显式返回译文会替换累计结果。出错时抛出异常，已发布的部分译文保留为未完成状态。
+
+如果上面的本机接口改用 SSE，每个事件发送 `data: {"delta":"你"}` 这样的增量，可以将 `index.js` 替换为下面的实现。
 
 ```js
-export async function translate({ text }, ctx) {
-  await ctx.http.sse(ctx.settings.endpoint, { json: { text } }, event => {
+export async function translate({ text, from, to }, ctx) {
+  const { endpoint, apiKey } = ctx.settings
+  await ctx.http.sse(endpoint, {
+    headers: apiKey ? { Authorization: "Bearer " + apiKey } : {},
+    json: { text, from, to, stream: true }
+  }, event => {
+    if (event.error) throw Error()
     if (event.delta) ctx.emit(event.delta)
   })
 }
@@ -105,23 +241,116 @@ export async function translate({ text }, ctx) {
 
 ### 识别
 
-`ocr({ image }, ctx)` 收到最终选区或内置样图，包含 `base64`、`mimeType`（image/png）、`width`、`height`。返回字符串，或返回 `{ lines: [{ text: "示例", box: [10, 20, 90, 48] }] }`。坐标以选区左上角为原点，单位为物理像素。矩形为左、上、右、下，四边形为左上、右上、右下、左下四组 x、y，共八个数值。任一行缺少有效坐标时保留全部行的返回顺序。
+`ocr({ image }, ctx)` 收到最终选区或内置样图。`image.base64` 是不含前缀的 PNG Base64 字符串，`image.mimeType` 为 `"image/png"`，`image.width` 和 `image.height` 是物理像素尺寸。
 
-### 宿主接口与限制
+- 若接口已经提供排好版的文字，直接返回字符串，保留空格和换行。视觉模型要求数据 URL 时，使用 `"data:" + image.mimeType + ";base64," + image.base64`。
+- 若接口返回文字位置，返回 `{ lines: [...] }`。矩形为 `[左, 上, 右, 下]`，四边形为左上、右上、右下、左下四组 x、y，展开为八个数。原点为选区左上角，单位为物理像素。归一化坐标需分别乘以宽、高。若有非空行缺少有效坐标，Sotto 按返回顺序保留各行。
+- OCR 不支持 `ctx.emit`，请一次返回完整结果。
 
-- `ctx.settings` 只包含当前实例声明的字段。缺少的可选密钥为空字符串。
-- `await ctx.http.get(url, options)`、`post(url, options)` 和 `request(url, { method, ...options })` 支持 GET、POST。选项包含 `headers`、`timeout`（秒）和一种请求体，分别为 `json`、`body`（文本）、`form`（字符串键值对）或 `base64`（二进制）。响应包含 `status`、`headers`、`text`、`base64` 和 `data`，data 优先解析 JSON，失败时返回文本。普通请求请自行检查状态码。
-- `await ctx.http.sse(url, options, onEvent)` 默认 POST，同步回调收到每个事件的 JSON 值或文本，忽略 `[DONE]`。HTTP 状态码为 400 及以上时，宿主拒绝请求结果，错误正文不会送入回调。回调抛出异常会中止本次请求。取消会中止网络和脚本，`ctx.signal.aborted` 表示取消状态。为避免泄露请求内容，`ctx.log()` 不输出日志，异常只展示宿主的安全提示。
-- 翻译每段最多等 20 秒收到首个译文。开始流式输出后，连续 15 秒没有新译文就停止，保留已收到的内容。空白和重复的 Bob 全文快照不会重新计时。同一服务翻译整篇文章最多用 300 秒，包含所有分段和授权等待。
-- 识别默认最多 30 秒。插件通过 HTTP 的 `timeout` 或 Bob 的 `pluginTimeoutInterval()` 请求更长时间时，整次识别最多延长到 120 秒，轮询不会重新计时。插件设置的更短 HTTP 超时仍对单次请求生效。
-- 等待联网授权时暂停首个译文、流式停顿、识别和测试的计时，每次调用累计最多等待授权 2 分钟。
-- ZIP 上限 8 MiB，展开后合计 16 MiB，最多 256 项，单个文件 4 MiB，脚本 2 MiB，描述文件 128 KiB。编译预算 3 秒。HTTP 响应最多 4 MiB，每次执行最多 64 个请求，同时最多 4 个。翻译结果最多 256 KiB。
-- 同时运行最多 4 个脚本，每个运行时的 JS 内存预算为 96 MiB。脚本与应用共享进程，资源预算无法提供操作系统级隔离。
+下面的 `index.js` 示例适用于接收原始 PNG、返回 `{"lines":[{"text":"Hello","box":[10,20,90,48]}]}` 的服务。沿用本机接口示例的配置，把 `id` 换成 `example.local.ocr`，`name` 改为「本机识字」，`capabilities` 改为 `["ocr"]`，`settings.endpoint.default` 改为实际 OCR 网址并核对授权地址。
+
+```js
+export async function ocr({ image }, ctx) {
+  const { endpoint, apiKey } = ctx.settings
+  const headers = { "Content-Type": image.mimeType }
+  if (apiKey) headers.Authorization = "Bearer " + apiKey
+  const response = await ctx.http.post(endpoint, {
+    headers,
+    base64: image.base64
+  })
+  if (response.status !== 200 || !Array.isArray(response.data?.lines)) throw Error()
+  return { lines: response.data.lines }
+}
+```
+
+### HTTP 与流式请求
+
+所有方法都返回 Promise。普通请求需要自行检查状态码，网络错误、权限被拒和重定向会导致请求失败。
+
+| 调用 | 方法 | 成功返回 |
+| --- | --- | --- |
+| `ctx.http.get(url, options)` | GET | 普通响应 |
+| `ctx.http.post(url, options)` | POST | 普通响应 |
+| `ctx.http.request(url, options)` | `options.method` 取 `"GET"` 或 `"POST"`，默认 GET | 普通响应 |
+| `ctx.http.sse(url, options, onEvent)` | 默认 POST，也可指定 GET | 流结束后返回 `status` 和 `headers` |
+
+`options.headers` 为字符串键值对，`options.timeout` 为单个请求的超时秒数，仍受整次调用的时间限制。发送请求体时从以下字段中选择一种。
+
+| 字段 | 传入值 | 实际发送 |
+| --- | --- | --- |
+| `json` | 可序列化的值 | JSON，自动设置 `application/json` |
+| `body` | 字符串 | 文本，按接口要求设置 `Content-Type` |
+| `form` | 字符串键值对 | `application/x-www-form-urlencoded` |
+| `base64` | 不带前缀的 Base64 字符串 | 解码后的二进制数据，请自行设置媒体类型 |
+
+普通响应包含 `status`（数字）、`headers`、`text`（正文）、`base64`（原始响应的 Base64）和 `data`（优先解析为 JSON，失败时为文本）。例如返回 401 时，请检查 `status` 后再读取业务字段。
+
+SSE 按空行分隔事件，同一事件的多行 `data:` 以换行符拼接。`onEvent` 同步接收解析后的 JSON 值或文本，空数据和 `[DONE]` 会被忽略。回调抛出异常会中止请求，宿主不会等待回调返回的 Promise。HTTP 状态码达到 400 时请求失败，错误正文不会送入回调。
+
+### 运行限制
+
+| 范围 | 限制 |
+| --- | --- |
+| 插件包 | ZIP 最多 8 MiB，展开后合计 16 MiB，最多 256 项。单文件 4 MiB，单个脚本 2 MiB，清单 128 KiB。禁止符号链接及忽略大小写后重复的路径 |
+| 编译与执行 | 编译预算 3 秒，同时最多运行 4 个脚本，每个运行时的 JS 内存预算为 96 MiB |
+| HTTP | 每次调用最多 64 个请求，同时最多 4 个。请求数据累计最多 32 MiB，单次响应最多 4 MiB，含整个 SSE 流 |
+| 输出 | 译文最多 256 KiB，每次调用最多提交 8192 次更新。识别结果最多 8192 行，结构化结果解码上限 1 MiB |
+| 翻译 | 每块最多等 20 秒收到首个译文，开始输出后连续 15 秒没有新译文就停止。空白和重复的 Bob 全文快照不重置计时。同一服务翻译整篇最多 300 秒，包含所有分块与授权等待 |
+| 识别 | 默认 30 秒。较长的 HTTP `timeout` 或 Bob `pluginTimeoutInterval()` 可把整次识别延长至最多 120 秒，从调用开始算，轮询不会重新计时 |
+| 测试 | 翻译 12 秒，识别 20 秒，均可点击「取消测试」 |
+| 等待授权 | 暂停首个译文、流式停顿、识别和测试的计时，每次调用累计最多等待授权 2 分钟 |
+
+## 测试与排错
+
+### 测试按钮调用什么
+
+没有导出 `validate` 时，「测试连接」使用已保存配置，调用 `translate` 翻译 `Hello world`（`en` → `zh-HANS`）。「测试识别」可使用当前草稿，调用 `ocr` 处理[内置样图](../internal/ocr/testdata/probe.png)。测试只要求有可用结果，请另行检查译文、识别精度和排版。
+
+若服务有专用的鉴权或健康检查接口，可以导出 `validate(ctx)`。例如，假设接口在翻译网址后追加 `/health` 即可检查凭证，成功返回 200。
+
+```js
+export async function validate(ctx) {
+  const { endpoint, apiKey } = ctx.settings
+  const response = await ctx.http.get(endpoint + "/health", {
+    headers: apiKey ? { Authorization: "Bearer " + apiKey } : {}
+  })
+  return response.status === 200
+}
+```
+
+导出后，两种测试都会优先调用 `validate(ctx)`，跳过内置样例、`languages()` 和实际服务入口。显式返回 `false` 或抛出异常表示失败。两种能力共用这个钩子，参数中没有测试类型。若要分别验证翻译和图片输入，可以省略这个导出。
+
+### 常见问题
+
+| 现象 | 检查方法 |
+| --- | --- |
+| 导入提示根目录缺少文件 | 查看 ZIP 第一层，确认文件名、大小写和扩展名，排除 `index.js.txt`、外层目录或误用 Bob 格式 |
+| 编译失败 | 确认每项能力都具名导出，静态导入使用包内相对路径并写全 `.js`，没有引用 npm 包 |
+| 安装后气泡没有结果 | 检查服务是否启用、是否需要手动执行、`languages()` 是否包含当前语种。只支持特定方向的服务也要检查固定测试样例是否适用 |
+| 无权访问或网络请求失败 | 对照实际请求核对协议、主机和端口，检查是否跳转或使用了第二个下载域名。拒绝过的地址可在「详情与权限」中手动添加 |
+| 测试通过，实际调用失败 | 检查 `validate` 是否只验证了连通性，确认所选模型支持请求类型，用无敏感内容的样本检查上游状态码和响应结构 |
+| 流式文字重复、为空或中途停止 | 核对 SSE 分隔符和增量字段，确保 `await` 整个请求、只提交增量、结束时没有返回最后一小段覆盖全文 |
+| OCR 行序异常 | 检查坐标是否相对选区、是否从归一化值换算为像素，以及每行的四个边界是否在图片范围内 |
+
+`ctx.log()` 不输出日志，脚本异常只展示宿主的安全提示。调试时可先返回固定文字，再用本机模拟接口核对请求与响应。不要把原文、图片、凭证或完整错误响应输出到译文中。
+
+### 发布前验证
+
+1. 用新安装的包检查默认值和缺少凭证时的行为，再用旧版本更新，确认实例、设置和凭证按预期保留。
+2. 用非敏感样本实际翻译或识字。流式服务要检查分块、取消、超时和错误响应，联网服务要检查拒绝授权后能否通过手动添加地址恢复。
+3. 从干净的目录创建新 ZIP，避免旧包残留已删除的文件。只分发必要文件，排除开发密钥、测试图片和日志。附上插件能力、目标地址、发送的数据、所需凭证及可能产生的费用。
+
+若在 Sotto 仓库中修改两个配套示例，可用以下命令运行[示例测试](../internal/plugin/plugin_test.go)。它通过本地模拟服务覆盖普通翻译、流式翻译与图片请求，无需真实密钥。
+
+```sh
+CGO_ENABLED=0 go test ./internal/plugin -run '^TestExamples$'
+```
 
 ## Bob 兼容范围
 
-直接导入 .bobplugin，根目录须包含 info.json 与 main.js。支持 translate 和 ocr 类别，转换文本、密码和菜单设置。安装时会从常见 API 地址字段提取默认地址，例如 DeepLX 的 `http://localhost:1188`，可以关闭「允许访问以下地址」改为首次访问时询问。未提供默认地址的插件首次联网时也会询问。授权本机地址只对指定的协议、主机和端口生效。
+可直接导入部分翻译或文字识别类 `.bobplugin`，根目录须包含 `info.json` 和 `main.js`。支持 `translate` 和 `ocr` 类别，转换文本、密码和菜单设置。安装时会从常见 API 地址字段提取默认地址，例如 DeepLX 的 `http://localhost:1188`。可关闭「允许访问以下地址」，等到首次联网再决定。
 
-- 支持全局函数、`module.exports`、`exports`、包内相对路径 `require`、`supportLanguages()`、`$option`、`completion`、`query.onCompletion`、`query.onStream`。流式回调按累计全文处理，完成只接收一次。简体中文映射为 `zh-Hans`。
-- 支持 [Bob HTTP 接口](https://bobtranslate.com/plugin/api/http) 常用 Promise 和 handler 形式、流式文本与 rawData、常见 `$data` 转换和拼接、基础定时器。翻译优先取 content.text，再取 toParagraphs。识别支持 texts 和 regionInfos 中的段落、行及归一化坐标。
-- 不提供完整 Bob 环境。依赖文件、浏览器、WebSocket、内置第三方库、专属 UI、TTS、思考过程、纯词典结果、超长轮询或完整 Markdown 的插件可能不可用。连接测试使用 Sotto 的固定探针。
+- **模块与设置** · 支持全局函数、`module.exports`、`exports`、包内相对路径 `require`、`supportLanguages()` 和 `$option`。简体中文映射为 `zh-Hans`。
+- **请求** · 支持 [Bob HTTP 接口](https://bobtranslate.com/plugin/api/http) 常用的 Promise 和 handler 形式、流式文本与 `rawData`、常见 `$data` 转换和拼接、基础定时器。
+- **结果** · 支持 `completion`、`query.onCompletion` 和 `query.onStream`，只接收一次完成回调。Bob 流式回调提交累计全文，移植为 Sotto 插件时要改为提交增量。翻译优先取 `content.text`，再取 `toParagraphs`。识别支持 `texts` 和 `regionInfos` 中的段落、行及归一化坐标。
+- **限制** · Sotto 使用固定样例测试 Bob 插件。依赖文件、浏览器、WebSocket、内置第三方库、专属 UI、TTS、思考过程、纯词典结果、超长轮询或完整 Markdown 的插件可能无法使用。具体可对照[兼容层实现](../internal/plugin/bob/bob.js)。

@@ -6,6 +6,7 @@ import {
   Keyboard,
   CircleHelp,
   BookOpen,
+  Puzzle,
   History,
 } from "@lucide/solid";
 import { createSignal, onSettled } from "solid-js";
@@ -19,6 +20,7 @@ const links = [
   { href: "#shortcuts", label: "快捷键", icon: Keyboard },
   { href: "#faq", label: "常见问题", icon: CircleHelp },
   { href: repo + "#快捷键与上手", label: "使用指南", icon: BookOpen },
+  { href: repo + "/blob/main/docs/plugins.md", label: "插件", icon: Puzzle },
   { href: repo + "/releases", label: "更新日志", icon: History },
 ];
 
