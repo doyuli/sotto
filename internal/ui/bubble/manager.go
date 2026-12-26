@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -42,11 +43,12 @@ type Actions struct {
 // Release m.mu before native window calls. See docs/translation-state.md for
 // the identities and ordering rules used by backend state and native view updates.
 type Manager struct {
-	mu        sync.Mutex
-	nextID    int64
-	transient *bubble
-	byID      map[int64]*bubble
-	actions   Actions
+	dialogOpen atomic.Bool
+	mu         sync.Mutex
+	nextID     int64
+	transient  *bubble
+	byID       map[int64]*bubble
+	actions    Actions
 	// isQuitting reports a quit under way: the close handlers then let
 	// windows close instead of hiding, or the quit sequence would abort.
 	isQuitting func() bool
@@ -361,11 +363,22 @@ func (m *Manager) Close(id int64, sessionID string, showID, revision int64) bool
 	return accepted
 }
 
+// A click in a network permission dialog belongs to the current task.
+// Let explicit dismissals through while suppressing focus-based cancellation.
+func (m *Manager) SetPermissionDialog(open bool) { m.dialogOpen.Store(open) }
+
+func (m *Manager) shouldHideAfterBlur(b *bubble, showID int64, visible, focused bool) bool {
+	return !m.dialogOpen.Load() && b.shouldHideAfterBlur(showID, visible, focused)
+}
+
 // Blur can be delivered while Show/Hide is changing activation. Defer the
 // decision until that native call finishes, then check the actual focus and
 // presentation identity instead of letting an old blur hide the next result.
 func (m *Manager) blurHandler(b *bubble) func() {
 	return func() {
+		if m.dialogOpen.Load() {
+			return
+		}
 		m.mu.Lock()
 		showID := b.showID
 		m.mu.Unlock()
@@ -381,7 +394,7 @@ func (m *Manager) blurHandler(b *bubble) func() {
 func (m *Manager) hideAfterBlur(b *bubble, showID int64, press selection.PrimaryPress) {
 	visible, focused := b.win.IsVisible(), selection.WindowHasFocus(b.win)
 	m.mu.Lock()
-	hide := b.shouldHideAfterBlur(showID, visible, focused)
+	hide := m.shouldHideAfterBlur(b, showID, visible, focused)
 	m.mu.Unlock()
 	if hide {
 		log.Printf("bubble: blur hide id=%d show=%d", b.id, showID)
@@ -506,9 +519,12 @@ func (m *Manager) refreshWindowLeave(b *bubble) {
 		}
 		active := true // accessed only on the main thread
 		notify := func(press selection.PrimaryPress) {
+			if m.dialogOpen.Load() {
+				return
+			}
 			mygo.RunOnMain(func() {
 				m.mu.Lock()
-				dismiss := active && b.sessionID == sessionID && b.showID == showID && b.offBlur != nil
+				dismiss := !m.dialogOpen.Load() && active && b.sessionID == sessionID && b.showID == showID && b.offBlur != nil
 				m.mu.Unlock()
 				if dismiss {
 					if runtime.GOOS == "darwin" {

@@ -81,6 +81,9 @@
       }
     })
     const api = requireModule("main.js")
+    if (capability === "ocr" && typeof api.pluginTimeoutInterval === "function") {
+      ctx.ocrTimeout(api.pluginTimeoutInterval())
+    }
     const query = {
       text: input.text, originalText: input.text, image: input.image && new Data(input.image.base64),
       from: bobLang(input.from || "auto"), to: bobLang(input.to),

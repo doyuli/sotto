@@ -27,7 +27,12 @@ func TestPluginOCRRestorePermissions(t *testing.T) {
 		plugin.Publish(p.Prefix(), p, tc.allowed)
 		id := cfg.OCR.Services[0].ID
 		cfg.OCR.Engine = id
-		cfg.FallbackMissingOCR()
+		// A local selection should survive restart in ask-on-use mode.
+		cfg.FallbackMissingOCR(false)
+		if cfg.OCR.Engine != id {
+			t.Fatal("restart reset the local selection")
+		}
+		cfg.FallbackMissingOCR(true)
 		want := id
 		if tc.local {
 			want = Default().OCR.Engine

@@ -101,6 +101,10 @@ func (s ConfigSvc) SaveService(name string, changes settings.ServiceChanges) (se
 		}
 		if changes.PluginValues != nil {
 			item.Plugin = item.Plugin.WithValues(*changes.PluginValues)
+			origins := p.EditedEndpoints(before.Plugin.Data().Values, *changes.PluginValues)
+			if err := addPluginOrigins(&next, p, origins...); err != nil {
+				return settings.ServiceSaveResult{}, err
+			}
 		}
 		if changes.Create || changes.PluginValues != nil {
 			if err := p.Validate(item.Plugin.Data().Values); err != nil {
@@ -333,7 +337,12 @@ func (s ConfigSvc) Credentials(name string) (settings.CredentialStatus, error) {
 
 // TestService returns a user-facing error, or an empty string on success.
 func (s ConfigSvc) TestService(ctx context.Context, name string) string {
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	var cancel context.CancelFunc
+	if plugin.Lookup(name) != nil {
+		ctx, cancel = plugin.WithProbeTimeout(ctx, "translate")
+	} else {
+		ctx, cancel = context.WithTimeout(ctx, 12*time.Second)
+	}
 	defer cancel()
 	a := s.app
 	cfg := a.settings()

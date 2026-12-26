@@ -16,11 +16,12 @@ import (
 )
 
 type pluginRow struct {
-	prefix, name, version, network string
-	pack                           *plugin.Package
-	count                          int
-	previous, digest               string
-	missing                        bool
+	prefix, name, version string
+	pack                  *plugin.Package
+	count                 int
+	previous, digest      string
+	network               plugin.NetworkEdit
+	missing               bool
 }
 
 type pluginAction int
@@ -34,7 +35,8 @@ const (
 
 type pluginForm struct {
 	pluginRow
-	action pluginAction
+	action    pluginAction
+	suggested string
 }
 
 // Restored rows stay discoverable even if no code is present on this device.
@@ -43,7 +45,7 @@ func pluginRows(cfg config.Settings) []pluginRow {
 	indexes := map[string]int{}
 	for _, g := range cfg.PluginGrants {
 		pack := plugin.Lookup(g.Prefix)
-		row := pluginRow{prefix: g.Prefix, network: g.Network, digest: g.Digest, pack: pack, missing: pack == nil}
+		row := pluginRow{prefix: g.Prefix, network: plugin.NetworkEdit{Original: g.Network, Value: g.Network}, digest: g.Digest, pack: pack, missing: pack == nil}
 		if pack != nil {
 			row.name, row.version = pack.Name, pack.Version
 		}
@@ -143,9 +145,9 @@ func (v *View) renderPluginGroup(c *ui.Context, p settingsPalette, title, hint s
 					renderPluginName(c, p, r)
 					detail := fmt.Sprintf("%d 个关联服务", r.count)
 					if r.pack != nil {
-						access := "禁止联网"
+						access := "联网时询问"
 						if r.pack.NetworkAllowed() {
-							access = "允许联网"
+							access = "已设置联网权限"
 						}
 						detail = pluginCapabilities(r.pack) + " · " + detail + " · " + access
 					}
@@ -183,7 +185,7 @@ func renderPluginName(c *ui.Context, p settingsPalette, r pluginRow) {
 func (v *View) openPlugin(r pluginRow, action pluginAction) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	v.pluginForm = &pluginForm{r, action}
+	v.pluginForm = &pluginForm{pluginRow: r, action: action}
 	v.pluginError = ""
 }
 
@@ -208,26 +210,34 @@ func (v *View) pickPlugin(expected string) {
 			case expected != "" && expected != pack.Prefix():
 				v.pluginError = "插件来源或标识不匹配，请选择原插件"
 			default:
-				row := pluginRow{prefix: pack.Prefix(), name: pack.Name, version: pack.Version, pack: pack, network: strings.Join(pack.Permissions.Network, ", ")}
-				action := installPlugin
-				for _, old := range pluginRows(v.settings) {
-					if old.prefix == row.prefix {
-						row.count = old.count
-						if len(old.digest) >= 16 && old.digest != pack.Digest {
-							row.previous = "原版本 " + old.version + " · 指纹 " + old.digest[:16] + "，插件内容已改变"
-						}
-						action = updatePlugin
-						if old.pack != nil && old.pack.Digest == pack.Digest {
-							row.network = old.network
-						}
-					}
-				}
-				v.pluginForm = &pluginForm{row, action}
+				v.pluginForm = importPluginForm(pack, pluginRows(v.settings))
 			}
 		}
 		v.mu.Unlock()
 		v.invalidate()
 	})
+}
+
+func importPluginForm(pack *plugin.Package, rows []pluginRow) *pluginForm {
+	form := &pluginForm{
+		pluginRow: pluginRow{prefix: pack.Prefix(), name: pack.Name, version: pack.Version, pack: pack},
+		action:    installPlugin, suggested: pack.SuggestedNetwork(),
+	}
+	form.network.Value = form.suggested
+	for _, old := range rows {
+		if old.prefix != form.prefix {
+			continue
+		}
+		form.action = updatePlugin
+		form.count = old.count
+		// Preserve an explicit empty grant even if the archive is missing.
+		form.network = old.network
+		if len(old.digest) >= 16 && old.digest != pack.Digest {
+			form.previous = "原版本 " + old.version + " · 指纹 " + old.digest[:16] + "，插件内容已改变"
+		}
+		break
+	}
+	return form
 }
 
 func (v *View) renderPluginDialog(c *ui.Context, p settingsPalette) {
@@ -290,16 +300,10 @@ func (v *View) renderPluginDialog(c *ui.Context, p settingsPalette) {
 		ui.Scroll(c.Key("permissions")).FillWidth().MaxHeight(max(100, scrollH)).Children(func() {
 			ui.Column(c).FillWidth().Gap(12).Padding(2, 12, 2, 2).Children(func() {
 				renderPluginDetails(c, p, f)
-				ui.Column(c).FillWidth().Gap(4).Children(func() {
-					settingsTitle(c, p, "允许访问的地址", 13)
-					network := f.network
-					input := ui.TextArea(c.Key("network"), &network).Label("编辑允许访问的地址").Placeholder("如 api.example.com, http://localhost:1188").PlaceholderColor(p.placeholder).FillWidth().Lines(2, 3).Padding(8, 10).FontSize(13).Radius(6).Disabled(busy)
-					if input.Changed() {
-						v.mu.Lock()
-						form.network = network
-						v.mu.Unlock()
-					}
-					settingsDescription(c, "多个地址用逗号分隔，留空禁止联网。远程服务仅支持 HTTPS，本机或内网需填写协议、IP 或 localhost 和端口", p.muted)
+				renderPluginNetwork(c, p, f, busy, func(value string) {
+					v.mu.Lock()
+					defer v.mu.Unlock()
+					form.network.Value = value
 				})
 			})
 		})
@@ -309,6 +313,8 @@ func (v *View) renderPluginDialog(c *ui.Context, p settingsPalette) {
 		}
 		if f.action == updatePlugin && f.count > 0 {
 			settingsDescription(c, fmt.Sprintf("确认后将关联 %d 个已有服务，允许新版插件使用原有凭证，已删除字段的凭证将清除", f.count), p.warning)
+		} else if f.network.Value == "" {
+			settingsDescription(c, "插件可读取原文、截图和当前服务的凭证，请确认来源可信", p.warning)
 		} else {
 			settingsDescription(c, "插件可向上述地址发送原文、截图和当前服务的凭证，请确认来源可信", p.warning)
 		}
@@ -320,6 +326,33 @@ func (v *View) renderPluginDialog(c *ui.Context, p settingsPalette) {
 			p.button(c.Key("cancel"), "取消", busy, closeDialog)
 			p.saveButton(c.Key("confirm"), confirm, busy, false, func() { v.commitPlugin(form) })
 		})
+	})
+}
+
+func renderPluginNetwork(c *ui.Context, p settingsPalette, f pluginForm, busy bool, change func(string)) {
+	if f.action == installPlugin {
+		if suggested := f.suggested; suggested != "" {
+			renderSettingsCard(c.Key("suggested"), p, func() {
+				renderSwitchRow(c, p, "允许访问以下地址", suggested, "切换安装时授权", f.network.Value != "", false, busy, func(on bool) {
+					if on {
+						change(suggested)
+					} else {
+						change("")
+					}
+				})
+			})
+		}
+		settingsDescription(c, "访问未授权的地址时会询问，安装后可在「详情与权限」中管理地址", p.muted)
+		return
+	}
+	ui.Column(c).FillWidth().Gap(4).Children(func() {
+		settingsTitle(c, p, "允许访问的地址", 13)
+		network := f.network.Value
+		input := ui.TextArea(c.Key("network"), &network).Label("编辑允许访问的地址").Placeholder("如 api.example.com, http://localhost:1188").PlaceholderColor(p.placeholder).FillWidth().Lines(2, 3).Padding(8, 10).FontSize(13).Radius(6).Disabled(busy)
+		if input.Changed() {
+			change(network)
+		}
+		settingsDescription(c, "可粘贴完整网址，多个地址用逗号和空格分隔", p.muted)
 	})
 }
 
@@ -355,6 +388,14 @@ func renderPluginDetails(c *ui.Context, p settingsPalette, f pluginForm) {
 		if f.previous != "" {
 			settingsDescription(c, f.previous, p.warning)
 		}
+		if f.action == updatePlugin {
+			suggested, _ := plugin.Origins(f.suggested)
+			granted, _ := plugin.NetworkInput(f.network.Value)
+			pending := slices.DeleteFunc(suggested, func(origin string) bool { return slices.Contains(granted, origin) })
+			if len(pending) > 0 {
+				detail("访问时询问", strings.Join(pending, "、"), "")
+			}
+		}
 	})
 }
 
@@ -387,7 +428,7 @@ func (v *View) commitPlugin(form *pluginForm) {
 		case editPluginNetwork:
 			err = v.actions.SavePluginNetwork(f.pack, f.network)
 		case removePlugin:
-			err = v.actions.ChangePlugin(f.prefix, nil, "")
+			err = v.actions.ChangePlugin(f.prefix, nil, plugin.NetworkEdit{})
 		case installPlugin, updatePlugin:
 			err = v.actions.ChangePlugin(f.prefix, f.pack, f.network)
 		}
@@ -399,9 +440,13 @@ func (v *View) commitPlugin(form *pluginForm) {
 			} else {
 				v.pluginError = ""
 				v.pluginForm = nil
-				v.credentialsLoaded = false
-				v.credentials = CredentialStatus{}
-				v.resetServiceProbesLocked()
+				// The runtime cancels affected probes on revocation. A grant
+				// addition or reorder must not stop an active connection test.
+				if f.action != editPluginNetwork {
+					v.credentialsLoaded = false
+					v.credentials = CredentialStatus{}
+					v.resetServiceProbesLocked(f.prefix)
+				}
 				if v.actions.GetSettings != nil {
 					v.setSettingsLocked(v.actions.GetSettings())
 				}
@@ -413,10 +458,11 @@ func (v *View) commitPlugin(form *pluginForm) {
 }
 
 func (v *View) renderPluginFields(c *ui.Context, p settingsPalette, pack *plugin.Package, saved plugin.Values, draft *plugin.Values, busy bool, change func(plugin.Values)) {
+	original := saved.Map()
+	values := original
 	if draft != nil {
-		saved = *draft
+		values = draft.Map()
 	}
-	values := saved.Map()
 	for _, key := range pack.Fields() {
 		f := pack.Settings[key]
 		if f.Type == "secret" {
@@ -447,6 +493,11 @@ func (v *View) renderPluginFields(c *ui.Context, p settingsPalette, pack *plugin
 			}
 		default:
 			v.renderServiceField(field, p, pack.Prefix(), serviceEditorField{label: f.Label, optional: !f.Required, placeholder: f.Placeholder, value: value}, busy, set)
+		}
+		if value != f.Value(original, key) {
+			if origin := strings.Join(pack.Endpoints(key, value), "、"); origin != "" {
+				settingsDescription(field.Key("network-hint"), "保存后，插件可使用服务凭证访问 "+origin, p.muted).MaxLines(2).Ellipsis("…").Tooltip(origin)
+			}
 		}
 		if f.Description != "" {
 			settingsDescription(field.Key("help"), f.Description, p.muted).MaxLines(2).Ellipsis("…").Tooltip(f.Description)

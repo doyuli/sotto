@@ -247,14 +247,14 @@ func TestOCRSaveRetry(t *testing.T) {
 func TestVisionOCRDraft(t *testing.T) {
 	// An edited probe must not publish a result for an old model or save a stale draft.
 	started := make(chan context.Context, 1)
-	canceled := make(chan struct{})
+	canceled := make(chan struct{}, 1)
 	var saved, probed OCREdit
 	v := NewView(TabOCR, config.Default(), Actions{
 		TestOCR: func(ctx context.Context, draft OCREdit) error {
 			probed = draft
 			started <- ctx
 			<-ctx.Done()
-			close(canceled)
+			canceled <- struct{}{}
 			return nil
 		},
 		SaveOCR: func(edit OCREdit) error { saved = edit; return nil },
@@ -272,6 +272,14 @@ func TestVisionOCRDraft(t *testing.T) {
 	tt.Type("key")
 	click("测试识别")
 	ctx := <-started
+	// Stopping a test should keep the unsaved model and credentials for retry.
+	click("取消测试")
+	if ctx.Err() != context.Canceled {
+		t.Fatal("probe is still running")
+	}
+	<-canceled
+	click("测试识别")
+	ctx = <-started
 	click("编辑识别提示词")
 	tt.Type("keep code")
 	if ctx.Err() != context.Canceled {

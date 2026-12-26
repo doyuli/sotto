@@ -6,7 +6,6 @@ import (
 	"image"
 	"log"
 	"strings"
-	"time"
 
 	"sotto/internal/capture"
 	"sotto/internal/ocr"
@@ -118,7 +117,7 @@ func (a *application) snipDone(shot *snip.Capture) {
 }
 
 func recognizeScreenshot(ctx context.Context, img image.Image, engine *ocr.Screenshot, autoTranslate bool) (string, bubble.TaskStatus) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, engine.Timeout())
 	defer cancel()
 	result, err := engine.Recognize(ctx, img)
 	if err != nil {

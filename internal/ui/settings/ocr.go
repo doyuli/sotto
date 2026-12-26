@@ -6,7 +6,6 @@ import (
 	"maps"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -261,11 +260,17 @@ func (v *View) renderOCRDialog(c *ui.Context, p settingsPalette) {
 			}
 			ui.Spacer(c)
 			p.button(c, "取消", busy, closeDialog)
-			label := "测试识别"
 			if draft.cancel != nil {
-				label = "测试中…"
+				p.button(c.Key("cancel-test"), "取消测试", busy, func() {
+					v.mu.Lock()
+					defer v.mu.Unlock()
+					if editor == v.ocrEditor && editor.probe == draft.probe {
+						editor.stopProbe()
+					}
+				})
+			} else {
+				p.button(c.Key("test"), "测试识别", busy, func() { v.testOCR(editor) })
 			}
-			p.button(c, label, busy || draft.cancel != nil, func() { v.testOCR(editor) })
 			p.saveButton(c, "保存配置", busy, false, func() { v.writeOCR(editor, false) })
 		})
 	})
@@ -329,7 +334,7 @@ func (v *View) renderOCRFields(c *ui.Context, p settingsPalette, old config.OCRS
 	def := s.Definition()
 	showConsole := def.Console != "" && (s.Provider != config.OCROpenAI || officialOpenAIEndpoint(s.BaseURL))
 	normalized := draft.edit.normalized().Service
-	endpointChanged := exists && !old.SameEndpoint(normalized)
+	endpointChanged := exists && !old.CanReuseCredentials(normalized)
 	local := def.Vision && normalized.LocalEndpoint()
 	field := func(f serviceEditorField, set func(*OCREdit, string)) {
 		v.renderServiceField(c.Key(f.label), p, s.ID, f, busy, func(value string) {
@@ -339,7 +344,8 @@ func (v *View) renderOCRFields(c *ui.Context, p settingsPalette, old config.OCRS
 
 	if pack := s.Plugin.Package("ocr"); pack != nil {
 		field(serviceEditorField{label: "服务名称", optional: true, placeholder: pack.Name, value: s.Name}, func(e *OCREdit, x string) { e.Service.Name = x })
-		v.renderPluginFields(c.Key("plugin"), p, pack, s.Plugin.Data().Values, nil, busy, func(next plugin.Values) {
+		values := s.Plugin.Data().Values
+		v.renderPluginFields(c.Key("plugin"), p, pack, old.Plugin.Data().Values, &values, busy, func(next plugin.Values) {
 			update(func(e *OCREdit) { e.Service.Plugin = e.Service.Plugin.WithValues(next) })
 		})
 	} else if def.Vision {
@@ -502,7 +508,7 @@ func (v *View) testOCR(editor *ocrEditor) {
 	if editor != v.ocrEditor || editor.cancel != nil || editor.saving {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
 	editor.probe, editor.cancel = ctx, cancel
 	editor.result = ""
 	edit := editor.edit.normalized()

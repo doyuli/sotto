@@ -8,6 +8,7 @@ import (
 	"sotto/internal/config"
 	"sotto/internal/keys"
 	"sotto/internal/ocr"
+	"sotto/internal/plugin"
 	"sotto/internal/ui/settings"
 	"sotto/internal/usermessage"
 )
@@ -48,6 +49,9 @@ func (a *application) screenshotEngine(cfg config.OCRSettings) *ocr.Screenshot {
 		current := a.settings().OCR
 		// A selection can outlive an engine switch, deletion or endpoint edit.
 		selected, ok := current.Find(current.Engine)
+		if service.Provider == plugin.Provider {
+			selected.Name = service.Name
+		}
 		if !ok || selected != service {
 			return nil, usermessage.New("文字识别服务已更改")
 		}
@@ -55,8 +59,8 @@ func (a *application) screenshotEngine(cfg config.OCRSettings) *ocr.Screenshot {
 	})
 }
 
-// The caller holds configWriteMu. A test may use draft credentials but must
-// never forward a saved key to an edited endpoint.
+// The caller holds configWriteMu. Built-in endpoint changes and different
+// plugin packages must not inherit stored credentials.
 func (a *application) ocrCredentials(ctx context.Context, edit settings.OCREdit) (ocr.Credentials, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -66,7 +70,7 @@ func (a *application) ocrCredentials(ctx context.Context, edit settings.OCREdit)
 		return nil, err
 	}
 	old, exists := a.settings().OCR.Find(s.ID)
-	reuse := exists && old.SameEndpoint(s)
+	reuse := exists && old.CanReuseCredentials(s)
 	fields := s.CredentialFields()
 	creds := make(ocr.Credentials, len(fields))
 	var missing []string
@@ -107,23 +111,33 @@ func (a *application) saveOCR(edit settings.OCREdit) error {
 	if err != nil {
 		return err
 	}
-	next := a.settings().Clone()
+	next := a.settings()
+	next.OCR.Services = slices.Clone(next.OCR.Services)
 	s := edit.Service
 	idx := slices.IndexFunc(next.OCR.Services, func(item config.OCRService) bool { return item.ID == s.ID })
-	sameEndpoint := idx >= 0 && next.OCR.Services[idx].SameEndpoint(s)
+	reuse := idx >= 0 && next.OCR.Services[idx].CanReuseCredentials(s)
+	if p := s.Plugin.Package("ocr"); p != nil {
+		var before plugin.Values
+		if idx >= 0 {
+			before = next.OCR.Services[idx].Plugin.Data().Values
+		}
+		if err := addPluginOrigins(&next, p, p.EditedEndpoints(before, s.Plugin.Data().Values)...); err != nil {
+			return err
+		}
+	}
 	if idx < 0 {
 		next.OCR.Services = append(next.OCR.Services, s)
 	} else {
-		if next.OCR.Engine == s.ID && !sameEndpoint {
+		if next.OCR.Engine == s.ID && !reuse {
 			next.OCR.Engine = config.Default().OCR.Engine
 		}
 		next.OCR.Services[idx] = s
 	}
 	// Omitted fields reuse saved credentials without writing a snapshot back
-	// over newer keyring values. A new address must clear any old local key.
+	// over newer keyring values. A different account must clear any old local key.
 	writes := map[string]string{}
 	for _, f := range s.CredentialFields() {
-		if !sameEndpoint || strings.TrimSpace(edit.Credentials[f.Name]) != "" {
+		if !reuse || strings.TrimSpace(edit.Credentials[f.Name]) != "" {
 			writes[s.CredentialName(f.Name)] = creds[f.Name]
 		}
 	}
@@ -147,7 +161,18 @@ func (a *application) deleteOCR(id string) error {
 }
 
 func (a *application) testOCR(ctx context.Context, edit settings.OCREdit) error {
+	var cancel context.CancelFunc
+	if edit.Service.Provider == plugin.Provider {
+		ctx, cancel = plugin.WithProbeTimeout(ctx, "ocr")
+	} else {
+		ctx, cancel = context.WithTimeout(ctx, ocr.RecognitionTimeout(edit.Service.Provider))
+	}
+	defer cancel()
 	a.configWriteMu.Lock()
+	if p := edit.Service.Plugin.Package("ocr"); p != nil {
+		old, _ := a.settings().OCR.Find(edit.Service.ID)
+		ctx = p.WithDraftEndpoints(ctx, old.Plugin.Data().Values, edit.Service.Plugin.Data().Values)
+	}
 	creds, err := a.ocrCredentials(ctx, edit)
 	a.configWriteMu.Unlock()
 	if err != nil {

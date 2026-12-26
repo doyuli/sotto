@@ -88,7 +88,7 @@ func NewOnlineScreenshot(s config.OCRService, read func(context.Context) (Creden
 		}
 		return requestOnline(ctx, s, creds, data)
 	}
-	return &Screenshot{online: true, onDemand: func(ctx context.Context, img image.Image, lang string) (Text, error) {
+	return &Screenshot{online: true, provider: s.Provider, onDemand: func(ctx context.Context, img image.Image, lang string) (Text, error) {
 		result, err := runEngine(ctx, img, lang, engine)
 		result.Engine = s.Provider
 		return result, err

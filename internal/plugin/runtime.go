@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"slices"
 	"sync"
-	"time"
 
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/eventloop"
@@ -20,7 +19,9 @@ var slots = make(chan struct{}, 4)
 type host struct {
 	ctx                      context.Context
 	loop                     *eventloop.Loop
-	origins                  []string
+	installation             *installation
+	timeout                  *callTimer
+	once                     []string
 	client                   *http.Client
 	work                     sync.WaitGroup
 	requests, pending, bytes int
@@ -64,23 +65,32 @@ func (b Binding) Run(ctx context.Context, capability string, input map[string]an
 	if i == nil {
 		return Result{}, usermessage.New("插件未安装或已更改，请重新导入")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	ctx, timer, cancel := newCallTimer(ctx, capability)
 	defer cancel()
+	if timer.stream {
+		// This absolute ceiling also covers scripts that emit forever.
+		var stopRun context.CancelFunc
+		ctx, stopRun = context.WithTimeout(ctx, StreamTimeout)
+		defer stopRun()
+	}
 	stop := context.AfterFunc(i.ctx, cancel)
 	defer stop()
 	select {
 	case slots <- struct{}{}:
 		defer func() { <-slots }()
 	case <-ctx.Done():
-		return Result{}, ctx.Err()
+		return Result{}, context.Cause(ctx)
 	}
-	if err := ctx.Err(); err != nil {
+	if err := context.Cause(ctx); err != nil {
 		return Result{}, err
 	}
 	if i.ctx.Err() != nil {
 		return Result{}, context.Canceled
 	}
-	h := host{ctx: ctx, origins: i.origins, client: pluginHTTP}
+	h := host{ctx: ctx, installation: i, client: pluginHTTP, timeout: timer}
+	if draft, ok := ctx.Value(draftKey{}).(draftPermission); ok && draft.pkg == i.pkg {
+		h.once = slices.Clone(draft.origins)
+	}
 	result, err := h.run(i.pkg, b.Data().Values, capability, input, credentials, emit)
 	if i.ctx.Err() != nil {
 		return Result{}, context.Canceled
@@ -133,7 +143,7 @@ func (h *host) run(p *Package, values Values, capability string, input map[strin
 	// A late completion cannot replace the last visible update after cancellation.
 	result.Text = h.partial
 	if ctx.Err() != nil {
-		return result, ctx.Err()
+		return result, context.Cause(ctx)
 	}
 	state, out, ok := moejs.PromiseResult(promise)
 	if state == moejs.PromiseRejected && out.IsString() && out.String() == "unsupportedLanguage" {

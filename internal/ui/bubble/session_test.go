@@ -529,3 +529,18 @@ func (g *testGate) Begin() *testTask {
 }
 func (t *testTask) Cancel()     { t.cancel() }
 func (t *testTask) Valid() bool { return t.ctx.Err() == nil }
+
+// Activating the native permission dialog must not cancel the pending run.
+func TestPermissionDialogKeepsBubble(t *testing.T) {
+	m := NewManager(nil, Actions{})
+	b := &bubble{offBlur: func() {}}
+	b.present()
+	m.SetPermissionDialog(true)
+	if m.shouldHideAfterBlur(b, b.showID, true, false) {
+		t.Fatal("permission dialog hid the result")
+	}
+	m.SetPermissionDialog(false)
+	if !m.shouldHideAfterBlur(b, b.showID, true, false) {
+		t.Fatal("auto-hide did not resume")
+	}
+}

@@ -80,6 +80,14 @@ func (h *host) start(rt *moejs.Runtime, p *Package, capability string, input, se
 			return moejs.Undefined(), nil
 		}),
 	}
+	if p.Bob && capability == "ocr" {
+		ctx["ocrTimeout"] = moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+			if v := moejs.Arg(args, 0); v.IsNumber() {
+				h.timeout.extendOCR(v.AsNumber())
+			}
+			return moejs.Undefined(), nil
+		})
+	}
 	args, err := rt.FromGo(map[string]any{"input": input, "ctx": ctx, "hooks": hooks})
 	if err != nil {
 		return moejs.Undefined(), err
@@ -105,10 +113,20 @@ func (h *host) publisher(emit func(string), translating, snapshots bool) moejs.N
 			h.problem = tooLarge
 			return moejs.Undefined(), tooLarge
 		}
-		if !snapshots {
+		// Preserve whitespace between tokens, but don't let a heartbeat or
+		// repeated Bob snapshot extend the wait or erase a visible result.
+		if snapshots {
+			if trimmed := strings.TrimSpace(update); trimmed == "" || trimmed == strings.TrimSpace(h.partial) {
+				return moejs.Undefined(), nil
+			}
+		} else {
 			text.WriteString(update)
+			if strings.TrimSpace(update) == "" {
+				return moejs.Undefined(), nil
+			}
 			update = text.String()
 		}
+		h.timeout.progress()
 		h.partial = update
 		if emit != nil {
 			emit(update)

@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -37,8 +36,8 @@ type DeeplUsage struct {
 
 type Actions struct {
 	PickPlugin             func(context.Context) (*plugin.Package, error)
-	ChangePlugin           func(string, *plugin.Package, string) error
-	SavePluginNetwork      func(*plugin.Package, string) error
+	ChangePlugin           func(string, *plugin.Package, plugin.NetworkEdit) error
+	SavePluginNetwork      func(*plugin.Package, plugin.NetworkEdit) error
 	SelectionApps          func(SelectionAppSource) ([]config.SelectionApp, error)
 	GetSettings            func() config.Settings
 	SaveSettings           func(config.Settings) error
@@ -592,7 +591,7 @@ func (v *View) DetachWindow() {
 	v.resetUsageLocked()
 	v.cancelMagpieLocked()
 	v.magpie = magpieStatus{}
-	v.resetServiceProbesLocked()
+	v.resetServiceProbesLocked("")
 	v.hotkeyListening = ""
 	v.hotkeyEditor = ""
 	v.selectedService = ""
@@ -605,12 +604,16 @@ func (v *View) DetachWindow() {
 	v.mu.Unlock()
 }
 
-func (v *View) resetServiceProbesLocked() {
+func (v *View) resetServiceProbesLocked(prefix string) {
 	for name, cancel := range v.probeCancels {
-		cancel()
-		delete(v.probeCancels, name)
+		if strings.HasPrefix(name, prefix) {
+			cancel()
+			delete(v.probeCancels, name)
+		}
 	}
-	clear(v.testStatuses)
+	maps.DeleteFunc(v.testStatuses, func(name string, _ serviceTestStatus) bool {
+		return strings.HasPrefix(name, prefix)
+	})
 }
 
 func (v *View) RefreshCredentialsAsync() {
@@ -1294,6 +1297,16 @@ func (v *View) deleteService(name string) {
 	v.mu.Unlock()
 }
 
+func (v *View) cancelConnectionTest(name string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if cancel := v.probeCancels[name]; cancel != nil {
+		cancel()
+		delete(v.probeCancels, name)
+		delete(v.testStatuses, name)
+	}
+}
+
 func (v *View) testConnection(name string) {
 	v.mu.Lock()
 	_, dirty := v.serviceDrafts[name]
@@ -1311,7 +1324,7 @@ func (v *View) testConnection(name string) {
 
 	v.enqueueTask(func() {
 		v.mu.Lock()
-		disposed := v.disposed || generation != v.windowGeneration
+		disposed := v.disposed || generation != v.windowGeneration || ctx.Err() != nil
 		v.mu.Unlock()
 		if disposed {
 			cancel()
@@ -1319,15 +1332,14 @@ func (v *View) testConnection(name string) {
 		}
 		go func() {
 			defer cancel()
-			networkCtx, networkCancel := context.WithTimeout(ctx, 12*time.Second)
-			defer networkCancel()
 			var errMsg string
 			if v.actions.TestService != nil {
-				errMsg = v.actions.TestService(networkCtx, name)
+				errMsg = v.actions.TestService(ctx, name)
 			}
 			v.mu.Lock()
 			disposed = v.disposed || generation != v.windowGeneration || ctx.Err() != nil
 			if !disposed {
+				delete(v.probeCancels, name)
 				if errMsg != "" {
 					v.testStatuses[name] = serviceTestStatus{result: errMsg, isError: true}
 				} else {

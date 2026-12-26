@@ -31,16 +31,16 @@ func TestPluginManagement(t *testing.T) {
 	v := NewView(TabPlugins, cfg, Actions{
 		GetSettings: func() config.Settings { return cfg },
 		PickPlugin:  func(context.Context) (*plugin.Package, error) { return pack, nil },
-		SavePluginNetwork: func(p *plugin.Package, network string) error {
+		SavePluginNetwork: func(p *plugin.Package, network plugin.NetworkEdit) error {
 			if p == pack {
-				networkEdit = network
+				networkEdit = network.Value
 			}
 			return nil
 		},
-		ChangePlugin: func(id string, p *plugin.Package, network string) error {
+		ChangePlugin: func(id string, p *plugin.Package, network plugin.NetworkEdit) error {
 			cfg = cfg.Clone()
-			cfg.ChangePlugin(id, p, network)
-			plugin.Publish(id, p, network)
+			cfg.ChangePlugin(id, p, network.Value)
+			plugin.Publish(id, p, network.Value)
 			return nil
 		},
 		Credentials: func(string) (CredentialStatus, error) { return CredentialStatus{}, nil },
@@ -146,10 +146,10 @@ func TestPluginRestore(t *testing.T) {
 	v := NewView(TabPlugins, cfg, Actions{
 		GetSettings: func() config.Settings { return cfg },
 		PickPlugin:  func(context.Context) (*plugin.Package, error) { return pick, nil },
-		ChangePlugin: func(id string, p *plugin.Package, network string) error {
+		ChangePlugin: func(id string, p *plugin.Package, network plugin.NetworkEdit) error {
 			cfg = cfg.Clone()
-			cfg.ChangePlugin(id, p, network)
-			plugin.Publish(id, p, network)
+			cfg.ChangePlugin(id, p, network.Value)
+			plugin.Publish(id, p, network.Value)
 			return nil
 		},
 	})
@@ -177,8 +177,7 @@ func TestPluginRestore(t *testing.T) {
 	click("关闭详情与权限")
 }
 
-// Optional-only plugins must warn about clearing the old secret without
-// requiring a replacement. Reverting the option restores credential reuse.
+// Toggling an OCR option must not force replacement of an existing key.
 func TestPluginOCROptionalCredential(t *testing.T) {
 	t.Cleanup(plugin.Close)
 	pack := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{
@@ -191,16 +190,139 @@ func TestPluginOCROptionalCredential(t *testing.T) {
 	cfg := config.Default()
 	cfg.ChangePlugin(pack.Prefix(), pack, "")
 	plugin.Publish(pack.Prefix(), pack, "")
-	v := NewView(TabOCR, cfg, Actions{})
+	var saved OCREdit
+	v := NewView(TabOCR, cfg, Actions{SaveOCR: func(edit OCREdit) error { saved = edit; return nil }})
 	defer v.Dispose()
 	tt := ui.NewTester(v.Render, 820, 560)
 	settingsClick(t, tt, "编辑 文档识别")
 	settingsClick(t, tt, "切换详细结果")
-	if !tt.HasText("清除原值") || tt.HasText("重新填写") {
-		t.Fatal("optional credentials presented as required or missing clear warning")
+	if tt.HasText("清除原值") || tt.HasText("重新填写") {
+		t.Fatal("option change invalidated credentials")
 	}
-	settingsClick(t, tt, "切换详细结果")
-	if tt.HasText("清除原值") {
-		t.Fatal("warning persisted after reverting the plugin change")
+	settingsClick(t, tt, "保存配置")
+	drainSettingsTasks(v)
+	if saved.Service.Plugin.Data().Values.Map()["detail"] != "true" || len(saved.Credentials) != 0 {
+		t.Fatal("unexpected option or credential edits")
+	}
+}
+
+// Turning off the suggested Bob endpoint must leave the plugin in ask-on-use
+// mode, including when the same archive is imported again.
+func TestPluginInstallNetwork(t *testing.T) {
+	t.Cleanup(plugin.Close)
+	cfg := config.Default()
+	pack := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{
+		ID: "test.local", Name: "Local", Version: "1", Bob: true, Capabilities: []string{"translate"},
+		Settings: map[string]plugin.Field{"url": {Type: "text", Default: "http://localhost:1188/translate"}},
+	}}
+	var grants []string
+	v := NewView(TabPlugins, cfg, Actions{
+		GetSettings: func() config.Settings { return cfg },
+		PickPlugin:  func(context.Context) (*plugin.Package, error) { return pack, nil },
+		ChangePlugin: func(prefix string, p *plugin.Package, network plugin.NetworkEdit) error {
+			grants = append(grants, network.Value)
+			cfg.ChangePlugin(prefix, p, network.Value)
+			plugin.Publish(prefix, p, network.Value)
+			return nil
+		},
+	})
+	defer v.Dispose()
+	tt := ui.NewTester(v.Render, 820, 560)
+	click := func(label string) { t.Helper(); settingsClick(t, tt, label); drainSettingsTasks(v); tt.Frame() }
+	click("导入插件")
+	previewPlugins(t, tt, "bob-install")
+	click("切换安装时授权")
+	click("安装")
+	click("导入插件")
+	click("更新并关联")
+	if len(grants) != 2 || grants[0] != "" || grants[1] != "" {
+		t.Fatal("unexpected preauthorization", grants)
+	}
+}
+
+// The settings controller used to cancel every connection test, even if the
+// user had only added an address while the probe was in flight.
+func TestPluginNetworkKeepsProbe(t *testing.T) {
+	t.Cleanup(plugin.Close)
+	cfg := config.Default()
+	pack := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{ID: "test", Name: "Probe", Version: "1", Capabilities: []string{"translate"}}}
+	cfg.ChangePlugin(pack.Prefix(), pack, "")
+	plugin.Publish(pack.Prefix(), pack, "")
+	other := &plugin.Package{Digest: strings.Repeat("b", 64), Manifest: plugin.Manifest{ID: "other", Name: "Other", Version: "1", Capabilities: []string{"translate"}}}
+	cfg.ChangePlugin(other.Prefix(), other, "")
+	plugin.Publish(other.Prefix(), other, "")
+	started := make(chan context.Context, 1)
+	var saved string
+	var updated bool
+	v := NewView(TabServices, cfg, Actions{
+		TestService: func(ctx context.Context, _ string) string {
+			started <- ctx
+			<-ctx.Done()
+			return ""
+		},
+		SavePluginNetwork: func(_ *plugin.Package, network plugin.NetworkEdit) error { saved = network.Value; return nil },
+		PickPlugin:        func(context.Context) (*plugin.Package, error) { return other, nil },
+		ChangePlugin: func(prefix string, _ *plugin.Package, _ plugin.NetworkEdit) error {
+			updated = prefix == other.Prefix()
+			return nil
+		},
+	})
+	defer v.Dispose()
+	tt := ui.NewTester(v.Render, 920, 660)
+	click := func(label string) { t.Helper(); settingsClick(t, tt, label); drainSettingsTasks(v); tt.Frame() }
+	click("Probe")
+	click("测试连接")
+	ctx := <-started
+	// A stalled connection test used to lock the service form until timeout.
+	click("取消测试")
+	if ctx.Err() != context.Canceled {
+		t.Fatal("probe is still running")
+	}
+	click("测试连接")
+	ctx = <-started
+	click("插件")
+	click("管理Probe")
+	click("编辑允许访问的地址")
+	tt.Type("https://api.example/v1")
+	click("保存权限")
+	if saved != "https://api.example/v1" || ctx.Err() != nil {
+		t.Fatal("permission edit interrupted the probe", saved, ctx.Err())
+	}
+	click("导入插件")
+	click("更新并关联")
+	if !updated || ctx.Err() != nil {
+		t.Fatal("another plugin's update interrupted the probe", ctx.Err())
+	}
+}
+
+// A changed archive used to discard all custom addresses upon confirmation.
+func TestPluginUpdateNetwork(t *testing.T) {
+	t.Cleanup(plugin.Close)
+	cfg := config.Default()
+	old := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{ID: "test", Name: "Test", Version: "1", Capabilities: []string{"translate"}}}
+	next := &plugin.Package{Digest: strings.Repeat("b", 64), Manifest: old.Manifest}
+	next.Version = "2"
+	next.Permissions.Network = []string{"another.example"}
+	cfg.ChangePlugin(old.Prefix(), old, "https://custom.example")
+	plugin.Publish(old.Prefix(), old, "https://custom.example")
+	var saved string
+	v := NewView(TabPlugins, cfg, Actions{
+		PickPlugin: func(context.Context) (*plugin.Package, error) { return next, nil },
+		ChangePlugin: func(_ string, _ *plugin.Package, network plugin.NetworkEdit) error {
+			saved = network.Value
+			return nil
+		},
+	})
+	defer v.Dispose()
+	tt := ui.NewTester(v.Render, 920, 660)
+	click := func(label string) { t.Helper(); settingsClick(t, tt, label); drainSettingsTasks(v); tt.Frame() }
+	click("导入插件")
+	previewPlugins(t, tt, "update")
+	if saved != "" {
+		t.Fatal("updated before confirmation")
+	}
+	click("更新并关联")
+	if saved != "https://custom.example" {
+		t.Fatal(saved)
 	}
 }

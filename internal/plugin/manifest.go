@@ -62,7 +62,7 @@ func validateManifest(m Manifest, app string) error {
 			return usermessage.New("请升级 Sotto 后再安装此插件")
 		}
 	}
-	if !identifier().MatchString(m.ID) || strings.TrimSpace(m.Name) == "" || len(m.Name) > 160 || !identifier().MatchString(m.Version) || len(m.Settings) > 64 || len(m.Permissions.Network) > 32 {
+	if !identifier().MatchString(m.ID) || strings.TrimSpace(m.Name) == "" || len(m.Name) > 160 || !identifier().MatchString(m.Version) || len(m.Settings) > 64 || len(m.Permissions.Network) > maxOrigins {
 		return usermessage.New("插件信息不完整或标识无效")
 	}
 	if len(m.Capabilities) == 0 || len(m.Capabilities) > 2 {

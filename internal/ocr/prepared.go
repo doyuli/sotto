@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"sotto/internal/config"
+	"sotto/internal/plugin"
 )
 
 const preparedHold = 8 * time.Second
@@ -15,6 +16,7 @@ const preparedHold = 8 * time.Second
 // worker, then hands the entire screenshot to the recognition goroutine.
 type Screenshot struct {
 	online   bool
+	provider string
 	onDemand recognizeFunc
 	start    prepareWorker
 	system   recognizeFunc
@@ -40,6 +42,18 @@ type preparedRequest struct {
 }
 
 type prepareWorker func(context.Context) (recognizeFunc, <-chan struct{}, error)
+
+func (s *Screenshot) Timeout() time.Duration {
+	return RecognitionTimeout(s.provider)
+}
+
+// The plugin runtime enforces shorter active deadlines inside this ceiling.
+func RecognitionTimeout(provider string) time.Duration {
+	if provider == plugin.Provider {
+		return plugin.OCRWallTimeout
+	}
+	return 30 * time.Second
+}
 
 func (s *Screenshot) Prepare() {
 	s.prepare(admission, preparedHold)

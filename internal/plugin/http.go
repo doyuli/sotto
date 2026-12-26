@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"slices"
 	"time"
 
 	"github.com/MoeForge/moejs"
@@ -21,7 +20,6 @@ import (
 // is checked against each installation before the transport is reached.
 var pluginHTTP = &http.Client{
 	Transport:     &http.Transport{DialContext: dial, DisableKeepAlives: true, MaxResponseHeaderBytes: 64 << 10},
-	Timeout:       30 * time.Second,
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
@@ -93,7 +91,7 @@ func (h *host) prepare(rt *moejs.Runtime, address, options moejs.Value, verb str
 		return r, denied
 	}
 	origin, err := originOf(u)
-	if err != nil || !slices.Contains(h.origins, origin) {
+	if err != nil {
 		return r, denied
 	}
 	if !options.IsUndefined() {
@@ -117,6 +115,10 @@ func (h *host) prepare(rt *moejs.Runtime, address, options moejs.Value, verb str
 	}
 	if h.bytes > maxRequestBytes || h.pending >= 4 {
 		return r, tooLarge
+	}
+	h.timeout.extendOCR(r.Timeout)
+	if err := h.authorize(origin); err != nil {
+		return r, err
 	}
 	return r, nil
 }
@@ -155,11 +157,19 @@ func responseValue(rt *moejs.Runtime, text string) (moejs.Value, error) {
 
 func (h *host) fetch(r request, cb moejs.Value) (map[string]any, error) {
 	ctx := h.ctx
-	if r.Timeout > 0 && r.Timeout < 30 {
+	if r.Timeout > 0 && r.Timeout < StreamTimeout.Seconds() {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(r.Timeout*float64(time.Second)))
 		defer cancel()
 	}
+	data, err := h.doRequest(ctx, r, cb)
+	if err != nil && ctx.Err() == context.DeadlineExceeded {
+		return nil, context.DeadlineExceeded
+	}
+	return data, err
+}
+
+func (h *host) doRequest(ctx context.Context, r request, cb moejs.Value) (map[string]any, error) {
 	body := []byte(r.Body)
 	if r.JSON != nil {
 		body = r.JSON

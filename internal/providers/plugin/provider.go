@@ -4,6 +4,7 @@ package plugin
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"image/png"
 	"strings"
 
@@ -43,6 +44,9 @@ func (Translator) Stream(ctx context.Context, r service.Request, c service.Conne
 			emit(service.Result{Text: text})
 		}
 	})
+	if errors.Is(err, context.DeadlineExceeded) && res.Text != "" {
+		err = service.ErrGenerationTimeout
+	}
 	if err == js.ErrDirection {
 		err = service.ErrUnsupportedDirection
 	}
@@ -65,6 +69,9 @@ func Recognize(ctx context.Context, r recognition.Request, c recognition.Connect
 	if err != nil {
 		if ctx.Err() != nil {
 			return recognition.Result{}, ctx.Err()
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return recognition.Result{}, recognition.Error("插件识别超时，请重试")
 		}
 		if msg := usermessage.Text(err); msg != "" {
 			return recognition.Result{}, recognition.Error(msg)

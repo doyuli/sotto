@@ -187,6 +187,17 @@ func (s OCRService) DisplayName() string {
 
 func (s OCRService) LocalEndpoint() bool { return openai.LocalEndpoint(s.BaseURL) }
 
+// Explicit edits can reuse this account's credentials across option changes.
+// Backup merges still compare the entire binding with SameEndpoint.
+func (s OCRService) CanReuseCredentials(other OCRService) bool {
+	if s.Provider == plugin.Provider && other.Provider == plugin.Provider {
+		a, b := s.Plugin.Data(), other.Plugin.Data()
+		a.Values, b.Values = "", ""
+		return s.ID == other.ID && a == b
+	}
+	return s.SameEndpoint(other)
+}
+
 // The chat request appends its path after removing any trailing slashes.
 func (s OCRService) SameEndpoint(other OCRService) bool {
 	return s.Plugin == other.Plugin && s.Provider == other.Provider && strings.TrimRight(s.BaseURL, "/") == strings.TrimRight(other.BaseURL, "/")

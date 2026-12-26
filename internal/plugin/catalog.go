@@ -12,6 +12,8 @@ import (
 type installation struct {
 	pkg     *Package
 	origins []string
+	pending map[string]*question
+	blocked map[string]bool
 	ctx     context.Context
 	cancel  context.CancelFunc
 }
@@ -20,21 +22,34 @@ var catalog = struct {
 	sync.RWMutex
 	entries map[string]*installation
 	active  map[*call]struct{}
+	prompt  NetworkPrompt
 }{entries: map[string]*installation{}, active: map[*call]struct{}{}}
 
 func Publish(prefix string, p *Package, network string) {
-	var next *installation
+	var origins []string
+	var blocked map[string]bool
 	if p != nil {
-		origins, err := Origins(network)
+		var err error
+		origins, err = Origins(network)
 		if err != nil || prefix != p.Prefix() {
 			return
 		}
-		ctx, cancel := context.WithCancel(context.Background())
-		next = &installation{p, origins, ctx, cancel}
 	}
 	catalog.Lock()
 	defer catalog.Unlock()
 	if old := catalog.entries[prefix]; old != nil {
+		// Expanding a grant must not cancel the request that asked for it.
+		if old.pkg == p {
+			// An unrelated permission edit must not revive denied prompts.
+			for _, o := range origins {
+				delete(old.blocked, o)
+			}
+			if !slices.ContainsFunc(old.origins, func(o string) bool { return !slices.Contains(origins, o) }) {
+				old.origins = origins
+				return
+			}
+			blocked = old.blocked
+		}
 		old.cancel()
 		delete(catalog.entries, prefix)
 		// A permissions-only change keeps the same digest. Stop callers
@@ -45,8 +60,12 @@ func Publish(prefix string, p *Package, network string) {
 			}
 		}
 	}
-	if next != nil {
-		catalog.entries[prefix] = next
+	if p != nil {
+		ctx, cancel := context.WithCancel(context.Background())
+		catalog.entries[prefix] = &installation{
+			pkg: p, origins: origins, blocked: blocked,
+			ctx: ctx, cancel: cancel,
+		}
 	}
 }
 
@@ -57,6 +76,7 @@ func Close() {
 		entry.cancel()
 	}
 	clear(catalog.entries)
+	catalog.prompt = nil
 	for c := range catalog.active {
 		c.cancel()
 	}
@@ -80,7 +100,9 @@ func Lookup(id string) *Package {
 }
 
 func (p *Package) NetworkAllowed() bool {
-	i := lookup(p.Prefix())
+	catalog.RLock()
+	defer catalog.RUnlock()
+	i := catalog.entries[p.Prefix()]
 	return i != nil && i.pkg == p && len(i.origins) > 0
 }
 

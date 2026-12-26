@@ -41,7 +41,7 @@ func Compile(ctx context.Context, m spec.Manifest, names iter.Seq[string], read 
 		}
 		body := string(data)
 		if name == Entry {
-			body += "\n;return {translate:typeof translate==='function'?translate:null,ocr:typeof ocr==='function'?ocr:null,supportLanguages:typeof supportLanguages==='function'?supportLanguages:null}"
+			body += "\n;return {translate:typeof translate==='function'?translate:null,ocr:typeof ocr==='function'?ocr:null,supportLanguages:typeof supportLanguages==='function'?supportLanguages:null,pluginTimeoutInterval:typeof pluginTimeoutInterval==='function'?pluginTimeoutInterval:null}"
 		}
 		fn, err := moejs.CompileFunction(name, "module,exports,require", body, moejs.FunctionOptions{Context: ctx})
 		if err != nil {

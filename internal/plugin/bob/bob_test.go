@@ -3,6 +3,8 @@ package bob_test
 import (
 	"archive/zip"
 	"bytes"
+	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +13,8 @@ import (
 	"slices"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
+	"time"
 
 	"sotto/internal/plugin"
 )
@@ -82,4 +86,59 @@ func TestBobCompatibility(t *testing.T) {
 	if err != nil || len(r.Lines) != 1 || r.Lines[0].Text != "abc" || !slices.Equal(r.Lines[0].Box, []float64{10, 2, 100, 2, 100, 20, 10, 20}) {
 		t.Fatal(r, err)
 	}
+}
+
+func TestBobOCRTimeout(t *testing.T) {
+	// Polling OCR plugins can declare a longer job, but that declaration
+	// must not keep a settings probe running for several minutes.
+	for _, tc := range []struct {
+		name, hook string
+		probe      bool
+		want       time.Duration
+	}{
+		{"default", "", false, 30 * time.Second},
+		{"global", "function pluginTimeoutInterval(){return 60}", false, time.Minute},
+		{"module", "exports.pluginTimeoutInterval=()=>300;", false, 2 * time.Minute},
+		{"test", "exports.pluginTimeoutInterval=()=>300;", true, 20 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				b := install(t, map[string]string{
+					"info.json": `{"name":"Demo","identifier":"ocr","category":"ocr","version":"1"}`,
+					"main.js":   tc.hook + `function ocr(q){ $timer.schedule({interval:5,repeats:true,handler:()=>{}}) }`,
+				}, "")
+				ctx := t.Context()
+				if tc.probe {
+					var cancel context.CancelFunc
+					ctx, cancel = plugin.WithProbeTimeout(ctx, "ocr")
+					defer cancel()
+				}
+				start := time.Now()
+				_, err := b.Run(ctx, "ocr", map[string]any{"image": map[string]any{"base64": "YWJj"}}, nil, nil)
+				if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != tc.want {
+					t.Fatal(time.Since(start), err)
+				}
+			})
+		})
+	}
+}
+
+func TestBobRepeatedSnapshotTimeout(t *testing.T) {
+	// Repeating the same snapshot or clearing it must not prolong a stalled stream.
+	synctest.Test(t, func(t *testing.T) {
+		b := install(t, map[string]string{
+			"info.json": `{"name":"Demo","identifier":"demo","category":"translate","version":"1"}`,
+			"main.js": `function translate(q){
+				const push=text=>q.onStream({result:{toParagraphs:[text]}})
+				push("译文")
+				$timer.schedule({interval:10,handler:()=>{push("译文");push(" ")}})
+				$timer.schedule({interval:60,handler:()=>{}})
+			}`,
+		}, "")
+		start := time.Now()
+		res, err := b.Run(t.Context(), "translate", map[string]any{"text": "hello"}, nil, nil)
+		if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != 15*time.Second || res.Text != "译文" {
+			t.Fatal(res.Text, time.Since(start), err)
+		}
+	})
 }

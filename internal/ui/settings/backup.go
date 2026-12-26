@@ -125,7 +125,7 @@ func (v *View) runBackupLocked(job func(context.Context) (*backupForm, string, e
 			v.credentialsLoaded = false
 			v.credentials = CredentialStatus{}
 			clear(v.credentialErrors)
-			v.resetServiceProbesLocked()
+			v.resetServiceProbesLocked("")
 			v.resetUsageLocked()
 			// The dialog lives on the General page, but a restore can finish
 			// after the user returns to the Services page.
