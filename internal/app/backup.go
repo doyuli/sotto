@@ -290,10 +290,15 @@ func (a *application) commitSettingsBackup(ctx context.Context, data config.Back
 	if scope.Has(config.BackupServices) {
 		cfg.Services = merge.translations(previous, cfg)
 	}
-	if scope.Has(config.BackupOCR) && data.HasOCRServices() {
-		cfg.OCR = merge.ocr(previous.OCR, cfg.OCR, data.HasOCREngine())
+	if scope.Has(config.BackupOCR) {
+		if data.HasOCRServices() {
+			cfg.OCR = merge.ocr(previous.OCR, cfg.OCR, data.HasOCREngine())
+		}
+		// Conflict resolution can retain the local engine instead of the imported one.
+		if data.HasOCREngine() && cfg.OCR.Engine == data.Settings.OCR.Engine {
+			cfg.FallbackMissingOCR(true)
+		}
 	}
-	cfg.FallbackMissingOCR(true)
 	if len(merge.conflicts) > 0 {
 		return "", serviceConflicts{ids: merge.conflicts, local: previous, stored: original}
 	}
@@ -394,7 +399,8 @@ func (a *application) undoSettingsBackup(ctx context.Context, preview *config.Ba
 	if err != nil {
 		return "", err
 	}
-	cfg.FallbackMissingOCR(true)
+	// Undo restores a local selection, including ask-on-use network access.
+	cfg.FallbackMissingOCR(false)
 	// Remove credentials of services added after the snapshot. An explicit
 	// snapshot entry takes precedence, including a previously detached key.
 	writes := make(map[string]string, len(data.Credentials))

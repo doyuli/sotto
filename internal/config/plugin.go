@@ -133,7 +133,7 @@ func (cfg *Settings) ChangePlugin(prefix string, p *plugin.Package, network stri
 var errPlugin = usermessage.New("插件未安装或已更改，请在插件页重新导入")
 
 // Stored configuration can be decoded before the local catalog is available.
-func (cfg *Settings) FallbackMissingOCR(restoring bool) {
+func (cfg *Settings) FallbackMissingOCR(portableSelection bool) {
 	s, ok := cfg.OCR.Find(cfg.OCR.Engine)
 	if !ok || s.Provider != plugin.Provider {
 		return
@@ -141,7 +141,7 @@ func (cfg *Settings) FallbackMissingOCR(restoring bool) {
 	// A portable selection cannot grant access to a network service. An
 	// explicitly offline plugin can still handle an image without a grant URL.
 	p := s.Plugin.Package("ocr")
-	if p == nil || s.Validate() != nil || (restoring && len(p.Permissions.Network) > 0 && !p.NetworkAllowed()) {
+	if p == nil || s.Validate() != nil || (portableSelection && len(p.Permissions.Network) > 0 && !p.NetworkAllowed()) {
 		cfg.OCR.Engine = Default().OCR.Engine
 	}
 }

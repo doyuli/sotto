@@ -20,6 +20,8 @@ import (
 	"testing/iotest"
 	"time"
 	"unicode/utf8"
+
+	"sotto/internal/ocr/pipeline"
 )
 
 const manifest = `{"id":"test","name":"测试","version":"1.0.1","apiVersion":1,"capabilities":["translate"]}`
@@ -158,6 +160,24 @@ func TestRuntimeLimits(t *testing.T) {
 	defer cancel()
 	if _, err := b.Run(ctx, "translate", nil, nil, nil); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(err)
+	}
+}
+
+// The probe skips layout, so the host must reject results the screenshot
+// pipeline cannot process before reporting success.
+func TestOCRLineLimit(t *testing.T) {
+	b := install(t, map[string]string{
+		"manifest.json": strings.Replace(manifest, "translate", "ocr", 1),
+		"index.js":      `export function ocr({count}) { return {lines: Array.from({length: count}, () => ({text: "line"}))} }`,
+	}, "")
+	run := func(count int) (Result, error) {
+		return b.Run(t.Context(), "ocr", map[string]any{"count": count}, nil, nil)
+	}
+	if result, err := run(pipeline.MaxLayoutLines); err != nil || len(result.Lines) != pipeline.MaxLayoutLines {
+		t.Fatalf("at limit: %d lines, %v", len(result.Lines), err)
+	}
+	if _, err := run(pipeline.MaxLayoutLines + 1); !errors.Is(err, tooLarge) {
+		t.Fatalf("above limit: %v", err)
 	}
 }
 

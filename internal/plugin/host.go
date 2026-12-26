@@ -6,6 +6,8 @@ import (
 	"sync"
 
 	"github.com/MoeForge/moejs"
+
+	"sotto/internal/ocr/pipeline"
 )
 
 // Keep await and finally in the realm: timers and unawaited requests must
@@ -152,7 +154,7 @@ func (h *host) complete(rt *moejs.Runtime, value moejs.Value) error {
 			return executionError
 		}
 	}
-	if len(h.final.Text) > maxText || len(h.final.Lines) > 8192 {
+	if len(h.final.Text) > maxText || len(h.final.Lines) > pipeline.MaxLayoutLines {
 		return tooLarge
 	}
 	return nil

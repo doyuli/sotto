@@ -203,6 +203,52 @@ func TestPluginAccountLifecycle(t *testing.T) {
 	}
 }
 
+// A preferences-only import and its local undo used to reset an OCR plugin
+// selected on this device with ask-on-use network access.
+func TestPluginOCRBackupSelection(t *testing.T) {
+	t.Cleanup(plugin.Close)
+	a, _ := ocrApp(t)
+	p := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{
+		ID: "test.reader", Name: "Reader", Version: "1", Capabilities: []string{"ocr"},
+	}}
+	p.Permissions.Network = []string{"example.com"}
+	a.cfg.ChangePlugin(p.Prefix(), p, "")
+	plugin.Publish(p.Prefix(), p, "")
+	id := a.cfg.OCR.Services[0].ID
+	a.cfg.OCR.Engine = id
+	check := func(want string) {
+		t.Helper()
+		saved, err := config.Load(a.cfgPath)
+		if err != nil || saved.OCR.Engine != want || a.settings().OCR.Engine != want {
+			t.Fatalf("engine on disk %q, in memory %q, want %q: %v", saved.OCR.Engine, a.settings().OCR.Engine, want, err)
+		}
+	}
+
+	incoming := config.Default()
+	incoming.Appearance.Theme = config.ThemeDark
+	selection := config.BackupSelection{Sections: config.BackupPreferences, KeepHotkeys: true}
+	if _, err := a.restoreSettingsBackup(t.Context(), fullBackup(incoming, nil), selection); err != nil {
+		t.Fatal(err)
+	}
+	check(id)
+
+	// An explicit portable selection still requires a local grant.
+	incoming.OCR = a.settings().OCR
+	selection = config.BackupSelection{Sections: config.BackupOCR}
+	if _, err := a.restoreSettingsBackup(t.Context(), fullBackup(incoming, nil), selection); err != nil {
+		t.Fatal(err)
+	}
+	check(config.Default().OCR.Engine)
+	file, err := a.previousBackup(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.undoSettingsBackup(t.Context(), file); err != nil {
+		t.Fatal(err)
+	}
+	check(id)
+}
+
 // An archive can be staged successfully even when the settings write fails.
 // Neither an update nor an uninstall may break the previous accounts then.
 func TestPluginUpdateRollback(t *testing.T) {
