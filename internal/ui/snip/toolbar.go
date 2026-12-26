@@ -71,10 +71,11 @@ const (
 	toolMargin      float32 = 2
 	toolStride              = toolSize + 2*toolMargin
 	styleSize       float32 = 24
-	barPadding      float32 = 6
+	barPadding      float32 = 4
+	rowInset                = barPadding - toolMargin
 	separatorMargin float32 = 4
 	separatorWidth          = 1 + 2*separatorMargin
-	paletteHeight           = styleSize + 8
+	paletteHeight           = styleSize + 2*barPadding
 	paletteGap              = 5
 	paletteSpace            = paletteHeight + paletteGap
 )
@@ -100,14 +101,14 @@ func toolbarPosition(box ui.Rect, h, height float32) (y float32, paletteAbove bo
 }
 
 func toolbarWidth() float32 {
-	return toolStride*float32(len(drawingTools)+len(commands)) + 3*separatorWidth + 2*barPadding
+	return toolStride*float32(len(drawingTools)+len(commands)) + 3*separatorWidth + 2*rowInset
 }
 
 func toolbarHeight(w float32) float32 {
 	if w < toolbarWidth()+10 {
-		return 2*toolSize + 8
+		return 2*toolSize + 2*barPadding
 	}
-	return toolSize + 8
+	return toolSize + 2*barPadding
 }
 
 func (s *snipScreen) toolbar(c *ui.Context, r *snipRound, box ui.Rect, w, h float32) ui.Rect {
@@ -117,9 +118,9 @@ func (s *snipScreen) toolbar(c *ui.Context, r *snipRound, box ui.Rect, w, h floa
 	compact := w < width+10
 	height := toolbarHeight(w)
 	if compact {
-		available := w - 10 - 2*barPadding
+		available := w - 10 - 2*rowInset
 		cell = min(cell, available/float32(len(drawingTools)), (available-2*separatorWidth)/float32(len(commands)))
-		width = max(cell*float32(len(drawingTools)), cell*float32(len(commands))+2*separatorWidth) + 2*barPadding
+		width = max(cell*float32(len(drawingTools)), cell*float32(len(commands))+2*separatorWidth) + 2*rowInset
 	}
 	// The toolbar follows the selected mark while the canvas stays in selection mode.
 	kind := e.tool
@@ -232,7 +233,7 @@ func (s *snipScreen) toolbar(c *ui.Context, r *snipRound, box ui.Rect, w, h floa
 	}
 	toolStart := x + (width-cell*float32(len(drawingTools)))/2
 	if !compact {
-		toolStart = x + barPadding
+		toolStart = x + rowInset
 	}
 	sx := max(x, min(x+width-sw, toolStart+(float32(kind)+.5)*cell-sw/2))
 	surface("style", sx, sy, sw, paletteHeight).Children(func() {
