@@ -249,6 +249,73 @@ func TestRevokeInFlight(t *testing.T) {
 	<-closed
 }
 
+func exampleFiles(t *testing.T, name string) map[string]string {
+	t.Helper()
+	dir := filepath.Join("..", "..", "examples", "plugins", name)
+	files := map[string]string{}
+	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		name, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		files[filepath.ToSlash(name)] = string(data)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+// Bing varies the page ID prefix and may expire a session mid-translation.
+func TestMicrosoftExample(t *testing.T) {
+	first := strings.Repeat("🌍", 999)
+	var sessions, posts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/translator":
+			fmt.Fprintf(w, `IG:"ABC", data-iid="SERP.5023" var params_AbusePreventionHelper = [123,"token%d",3600000];`, sessions.Add(1))
+		case "/ttranslatev3":
+			if r.URL.Query().Get("IID") != "SERP.5023" || r.URL.Query().Get("IG") != "ABC" || r.PostFormValue("fromLang") != "auto-detect" || r.PostFormValue("to") != "zh-Hans" || r.PostFormValue("key") != "123" {
+				t.Error("invalid Bing request")
+			}
+			switch posts.Add(1) {
+			case 1:
+				io.WriteString(w, `{"statusCode":205}`)
+				return
+			case 2:
+				if r.PostFormValue("text") != first {
+					t.Error("invalid first segment")
+				}
+			case 3:
+				if r.PostFormValue("text") != "hello" {
+					t.Error("missing final segment")
+				}
+			default:
+				t.Error("unexpected extra request")
+			}
+			if r.PostFormValue("token") != "token2" {
+				t.Error("stale token")
+			}
+			io.WriteString(w, `[{"translations":[{"text":"你好"}],"detectedLanguage":{"language":"en"}}]`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	files := exampleFiles(t, "microsoft")
+	files["index.js"] = strings.ReplaceAll(files["index.js"], "https://cn.bing.com", server.URL)
+	b := install(t, files, server.URL)
+	res, err := b.Run(t.Context(), "translate", map[string]any{"text": first + "\nhello", "from": "auto", "to": "zh-HANS"}, nil, nil)
+	if err != nil || res.Text != "你好\n你好" || res.DetectedLang != "en" {
+		t.Fatal(res, err)
+	}
+}
+
 // Exercise the documented packages through the same bridge as imported ZIPs.
 func TestExamples(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -270,23 +337,7 @@ func TestExamples(t *testing.T) {
 	}))
 	defer server.Close()
 	for _, capability := range []string{"translate", "ocr"} {
-		dir := filepath.Join("..", "..", "examples", "plugins", capability)
-		files := map[string]string{}
-		err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return err
-			}
-			name, err := filepath.Rel(dir, path)
-			if err != nil {
-				return err
-			}
-			data, err := os.ReadFile(path)
-			files[filepath.ToSlash(name)] = string(data)
-			return err
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		files := exampleFiles(t, capability)
 		b := install(t, files, server.URL)
 		for _, stream := range []string{"true", "false"} {
 			input := map[string]any{"text": "hello", "from": "auto", "to": "zh-HANS"}

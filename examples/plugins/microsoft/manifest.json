@@ -1,0 +1,10 @@
+{
+  "id": "example.microsoft.translate",
+  "name": "微软翻译",
+  "author": "Sotto",
+  "description": "通过必应翻译网页翻译文本，无需填写 API Key",
+  "apiVersion": 1,
+  "version": "1.0.0",
+  "capabilities": ["translate"],
+  "permissions": { "network": ["cn.bing.com"] }
+}

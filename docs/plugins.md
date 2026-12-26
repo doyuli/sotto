@@ -107,25 +107,35 @@ Move-Item -Path hello.zip -Destination hello.sottoplugin -Force
 
 ## 接入在线服务
 
-如果接口兼容 Chat Completions，可以直接从仓库里的两个完整示例开始。示例默认请求 OpenAI，测试前请确认地址、模型、密钥和费用。
+可以直接打包下面的示例，也可以参考源码[适配自己的接口](#适配自己的接口)。
 
-| 目标 | 从哪里改起 | 如何验证 |
+| 示例 | 接口与配置 | 如何验证 |
 | --- | --- | --- |
-| [翻译](../examples/plugins/translate) | [配置](../examples/plugins/translate/manifest.json)里的 `endpoint`、`model` 和 `stream`，[入口](../examples/plugins/translate/index.js)里的提示词和响应解析 | 先关闭「流式输出」验证整段译文，再打开开关，观察同一句话是否逐步显示且没有重复 |
-| [OCR](../examples/plugins/ocr) | 选择支持图片的模型，[入口](../examples/plugins/ocr/index.js)调用[图片模块](../examples/plugins/ocr/lib/image.js)组装图片与识别指令 | 先用「测试识别」发送内置样图，再选中服务，框选两行文字检查换行与顺序 |
+| [对话翻译](../examples/plugins/translate) | 使用 Chat Completions 接口，可在「翻译服务」中配置模型和流式输出，详见[配置项](../examples/plugins/translate/manifest.json) | 关闭「流式输出」，确认能收到完整译文。再开启流式输出，翻译同一句话，确认译文逐步显示且没有重复 |
+| [图片识字（OCR）](../examples/plugins/ocr) | 使用 Chat Completions 接口，选择支持图片输入的模型。[图片模块](../examples/plugins/ocr/lib/image.js)负责组装图片和识别指令 | 点击「测试识别」验证内置样图，再选中该服务，框选两行文字，检查换行和阅读顺序 |
+| [微软翻译](../examples/plugins/microsoft) | [插件](../examples/plugins/microsoft/index.js)从必应翻译网页获取临时凭据，无需填写 API Key | 允许访问 `cn.bing.com`，点击「测试连接」，再用一段长文检查译文是否完整 |
 
-在仓库根目录打包，输出文件在 `examples/plugins/` 下。Windows 也可按上面的 PowerShell 步骤分别打包，OCR 的 `-Path` 要包含 `manifest.json,index.js,lib`。
+对话翻译和图片识字默认将原文或图片发送给 OpenAI。如果使用其他兼容 Chat Completions 的服务，请在测试前更改接口地址，核对模型、密钥和费用。
+
+### 打包示例
+
+在仓库根目录运行所选示例对应的命令，生成的 `.sottoplugin` 文件位于 `examples/plugins/`。
 
 ```sh
 (cd examples/plugins/translate && zip ../translate.sottoplugin manifest.json index.js)
 (cd examples/plugins/ocr && zip -r ../ocr.sottoplugin manifest.json index.js lib/)
+(cd examples/plugins/microsoft && zip ../microsoft.sottoplugin manifest.json index.js)
 ```
+
+在 Windows 上，进入对应的示例目录，按[打包步骤](#3-打包)使用 PowerShell。打包图片识字插件时，将 `-Path` 设为 `manifest.json,index.js,lib`，以便包含图片模块。
+
+打包后，到「设置 → 插件 → 导入插件」选择生成的文件，按表中的方法验证。
 
 ### 适配自己的接口
 
-假设你有一个本机翻译服务，接受 `POST /translate`，请求体为 `{"text":"Hello","from":"auto","to":"zh-HANS"}`，成功时返回 `{"translation":"你好"}`。下面两个文件展示如何把插件设置、请求与结果接起来。地址和协议仅作示例，需要换成你的服务。
+以本机翻译服务为例，插件向 `http://localhost:8080/translate` 发送 POST 请求，提交 `{"text":"Hello","from":"auto","to":"zh-HANS"}`，服务返回 `{"translation":"你好"}`。
 
-`manifest.json` 中，`permissions.network` 填授权地址，`endpoint` 填带路径的请求网址。分发前换成自己的稳定 `id`，避免与其他插件互相覆盖。
+在 `manifest.json` 中，`permissions.network` 只需声明 `http://localhost:8080`，`settings.endpoint.default` 则填写包含 `/translate` 路径的完整网址。分发前请为插件设置唯一且稳定的 `id`，避免覆盖其他插件。
 
 ```json
 {
@@ -151,7 +161,7 @@ Move-Item -Path hello.zip -Destination hello.sottoplugin -Force
 }
 ```
 
-`index.js` 只读取当前实例的配置。按实际协议调整请求字段、鉴权头和响应路径。服务返回错误时抛出异常，避免把错误页当成译文。
+在 `index.js` 中，从 `ctx.settings` 读取当前实例的接口地址和密钥。下面的代码仅在填写了密钥时发送 Bearer 凭据，收到响应后检查状态码，并从 `translation` 字段取出译文。接入其他服务时，按接口文档调整鉴权方式、请求参数和响应解析逻辑。
 
 ```js
 export async function translate({ text, from, to }, ctx) {
