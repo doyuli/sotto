@@ -135,53 +135,19 @@ func TestBubbleComposerMatchesBodyFontSize(t *testing.T) {
 	}
 }
 
-func hoverComposer(t *testing.T, tt *ui.Tester) {
-	t.Helper()
-	r := bubbleScrollInputRect(t, tt)
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
-	tt.Advance(design.StateTransition)
-}
-
-func hoverComposerActions(t *testing.T, tt *ui.Tester) {
-	t.Helper()
-	hoverComposer(t, tt)
-	btn, ok := tt.Find("重新翻译")
-	if !ok {
-		btn, ok = tt.Find("翻译")
-	}
-	if !ok {
-		t.Fatal("missing translation action")
-	}
-	tt.Move(btn.X+btn.W/2, btn.Y+btn.H/2)
-	tt.Advance(design.StateTransition)
-}
-
-func TestComposerActionsFollowHoverAndDraft(t *testing.T) {
-	// Editing text used to reveal every action before the pointer reached the toolbar.
+func TestComposerActionsStayVisible(t *testing.T) {
+	// The source toolbar used to disappear when the pointer moved to a result.
 	cfg := testBubbleConfig()
 	var runs []RunReq
 	v := newBubbleView(1, cfg, bubbleViewActions{run: func(req RunReq) { runs = append(runs, req) }})
 	v.applyState(BubbleState{SessionID: "draft", Trigger: "input", Settings: cfg}, true)
 	tt := ui.NewTester(v.render, 480, 420)
-	tt.Type("hello")
-	submit, ok := tt.Find("翻译")
-	if !ok {
-		t.Fatal("new text has no submit button")
-	}
 	if _, ok := tt.Find("复制原文"); ok {
-		t.Fatal("source actions visible before hover")
+		t.Fatal("copy visible on empty input")
 	}
-	hoverComposer(t, tt)
-	if _, ok := tt.Find("复制原文"); ok {
-		t.Fatal("editing the source revealed auxiliary actions")
-	}
-	tt.Move(submit.X+submit.W/2, submit.Y+submit.H/2)
-	tt.Advance(design.StateTransition)
-	if r, ok := tt.Find("翻译"); !ok || r != submit {
-		t.Fatalf("submit moved from %v to %v on hover", submit, r)
-	}
-	if err := tt.Click("复制原文"); err != nil || tt.Clipboard() != "hello" {
-		t.Fatalf("copy from action area: %v, clipboard=%q", err, tt.Clipboard())
+	tt.Type(" hello ")
+	if err := tt.Click("复制原文"); err != nil || tt.Clipboard() != " hello " {
+		t.Fatalf("copy before hover: %v, clipboard=%q", err, tt.Clipboard())
 	}
 	if err := tt.Click("翻译"); err != nil || len(runs) != 1 {
 		t.Fatalf("submit: %v, runs=%v", err, runs)
@@ -195,24 +161,36 @@ func TestComposerActionsFollowHoverAndDraft(t *testing.T) {
 	}
 	tt.Move(result.X+result.W/2, result.Y+result.H/2)
 	tt.Advance(design.StateTransition)
-	if _, ok := tt.Find("重新翻译"); ok {
-		t.Fatal("submitted text still shows the submit button away from the composer")
-	}
-	if _, ok := tt.Find("复制原文"); ok {
-		t.Fatal("source actions did not hide after mouse exit")
-	}
-	if _, ok := tt.Find("复制 Google"); !ok {
-		t.Fatal("result actions disappeared with source actions")
+	if _, ok := tt.Find("复制原文"); !ok {
+		t.Fatal("source copy disappeared after leaving composer")
 	}
 	tt.Type("!")
-	tt.Advance(design.StateTransition)
-	if err := tt.Click("翻译"); err != nil || len(runs) != 2 || runs[1].Text != "hello!" {
+	if err := tt.Click("翻译"); err != nil || len(runs) != 2 || runs[1].Text != " hello !" {
 		t.Fatalf("edit after submit: %v, runs=%v", err, runs)
 	}
 }
 
+func TestComposerClearWhitespace(t *testing.T) {
+	// Whitespace must stay clearable without offering an empty translation.
+	cfg := testBubbleConfig()
+	v := newBubbleView(1, cfg, bubbleViewActions{})
+	v.applyState(BubbleState{SessionID: "blank", Trigger: "input", Settings: cfg}, true)
+	tt := ui.NewTester(v.render, 480, 420)
+	tt.Type("  ")
+	tt.Key(ui.Shift, ui.KeyEnter)
+	if _, ok := tt.Find("翻译"); ok {
+		t.Fatal("whitespace offered translation")
+	}
+	if err := tt.Click("清空"); err != nil || !tt.Focused("要翻译的原文") || v.composerText != "" {
+		t.Fatalf("clear whitespace: %v, text=%q", err, v.composerText)
+	}
+	if _, ok := tt.Find("清空"); ok {
+		t.Fatal("clear still visible after clearing input")
+	}
+}
+
 func TestComposerActionsAfterLanguageChange(t *testing.T) {
-	// Mouse focus on a language control must not pin the whole toolbar open.
+	// Retranslation should be available immediately after a language change.
 	cfg := testBubbleConfig()
 	var runs []RunReq
 	v := newBubbleView(1, cfg, bubbleViewActions{run: func(req RunReq) { runs = append(runs, req) }})
@@ -226,20 +204,13 @@ func TestComposerActionsAfterLanguageChange(t *testing.T) {
 	}
 	tt.Move(0, 0)
 	tt.Advance(design.StateTransition)
-	if _, ok := tt.Find("重新翻译"); ok {
-		t.Fatal("language menu left the source tools open")
-	}
-	hoverComposer(t, tt)
-	if _, ok := tt.Find("复制原文"); ok {
-		t.Fatal("hovering submitted text revealed auxiliary actions")
-	}
 	if err := tt.Click("重新翻译"); err != nil || len(runs) != 2 || runs[1].TargetLang != "en" {
-		t.Fatalf("resubmit via hover: %v, runs=%v", err, runs)
+		t.Fatalf("resubmit after language change: %v, runs=%v", err, runs)
 	}
 }
 
 func TestComposerActionsKeyboardAccess(t *testing.T) {
-	// Keyboard users must be able to reach hover actions without moving a pointer.
+	// Keyboard users must be able to reach source actions without moving a pointer.
 	cfg := testBubbleConfig()
 	v := newBubbleView(1, cfg, bubbleViewActions{})
 	v.applyState(BubbleState{SessionID: "keyboard", Trigger: "input", Settings: cfg}, true)
@@ -265,7 +236,6 @@ func TestComposerActionsWithoutHover(t *testing.T) {
 	v.applyState(BubbleState{SessionID: "touch", Trigger: "selection", Text: "hello", Settings: cfg}, false)
 	tt := ui.NewTester(v.render, 480, 420)
 	tt.SetPreferences(ui.Preferences{NoHover: true})
-	tt.Advance(design.StateTransition)
 	if err := tt.Click("复制原文"); err != nil || tt.Clipboard() != "hello" {
 		t.Fatalf("copy without hover: %v, clipboard=%q", err, tt.Clipboard())
 	}
@@ -324,7 +294,6 @@ func TestBubbleViewComposerSubmitAndClear(t *testing.T) {
 		t.Fatalf("Enter submit = %+v, want text hello\\nworld", runs)
 	}
 
-	hoverComposerActions(t, tt)
 	if err := tt.Click("复制原文"); err != nil {
 		t.Fatalf("Click 复制原文: %v", err)
 	}
@@ -359,7 +328,6 @@ func TestBubbleCopyFailureShowsUserMessage(t *testing.T) {
 		Trigger: "selection", Text: "hello", Settings: cfg,
 	}, true)
 	tt := ui.NewTester(v.render, 480, 420)
-	hoverComposerActions(t, tt)
 	if err := tt.Click("复制原文"); err != nil {
 		t.Fatal(err)
 	}
@@ -498,6 +466,12 @@ func TestBubbleViewStreamingErrorRetryAndNamingChips(t *testing.T) {
 	}
 	if tt.HasText("aB") {
 		t.Fatal("naming chips rendered prematurely while streaming")
+	}
+	if err := tt.Click("复制原文"); err != nil || tt.Clipboard() != "用户名" {
+		t.Fatalf("copy source while streaming: %v, clipboard=%q", err, tt.Clipboard())
+	}
+	if err := tt.Click("复制 Google"); err != nil || tt.Clipboard() != "用户名" {
+		t.Fatalf("streaming result overwrote clipboard: %v, clipboard=%q", err, tt.Clipboard())
 	}
 
 	v.applyResult(TranslationUpdateMsg{
@@ -754,7 +728,6 @@ func TestBubbleOCRTextWaitsForSubmission(t *testing.T) {
 				want += "\nsecond"
 			}
 			if tc.click {
-				hoverComposerActions(t, tt)
 				if err := tt.Click("复制原文"); err != nil || tt.Clipboard() != want || len(runs) != 0 {
 					t.Fatalf("copy draft: err=%v, clipboard=%q, runs=%v", err, tt.Clipboard(), runs)
 				}

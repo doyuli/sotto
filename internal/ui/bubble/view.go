@@ -867,23 +867,9 @@ func (v *bubbleView) renderPlaybackButton(c *ui.Context, p bubblePalette, key, l
 	if v.playback.Active(key) {
 		icon, label, tip, ready = shared.StopIcon, "停止"+label, "停止播放", true
 	}
-	btn := ui.ButtonBase(c).Label(label).Tooltip(tip).Disabled(!ready).
-		Cursor(ui.CursorPointer).Size(design.IconButtonSize, design.IconButtonSize).Radius(design.IconButtonRadius).Center()
-	if ready && btn.Hovered() {
-		btn.Background(p.hover)
-	}
-	btn.OnClick(func() {
+	actionButton(c, p, icon, label, tip, ready).OnClick(func() {
 		v.speechError = false
 		v.playback.Toggle(key, play, func() { v.speechError = true })
-	})
-	btn.Children(func() {
-		color := p.icon
-		if !ready {
-			color = p.icon.Alpha(0.45)
-		} else if btn.Hovered() {
-			color = p.iconStrong
-		}
-		ui.Icon(c, icon).Size(design.ActionIconSize, design.ActionIconSize).TextColor(color)
 	})
 }
 
@@ -892,23 +878,25 @@ func (v *bubbleView) renderResultCopyButton(c *ui.Context, p bubblePalette, labe
 }
 
 func renderCopyButton(c *ui.Context, p bubblePalette, label, tip string, ready bool, copyResult func()) {
-	btn := ui.ButtonBase(c).Label(label).Tooltip(tip).Disabled(!ready).
-		Cursor(ui.CursorPointer).Size(design.IconButtonSize, design.IconButtonSize).Radius(design.IconButtonRadius).Center()
-	if ready && btn.Hovered() {
-		btn.Background(p.hover)
-	}
-	if btn.Clicked() {
+	if actionButton(c, p, shared.CopyIcon, label, tip, ready).Clicked() {
 		copyResult()
 	}
+}
+
+func actionButton(c *ui.Context, p bubblePalette, icon *ui.SVG, label, tip string, ready bool) ui.Element {
+	btn := ui.ButtonBase(c).Label(label).Tooltip(tip).Disabled(!ready).
+		Cursor(ui.CursorPointer).Size(design.IconButtonSize, design.IconButtonSize).Radius(design.IconButtonRadius).Center()
+	color := p.icon
+	if !ready {
+		color = p.icon.Alpha(0.45)
+	} else if btn.Hovered() {
+		btn.Background(p.hover)
+		color = p.iconStrong
+	}
 	btn.Children(func() {
-		color := p.icon
-		if !ready {
-			color = p.icon.Alpha(0.45)
-		} else if btn.Hovered() {
-			color = p.iconStrong
-		}
-		ui.Icon(c, shared.CopyIcon).Size(design.ActionIconSize, design.ActionIconSize).TextColor(color)
+		ui.Icon(c, icon).Size(design.ActionIconSize, design.ActionIconSize).TextColor(color)
 	})
+	return btn
 }
 
 func (v *bubbleView) render(c *ui.Context) {
@@ -952,11 +940,9 @@ func (v *bubbleView) render(c *ui.Context) {
 			ui.Themed(c, theme).Grow(1).Children(func() {
 				ui.Scroll(c).TrackScroll(&v.scroll).KeepScrollbars(true).Grow(1).Children(func() {
 					ui.Column(c).Padding(4, 14, 14, 14).Gap(6).Bind(&v.bodyHandle).Children(func() {
-						// Keep retranslation visible while crossing the gap from the editor.
-						composer := ui.Column(c.Key("source-area")).Margin(0, -4, 0, -5).Gap(6)
-						composer.Children(func() {
+						ui.Column(c.Key("source-area")).Margin(0, -4, 0, -5).Gap(6).Children(func() {
 							v.renderComposer(c, p)
-							v.renderComposerTools(c, p, composer.Hovered())
+							v.renderComposerTools(c, p)
 						})
 						v.renderBanners(c, p)
 						hasResult = v.renderResults(c, p)
@@ -1216,107 +1202,68 @@ func (v *bubbleView) ocrCopyShortcuts(c *ui.Context, editor ui.Element) {
 	}
 }
 
-func (v *bubbleView) renderComposerTools(c *ui.Context, p bubblePalette, hovered bool) {
+func (v *bubbleView) renderComposerTools(c *ui.Context, p bubblePalette) {
 	ui.Row(c).MinHeight(26).AlignItems(ui.Center).Gap(2).Children(func() {
 		v.renderLanguageMenu(c.Key("source"), p, true)
 		v.renderSwapButton(c, p)
-		// Reveal before Tab leaves the last language control, but not on mouse focus.
-		target := v.renderLanguageMenu(c.Key("target"), p, false)
-		reveal := !c.Preferences().Hover() || target.FocusVisible()
+		v.renderLanguageMenu(c.Key("target"), p, false)
 		ui.Spacer(c.Key("actions-spacer"))
-		hasText := strings.TrimSpace(v.composerText) != ""
-		hasClear := v.composerText != "" && !v.isRecognizing()
-		if !hasText && !hasClear {
+		text := strings.TrimSpace(v.composerText)
+		canClear := v.composerText != "" && !v.isRecognizing()
+		if text == "" && !canClear {
 			return
 		}
-		actions := ui.Row(c.Key("composer-actions")).AlignItems(ui.Center).Gap(2).KeepFocus()
-		reveal = actions.Hovered() || reveal || actions.FocusWithin()
-		actions.Children(func() {
+		ui.Row(c.Key("composer-actions")).AlignItems(ui.Center).Gap(2).KeepFocus().Children(func() {
 			aux := ui.Row(c.Key("auxiliary")).AlignItems(ui.Center).Gap(2)
 			aux.Background(p.control).Radius(design.IconButtonSize/2).Padding(0, 3)
-			fadeComposerActions(aux, reveal)
 			aux.Children(func() {
-				v.renderSourceActions(c, p, hasText, hasClear)
+				v.renderSourceActions(c, p, text, canClear)
 			})
-			if hasText && hasClear {
-				v.renderTranslateButton(c.Key("translate"), p, hovered || reveal)
+			if text != "" && canClear {
+				v.renderTranslateButton(c.Key("translate"), p)
 			}
 		})
 	})
 }
 
-func (v *bubbleView) renderSourceActions(c *ui.Context, p bubblePalette, hasText, hasClear bool) {
-	if hasText {
-		lang := v.detected
-		if lang == "" {
-			lang = v.sourceLang
-		}
-		v.renderSpeakButton(c.Key("speak"), p, "source", "朗读输入", "朗读输入", strings.TrimSpace(v.composerText), lang, true)
+func (v *bubbleView) renderSourceActions(c *ui.Context, p bubblePalette, trimmedText string, canClear bool) {
+	if trimmedText != "" {
+		lang := cmp.Or(v.detected, v.sourceLang)
+		v.renderSpeakButton(c.Key("speak"), p, "source", "朗读输入", "朗读输入", trimmedText, lang, true)
 		renderCopyButton(c.Key("copy"), p, "复制原文", "复制原文", true, func() {
 			v.copyAndToast(c, v.composerText, "已复制原文")
 		})
 	}
-	if !hasClear {
-		return
+	if canClear {
+		actionButton(c.Key("clear"), p, shared.CloseIcon, "清空", "清空", true).
+			OnClick(func() { v.clearComposer(c) })
 	}
-	clearBtn := ui.ButtonBase(c.Key("clear")).Label("清空").Tooltip("清空").
-		Cursor(ui.CursorPointer).Size(design.IconButtonSize, design.IconButtonSize).Radius(design.IconButtonRadius).Center().
-		OnClick(func() { v.clearComposer(c) })
-	color := p.icon
-	if clearBtn.Hovered() {
-		clearBtn.Background(p.hover)
-		color = p.iconStrong
-	}
-	clearBtn.Children(func() {
-		ui.Icon(c, shared.CloseIcon).Size(design.ActionIconSize, design.ActionIconSize).TextColor(color)
-	})
 }
 
-// Keep the space reserved, but remove fading controls from input immediately.
-func fadeComposerActions(group ui.Element, visible bool) {
-	var target float32
-	if visible {
-		target = 1
-	}
-	alpha := group.Animate("visibility", target, design.StateTransition)
-	if !visible && alpha == 0 {
-		group.Invisible()
-	} else if alpha < 1 {
-		group.Opacity(alpha)
-	}
-	group.Disabled(!visible).DimDisabled(false)
-}
-
-func (v *bubbleView) renderTranslateButton(c *ui.Context, p bubblePalette, reveal bool) {
+func (v *bubbleView) renderTranslateButton(c *ui.Context, p bubblePalette) {
 	const size = design.IconButtonSize
 	draft := v.composerText != v.submittedText
-	label := "翻译"
-	if !draft {
-		label = "重新翻译"
+	label, icon, ink := "重新翻译", retranslateSVG, p.muted
+	if draft {
+		label, icon, ink = "翻译", submitSVG, p.theme.AccentText
 	}
 	btn := ui.ButtonBase(c).Label(label).Tooltip(label+" (Enter)").Cursor(ui.CursorPointer).
 		Size(size, size).Radius(size/2).Margin(0, 0, 0, 5).Center().
 		OnClick(func() { v.submitComposer(v.composerText) })
-	fadeComposerActions(btn, draft || reveal)
-	if !draft {
-		ink := p.muted
-		if btn.Hovered() {
-			btn.Background(p.hover)
-			ink = p.iconStrong
+	if draft {
+		bg := p.accent
+		if btn.Pressed() {
+			bg = bg.Alpha(0.72)
+		} else if btn.Hovered() {
+			bg = bg.Alpha(0.86)
 		}
-		btn.Children(func() {
-			ui.Icon(c, retranslateSVG).Size(15, 15).TextColor(ink)
-		})
-		return
-	}
-	bg := p.accent
-	if btn.Pressed() {
-		bg = bg.Alpha(0.72)
+		btn.Background(bg)
 	} else if btn.Hovered() {
-		bg = bg.Alpha(0.86)
+		btn.Background(p.hover)
+		ink = p.iconStrong
 	}
-	btn.Background(bg).Children(func() {
-		ui.Icon(c, submitSVG).Size(16, 16).TextColor(p.theme.AccentText)
+	btn.Children(func() {
+		ui.Icon(c, icon).Size(design.ActionIconSize, design.ActionIconSize).TextColor(ink)
 	})
 }
 
@@ -1341,7 +1288,7 @@ func (v *bubbleView) renderSwapButton(c *ui.Context, p bubblePalette) {
 	})
 }
 
-func (v *bubbleView) renderLanguageMenu(c *ui.Context, p bubblePalette, source bool) ui.Element {
+func (v *bubbleView) renderLanguageMenu(c *ui.Context, p bubblePalette, source bool) {
 	selected, current, label, automatic := v.targetLang, v.resultTargetLang(), "目标语言", "自动互译"
 	selectLanguage := v.setTargetLang
 	if source {
@@ -1416,7 +1363,6 @@ func (v *bubbleView) renderLanguageMenu(c *ui.Context, p bubblePalette, source b
 			}
 		}
 	})
-	return trigger
 }
 
 func (v *bubbleView) renderResults(c *ui.Context, p bubblePalette) bool {
