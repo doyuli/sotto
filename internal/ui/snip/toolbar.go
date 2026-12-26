@@ -66,15 +66,28 @@ func toolbarTheme(dark bool) toolbarColors {
 	return toolbarColors{ui.Hex(design.AppPanelLight), ui.Hex(design.BorderLight), ui.Hex("#333d4d"), ui.Hex("#eef1f5"), ui.Hex("#e2efff"), ui.Hex(design.SelectionLight)}
 }
 
+const (
+	toolSize        float32 = 28
+	toolMargin      float32 = 2
+	toolStride              = toolSize + 2*toolMargin
+	styleSize       float32 = 24
+	barPadding      float32 = 6
+	separatorMargin float32 = 4
+	separatorWidth          = 1 + 2*separatorMargin
+	paletteHeight           = styleSize + 8
+	paletteGap              = 5
+	paletteSpace            = paletteHeight + paletteGap
+)
+
 // Keep the controls on the same side as tools change. When neither
 // margin fits a palette, favor leaving the selected pixels unobstructed.
 func toolbarPosition(box ui.Rect, h, height float32) (y float32, paletteAbove bool) {
 	below := box.Y + box.H + 10
 	top := box.Y - height - 10
-	if below+height+43 <= h-6 {
+	if below+height+paletteSpace <= h-6 {
 		return below, false
 	}
-	if top >= 49 {
+	if top >= 6+paletteSpace {
 		return top, true
 	}
 	if below+height <= h-6 {
@@ -87,25 +100,26 @@ func toolbarPosition(box ui.Rect, h, height float32) (y float32, paletteAbove bo
 }
 
 func toolbarWidth() float32 {
-	return 32*float32(len(drawingTools)+len(commands)) + 47
+	return toolStride*float32(len(drawingTools)+len(commands)) + 3*separatorWidth + 2*barPadding
 }
 
 func toolbarHeight(w float32) float32 {
 	if w < toolbarWidth()+10 {
-		return 78
+		return 2*toolSize + 8
 	}
-	return 44
+	return toolSize + 8
 }
 
 func (s *snipScreen) toolbar(c *ui.Context, r *snipRound, box ui.Rect, w, h float32) ui.Rect {
 	e := r.editor
 	colors := toolbarTheme(c.Theme().Dark)
-	width, cell := toolbarWidth(), float32(32)
+	width, cell := toolbarWidth(), toolStride
 	compact := w < width+10
 	height := toolbarHeight(w)
 	if compact {
-		cell = min(cell, (w-24)/float32(len(drawingTools)), (w-46)/float32(len(commands)))
-		width = max(cell*float32(len(drawingTools)), cell*float32(len(commands))+22) + 14
+		available := w - 10 - 2*barPadding
+		cell = min(cell, available/float32(len(drawingTools)), (available-2*separatorWidth)/float32(len(commands)))
+		width = max(cell*float32(len(drawingTools)), cell*float32(len(commands))+2*separatorWidth) + 2*barPadding
 	}
 	// The toolbar follows the selected mark while the canvas stays in selection mode.
 	kind := e.tool
@@ -122,9 +136,9 @@ func (s *snipScreen) toolbar(c *ui.Context, r *snipRound, box ui.Rect, w, h floa
 	y, above := toolbarPosition(box, h, height)
 	surface := func(key string, x, y, width, height float32) ui.Element {
 		return ui.Column(c.Key(key)).Absolute().Left(x).Top(y).Size(width, height).Center().IgnoreInput(e.drag != idle).
-			Background(colors.panel).Border(1, colors.edge).Radius(12).Shadow(0, 3, 12, 0, ui.Hex("#0c172b33"))
+			Background(colors.panel).Border(1, colors.edge).Radius(10).Shadow(0, 3, 12, 0, ui.Hex("#0c172b33"))
 	}
-	sep := func() { ui.Box(c).Size(1, 18).Margin(0, 5).Background(colors.edge) }
+	sep := func() { ui.Box(c).Size(1, 18).Margin(0, separatorMargin).Background(colors.edge) }
 	onClick := func(fn func()) func() {
 		return func() {
 			if s.round != r || !r.task.Valid() || e.drag != idle || r.selection.submitted {
@@ -137,7 +151,7 @@ func (s *snipScreen) toolbar(c *ui.Context, r *snipRound, box ui.Rect, w, h floa
 		}
 	}
 	button := func(key any, item toolButton, disabled bool, fn func()) {
-		b := ui.ButtonBase(c.Key(key)).Label(item.label).Tooltip(item.hint).KeepFocus().Disabled(disabled).Cursor(ui.CursorPointer).Size(cell, 31).Center().Radius(7).FocusRing(true)
+		b := ui.ButtonBase(c.Key(key)).Label(item.label).Tooltip(item.hint).KeepFocus().Disabled(disabled).Cursor(ui.CursorPointer).Size(cell-2*toolMargin, toolSize).Margin(0, toolMargin).Center().Radius(6).FocusRing(true)
 		id, isTool := key.(tool)
 		active := isTool && id == kind
 		if isTool {
@@ -207,20 +221,24 @@ func (s *snipScreen) toolbar(c *ui.Context, r *snipRound, box ui.Rect, w, h floa
 	if !styles {
 		return bar
 	}
-	sy := y + height + 5
+	sy := y + height + paletteGap
 	if above {
-		sy = y - 43
+		sy = y - paletteSpace
 	}
 	showInk := kind != mosaic
-	sw := float32(94)
+	sw := 3*styleSize + 2*barPadding
 	if showInk {
-		sw += float32(len(inks))*26 + 11
+		sw += float32(len(inks))*styleSize + separatorWidth
 	}
-	sx := max(x, min(x+width-sw, x+(float32(kind)+.5)*cell-sw/2+7))
-	surface("style", sx, sy, sw, 38).Children(func() {
+	toolStart := x + (width-cell*float32(len(drawingTools)))/2
+	if !compact {
+		toolStart = x + barPadding
+	}
+	sx := max(x, min(x+width-sw, toolStart+(float32(kind)+.5)*cell-sw/2))
+	surface("style", sx, sy, sw, paletteHeight).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Children(func() {
 			option := func(key any, label string, selected bool, fn, content func()) {
-				b := ui.ButtonBase(c.Key(key)).Size(26, 26).KeepFocus().Label(label).Tooltip(label).Cursor(ui.CursorPointer).Center().Radius(7)
+				b := ui.ButtonBase(c.Key(key)).Size(styleSize, styleSize).KeepFocus().Label(label).Tooltip(label).Cursor(ui.CursorPointer).Center().Radius(6)
 				if selected {
 					b.Background(colors.active).Border(1, colors.accent)
 				} else if b.Hovered() {
@@ -253,6 +271,6 @@ func (s *snipScreen) toolbar(c *ui.Context, r *snipRound, box ui.Rect, w, h floa
 		})
 	})
 	bar.Y = min(y, sy)
-	bar.H = max(y+height, sy+38) - bar.Y
+	bar.H = max(y+height, sy+paletteHeight) - bar.Y
 	return bar
 }

@@ -155,6 +155,28 @@ func TestClippedMarkStaysPut(t *testing.T) {
 	}
 }
 
+// The old toolbar pushed the palette over the crop on high-DPI displays
+// even with 100 DIPs of space below the selection.
+func TestToolbarFitsBelowSelection(t *testing.T) {
+	_, tt, _ := editScreen(t)
+	tt.SetScale(1.75)
+	tt.Press(80, 90)
+	tt.Move(770, 500)
+	tt.Release(770, 500)
+	if err := tt.Click("画笔"); err != nil {
+		t.Fatal(err)
+	}
+	for _, label := range []string{"画笔", "粗"} {
+		b, ok := tt.Find(label)
+		if !ok || b.Y < 500 || b.Y+b.H > 600 {
+			t.Fatalf("%s outside the free margin: %v", label, b)
+		}
+	}
+	if err := tt.Click("粗"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestToolbarAtDisplayEdge(t *testing.T) {
 	// An object near the bottom of the screen must still be editable.
 	_, tt, _ := editScreen(t)
