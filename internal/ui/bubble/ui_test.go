@@ -10,6 +10,7 @@ import (
 
 	"sotto/internal/config"
 	"sotto/internal/design"
+	"sotto/internal/plugin"
 	"sotto/internal/translate"
 	"sotto/internal/usermessage"
 )
@@ -1587,5 +1588,60 @@ func TestBubbleSkipsUnknownProvider(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("你好") || len(v.showingServices()) != 1 {
 		t.Fatalf("results include an unavailable provider: %v", tt.Texts())
+	}
+}
+
+// A refusal previously offered only a retry that could not prompt again.
+func TestBubblePluginPermission(t *testing.T) {
+	cfg := config.Default()
+	pack := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{
+		ID: "test.translate", Name: "示例翻译", Version: "1.0.0", Capabilities: []string{"translate"},
+	}}
+	plugin.Publish(pack.Prefix(), pack, "")
+	t.Cleanup(plugin.Close)
+	cfg.ChangePlugin(pack.Prefix(), pack, "")
+	svc := cfg.Services[len(cfg.Services)-1].ID
+	cfg.Services = cfg.Services.WithEnabled(svc)
+	var req RunReq
+	v := newBubbleView(1, cfg, bubbleViewActions{run: func(r RunReq) { req = r }})
+	v.applyState(BubbleState{SessionID: "permission", Trigger: "input", Settings: cfg}, true)
+	tt := ui.NewTester(v.render, 360, 232)
+	tt.Type("hello")
+	tt.Key(0, ui.KeyEnter)
+	// A second refusal can be for a different, wrapped address.
+	for _, origin := range []string{
+		"https://api.example.com:8443",
+		"https://translation-api.region-a.very-long-subdomain.example.com:8443",
+	} {
+		v.applyMeta(RunMetaMsg{ReqID: req.ReqID, TargetLang: "zh-HANS", Services: []string{svc}})
+		v.applyResult(TranslationUpdateMsg{
+			ReqID: req.ReqID, Service: svc, DeniedOrigin: origin,
+			Err: translate.UserMessage(&plugin.NetworkDenied{Origin: origin}),
+		})
+		tt.Frame()
+		previous := req.ReqID
+		if err := tt.Click("重新授权"); err != nil || req.RetryOrigin != origin || req.Service != svc {
+			t.Fatalf("retry=%+v err=%v", req, err)
+		}
+		v.applyResult(TranslationUpdateMsg{ReqID: previous, Service: svc, Err: "连接失败"})
+		tt.Frame()
+		if !v.cards[svc].Loading {
+			t.Fatal("an older result replaced the pending retry")
+		}
+	}
+	// Editing the text must never carry a card's retry into an automatic run.
+	v.applyResult(TranslationUpdateMsg{ReqID: req.ReqID, Service: svc, Err: "未允许访问", DeniedOrigin: req.RetryOrigin})
+	tt.Frame()
+	if err := tt.Click("要翻译的原文"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("another")
+	if _, ok := tt.Find("重新授权"); ok {
+		t.Fatal("stale permission action is still available after editing")
+	}
+	tt.Key(0, ui.KeyEnter)
+	if req.Service != "" || req.RetryOrigin != "" || req.Text != "another" {
+		t.Fatalf("new submission inherited the refusal: %+v", req)
 	}
 }

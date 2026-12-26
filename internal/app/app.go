@@ -1023,6 +1023,7 @@ func (a *application) runTranslation(win *mygo.Window, req bubble.RunReq) {
 		req.SourceLang, req.TargetLang = request.SourceLang, request.TargetLang
 	}
 	request.PreviewMDict = true
+	request.RetryOrigin = req.RetryOrigin
 	ctx, accepted := a.bubbles.StartRun(win, req)
 	if !accepted {
 		return
@@ -1066,7 +1067,8 @@ func (a *application) bubbleResultHandler(ctx context.Context, record *history.R
 		}
 		accepted := push(bubble.TranslationUpdateMsg{
 			ReqID: req.ReqID, Service: res.Service, Mode: res.Mode, Text: res.Text, DetectedLang: res.DetectedLang,
-			SkippedDirection: req.Service == "" && res.UnsupportedDirection, Err: res.Err, Streaming: res.Streaming, Dictionary: res.Dictionary, MDict: res.MDict,
+			Err: res.Err, DeniedOrigin: res.DeniedOrigin, Streaming: res.Streaming, Dictionary: res.Dictionary, MDict: res.MDict,
+			SkippedDirection: req.Service == "" && res.UnsupportedDirection,
 		})
 		if accepted && record != nil {
 			text, kind := completedHistoryResult(res)

@@ -43,9 +43,12 @@ func (h *host) authorize(origin string) error {
 		return nil
 	}
 	prompt := catalog.prompt
-	if prompt == nil || i.blocked[origin] || len(i.blocked) >= maxOrigins {
+	retry, _ := h.ctx.Value(retryKey{}).(*networkRetry)
+	explicit := retry != nil && retry.origin == origin
+	blocked := i.blocked[origin] || len(i.blocked) >= maxOrigins
+	if prompt == nil || (blocked && !explicit) {
 		catalog.Unlock()
-		return permissionError(origin)
+		return &NetworkDenied{Origin: origin}
 	}
 	q := i.pending[origin]
 	if q == nil {
@@ -81,11 +84,17 @@ func (h *host) authorize(origin string) error {
 		if i.ctx.Err() != nil {
 			return context.Canceled
 		}
+		// A script may catch the rejection and try again in the same run.
+		if explicit && (!q.allowed || q.err != nil) {
+			catalog.Lock()
+			retry.origin = ""
+			catalog.Unlock()
+		}
 		if q.err != nil {
 			return q.err
 		}
 		if !q.allowed {
-			return permissionError(origin)
+			return &NetworkDenied{Origin: origin}
 		}
 		h.once = append(h.once, origin)
 		return nil
@@ -100,7 +109,7 @@ func (i *installation) ask(ctx context.Context, prompt NetworkPrompt, origin str
 	q.allowed, q.err = allowed, err
 	if i.pending[origin] == q {
 		delete(i.pending, origin)
-		if !allowed && err == nil && ctx.Err() == nil {
+		if !allowed && err == nil && ctx.Err() == nil && len(i.blocked) < maxOrigins {
 			if i.blocked == nil {
 				i.blocked = make(map[string]bool)
 			}
@@ -110,9 +119,23 @@ func (i *installation) ask(ctx context.Context, prompt NetworkPrompt, origin str
 	close(q.done)
 }
 
-func permissionError(origin string) error {
-	return usermessage.New("未允许访问 " + origin + "，可在插件的「详情与权限」中添加")
+type retryKey struct{}
+type networkRetry struct{ origin string } // guarded by catalog
+
+// WithNetworkRetry lets this translation ask again without removing the
+// refusal for other requests. Each chunk must still obtain its own approval.
+func WithNetworkRetry(ctx context.Context, origin string) context.Context {
+	return context.WithValue(ctx, retryKey{}, &networkRetry{origin})
 }
+
+// NetworkDenied carries only the normalized origin, never the request path or query.
+type NetworkDenied struct{ Origin string }
+
+func (e *NetworkDenied) Error() string {
+	return "未允许访问 " + e.Origin + "，可在插件的「详情与权限」中添加"
+}
+
+func (e *NetworkDenied) Unwrap() error { return usermessage.New(e.Error()) }
 
 type draftKey struct{}
 type draftPermission struct {

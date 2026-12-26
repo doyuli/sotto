@@ -34,6 +34,7 @@ type TranslationUpdateMsg struct {
 	Mode             config.PromptMode          `json:"mode,omitempty"`
 	Dictionary       *translate.DictionaryEntry `json:"dictionary,omitempty"`
 	MDict            *translate.MDictResult     `json:"mdict,omitempty"`
+	DeniedOrigin     string                     `json:"-"`
 	SkippedDirection bool                       `json:"skippedDirection,omitempty"`
 	Streaming        bool                       `json:"streaming"`
 	ReqID            string                     `json:"reqID"`
@@ -72,13 +73,14 @@ type RunStoppedMsg struct {
 
 // RunReq is what a page sends to start a translation.
 type RunReq struct {
-	ReqID      string `json:"reqID"`
-	SessionID  string `json:"sessionID"`
-	Revision   int64  `json:"revision"`
-	Service    string `json:"service"`
-	Text       string `json:"text"`
-	SourceLang string `json:"sourceLang"` // "" or "auto" detects
-	TargetLang string `json:"targetLang"` // "" uses the default
+	RetryOrigin string `json:"-"`
+	ReqID       string `json:"reqID"`
+	SessionID   string `json:"sessionID"`
+	Revision    int64  `json:"revision"`
+	Service     string `json:"service"`
+	Text        string `json:"text"`
+	SourceLang  string `json:"sourceLang"` // "" or "auto" detects
+	TargetLang  string `json:"targetLang"` // "" uses the default
 }
 
 // NewRequestID identifies one translation run or presentation.

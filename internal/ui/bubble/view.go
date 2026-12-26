@@ -166,6 +166,7 @@ type bubbleHeightMeasurement struct {
 }
 
 type bubbleCard struct {
+	deniedOrigin     string
 	skippedDirection bool
 	speechLang       string
 	Mode             config.PromptMode
@@ -462,6 +463,7 @@ func (v *bubbleView) applyResult(msg TranslationUpdateMsg) {
 	}
 	if !msg.Streaming && msg.Err != "" {
 		card.Err = msg.Err
+		card.deniedOrigin = msg.DeniedOrigin
 		if card.Text == "" && len(card.MDict) == 0 && prev != nil {
 			card.Text = prev.Text
 			card.Dictionary = prev.Dictionary
@@ -637,6 +639,10 @@ func (v *bubbleView) setPendingCard(service string) {
 }
 
 func (v *bubbleView) StartRun(text string, service string) {
+	v.startRun(text, service, "")
+}
+
+func (v *bubbleView) startRun(text, service, retryOrigin string) {
 	v.revokeEditedSelection(text)
 	if v.sessionID == "" || v.isRecognizing() {
 		return
@@ -652,7 +658,7 @@ func (v *bubbleView) StartRun(text string, service string) {
 	}
 	// A retry after editing is a new full run; every card must match the draft.
 	if service != "" && text != v.submittedText {
-		service = ""
+		service, retryOrigin = "", ""
 	}
 
 	v.revision++
@@ -694,13 +700,14 @@ func (v *bubbleView) StartRun(text string, service string) {
 
 	if v.actions.run != nil {
 		v.actions.run(RunReq{
-			ReqID:      nextReqID,
-			SessionID:  v.sessionID,
-			Revision:   v.revision,
-			Service:    service,
-			Text:       text,
-			SourceLang: v.sourceLang,
-			TargetLang: target,
+			RetryOrigin: retryOrigin,
+			ReqID:       nextReqID,
+			SessionID:   v.sessionID,
+			Revision:    v.revision,
+			Service:     service,
+			Text:        text,
+			SourceLang:  v.sourceLang,
+			TargetLang:  target,
 		})
 	}
 }
@@ -1512,6 +1519,33 @@ func renderCardHeader(c *ui.Context, p bubblePalette, title string, collapsed, s
 	})
 }
 
+func (v *bubbleView) renderCardError(c *ui.Context, p bubblePalette, svc string, card *bubbleCard, hasContent bool) {
+	message := card.Err
+	if hasContent {
+		message = "生成未完成：" + message
+	}
+	ui.Text(c, message).FontSize(12).TextColor(p.error)
+
+	// An edited draft would dispatch to all services, outside this permission request.
+	if card.deniedOrigin != "" && v.isDirty() {
+		return
+	}
+	ui.Row(c).Gap(12).Wrap().Children(func() {
+		if origin := card.deniedOrigin; origin != "" {
+			v.renderLinkButton(c.Key("retry-network"), p, "重新授权", func() {
+				v.startRun(v.composerText, svc, origin)
+			})
+			return
+		}
+		v.renderLinkButton(c, p, "重试", func() {
+			v.StartRun(v.composerText, svc)
+		})
+		if svc == "google" || svc == "index-translate" || strings.Contains(card.Err, "配置") {
+			v.renderLinkButton(c, p, "配置翻译服务", v.actions.openServiceSettings)
+		}
+	})
+}
+
 func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card *bubbleCard, hit *translate.MDictHit) bool {
 	hasContent := hit != nil || card.Text != ""
 	collapsed := v.collapsed[svc]
@@ -1576,19 +1610,7 @@ func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card
 			}
 
 			if card.Err != "" {
-				errMsg := card.Err
-				if hasContent {
-					errMsg = "生成未完成：" + errMsg
-				}
-				ui.Text(c, errMsg).FontSize(12).TextColor(p.error)
-				ui.Row(c).Gap(12).Wrap().Children(func() {
-					v.renderLinkButton(c, p, "重试", func() {
-						v.StartRun(v.composerText, svc)
-					})
-					if svc == "google" || svc == "index-translate" || strings.Contains(card.Err, "配置") {
-						v.renderLinkButton(c, p, "配置翻译服务", v.actions.openServiceSettings)
-					}
-				})
+				v.renderCardError(c, p, svc, card, hasContent)
 			}
 
 			if hit != nil {

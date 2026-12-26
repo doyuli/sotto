@@ -562,3 +562,46 @@ export async function ocr(_,ctx){return (await ctx.http.get("` + server.URL + `/
 		t.Fatal(err)
 	}
 }
+
+// A one-time approval on retry used to leave the next chunk permanently blocked.
+func TestPluginRetryAcrossChunks(t *testing.T) {
+	t.Cleanup(plugin.Close)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "ok")
+	}))
+	defer server.Close()
+	p := testPlugin(t, `export async function translate(_,ctx){
+		return (await ctx.http.get("`+server.URL+`/translate?key=private")).text
+	}
+	export function ocr(){return "ok"}`)
+	plugin.Publish(p.Prefix(), p, "")
+	cfg := config.Default()
+	cfg.ChangePlugin(p.Prefix(), p, "")
+	s := cfg.Services[len(cfg.Services)-1]
+	cfg.Services = cfg.Services.WithEnabled(s.ID)
+	keys := testCredentialSnapshot{values: map[string]string{s.CredentialName("apiKey"): "sample"}}
+	var questions int
+	plugin.SetNetworkPrompt(func(context.Context, *plugin.Package, string) (bool, error) {
+		questions++
+		return questions > 1, nil
+	})
+	run := func(only, retryOrigin string) (result translate.Result) {
+		req := translate.Request{
+			OnlyService: only, RetryOrigin: retryOrigin,
+			Text: strings.Repeat("x", 3000), SourceLang: "en", TargetLang: "zh-HANS",
+		}
+		translate.Run(t.Context(), cfg, keys, nil, req, func(r translate.Result) { result = r })
+		return result
+	}
+	denied := run("", "")
+	if denied.DeniedOrigin != server.URL || strings.Contains(denied.Err, "private") {
+		t.Fatalf("unexpected denial: %+v", denied)
+	}
+	result := run(s.ID, denied.DeniedOrigin)
+	if result.Err != "" || result.Text != "ok\nok" || questions != 3 {
+		t.Fatalf("retry result = %+v, prompts = %d", result, questions)
+	}
+	if again := run("", denied.DeniedOrigin); again.DeniedOrigin != server.URL || questions != 3 {
+		t.Fatalf("automatic run inherited the retry: %+v, prompts = %d", again, questions)
+	}
+}

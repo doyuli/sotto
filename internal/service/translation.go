@@ -31,6 +31,7 @@ type Result struct {
 	Mode                 PromptMode       `json:"mode,omitempty"`
 	Dictionary           *DictionaryEntry `json:"dictionary,omitempty"`
 	MDict                *MDictResult     `json:"mdict,omitempty"`
+	DeniedOrigin         string           `json:"-"`
 	UnsupportedDirection bool             `json:"-"`
 	Streaming            bool             `json:"streaming"` // true until the terminal result
 	Service              string           `json:"service"`

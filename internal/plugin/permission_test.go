@@ -170,3 +170,53 @@ func TestDraftEndpointPermission(t *testing.T) {
 		t.Fatal("test saved a grant")
 	}
 }
+
+// Retrying a blocked origin used to fail without offering a second decision.
+func TestNetworkRetry(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "ok") }))
+	defer server.Close()
+	b := native(t, `export async function translate({url},ctx){return (await ctx.http.get(url)).text}`, "")
+	var questions atomic.Int32
+	SetNetworkPrompt(func(_ context.Context, p *Package, origin string) (bool, error) {
+		switch questions.Add(1) {
+		case 2:
+			return true, nil
+		case 4:
+			Publish(p.Prefix(), p, origin)
+			return true, nil
+		default:
+			return false, nil
+		}
+	})
+	run := func(ctx context.Context) error {
+		_, err := b.Run(ctx, "translate", map[string]any{"url": server.URL + "/private?key=secret"}, nil, nil)
+		return err
+	}
+	denied := func(ctx context.Context) {
+		var d *NetworkDenied
+		if err := run(ctx); !errors.As(err, &d) || d.Origin != server.URL {
+			t.Fatalf("unexpected denial: %v", err)
+		}
+	}
+	denied(t.Context())
+	denied(WithNetworkRetry(t.Context(), "https://other.example"))
+	retry := WithNetworkRetry(t.Context(), server.URL)
+	if err := run(retry); err != nil {
+		t.Fatal(err)
+	}
+	denied(t.Context())
+	if questions.Load() != 2 {
+		t.Fatal("one-time approval changed future prompts")
+	}
+	denied(retry)
+	denied(retry)
+	if questions.Load() != 3 {
+		t.Fatal("a second refusal must stop prompts in the same run")
+	}
+	if err := run(WithNetworkRetry(t.Context(), server.URL)); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(t.Context()); err != nil || questions.Load() != 4 {
+		t.Fatalf("remembered approval did not survive retry: %v", err)
+	}
+}
