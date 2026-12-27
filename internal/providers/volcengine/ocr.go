@@ -24,7 +24,7 @@ func OCR() recognition.Provider {
 			Provider:   OCRID, Name: "火山引擎 OCR",
 			Console: "https://console.volcengine.com/iam/keymanage/",
 			Summary: "通用文字识别", Action: "OCRNormal",
-			AddHint: "Access Key（AK / SK）",
+			AddHint: accessKeyHint,
 			Credentials: service.CredentialFields{
 				{Name: recognition.OCRAccess, Label: "Access Key ID"},
 				{Name: recognition.OCRSecret, Label: "Secret Access Key"},

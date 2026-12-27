@@ -393,7 +393,7 @@ func openMagpieForm(t *testing.T, tab Tab, actions Actions) (*View, *ui.Tester) 
 		settingsClick(t, tt, "添加 OpenAI 兼容视觉模型")
 	} else {
 		settingsClick(t, tt, "添加服务")
-		settingsClick(t, tt, "添加OpenAI 兼容服务")
+		settingsClick(t, tt, "添加 OpenAI 兼容")
 	}
 	waitMagpieDiscovery(t, v, tt)
 	return v, tt

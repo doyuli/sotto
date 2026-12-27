@@ -33,6 +33,7 @@ func (Provider) Definition() service.ServiceDefinition {
 			{Name: "secret", Label: "AccessKey Secret", Placeholder: "AccessKey Secret"},
 		},
 		Console: "https://mt.console.aliyun.com/",
+		AddHint: "AccessKey（ID / Secret）",
 		Note:    "需开通通用版翻译引擎，建议使用仅授予机器翻译权限的 RAM 用户",
 	}
 }

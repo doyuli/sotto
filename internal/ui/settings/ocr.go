@@ -281,11 +281,11 @@ func (v *View) renderOCRCatalog(c *ui.Context, p settingsPalette, cfg config.OCR
 	providers := config.OCRProviders()
 	renderServiceCatalog(c, p, panelW, maxH, closeDialog, func() {
 		for _, pack := range plugin.Installed("ocr") {
-			renderCompatibleCard(c.Key(pack.Prefix()), p, pack.Name, "添加 "+pack.Name, "插件 · "+pack.Version, func() { v.editOCR(config.NewPluginOCR(pack)) })
+			renderCatalogTile(c.Key(pack.Prefix()), p, pack.Name, "添加 "+pack.Name, "插件 · "+pack.Version, func() { v.editOCR(config.NewPluginOCR(pack)) })
 		}
 		for _, d := range providers {
 			if d.Vision {
-				renderCompatibleCard(c.Key(d.Provider), p, d.Name, "添加 "+d.Name, d.AddHint, func() { v.editOCR(config.NewOCRService(d.Provider)) })
+				renderCatalogTile(c.Key(d.Provider), p, d.Name, "添加 "+d.Name, d.AddHint, func() { v.editOCR(config.NewOCRService(d.Provider)) })
 			}
 		}
 	}, func(cols int) {
@@ -303,16 +303,10 @@ func (v *View) renderOCRCatalog(c *ui.Context, p settingsPalette, cfg config.OCR
 			settingsDescription(c, "内置识别服务均已配置", p.muted)
 			return
 		}
-		ui.Grid(c).FillWidth().Columns(min(cols, len(available))).Gap(8).Children(func() {
+		ui.Grid(c).FillWidth().Columns(cols).Gap(8).Children(func() {
 			for _, item := range available {
 				title := item.DisplayName()
-				var labels []string
-				for _, f := range item.CredentialFields() {
-					if !f.Optional {
-						labels = append(labels, f.Label)
-					}
-				}
-				hint := cmp.Or(item.Definition().AddHint, strings.Join(labels, " 和 "))
+				hint := catalogCredentialHint(item.CredentialFields(), nil, item.Definition().AddHint)
 				renderCatalogTile(c.Key(item.ID), p, title, "添加 "+title, hint, func() { v.editOCR(item) })
 			}
 		})

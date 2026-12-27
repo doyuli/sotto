@@ -90,8 +90,8 @@ func (v *View) renderAddServiceDialogCatalog(c *ui.Context, p settingsPalette, u
 	renderCatalogHeader(c, p, "添加翻译服务", "选择需要接入的服务，保存后将加入左侧可启用列表", v.closeAddService)
 	renderServiceCatalog(c, p, panelW, maxH, v.closeAddService, func() {
 		for _, d := range config.RepeatableServices() {
-			title := d.InstanceName + "服务"
-			renderCompatibleCard(c.Key(d.ID), p, title, "添加"+title, d.InstanceHint, func() { v.startAddingService(config.NewInstanceID(d.ID)) })
+			title := d.InstanceName
+			renderCatalogTile(c.Key(d.ID), p, title, "添加 "+title, d.InstanceHint, func() { v.startAddingService(config.NewInstanceID(d.ID)) })
 		}
 	}, func(cols int) {
 		if !loaded || credErr != "" {
@@ -126,7 +126,8 @@ func (v *View) renderAddServiceDialogCatalog(c *ui.Context, p settingsPalette, u
 
 func renderServiceCatalog(c *ui.Context, p settingsPalette, panelW, maxH float32, closeDialog, custom func(), builtins func(cols int)) {
 	cols := 3
-	if panelW < 460 {
+	// Leave room for the provider name and credential hint after insets and gaps.
+	if panelW < 580 {
 		cols = 2
 	}
 
@@ -134,7 +135,7 @@ func renderServiceCatalog(c *ui.Context, p settingsPalette, panelW, maxH float32
 		ui.Column(c).FillWidth().Gap(14).Children(func() {
 			ui.Column(c).FillWidth().Gap(7).Children(func() {
 				ui.Text(c, "自定义接口").FontSize(12).FontWeight(600).TextColor(p.muted)
-				custom()
+				ui.Grid(c).FillWidth().Columns(cols).Gap(8).Children(custom)
 			})
 
 			ui.Column(c).FillWidth().Gap(7).Children(func() {
@@ -152,8 +153,12 @@ func renderServiceCatalog(c *ui.Context, p settingsPalette, panelW, maxH float32
 
 func (v *View) renderAddServiceTile(c *ui.Context, p settingsPalette, svc string, stored []string) {
 	title := shared.ServiceName(svc)
-	hint := addServiceHint(svc, stored)
-	if config.TranslationDefinition(svc).ModeFilter != nil {
+	def := config.TranslationDefinition(svc)
+	hint := def.Address.Label
+	if !def.Address.Required {
+		hint = catalogCredentialHint(def.Credentials, stored, def.AddHint)
+	}
+	if def.ModeFilter != nil {
 		hint += " · 模式取决于模型"
 	} else if config.SupportsPromptModes(svc, "") {
 		hint += " · 多种模式"
@@ -184,46 +189,10 @@ func renderCatalogHeader(c *ui.Context, p settingsPalette, title, subtitle strin
 	ui.Box(c).FillWidth().Height(1).Background(p.divider)
 }
 
-func renderCompatibleCard(c *ui.Context, p settingsPalette, title, label, hint string, add func()) {
-	card := ui.ButtonBase(c.Key("add-instance")).
-		Label(label).
-		Justify(ui.Start).
-		FillWidth().
-		Padding(11, 14).
-		Radius(8).
-		Background(p.btnFace).
-		Border(1, p.tileBorder).
-		Shadow(0, 1, 2, 0, p.cardShadow).
-		AlignItems(ui.Center).
-		Gap(12).
-		Cursor(ui.CursorPointer)
-	if card.Hovered() {
-		card.Background(p.btnHover).Border(1, p.accent.Alpha(0.55))
-	}
-	card.OnClick(add)
-	card.Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
-				ui.Text(c, title).FontSize(13.5).FontWeight(600).TextColor(p.fg).SingleLine()
-				ui.Box(c).Shrink(0).Padding(2, 7).Radius(6).Background(p.accentSoft).Children(func() {
-					ui.Text(c, "可重复添加").FontSize(11).FontWeight(500).TextColor(p.accentText).SingleLine()
-				})
-			})
-			ui.Text(c, hint).FontSize(12).TextColor(p.muted)
-		})
-		pillBg := p.btnFace
-		if card.Hovered() {
-			pillBg = p.btnHover
-		}
-		ui.Box(c).Shrink(0).Padding(6, 11).Radius(6).Background(pillBg).Border(1, p.btnBorder).Shadow(0, 1, 2, 0, p.btnShadow).Children(func() {
-			ui.Text(c, "添加").FontSize(12).FontWeight(500).TextColor(p.fg).SingleLine()
-		})
-	})
-}
-
 func renderCatalogTile(c *ui.Context, p settingsPalette, title, label, hint string, add func()) {
 	tile := ui.ButtonBase(c).Column().AlignItems(ui.Start).Justify(ui.Start).
 		Label(label).
+		Description(hint).
 		FillWidth().
 		FillHeight().
 		Padding(10, 12).
@@ -238,18 +207,20 @@ func renderCatalogTile(c *ui.Context, p settingsPalette, title, label, hint stri
 	}
 	tile.OnClick(add)
 	tile.Children(func() {
-		ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(p.fg).SingleLine().Ellipsis("…")
+		name := ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(p.fg).SingleLine().Ellipsis("…")
+		truncated := name.Truncated()
 		if hint != "" {
-			ui.Text(c, hint).FontSize(11).TextColor(p.muted).SingleLine().Ellipsis("…")
+			detail := ui.Text(c, hint).FontSize(11).TextColor(p.muted).SingleLine().Ellipsis("…")
+			truncated = truncated || detail.Truncated()
+		}
+		if truncated {
+			tile.Tooltip(strings.TrimSpace(title + "\n" + hint))
 		}
 	})
 }
 
 func (v *View) renderAddServiceDialogForm(c *ui.Context, p settingsPalette, cfg config.Settings, svc string, maxH float32) {
 	title := shared.ServiceDisplayName(cfg.Services, svc)
-	if config.IsServiceInstance(svc) {
-		title += "服务"
-	}
 	def := config.TranslationDefinition(svc)
 	v.mu.Lock()
 	busy := v.serviceSaving[svc]
@@ -258,6 +229,7 @@ func (v *View) renderAddServiceDialogForm(c *ui.Context, p settingsPalette, cfg 
 	readingCredentials := v.credentialReads[svc]
 	locked := busy || status.testing
 	draft, dirty := v.snapshotServiceDraftLocked(svc)
+	_, canSave := v.serviceSaveStateLocked(svc, dirty)
 	stored := v.credentials.Stored
 	magpie := v.magpie
 	v.mu.Unlock()
@@ -310,7 +282,7 @@ func (v *View) renderAddServiceDialogForm(c *ui.Context, p settingsPalette, cfg 
 				p.button(c.Key("cancel-add"), "取消", locked, v.backFromAddService).Label("取消添加")
 			}
 
-			p.saveButton(c.Key("save"), "保存配置", busy, !dirty || locked || !promptValid, func() { v.saveService(svc) })
+			p.saveButton(c.Key("save"), "保存配置", busy, !canSave || locked || !promptValid, func() { v.saveService(svc) })
 		})
 	})
 }
@@ -369,13 +341,9 @@ func renderFormHeader(c *ui.Context, p settingsPalette, title, closeLabel string
 	ui.Box(c).FillWidth().Height(1).Background(p.divider)
 }
 
-func addServiceHint(svc string, stored []string) string {
-	def := config.TranslationDefinition(svc)
-	if def.Address.Required {
-		return "需填写" + def.Address.Label
-	}
+func catalogCredentialHint(fields config.CredentialFields, stored []string, hint string) string {
 	var required []string
-	for _, field := range credentialFieldsFor(svc) {
+	for _, field := range fields {
 		if field.Optional {
 			continue
 		}
@@ -384,14 +352,10 @@ func addServiceHint(svc string, stored []string) string {
 		}
 		required = append(required, field.Label)
 	}
-	switch {
-	case def.AddHint != "":
-		return def.AddHint
-	case len(required) == 0:
-		return ""
-	default:
-		return "需 " + strings.Join(required, " 与 ")
+	if hint != "" {
+		return hint
 	}
+	return strings.Join(required, " 和 ")
 }
 
 func (v *View) renderDeleteServiceConfirmation(c *ui.Context, p settingsPalette) {

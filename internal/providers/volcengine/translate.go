@@ -16,7 +16,8 @@ import (
 )
 
 const (
-	volcEndpoint = "https://translate.volcengineapi.com/?Action=TranslateText&Version=2020-06-01"
+	volcEndpoint  = "https://translate.volcengineapi.com/?Action=TranslateText&Version=2020-06-01"
+	accessKeyHint = "Access Key（AK / SK）"
 )
 
 // Volcengine calls the TranslateText API using an AK/SK signature.
@@ -34,7 +35,7 @@ func (Provider) Definition() service.ServiceDefinition {
 		},
 		Console: "https://console.volcengine.com/iam/keymanage/",
 		Note:    "需开通「机器翻译」并授权 Access Key",
-		AddHint: "需 Access Key 与密钥",
+		AddHint: accessKeyHint,
 	}
 }
 

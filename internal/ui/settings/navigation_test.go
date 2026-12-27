@@ -129,7 +129,7 @@ func TestAddServiceDismissOnlyDiscardsNewDraft(t *testing.T) {
 	settingsClick(t, tt, serviceInstructionsEditor)
 	tt.Type("保留术语")
 	settingsClick(t, tt, "添加服务")
-	settingsClick(t, tt, "添加OpenAI 兼容服务")
+	settingsClick(t, tt, "添加 OpenAI 兼容")
 	settingsClick(t, tt, "编辑服务名称")
 	tt.Type("Local")
 	// A shortcut can request another page even while the sidebar is behind the modal.
@@ -139,7 +139,7 @@ func TestAddServiceDismissOnlyDiscardsNewDraft(t *testing.T) {
 		t.Fatal("lost the new instance")
 	}
 	settingsClick(t, tt, "返回添加服务")
-	settingsClick(t, tt, "添加OpenAI 兼容服务")
+	settingsClick(t, tt, "添加 OpenAI 兼容")
 	settingsClick(t, tt, "编辑服务名称")
 	tt.Type("Second")
 	tt.Key(0, ui.KeyEscape)

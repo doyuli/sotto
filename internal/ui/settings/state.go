@@ -859,9 +859,6 @@ func (v *View) startAddingService(name string) {
 	}
 	v.addingMode = true
 	v.addingService = name
-	if plugin.Lookup(name) != nil {
-		v.serviceDrafts[name] = serviceDraft{}
-	}
 	if name == "magpie" || config.IsOpenAICompatibleID(name) {
 		v.ensureMagpieLocked()
 	}
@@ -1125,14 +1122,20 @@ func (v *View) readServiceSettingsLocked(name string, disabled bool) {
 	v.setSettingsLocked(config.Normalize(pending))
 }
 
+func (v *View) serviceSaveStateLocked(name string, dirty bool) (create, canSave bool) {
+	create = v.addingService == name && config.IsServiceInstance(name) && v.settings.Services.Find(name) == nil
+	// A plugin can be created with its defaults without staging an edit.
+	return create, dirty || (create && plugin.Lookup(name) != nil)
+}
+
 func (v *View) saveService(name string) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	draft, dirty := v.serviceDrafts[name]
-	if !v.canEditServiceLocked(name) || !dirty {
+	create, canSave := v.serviceSaveStateLocked(name, dirty)
+	if !v.canEditServiceLocked(name) || !canSave {
 		return
 	}
-	create := v.addingService == name && config.IsServiceInstance(name) && v.settings.Services.Find(name) == nil
 	if draft.magpie && strings.TrimSpace(draftValue(draft.model, "")) == "" {
 		v.testStatuses[name] = serviceTestStatus{result: "请选择或输入模型", isError: true}
 		return

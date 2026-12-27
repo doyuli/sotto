@@ -25,7 +25,7 @@ func Vision() recognition.Provider {
 			LocalOptional: recognition.OCRSecret,
 			Provider:      OCRID, Name: "OpenAI 兼容视觉模型",
 			Vision: true, InstancePrefix: CompatiblePrefix, DefaultBaseURL: DefaultBaseURL,
-			AddHint: "支持 Chat Completions 图片输入，可连接本机模型",
+			AddHint: "支持云端和本地视觉模型",
 			Console: "https://platform.openai.com/api-keys",
 			Credentials: service.CredentialFields{
 				{Name: recognition.OCRSecret, Label: "API Key"},

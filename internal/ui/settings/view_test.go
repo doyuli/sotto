@@ -800,7 +800,7 @@ func TestSettingsConsolePageDoesNotBlockUIOrSettingsWrites(t *testing.T) {
 	}
 	tt := ui.NewTester(v.Render, 780, 900)
 	settingsClick(t, tt, "添加服务")
-	settingsClick(t, tt, "添加OpenAI 兼容服务")
+	settingsClick(t, tt, "添加 OpenAI 兼容")
 	settingsClick(t, tt, "前往控制台获取凭证")
 	if service := <-opened; service != "openai" {
 		t.Fatalf("opened service = %q, want openai", service)
@@ -2211,7 +2211,7 @@ func TestAzureRegionOptionalInCatalogAndForm(t *testing.T) {
 	waitSettingsIdle(t, v)
 	tt := ui.NewTester(v.Render, 980, 700)
 	settingsClick(t, tt, "添加服务")
-	if !slices.Contains(tt.Texts(), "需 订阅密钥") {
+	if !slices.Contains(tt.Texts(), "订阅密钥") {
 		t.Error("catalog should only require the Azure subscription key")
 	}
 	settingsClick(t, tt, "配置微软翻译")
@@ -2694,10 +2694,7 @@ func TestSettingsServicesRepeatAddEditReorderAndDeleteOpenAICompatible(t *testin
 
 	// Add first OpenAI-compatible service ("DeepSeek").
 	click("添加服务")
-	if !tt.HasText("可重复添加") || !tt.HasText("DeepL") {
-		t.Fatalf("Add Service catalog missing expected items: %v", tt.Texts())
-	}
-	click("添加OpenAI 兼容服务")
+	click("添加 OpenAI 兼容")
 	click("编辑服务名称")
 	tt.Type("DeepSeek")
 	// Saving without API Key reports validation error instead of creating an unconfigured entry.
@@ -2718,7 +2715,7 @@ func TestSettingsServicesRepeatAddEditReorderAndDeleteOpenAICompatible(t *testin
 
 	// Add second OpenAI-compatible service ("Local Relay").
 	click("添加服务")
-	click("添加OpenAI 兼容服务")
+	click("添加 OpenAI 兼容")
 	click("编辑服务名称")
 	tt.Type("Local Relay")
 	click("编辑Base URL")
@@ -2848,7 +2845,7 @@ func TestSettingsAddedServiceSurvivesUnrelatedCredentialReadFailure(t *testing.T
 	waitSettingsIdle(t, v)
 	tt := ui.NewTester(v.Render, 980, 700)
 	settingsClick(t, tt, "添加服务")
-	settingsClick(t, tt, "添加OpenAI 兼容服务")
+	settingsClick(t, tt, "添加 OpenAI 兼容")
 	settingsClick(t, tt, "编辑服务名称")
 	tt.Type("My Relay")
 	settingsClick(t, tt, "编辑API Key")
@@ -3069,7 +3066,7 @@ func TestServiceSaveRequiresValidPrompt(t *testing.T) {
 			tt := ui.NewTester(v.Render, 980, 900)
 			if adding {
 				settingsClick(t, tt, "添加服务")
-				settingsClick(t, tt, "添加OpenAI 兼容服务")
+				settingsClick(t, tt, "添加 OpenAI 兼容")
 				settingsClick(t, tt, "编辑API Key")
 				tt.Type("test-key")
 			}
@@ -3364,7 +3361,7 @@ func TestServiceExecutionChoice(t *testing.T) {
 
 func TestNewServicesDefaultToAutomaticExecution(t *testing.T) {
 	// Selecting a document task during setup used to silently make the service manual.
-	for _, tile := range []string{"添加OpenAI 兼容服务", "配置智谱"} {
+	for _, tile := range []string{"添加 OpenAI 兼容", "配置智谱"} {
 		t.Run(tile, func(t *testing.T) {
 			cfg := testSettingsConfig()
 			var added string

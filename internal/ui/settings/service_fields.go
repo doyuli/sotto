@@ -40,11 +40,13 @@ func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc stri
 		}, locked, func(value string) { v.editServiceName(svc, value) })
 	}
 	if pack := plugin.Lookup(svc); pack != nil {
-		var values plugin.Values
+		var savedValues plugin.Values
+		if opts != nil {
+			savedValues = opts.Plugin.Data().Values
+		}
+		values := savedValues
 		if draft.pluginValues != nil {
 			values = *draft.pluginValues
-		} else if opts != nil {
-			values = opts.Plugin.Data().Values
 		}
 		v.renderPluginFields(c.Key("plugin"), p, pack, values, locked, func(next plugin.Values) {
 			v.mu.Lock()
@@ -54,7 +56,7 @@ func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc stri
 			}
 			d := v.serviceDrafts[svc]
 			d.pluginValues = &next
-			if opts != nil && opts.Plugin.Data().Values == next {
+			if savedValues == next {
 				d.pluginValues = nil
 			}
 			v.updateServiceDraftLocked(svc, d)

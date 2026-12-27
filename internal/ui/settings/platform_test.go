@@ -256,7 +256,7 @@ func TestSettingsPlatformServicesPreview(t *testing.T) {
 				tt.Key(0, ui.KeyEscape)
 				settingsClick(t, tt, "添加服务")
 				save("add-catalog")
-				settingsClick(t, tt, "添加OpenAI 兼容服务")
+				settingsClick(t, tt, "添加 OpenAI 兼容")
 				save("add-openai")
 			})
 		}

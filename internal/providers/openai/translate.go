@@ -24,7 +24,7 @@ func (Provider) Definition() service.ServiceDefinition {
 	return service.ServiceDefinition{
 		ID: "openai", Provider: CompatibleProvider, Name: "OpenAI",
 		InstancePrefix: CompatiblePrefix, InstanceName: "OpenAI 兼容",
-		InstanceHint: "支持 OpenAI、DeepSeek 和本地模型，可选翻译、润色、总结或自定义",
+		InstanceHint: "支持 DeepSeek、本地模型等",
 		InstanceHelp: "请填写服务商提供的 OpenAI 兼容接口地址",
 		Model:        true, Instructions: true, Modes: true,
 		Defaults: service.ServiceOptions{BaseURL: DefaultBaseURL, Model: DefaultModel},

@@ -434,3 +434,106 @@ func TestPluginUpdateNetwork(t *testing.T) {
 		t.Fatal(saved)
 	}
 }
+
+// Full-width plugin rows used to push built-in services out of the picker.
+func TestPluginCatalogTiles(t *testing.T) {
+	t.Cleanup(plugin.Close)
+	pack := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{
+		Source: plugin.SourceSotto, ID: "test.catalog", Name: "微软翻译", Version: "1.0.0",
+		Capabilities: []string{"translate", "ocr"},
+		Settings:     map[string]plugin.Field{"region": {Type: "text", Label: "服务区域", Default: ""}},
+	}}
+	plugin.Publish(pack.Prefix(), pack, "")
+	cfg := config.Default()
+	cfg.ChangePlugin(pack.Prefix(), pack, "")
+	for _, tc := range []struct {
+		tab               Tab
+		open, tile, other string
+	}{
+		{TabServices, "添加服务", "添加 微软翻译", "添加 OpenAI 兼容"},
+		{TabOCR, "添加在线识别服务", "添加 微软翻译", "添加 OpenAI 兼容视觉模型"},
+	} {
+		t.Run(string(tc.tab), func(t *testing.T) {
+			v := NewView(tc.tab, cfg, Actions{
+				Credentials: func(string) (CredentialStatus, error) { return CredentialStatus{}, nil },
+			})
+			defer v.Dispose()
+			waitSettingsIdle(t, v)
+			tt := ui.NewTester(v.Render, 820, 636)
+			settingsClick(t, tt, tc.open)
+			previewPlugins(t, tt, string(tc.tab)+"-catalog")
+			tile, found := tt.Find(tc.tile)
+			other, ok := tt.Find(tc.other)
+			if !found || !ok || tile.Y != other.Y || tile.X == other.X {
+				t.Fatalf("expected adjacent custom services, got %v and %v", tile, other)
+			}
+			// Keeping three columns on small displays cut off even the standard provider names.
+			tt.SetSize(510, 560)
+			tt.Frame()
+			narrow, ok := tt.Find(tc.tile)
+			if !ok || narrow.W < tile.W {
+				t.Fatalf("expected the tile to reflow on a small display, got %v", narrow)
+			}
+			tt.ClickAt(narrow.X+narrow.W-10, narrow.Y+narrow.H/2)
+			if _, ok := tt.Find("编辑服务区域"); !ok {
+				t.Fatal("clicking the tile padding did not open the plugin form")
+			}
+		})
+	}
+}
+
+// Opening a plugin used to stage an empty edit, and discarding it disabled
+// creation even when the plugin needed no input.
+func TestAddPluginWithDefaults(t *testing.T) {
+	for _, withOption := range []bool{false, true} {
+		t.Run(fmt.Sprintf("option=%t", withOption), func(t *testing.T) {
+			t.Cleanup(plugin.Close)
+			pack := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{
+				Source: plugin.SourceSotto, ID: "test.defaults", Name: "微软翻译", Version: "1.0.0",
+				Capabilities: []string{"translate"},
+			}}
+			if withOption {
+				// Plugin names can already include the service suffix.
+				pack.Name = "微软翻译服务"
+				pack.Settings = map[string]plugin.Field{"stream": {Type: "boolean", Label: "流式输出", Default: false}}
+			}
+			plugin.Publish(pack.Prefix(), pack, "")
+			cfg := config.Default()
+			cfg.ChangePlugin(pack.Prefix(), pack, "")
+			var saved ServiceChanges
+			v := NewView(TabServices, cfg, Actions{
+				Credentials: func(string) (CredentialStatus, error) { return CredentialStatus{}, nil },
+				SaveService: func(id string, changes ServiceChanges) (ServiceSaveResult, error) {
+					saved = changes
+					return ServiceSaveResult{}, nil
+				},
+			})
+			defer v.Dispose()
+			waitSettingsIdle(t, v)
+			tt := ui.NewTester(v.Render, 820, 636)
+			settingsClick(t, tt, "添加服务")
+			settingsClick(t, tt, "添加 "+pack.Name)
+			if !withOption {
+				previewPlugins(t, tt, "add-defaults")
+			}
+			settingsClick(t, tt, "取消添加")
+			settingsClick(t, tt, "添加 "+pack.Name)
+			if withOption {
+				settingsClick(t, tt, "切换流式输出")
+				settingsClick(t, tt, "切换流式输出")
+			} else {
+				settingsClick(t, tt, "编辑服务名称")
+				tt.Type("临时名称")
+				settingsClick(t, tt, "放弃更改")
+			}
+			if _, ok := tt.Find("取消添加"); !ok {
+				t.Fatal("restoring defaults left a pending edit")
+			}
+			settingsClick(t, tt, "保存配置")
+			waitSettingsIdle(t, v)
+			if !saved.Create || saved.PluginDigest != pack.Digest || saved.Name != nil || saved.PluginValues != nil {
+				t.Fatalf("expected creation with plugin defaults, got %+v", saved)
+			}
+		})
+	}
+}
