@@ -59,6 +59,8 @@ Settings and dialogs share the [text button](internal/ui/shared/button.go). Keep
 
 Settings pages use 24 DIP top and side insets. Page titles are 18 DIP and section titles are 16 DIP, both semibold. Optional 12 DIP descriptions sit 4 DIP below their title. Page blocks are spaced 16 DIP apart, with 8 DIP between a section heading and its content. Use spacing rather than a rule below the page header.
 
+In “语音合成”, “试听语言” sets the sample for all service rows while Settings is open. Each row previews its saved voice and the shared speed without activating the service. The voice editor shows the default and only the languages added by the user. “添加语言” opens the new row’s voice menu or focuses its manual ID field. Each menu lists voices without displaying the sample sentence. A check identifies the draft choice and a stop button identifies the playing voice. Previewing leaves the draft untouched. “使用默认音色” removes only the current language’s override when saved.
+
 The left service list has a fixed width, and the detail pane fills the remaining space. “已启用” follows translation order with numbered drag handles. An enabled service that needs repair keeps its switch so users can turn it off. Disabled accounts that need an address or credentials appear under “待配置” without an enable switch. Ready services appear under “可启用”.
 
 The `+` action opens “添加翻译服务” for built-in services and repeatable OpenAI-compatible instances. The `−` action resets a built-in configuration or deletes a custom instance. The separate “添加在线识别服务” dialog tests OCR drafts with a bundled image. Saving a new OCR service leaves engine selection unchanged.

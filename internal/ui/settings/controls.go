@@ -19,33 +19,11 @@ type selectOptions struct {
 func renderSelect[T comparable](c *ui.Context, p settingsPalette, current T, options []T, labelOf func(T) string, opts selectOptions, onChange func(T)) ui.Element {
 	selected := current
 	parts := ui.SelectBase(c, &selected)
-	trigger := parts.Trigger.Label(opts.label).Disabled(opts.disabled).MinWidth(opts.width)
+	trigger := parts.Trigger
+	styleSelectTrigger(c, p, trigger, labelOf(selected), opts)
 	trigger.OnChange(func() { onChange(selected) })
-	text, ink := labelOf(selected), p.fg
-	if text == "" {
-		text, ink = opts.placeholder, p.muted
-	}
-	trigger.Cursor(ui.CursorPointer).Height(settingsFieldHeight).Padding(0, 9).Justify(ui.Center).
-		Radius(6).Background(p.inputBg).Border(1, p.inputBorder)
-	if trigger.Hovered() {
-		trigger.Background(p.btnHover)
-	}
-	trigger.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-			ui.Text(c, text).Grow(1).MinWidth(0).Ellipsis("…").FontSize(13).TextColor(ink).SingleLine()
-			ui.Icon(c, shared.ChevronDown).Size(12, 12).TextColor(p.muted)
-		})
-	})
 	parts.Popup(func(panel ui.Element) {
-		// Match the popup width to the committed trigger width.
-		bounds := trigger.Bounds()
-		shared.StylePopup(panel.Label(opts.popup).Width(max(bounds.W, opts.menuWidth)), p.panel, p.border)
-		_, windowH := c.Size()
-		room := max(bounds.Y-8, windowH-bounds.Y-bounds.H-8)
-		height := min(float32(len(options))*settingsFieldHeight, max(settingsFieldHeight, room-10))
-		if opts.maxHeight > 0 {
-			height = min(height, opts.maxHeight)
-		}
+		height := styleSelectPopup(c, p, trigger, panel, len(options), opts)
 		ui.Scroll(c).Height(height).Children(func() {
 			for _, opt := range options {
 				item := parts.Item(opt).Height(settingsFieldHeight).Padding(0, 8).Radius(6).Cursor(ui.CursorPointer)
@@ -59,6 +37,39 @@ func renderSelect[T comparable](c *ui.Context, p settingsPalette, current T, opt
 		})
 	})
 	return trigger
+}
+
+func styleSelectTrigger(c *ui.Context, p settingsPalette, trigger ui.Element, text string, opts selectOptions) {
+	trigger.Label(opts.label).Disabled(opts.disabled).MinWidth(opts.width)
+	ink := p.fg
+	if text == "" {
+		text, ink = opts.placeholder, p.muted
+	}
+	trigger.Cursor(ui.CursorPointer).Height(settingsFieldHeight).Padding(0, 9).Justify(ui.Center).
+		Radius(6).Background(p.inputBg).Border(1, p.inputBorder)
+	if trigger.Hovered() {
+		trigger.Background(p.btnHover)
+	}
+	trigger.Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+			value := ui.Text(c, text).Grow(1).MinWidth(0).Ellipsis("…").FontSize(13).TextColor(ink).SingleLine()
+			tooltipIfTruncated(value, text)
+			ui.Icon(c, shared.ChevronDown).Size(12, 12).TextColor(p.muted)
+		})
+	})
+}
+
+func styleSelectPopup(c *ui.Context, p settingsPalette, trigger, panel ui.Element, count int, opts selectOptions) float32 {
+	// Match the popup width to the committed trigger width.
+	bounds := trigger.Bounds()
+	shared.StylePopup(panel.Label(opts.popup).Width(max(bounds.W, opts.menuWidth)), p.panel, p.border)
+	_, windowH := c.Size()
+	room := max(bounds.Y-8, windowH-bounds.Y-bounds.H-8)
+	height := min(float32(count)*settingsFieldHeight, max(settingsFieldHeight, room-10))
+	if opts.maxHeight > 0 {
+		height = min(height, opts.maxHeight)
+	}
+	return height
 }
 
 func (p settingsPalette) buttonStyle() shared.ButtonStyle {

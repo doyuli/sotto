@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"sotto/internal/languages"
 )
 
 var ErrUnavailable = errors.New("speech: system speech unavailable")
@@ -313,6 +315,30 @@ func voiceIndex(code string, attributes []string) int {
 		}
 	}
 	return fallback
+}
+
+// A multilingual token has no single sample language. Let the user's
+// preview language decide instead of taking the first advertised locale.
+func sapiVoiceLanguage(attributes string) string {
+	var primary uint16
+	for id := range strings.SplitSeq(attributes, ";") {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		value, err := strconv.ParseUint(id, 16, 16)
+		lang := uint16(value) & 0x3ff
+		if err != nil || lang == 0 || primary != 0 && primary != lang {
+			return ""
+		}
+		primary = lang
+	}
+	for _, lang := range languages.List {
+		if primaryLanguage(lang) == primary {
+			return lang
+		}
+	}
+	return ""
 }
 
 // primaryLanguage maps app/script codes to Windows primary language IDs.

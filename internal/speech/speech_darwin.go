@@ -194,7 +194,8 @@ func Voices() ([]Voice, error) {
 		for i := range objc.Send[uint64](voices, macnative.Sel("count")) {
 			v := voices.Send(macnative.Sel("objectAtIndex:"), i)
 			get := func(sel string) string { return macnative.GoString(v.Send(macnative.Sel(sel))) }
-			result = append(result, Voice{ID: get("identifier"), Name: get("name") + " · " + get("language")})
+			lang := get("language")
+			result = append(result, Voice{ID: get("identifier"), Name: get("name") + " · " + lang, Lang: lang})
 		}
 	})
 	return result, nil

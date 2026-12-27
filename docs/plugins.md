@@ -13,7 +13,7 @@
 1. 打开「设置 → 插件 → 导入插件」，选择本地 `.sottoplugin` 或[兼容的 `.bobplugin`](#bob-兼容范围) 文件。
 2. 核对插件标识、能力和建议访问的地址。想等到实际联网时再决定，可以关闭「允许访问以下地址」。
 3. 安装后，每种能力各有一个服务，默认都不会自动运行。在「翻译服务」中配置并启用翻译，在「文字识别」和「语音合成」中分别配置并选择相应服务。需要使用不同的模型或账号时，可在对应页面添加更多实例，各自保存服务名称、配置和凭证。
-4. 翻译请先保存配置，再点「测试连接」。识别可在保存前点「测试识别」，语音可在保存前选语言并点击「试听」。测试可取消，调用在线接口可能产生费用。详见[测试的实际行为](#测试与排错)。
+4. 翻译请先保存配置，再点「测试连接」。识别可在保存前点「测试识别」，语音可在音色列表中或填入音色 ID 后点击播放图标试听。测试可取消，调用在线接口可能产生费用。详见[测试的实际行为](#测试与排错)。
 
 ### 更新、卸载与迁移
 
@@ -300,7 +300,9 @@ export async function ocr({ image }, ctx) {
 
 ### 语音合成
 
-在清单中声明 `"capabilities": ["tts"]`，导出 `tts({ text, lang, voice, rate }, ctx)`。宿主负责分段、预取、播放和取消。试听使用当前草稿和所选语言的内置例句，直接调用合成入口，不调用 `validate`，失败时也不会回退到系统语音。
+在清单中声明 `"capabilities": ["tts"]`，导出 `tts({ text, lang, voice, rate }, ctx)`。宿主负责分段、预取、播放和取消。编辑时试听使用当前草稿，直接调用合成入口，不调用 `validate`，失败时也不会回退到系统语音。
+
+在语言行试听时，宿主使用该语言的内置例句。试听默认音色时，宿主优先使用音色标注的语言，没有对应例句时使用设置页的「试听语言」，初始为中文。
 
 | 字段 | 含义 |
 | --- | --- |
@@ -315,7 +317,7 @@ export async function ocr({ image }, ctx) {
 
 可选导出 `languages()` 限制支持的语言。可选导出 `voices(ctx)` 供用户点「获取音色」时读取列表，返回形如 `[{ id: "alice", name: "Alice", lang: "en" }]` 的数组，`lang` 可省略。音色列表最多 2000 项，结构化结果上限为 1 MiB。
 
-[ElevenLabs 示例](../examples/plugins/elevenlabs) 展示了音色查询和二进制响应。将目录中的 `manifest.json` 和 `index.js` 打包为 `.sottoplugin`，导入后在「语音合成」中编辑 ElevenLabs，填写 API Key 后即可试听。示例读取账号音色列表的第一页，也可直接输入音色 ID。语速会限制在服务支持的 [0.7 至 1.2 倍](https://elevenlabs.io/docs/help-center/product/core-capabilities/text-to-speech/can-i-change-the-pace-of-the-voice)。
+[ElevenLabs 示例](../examples/plugins/elevenlabs) 展示了音色查询和二进制响应。将目录中的 `manifest.json` 和 `index.js` 打包为 `.sottoplugin`，导入后在「语音合成」中编辑 ElevenLabs，填写 API Key 后点击「获取音色」，在列表中点击播放图标即可试听。示例读取账号音色列表的第一页，也可直接输入音色 ID。语速会限制在服务支持的 [0.7 至 1.2 倍](https://elevenlabs.io/docs/help-center/product/core-capabilities/text-to-speech/can-i-change-the-pace-of-the-voice)。
 
 ### HTTP 与流式请求
 

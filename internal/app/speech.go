@@ -133,8 +133,8 @@ func (a *application) speak(text, lang string, waiting func(bool), done func(err
 	return a.playSpeech(settings.SpeechEdit{Service: s}, text, lang, cfg.Rate, false, waiting, done)
 }
 
-func (a *application) previewSpeech(edit settings.SpeechEdit, text, lang string, rate float64, done func(error)) func() {
-	return a.playSpeech(edit, text, lang, rate, true, nil, done)
+func (a *application) previewSpeech(edit settings.SpeechEdit, text, lang string, rate float64, waiting func(bool), done func(error)) func() {
+	return a.playSpeech(edit, text, lang, rate, true, waiting, done)
 }
 
 func (a *application) playSpeech(edit settings.SpeechEdit, text, lang string, rate float64, preview bool, waiting func(bool), done func(error)) func() {

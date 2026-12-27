@@ -265,7 +265,12 @@ func Voices() ([]Voice, error) {
 		name, err := oleutil.CallMethod(token.ToIDispatch(), "GetDescription", 0)
 		if err == nil {
 			if id != "" {
-				result = append(result, Voice{ID: id, Name: name.ToString()})
+				voice := Voice{ID: id, Name: name.ToString()}
+				if attr, err := oleutil.CallMethod(token.ToIDispatch(), "GetAttribute", "Language"); err == nil {
+					voice.Lang = sapiVoiceLanguage(attr.ToString())
+					attr.Clear()
+				}
+				result = append(result, voice)
 			}
 			name.Clear()
 		}

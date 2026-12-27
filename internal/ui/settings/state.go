@@ -57,7 +57,7 @@ type Actions struct {
 	SpeechVoices           func(context.Context, SpeechEdit) ([]synthesis.Voice, error)
 	SpeechIssues           func() map[string]string
 	SaveSpeech             func(SpeechEdit, bool) error
-	PreviewSpeech          func(SpeechEdit, string, string, float64, func(error)) func()
+	PreviewSpeech          func(SpeechEdit, string, string, float64, func(bool), func(error)) func()
 	Voices                 func() ([]speech.Voice, error)
 	OCRCredentialIssues    func() map[string]string
 	SaveOCR                func(OCREdit) error
@@ -174,6 +174,7 @@ type View struct {
 	mdictError               string
 	speechEditor             *speechEditor
 	speechIssues             map[string]string
+	speechLanguage           string
 	preview                  *speechPreview
 	ocrEditor                *ocrEditor
 	ocrIssues                map[string]string
@@ -394,6 +395,10 @@ func (v *View) changeSetting(change func(*config.Settings)) {
 func (v *View) enqueueSaveLocked(next config.Settings) {
 	previous := v.settings.Services
 	previousSpeech := v.settings.Speech
+	// The old sample no longer represents the selected service or speed.
+	if previousSpeech.Engine != next.Speech.Engine || previousSpeech.Rate != next.Speech.Rate {
+		v.stopPreviewLocked()
+	}
 	engineChanged := next.OCR.Engine != v.settings.OCR.Engine
 	snap := next.Clone()
 	v.enqueueSettingsWriteLocked(next, func() error {
@@ -610,6 +615,7 @@ func (v *View) DetachWindow() {
 	v.picker = nil
 	v.closeSpeechLocked()
 	v.speechIssues = nil
+	v.speechLanguage = ""
 	v.ocrIssues = nil
 	v.editingGlobal = false
 	v.cancelBackupLocked()

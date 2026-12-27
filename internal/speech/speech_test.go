@@ -20,6 +20,18 @@ func TestPrimaryLanguage(t *testing.T) {
 	}
 }
 
+func TestSAPIVoiceLanguage(t *testing.T) {
+	// Multiple regional variants can share a sample, but distinct languages cannot.
+	for attributes, want := range map[string]string{
+		"409": "en", "0409; 809;": "en", "804": "zh-HANS", "411": "ja",
+		"409;804": "", "": "", "unknown": "", "421": "",
+	} {
+		if got := sapiVoiceLanguage(attributes); got != want {
+			t.Errorf("sapiVoiceLanguage(%q) = %q, want %q", attributes, got, want)
+		}
+	}
+}
+
 func TestVoiceIndex(t *testing.T) {
 	for _, tc := range []struct {
 		name, code string

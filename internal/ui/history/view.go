@@ -35,7 +35,6 @@ var groupLabels = [...]string{"今天", "近 3 天", "更早"}
 var (
 	searchIcon      = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24"><path d="m20 20-4-4m2-5a7 7 0 1 1-14 0 7 7 0 0 1 14 0Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg>`))
 	retranslateIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24"><path d="M20 9a8 8 0 1 0 .4 5.5M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`))
-	checkIcon       = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`))
 	emptyIcon       = ui.MustParseSVG([]byte(`<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
   <path d="M32 17v-5a5 5 0 0 0-5-5H13a5 5 0 0 0-5 5v21a5 5 0 0 0 5 5h10M14 15h12M14 21h8"/>
   <circle cx="31" cy="28" r="8"/>
@@ -710,7 +709,7 @@ func (v *View) renderCopyButton(c *ui.Context, p palette, label, tip, feedbackKe
 	copied := feedbackKey != "" && v.copiedKey == feedbackKey
 	icon := shared.CopyIcon
 	if copied {
-		icon = checkIcon
+		icon = shared.CheckIcon
 		tip = "已复制"
 	}
 	button := ui.ButtonBase(c.Key(label)).Label(label).Tooltip(tip).Disabled(disabled).FocusRing(true).

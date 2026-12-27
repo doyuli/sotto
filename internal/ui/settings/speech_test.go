@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/egoist/mygo/ui"
 
@@ -11,6 +12,7 @@ import (
 	"sotto/internal/plugin"
 	"sotto/internal/plugin/spec"
 	"sotto/internal/service/synthesis"
+	"sotto/internal/usermessage"
 )
 
 func TestSpeechSettingsPlayback(t *testing.T) {
@@ -21,11 +23,13 @@ func TestSpeechSettingsPlayback(t *testing.T) {
 	cfg.Speech.Services = []config.SpeechService{s}
 	var saved config.SpeechSettings
 	var preview SpeechEdit
+	var previewRate float64
 	stops := 0
 	v := NewView(TabGeneral, cfg, Actions{
 		SaveSettings: func(next config.Settings) error { saved = next.Speech; return nil },
-		PreviewSpeech: func(edit SpeechEdit, text, lang string, rate float64, done func(error)) func() {
+		PreviewSpeech: func(edit SpeechEdit, text, lang string, rate float64, waiting func(bool), done func(error)) func() {
 			preview = edit
+			previewRate = rate
 			return func() { stops++; done(nil) }
 		},
 	})
@@ -50,18 +54,76 @@ func TestSpeechSettingsPlayback(t *testing.T) {
 	if stops != 1 || saved.Engine != "" {
 		t.Fatal("editor changed the selection")
 	}
+	// A sample should stop when its engine or rate changes, but not for unrelated settings.
+	click("试听 系统语音")
 	click("使用 工作")
-	if saved.Engine != s.ID {
-		t.Fatal("could not select online service")
+	if saved.Engine != s.ID || stops != 2 {
+		t.Fatal("switching services left the previous sample playing")
 	}
+	click("试听 工作")
 	click("在线合成失败时使用系统语音")
-	if saved.Fallback || saved.Engine != s.ID {
-		t.Fatal("preference lost engine")
+	if saved.Fallback || saved.Engine != s.ID || stops != 2 {
+		t.Fatal("fallback preference changed the service or its sample")
+	}
+	slider, ok := tt.Find("调整朗读速度")
+	if !ok {
+		t.Fatal("missing speech rate slider")
+	}
+	tt.ClickAt(slider.X+slider.W-2, slider.Y+slider.H/2)
+	drainSettingsTasks(v)
+	tt.Frame()
+	if stops != 3 || saved.Rate == previewRate {
+		t.Fatal("speed change left the old sample playing")
 	}
 	click("试听 系统语音")
+	if previewRate != saved.Rate {
+		t.Fatal("next preview used the old speed")
+	}
 	click("通用")
-	if stops != 2 {
+	if stops != 4 {
 		t.Fatal("preview survived navigation")
+	}
+}
+
+func TestSpeechVoicePreviewFailure(t *testing.T) {
+	// The popup covered the dialog error, leaving failed previews indistinguishable from silence.
+	complete := func(done func(error), message string) {
+		t.Helper()
+		synctest.Test(t, func(t *testing.T) {
+			done(usermessage.New(message))
+			synctest.Wait()
+		})
+	}
+	cfg := config.Default()
+	cfg.Speech.Services = []config.SpeechService{config.NewProviderSpeech(config.SpeechYoudao)}
+	var finish func(error)
+	v := NewView(TabSpeech, cfg, Actions{
+		PreviewSpeech: func(edit SpeechEdit, text, lang string, rate float64, waiting func(bool), done func(error)) func() {
+			finish = done
+			return func() {}
+		},
+	})
+	defer v.Dispose()
+	tt := ui.NewTester(v.Render, 820, 560)
+	click := func(label string) { t.Helper(); settingsClick(t, tt, label) }
+	click("编辑 有道智云")
+	click("添加语言")
+	click("英语")
+	click("试听 有小美 · 美式英语")
+	first := finish
+	click("试听 有小英 · 英式英语")
+	complete(first, "连接超时")
+	tt.Frame()
+	if tt.HasText("试听失败") || tt.HasText("连接超时") {
+		t.Fatal("stale failure replaced the current preview")
+	}
+	complete(finish, "请检查凭证")
+	tt.Frame()
+	backupPreview(t, tt, "speech-preview-error")
+	assertSettingsTooltip(t, tt, "试听失败", "请检查凭证")
+	click("试听 有小英 · 英式英语")
+	if tt.HasText("试听失败") || tt.HasText("请检查凭证") {
+		t.Fatal("retry kept the previous error")
 	}
 }
 
@@ -72,7 +134,7 @@ func TestSpeechDraft(t *testing.T) {
 	stopped := false
 	v := NewView(TabSpeech, config.Default(), Actions{
 		SaveSpeech: func(edit SpeechEdit, remove bool) error { saved = edit; return nil },
-		PreviewSpeech: func(edit SpeechEdit, text, lang string, rate float64, done func(error)) func() {
+		PreviewSpeech: func(edit SpeechEdit, text, lang string, rate float64, waiting func(bool), done func(error)) func() {
 			preview = edit
 			sample = lang
 			return func() { stopped = true }
@@ -83,15 +145,27 @@ func TestSpeechDraft(t *testing.T) {
 	click := func(label string) { t.Helper(); settingsClick(t, tt, label) }
 	click("添加在线语音服务")
 	click("添加 OpenAI 兼容")
-	for _, field := range [][2]string{{"Base URL", "https://example.com/v1/"}, {"API Key", "test-key"}, {"语音模型", "model"}, {"默认音色", "coral"}} {
+	for _, field := range [][2]string{{"Base URL", "https://example.com/v1/"}, {"API Key", "test-key"}, {"语音模型", "model"}} {
 		click("编辑" + field[0])
 		tt.Type(field[1])
 	}
+	click("音色设置")
+	click("编辑默认音色")
+	tt.Type("alloy")
+	click("试听 默认音色")
+	if sample != "zh-HANS" {
+		t.Fatalf("unexpected default sample %q", sample)
+	}
 	click("添加语言")
 	click("英语")
-	click("编辑英语音色")
+	if !stopped {
+		t.Fatal("switching language left the default sample playing")
+	}
 	tt.Type("alloy")
-	click("试听")
+	// Identical IDs in different rows still need distinct language samples.
+	stopped = false
+	click("试听 英语音色")
+	backupPreview(t, tt, "speech-manual")
 	if sample != "en" || preview.Service.For("en") != "alloy" || preview.Credentials["key"] != "test-key" {
 		t.Fatalf("wrong preview %q %+v", sample, preview)
 	}
@@ -100,7 +174,7 @@ func TestSpeechDraft(t *testing.T) {
 	tt.Type("2")
 	click("保存配置")
 	drainSettingsTasks(v)
-	if !stopped || saved.Service.For("en") != "alloy2" || preview.Service.For("en") != "alloy" || saved.Service.BaseURL != "https://example.com/v1" {
+	if !stopped || saved.Service.Voice != "alloy" || saved.Service.For("en") != "alloy2" || preview.Service.For("en") != "alloy" || saved.Service.BaseURL != "https://example.com/v1" {
 		t.Fatalf("stopped=%v saved=%+v preview=%+v", stopped, saved, preview)
 	}
 }
@@ -129,7 +203,7 @@ func TestSpeechProviderCatalog(t *testing.T) {
 	var saved, preview SpeechEdit
 	v := NewView(TabSpeech, config.Default(), Actions{
 		SaveSpeech: func(edit SpeechEdit, remove bool) error { saved = edit; return nil },
-		PreviewSpeech: func(edit SpeechEdit, text, lang string, rate float64, done func(error)) func() {
+		PreviewSpeech: func(edit SpeechEdit, text, lang string, rate float64, waiting func(bool), done func(error)) func() {
 			preview = edit
 			return func() {}
 		},
@@ -154,11 +228,11 @@ func TestSpeechProviderCatalog(t *testing.T) {
 	tt.Type("sample")
 	click("编辑应用密钥")
 	tt.Type("another")
+	click("音色设置")
 	click("添加语言")
 	click("英语")
-	click("英语音色")
+	click("试听 有梅梅 · 词典美音")
 	click("有梅梅 · 词典美音")
-	click("试听")
 	if preview.Service.For("en") != "youmeimei" || preview.Credentials["secret"] != "another" || preview.Credentials["key"] != "" {
 		t.Fatalf("wrong draft: %+v", preview)
 	}
@@ -194,13 +268,16 @@ func TestSpeechVoiceLoading(t *testing.T) {
 	click("添加 微软 Azure")
 	click("编辑资源区域")
 	tt.Type("eastasia")
+	click("音色设置")
 	click("获取音色")
 	first := <-calls
+	click("服务配置")
 	click("编辑资源区域")
 	tt.Type("2")
 	if first.Err() == nil {
 		t.Fatal("stale voice lookup still running")
 	}
+	click("音色设置")
 	click("获取音色")
 	second := <-calls
 	close(release)
@@ -241,5 +318,292 @@ func TestSpeechPluginEditor(t *testing.T) {
 	opts := saved.Service.Plugin.Data().Values.Map()
 	if saved.Credentials["apiKey"] != "private" || len(opts) != 1 || opts["speaker"] != "Alice" || saved.Service.Plugin.Package("tts") != pack {
 		t.Fatal("plugin settings not isolated")
+	}
+}
+
+func TestSpeechVoiceAudition(t *testing.T) {
+	// Trying a candidate must neither commit it nor use an existing language override.
+	cfg := config.Default()
+	s := config.NewProviderSpeech(config.SpeechYoudao)
+	s.Languages = map[string]string{"en": "youmeimei"}
+	cfg.Speech.Services = []config.SpeechService{s}
+	var saved SpeechEdit
+	var samples []string
+	var progress func(bool)
+	stops := 0
+	v := NewView(TabSpeech, cfg, Actions{
+		SaveSpeech: func(edit SpeechEdit, remove bool) error { saved = edit; return nil },
+		PreviewSpeech: func(edit SpeechEdit, text, lang string, rate float64, waiting func(bool), done func(error)) func() {
+			if text == "" || text != speechSamples[lang] {
+				t.Fatal("wrong sample", lang, text)
+			}
+			progress = waiting
+			samples = append(samples, lang+"/"+edit.Service.For(lang))
+			return func() { stops++; done(nil) }
+		},
+	})
+	defer v.Dispose()
+	tt := ui.NewTester(v.Render, 820, 660)
+	click := func(label string) { t.Helper(); settingsClick(t, tt, label) }
+	hover := func(name string) {
+		t.Helper()
+		r, ok := tt.Find(name)
+		if !ok {
+			t.Fatalf("missing voice %q", name)
+		}
+		tt.Move(r.X+6, r.Y+r.H/2)
+		tt.Frame()
+	}
+	click("编辑 有道智云")
+	click("自动匹配语言")
+	backupPreview(t, tt, "speech-choices")
+	hover("试听 有小美 · 美式英语")
+	backupPreview(t, tt, "speech-audition")
+	click("试听 有小美 · 美式英语")
+	if progress == nil {
+		t.Fatal("missing synthesis progress callback")
+	}
+	first := progress
+	first(true)
+	tt.Frame()
+	backupPreview(t, tt, "speech-loading")
+	if _, ok := tt.Find("取消合成 有小美 · 美式英语"); !ok {
+		t.Fatal("pending sample cannot be canceled")
+	}
+	first(false)
+	tt.Frame()
+	if _, ok := tt.Find("停止试听 有小美 · 美式英语"); !ok {
+		t.Fatal("completed synthesis still pending")
+	}
+	hover("有小英 · 英式英语")
+	backupPreview(t, tt, "speech-compare")
+	click("试听 有小英 · 英式英语")
+	// A late update from the first sample must not change the second button.
+	first(true)
+	tt.Frame()
+	click("停止试听 有小英 · 英式英语")
+	click("试听 有小绍 · 中英混读")
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if got := strings.Join(samples, ","); got != "en/youxiaomei,en/youxiaoying,zh-HANS/youxiaoshao" || stops != 3 {
+		t.Fatalf("samples %q, stops %d", got, stops)
+	}
+	tt.SetDark(true)
+	tt.Frame()
+	click("英语音色")
+	hover("试听 有小绍 · 中英混读")
+	backupPreview(t, tt, "speech-audition-dark")
+	click("试听 有小绍 · 中英混读")
+	hover("试听 有小英 · 英式英语")
+	backupPreview(t, tt, "speech-compare-dark")
+	if samples[len(samples)-1] != "en/youxiaoshao" {
+		t.Fatal("preview ignored the language row", samples)
+	}
+	click("有小英 · 英式英语")
+	if stops != 4 {
+		t.Fatal("selection left candidate playing")
+	}
+	click("英语音色")
+	click("试听 有小美 · 美式英语")
+	tt.ClickAt(10, 10)
+	tt.Frame()
+	if stops != 5 {
+		t.Fatal("dismissing the voice menu left a candidate playing")
+	}
+	click("英语音色")
+	click("试听 有小美 · 美式英语")
+	progress(true)
+	tt.Frame()
+	click("取消合成 有小美 · 美式英语")
+	if stops != 6 {
+		t.Fatal("cancel left synthesis running")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	click("保存配置")
+	drainSettingsTasks(v)
+	if saved.Service.Voice != "" || saved.Service.Languages["en"] != "youxiaoying" {
+		t.Fatal("only selecting a name should change the draft", saved.Service.VoiceSettings)
+	}
+}
+
+func TestSpeechCompareServices(t *testing.T) {
+	// The page used to send a Chinese sample even when comparing English overrides.
+	cfg := config.Default()
+	s := config.NewProviderSpeech(config.SpeechYoudao)
+	s.Languages = map[string]string{"en": "youmeimei"}
+	cfg.Speech.Services = []config.SpeechService{s}
+	cfg.Speech.System.Languages = map[string]string{"en": "local"}
+	cfg.Speech.Rate = 1.3
+	var calls []string
+	var stops int
+	var progress func(bool)
+	v := NewView(TabSpeech, cfg, Actions{
+		PreviewSpeech: func(edit SpeechEdit, text, lang string, rate float64, waiting func(bool), done func(error)) func() {
+			if lang != "en" || text != speechSamples["en"] || rate != 1.3 {
+				t.Fatalf("wrong sample %q, %q at %v", lang, text, rate)
+			}
+			progress = waiting
+			calls = append(calls, edit.Service.For(lang))
+			return func() { stops++; done(nil) }
+		},
+	})
+	defer v.Dispose()
+	tt := ui.NewTester(v.Render, 820, 560)
+	click := func(label string) { t.Helper(); settingsClick(t, tt, label) }
+	click("选择试听语言")
+	click("英语")
+	click("试听 系统语音")
+	click("试听 有道智云")
+	progress(true)
+	tt.Frame()
+	click("取消合成 有道智云")
+	click("试听 有道智云")
+	click("选择试听语言")
+	click("日语")
+	if stops != 3 || strings.Join(calls, ",") != "local,youmeimei,youmeimei" {
+		t.Fatal(stops, calls)
+	}
+}
+
+func TestSpeechRestoreLanguageDefault(t *testing.T) {
+	// Hearing the inherited voice must ignore only the override, without saving or clearing it.
+	cfg := config.Default()
+	s := config.NewProviderSpeech(config.SpeechYoudao)
+	s.Voice = "youxiaoying"
+	s.Languages = map[string]string{"en": "youmeimei", "ja": "youkejiang"}
+	cfg.Speech.Services = []config.SpeechService{s}
+	var saved SpeechEdit
+	var samples []string
+	v := NewView(TabSpeech, cfg, Actions{
+		PreviewSpeech: func(edit SpeechEdit, text, lang string, rate float64, waiting func(bool), done func(error)) func() {
+			samples = append(samples, lang+"/"+edit.Service.For(lang))
+			return func() {}
+		},
+		SaveSpeech: func(edit SpeechEdit, remove bool) error { saved = edit; return nil },
+	})
+	defer v.Dispose()
+	tt := ui.NewTester(v.Render, 820, 560)
+	click := func(label string) { t.Helper(); settingsClick(t, tt, label) }
+	click("选择试听语言")
+	click("英语")
+	click("编辑 有道智云")
+	// The automatic option must bypass both the explicit default and the English override.
+	click("有小英 · 英式英语")
+	click("试听 自动匹配语言")
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	click("英语音色")
+	click("试听 使用默认音色")
+	click("试听 有小美 · 美式英语")
+	backupPreview(t, tt, "speech-english")
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	click("取消")
+	click("试听 有道智云")
+	if strings.Join(samples, ",") != "en/youxiaomei,en/youxiaoying,en/youxiaomei,en/youmeimei" || saved.Service.ID != "" {
+		t.Fatal(samples, saved)
+	}
+	click("编辑 有道智云")
+	click("英语音色")
+	click("使用默认音色")
+	click("服务配置")
+	click("音色设置")
+	click("保存配置")
+	drainSettingsTasks(v)
+	if saved.Service.Voice != "youxiaoying" || len(saved.Service.Languages) != 1 || saved.Service.Languages["ja"] != "youkejiang" {
+		t.Fatal(saved)
+	}
+}
+
+func TestSpeechVoiceSearch(t *testing.T) {
+	// Searching a long catalog should not hide candidates after switching languages.
+	cfg := config.Default()
+	s := config.NewProviderSpeech(config.SpeechAzure)
+	s.Region = "eastasia"
+	cfg.Speech.Services = []config.SpeechService{s}
+	var saved SpeechEdit
+	fetched := make(chan context.Context, 1)
+	v := NewView(TabSpeech, cfg, Actions{
+		SpeechVoices: func(ctx context.Context, edit SpeechEdit) ([]synthesis.Voice, error) {
+			fetched <- ctx
+			voices := []synthesis.Voice{{ID: "ja-JP-Test", Name: "测试日语", Lang: "ja-JP"}}
+			for _, r := range "ABCDEFGHIJKLM" {
+				voices = append(voices, synthesis.Voice{ID: "en-US-" + string(r), Name: "Speaker " + string(r), Lang: "en-US"})
+			}
+			return voices, nil
+		},
+		SaveSpeech: func(edit SpeechEdit, remove bool) error { saved = edit; return nil },
+	})
+	defer v.Dispose()
+	tt := ui.NewTester(v.Render, 820, 560)
+	click := func(label string) { t.Helper(); settingsClick(t, tt, label) }
+	click("编辑 微软 Azure")
+	click("获取音色")
+	request := <-fetched
+	<-request.Done()
+	tt.Frame()
+	click("添加语言")
+	click("英语")
+	click("搜索音色名称或 ID")
+	tt.Type("us-m")
+	backupPreview(t, tt, "speech-search")
+	click("Speaker M")
+	click("英语音色")
+	if _, ok := tt.Find("Speaker A"); !ok {
+		t.Fatal("reopening the voice menu kept the previous filter")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	click("添加语言")
+	click("日语")
+	click("测试日语")
+	click("保存配置")
+	drainSettingsTasks(v)
+	if saved.Service.For("en") != "en-US-M" || saved.Service.For("ja") != "ja-JP-Test" {
+		t.Fatal(saved.Service.Languages)
+	}
+}
+
+func TestSpeechLanguageRows(t *testing.T) {
+	// A row preview must use its own language, even while the page previews another one.
+	cfg := config.Default()
+	s := config.NewProviderSpeech(config.SpeechYoudao)
+	s.Languages = map[string]string{"ja": "youkejiang"}
+	cfg.Speech.Services = []config.SpeechService{s}
+	var saved SpeechEdit
+	var samples []string
+	var stops int
+	v := NewView(TabSpeech, cfg, Actions{
+		PreviewSpeech: func(edit SpeechEdit, text, lang string, rate float64, waiting func(bool), done func(error)) func() {
+			samples = append(samples, lang+"/"+edit.Service.For(lang))
+			return func() { stops++ }
+		},
+		SaveSpeech: func(edit SpeechEdit, remove bool) error { saved = edit; return nil },
+	})
+	defer v.Dispose()
+	tt := ui.NewTester(v.Render, 820, 660)
+	click := func(label string) { t.Helper(); settingsClick(t, tt, label) }
+	click("编辑 有道智云")
+	click("添加语言")
+	backupPreview(t, tt, "speech-add-language")
+	click("英语")
+	click("有小英 · 英式英语")
+	backupPreview(t, tt, "speech-language-rows")
+	click("试听 英语音色")
+	click("移除英语音色")
+	if stops != 1 || strings.Join(samples, ",") != "en/youxiaoying" {
+		t.Fatal(samples, stops)
+	}
+	click("添加语言")
+	click("英语")
+	click("试听 有小美 · 美式英语")
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	click("试听 日语音色")
+	click("保存配置")
+	drainSettingsTasks(v)
+	if stops != 3 || strings.Join(samples, ",") != "en/youxiaoying,en/youxiaomei,ja/youkejiang" || len(saved.Service.Languages) != 1 || saved.Service.Languages["ja"] != "youkejiang" {
+		t.Fatal(samples, stops, saved.Service.Languages)
 	}
 }

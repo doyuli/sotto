@@ -241,7 +241,7 @@ func TestSpeechPluginChunkLimit(t *testing.T) {
 	}
 	edit := settings.SpeechEdit{Service: a.settings().Speech.Services[0], Credentials: map[string]string{"apiKey": "test"}}
 	done := make(chan error, 1)
-	if a.previewSpeech(edit, "一二三", "zh", 1, func(err error) { done <- err }) == nil {
+	if a.previewSpeech(edit, "一二三", "zh", 1, nil, func(err error) { done <- err }) == nil {
 		t.Fatal("preview rejected")
 	}
 	err := <-done

@@ -7,6 +7,7 @@ import (
 	"maps"
 	"math"
 	"strings"
+	"sync/atomic"
 
 	"github.com/egoist/mygo/ui"
 
@@ -48,16 +49,35 @@ func (e SpeechEdit) normalized() SpeechEdit {
 type speechEditor struct {
 	edit                      SpeechEdit
 	voices                    []synthesis.Voice
-	lang, message             string
+	message, openLanguage     string
+	failed                    previewTarget
+	voiceTab                  bool
 	saving, deleting, loading bool
 	manual, canLoad           bool
 	load                      context.Context
 	cancel                    context.CancelFunc
 }
 
+// A row and its menu can preview the same voice independently. An empty
+// language identifies the default field, whose sample follows the voice.
+type previewTarget struct {
+	lang  string
+	voice synthesis.Voice
+	menu  bool
+}
+
 type speechPreview struct {
-	id   string
-	stop func()
+	id      string
+	target  previewTarget
+	waiting atomic.Bool
+	stop    func()
+}
+
+func (p *speechPreview) matching(target previewTarget) *speechPreview {
+	if p != nil && p.target == target {
+		return p
+	}
+	return nil
 }
 
 func (v *View) stopPreviewLocked() {
@@ -96,7 +116,11 @@ func (v *View) editSpeech(s config.SpeechService) {
 	defer v.mu.Unlock()
 	v.closeSpeechLocked()
 	s.Languages = maps.Clone(s.Languages)
-	editor := &speechEditor{edit: SpeechEdit{Service: s, Credentials: map[string]string{}}, lang: "zh-HANS"}
+	_, exists := v.settings.Speech.Find(s.ID)
+	editor := &speechEditor{
+		edit:     SpeechEdit{Service: s, Credentials: map[string]string{}},
+		voiceTab: exists || s.ID == config.SystemSpeech,
+	}
 	v.speechEditor = editor
 	editor.canLoad = s.Kind() == config.SpeechAzure
 	if pack := s.Plugin.Package("tts"); pack != nil && pack.Source != plugin.SourceBob {
@@ -132,32 +156,54 @@ func (v *View) editSpeech(s config.SpeechService) {
 }
 
 var speechSamples = map[string]string{
-	"zh-HANS": "你好，这是 Sotto 的语音试听。", "en": "Hello, this is a voice preview from Sotto.",
-	"ja": "こんにちは、音声を確認しましょう。", "ko": "안녕하세요. 음성 미리 듣기입니다.",
-	"fr": "Bonjour, voici un exemple de voix.", "de": "Hallo, dies ist eine Hörprobe.",
-	"ru": "Здравствуйте, это пример звучания голоса.", "es": "Hola, esta es una prueba de voz.",
-	"pt": "Olá, este é um exemplo de voz.", "it": "Ciao, questa è una prova vocale.",
+	"zh-HANS": "今天天气不错，我们出去走走吧。",
+	"en":      "It's a beautiful day. Shall we go for a walk?",
+	"ja":      "今日はいい天気ですね。散歩に行きませんか？",
+	"ko":      "오늘 날씨가 정말 좋네요. 산책하러 갈까요?",
+	"fr":      "Il fait beau aujourd’hui. On va se promener ?",
+	"de":      "Heute ist schönes Wetter. Gehen wir spazieren?",
+	"ru":      "Сегодня прекрасная погода. Пойдём гулять?",
+	"es":      "Hoy hace buen tiempo. ¿Salimos a caminar?",
+	"pt":      "Hoje está um dia lindo. Vamos dar uma volta?",
+	"it":      "Oggi è una bella giornata. Facciamo una passeggiata?",
 }
 
-func (v *View) togglePreview(editor *speechEditor, edit SpeechEdit, lang string) {
+func (v *View) togglePreview(editor *speechEditor, edit SpeechEdit, target previewTarget) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if v.disposed || v.speechEditor != editor || v.actions.PreviewSpeech == nil {
+	if v.disposed || v.speechEditor != editor || editor != nil && editor.saving || v.actions.PreviewSpeech == nil {
 		return
 	}
-	active := v.preview != nil && v.preview.id == edit.Service.ID
+	active := v.preview.matching(target)
 	v.stopPreviewLocked()
-	if active {
+	if active != nil && active.id == edit.Service.ID {
 		return
+	}
+	lang := target.lang
+	preview := &speechPreview{id: edit.Service.ID, target: target}
+	v.preview = preview
+	waiting := func(on bool) {
+		preview.waiting.Store(on)
+		v.invalidate()
 	}
 	if editor != nil {
 		editor.stopLoading()
-		editor.message = ""
+		editor.clearMessage()
+		// An empty voice means automatic matching in the default menu, but
+		// inherits the draft default in a language menu. Ignore saved overrides.
+		edit.Service.Languages = nil
+		if lang == "" || target.voice.ID != "" {
+			edit.Service.Voice = target.voice.ID
+		}
+		if lang == "" {
+			lang = config.SpeechLanguage(target.voice.Lang)
+			if speechSamples[lang] == "" {
+				lang = cmp.Or(v.speechLanguage, "zh-HANS")
+			}
+		}
 	}
-	preview := &speechPreview{id: edit.Service.ID}
-	v.preview = preview
 	// Cancellation and replacement may synchronously complete a previous request.
-	preview.stop = v.actions.PreviewSpeech(edit.normalized(), speechSamples[lang], lang, v.settings.Speech.Rate, func(err error) {
+	preview.stop = v.actions.PreviewSpeech(edit.normalized(), speechSamples[lang], lang, v.settings.Speech.Rate, waiting, func(err error) {
 		go func() {
 			v.mu.Lock()
 			if v.preview != preview {
@@ -168,7 +214,7 @@ func (v *View) togglePreview(editor *speechEditor, edit SpeechEdit, lang string)
 			if err != nil {
 				msg := usermessage.Explicit(err, "试听失败，请检查语音服务和音频输出")
 				if editor != nil {
-					editor.message = msg
+					editor.message, editor.failed = msg, target
 				} else {
 					v.pendingToast = msg
 				}
@@ -190,6 +236,7 @@ func (v *View) writeSpeech(editor *speechEditor, remove bool) {
 	}
 	v.stopPreviewLocked()
 	editor.stopLoading()
+	editor.clearMessage()
 	editor.saving = true
 	editor.deleting = false
 	edit := editor.edit.normalized()
@@ -215,18 +262,39 @@ func (v *View) writeSpeech(editor *speechEditor, remove bool) {
 func (v *View) renderSpeech(c *ui.Context, p settingsPalette, goos string) {
 	v.mu.Lock()
 	cfg, issues, preview := v.settings.Speech, v.speechIssues, v.preview
+	lang := cmp.Or(v.speechLanguage, "zh-HANS")
+	editing := v.speechEditor != nil
 	v.mu.Unlock()
-	renderSettingsHeading(c, p, "语音合成", "划词、翻译气泡和历史记录共用同一朗读服务", settingsPageTitleSize)
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+			renderSettingsHeading(c, p, "语音合成", "划词、翻译气泡和历史记录共用同一朗读服务", settingsPageTitleSize)
+		})
+		ui.Text(c, "试听语言").FontSize(13).TextColor(p.muted)
+		renderSelect(c.Key("sample-language"), p, lang, languages.List, func(code string) string { return languages.Names[code] },
+			selectOptions{label: "选择试听语言", popup: "试听语言列表", width: 124}, func(code string) {
+				v.mu.Lock()
+				defer v.mu.Unlock()
+				v.stopPreviewLocked()
+				v.speechLanguage = code
+			})
+	})
 	option := func(s config.SpeechService, name, detail, issue string) {
-		active := preview != nil && preview.id == s.ID
+		active := !editing && preview != nil && preview.id == s.ID
 		renderEngineOption(c, p, cfg.Engine, s.ID, name, cmp.Or(issue, detail), issue == "", func() {
 			v.changeSetting(func(next *config.Settings) { next.Speech.Engine = s.ID })
 		}, func() {
-			label := "试听"
-			if active {
-				label = "停止"
+			caption, label := "试听", "试听"
+			if active && preview.waiting.Load() {
+				caption, label = "取消", "取消合成"
+			} else if active {
+				caption, label = "停止", "停止"
 			}
-			p.button(c.Key("preview-"+s.ID), label, issue != "" && !active, func() { v.togglePreview(nil, SpeechEdit{Service: s}, "zh-HANS") }).Label(label + " " + name)
+			button := p.button(c.Key("preview-"+s.ID), caption, issue != "" && !active, func() {
+				v.togglePreview(nil, SpeechEdit{Service: s}, previewTarget{lang: lang})
+			}).Label(label + " " + name)
+			if caption != label {
+				button.Tooltip(label)
+			}
 		}, func() { v.editSpeech(s) })
 	}
 	renderSettingsSection(c, p, "本机合成", "文本仅在本机处理", func() {
@@ -273,7 +341,7 @@ func (v *View) renderSpeech(c *ui.Context, p settingsPalette, goos string) {
 	renderSettingsSection(c, p, "朗读偏好", "", func() {
 		renderSettingRow(c, p, "朗读速度", "", true, func() {
 			rate := cfg.Rate
-			if ui.StepSlider(c.Key("speed"), &rate, 0.5, 2, 0.1).Width(180).Label("朗读速度").Changed() {
+			if ui.StepSlider(c.Key("speed"), &rate, 0.5, 2, 0.1).Width(180).Label("调整朗读速度").Changed() {
 				v.changeSetting(func(next *config.Settings) { next.Speech.Rate = math.Round(rate*10) / 10 })
 			}
 			ui.Text(c, fmt.Sprintf("%.1f×", rate)).Width(38).FontSize(13).TextColor(p.fg)
@@ -290,11 +358,13 @@ func (v *View) renderSpeechDialog(c *ui.Context, p settingsPalette) {
 		return
 	}
 	draft := *editor
+	// Focus the new row once, so dismissing its popup keeps it closed.
+	editor.openLanguage = ""
 	draft.edit.Credentials = maps.Clone(editor.edit.Credentials)
 	draft.edit.Service.Languages = maps.Clone(editor.edit.Service.Languages)
 	s := draft.edit.Service
 	old, exists := v.settings.Speech.Find(s.ID)
-	playing := v.preview != nil
+	preview := v.preview
 	v.mu.Unlock()
 	local := s.ID == config.SystemSpeech
 	update := func(change func(*speechEditor)) {
@@ -304,7 +374,7 @@ func (v *View) renderSpeechDialog(c *ui.Context, p settingsPalette) {
 			return
 		}
 		v.stopPreviewLocked()
-		editor.message = ""
+		editor.clearMessage()
 		editor.stopLoading()
 		change(editor)
 		if !s.SameEndpoint(editor.edit.Service) || !maps.Equal(draft.edit.Credentials, editor.edit.Credentials) {
@@ -342,114 +412,38 @@ func (v *View) renderSpeechDialog(c *ui.Context, p settingsPalette) {
 			back = func() { v.editSpeech(config.SpeechService{}) }
 		}
 		renderServiceFormHeader(c, p, title, busy, back, closeDialog)
-		ui.Scroll(c.Key("speech-fields:" + s.ID)).FillWidth().MaxHeight(max(float32(100), maxH-178)).Children(func() {
-			ui.Column(c).FillWidth().Gap(10).Padding(2, 12, 2, 2).Children(func() {
-				if !local {
+		hasVoices := s.Provider != plugin.Provider || s.Plugin.Data().Source != plugin.SourceBob
+		bodyH := maxH - 178
+		if !local && hasVoices {
+			current := 0
+			if draft.voiceTab {
+				current = 1
+			}
+			tabs := []segmentOption{{label: "服务配置", disabled: busy}, {label: "音色设置", disabled: busy}}
+			if tab := renderSegments(c.Key("speech-tabs"), p, "语音设置", current, true, tabs); tab >= 0 {
+				update(func(e *speechEditor) { e.voiceTab = tab == 1 })
+			}
+			bodyH -= settingsFieldHeight + 12
+		}
+		bodyH = max(bodyH, 100)
+		if hasVoices && draft.voiceTab {
+			v.renderSpeechVoices(c.Key("voice-settings:"+s.ID), p, editor, draft, preview, bodyH, update)
+		} else {
+			fields := ui.Scroll(c.Key("speech-fields:" + s.ID)).FillWidth().MaxHeight(bodyH)
+			fields.Children(func() {
+				ui.Column(c).FillWidth().Gap(10).Padding(2, 12, 2, 2).Children(func() {
 					v.renderSpeechFields(c, p, old, draft, update)
-				}
-				if s.Provider == plugin.Provider && s.Plugin.Data().Source == plugin.SourceBob {
-					return
-				}
-				voices := draft.voices
-				if len(voices) == 0 {
-					voices = s.Voices()
-				}
-				auto := local || s.Kind() == config.SpeechAzure || s.Kind() == config.SpeechYoudao || s.Provider == plugin.Provider
-				voiceInput := func(c *ui.Context, label, id, empty, lang string, set func(string)) {
-					if local || len(voices) > 0 && !draft.manual {
-						voiceLabel := func(v synthesis.Voice) string { return v.Name }
-						var options []synthesis.Voice
-						if auto || lang != "" {
-							options = append(options, synthesis.Voice{Name: empty})
-						}
-						for _, voice := range voices {
-							if lang == "" || voice.Lang == "" || config.SpeechLanguage(voice.Lang) == lang || voice.ID == id {
-								options = append(options, voice)
-							}
-						}
-						current := synthesis.Voice{ID: id, Name: id}
-						if local {
-							current.Name = "音色不可用，将自动匹配"
-						}
-						for _, voice := range options {
-							if voice.ID == id {
-								current = voice
-								break
-							}
-						}
-						if draft.loading {
-							current.Name = "正在读取系统音色…"
-						}
-						renderSelect(c, p, current, options, voiceLabel, selectOptions{label: label, popup: "选择音色", disabled: busy || draft.loading, maxHeight: 270}, func(v synthesis.Voice) { set(v.ID) }).Grow(1).MinWidth(0)
-					} else {
-						if settingsTextInput(c, &id).Label("编辑" + label).Placeholder("填写音色 ID").PlaceholderColor(p.placeholder).Grow(1).MinWidth(0).Disabled(busy).Changed() {
-							set(id)
-						}
-					}
-				}
-				ui.Column(c).FillWidth().Gap(4).Children(func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-						renderServiceFieldLabel(c, p, "默认音色", !local && auto)
-						ui.Spacer(c)
-						if !local && len(voices) > 0 {
-							label := "手动填写"
-							if draft.manual {
-								label = "选择音色"
-							}
-							p.button(c.Key("manual"), label, busy, func() { update(func(e *speechEditor) { e.manual = !e.manual }) })
-						}
-						if draft.canLoad && v.actions.SpeechVoices != nil {
-							label := "获取音色"
-							if draft.cancel != nil {
-								label = "取消获取"
-							}
-							p.button(c.Key("fetch-voices"), label, busy, func() { v.loadSpeechVoices(editor) })
-						}
-					})
-					ui.Row(c).FillWidth().Children(func() {
-						voiceInput(c.Key("default"), "默认音色", s.Voice, "自动匹配语言", "", func(id string) { update(func(e *speechEditor) { e.edit.Service.Voice = id }) })
-					})
 				})
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-					renderServiceFieldLabel(c, p, "按语言指定音色", true)
-					ui.Spacer(c)
-					var available []string
-					for _, lang := range languages.List {
-						if _, ok := s.Languages[lang]; !ok {
-							available = append(available, lang)
-						}
-					}
-					if len(available) > 0 {
-						renderSelect(c.Key("add-language"), p, "", available, func(lang string) string { return cmp.Or(languages.Names[lang], "＋ 添加语言") }, selectOptions{label: "添加语言", popup: "选择语言", width: 126, disabled: busy}, func(lang string) {
-							update(func(e *speechEditor) {
-								if e.edit.Service.Languages == nil {
-									e.edit.Service.Languages = make(map[string]string)
-								}
-								e.edit.Service.Languages[lang] = ""
-								e.lang = lang
-							})
-						})
-					}
-				})
-				for _, lang := range languages.List {
-					id, ok := s.Languages[lang]
-					if !ok {
-						continue
-					}
-					name := languages.Names[lang]
-					row := c.Key("voice-" + lang)
-					ui.Row(row).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-						ui.Text(row, name).FontSize(13).TextColor(p.fg).Width(90)
-						voiceInput(row.Key("voice"), name+"音色", id, "使用默认音色", lang, func(value string) { update(func(e *speechEditor) { e.edit.Service.Languages[lang] = value }) })
-						p.button(row.Key("remove"), "移除", busy, func() { update(func(e *speechEditor) { delete(e.edit.Service.Languages, lang) }) }).Label("移除" + name + "音色")
-					})
-				}
 			})
-		})
+		}
 		ui.Box(c).FillWidth().Height(1).Background(p.divider)
-		msg, ink := "试听仅发送内置示例，可能产生费用，凭证保存在系统密钥环中", p.muted
+		msg, ink := "凭证保存在系统密钥环中", p.muted
 		if local {
-			msg = "未单独设置的语言将使用默认音色"
+			msg = "点播放按钮试听，点音色名称选用"
+		} else if hasVoices && draft.voiceTab {
+			msg = "试听仅发送内置例句，可能产生费用"
+		} else if hasVoices && s.Kind() == config.SpeechOpenAI && s.Voice == "" {
+			msg = "请在「音色设置」中填写默认音色 ID"
 		}
 		if draft.message != "" {
 			msg, ink = draft.message, p.error
@@ -459,17 +453,15 @@ func (v *View) renderSpeechDialog(c *ui.Context, p settingsPalette) {
 			if exists {
 				p.button(c.Key("delete"), "删除服务", busy, func() { update(func(e *speechEditor) { e.deleting = true }) })
 			}
-			renderSelect(c.Key("sample"), p, draft.lang, languages.List, func(lang string) string { return languages.Names[lang] }, selectOptions{label: "试听语言", popup: "选择试听语言", width: 118, disabled: busy}, func(lang string) { update(func(e *speechEditor) { e.lang = lang }) })
-			caption := "试听"
-			if playing {
-				caption = "停止"
-			}
-			p.button(c.Key("preview"), caption, busy, func() { v.togglePreview(editor, draft.edit, draft.lang) })
 			ui.Spacer(c)
 			p.button(c.Key("cancel"), "取消", busy, closeDialog)
 			p.saveButton(c, "保存配置", busy, false, func() { v.writeSpeech(editor, false) })
 		})
 	})
+}
+
+func (e *speechEditor) clearMessage() {
+	e.message, e.failed = "", previewTarget{}
 }
 
 func (e *speechEditor) stopLoading() {
@@ -490,7 +482,7 @@ func (v *View) loadSpeechVoices(editor *speechEditor) {
 		return
 	}
 	v.stopPreviewLocked()
-	editor.message = ""
+	editor.clearMessage()
 	ctx, cancel := context.WithCancel(context.Background())
 	editor.load, editor.cancel = ctx, cancel
 	edit := editor.edit.normalized()
