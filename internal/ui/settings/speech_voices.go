@@ -14,10 +14,27 @@ import (
 	"sotto/internal/ui/shared"
 )
 
-// Only build the filtered catalog while its popup is open. A service can
-// supply thousands of voices, shared by the default and every language row.
+// The editor shares one immutable catalog across all language rows. A
+// provider can return thousands of entries, including duplicate handles.
+type voiceCatalog struct {
+	list []synthesis.Voice
+	byID map[string]int
+}
+
+func newVoiceCatalog(voices []synthesis.Voice) *voiceCatalog {
+	c := &voiceCatalog{list: make([]synthesis.Voice, 0, len(voices)), byID: make(map[string]int, len(voices))}
+	for _, voice := range voices {
+		voice.ID = strings.TrimSpace(voice.ID)
+		if _, exists := c.byID[voice.ID]; exists || voice.ID == "" || strings.TrimSpace(voice.Name) == "" {
+			continue
+		}
+		c.byID[voice.ID] = len(c.list)
+		c.list = append(c.list, voice)
+	}
+	return c
+}
+
 type voiceFields struct {
-	voices                  []synthesis.Voice
 	manual, automatic, busy bool
 	draft                   *speechEditor
 	preview                 *speechPreview
@@ -35,10 +52,8 @@ func (f voiceFields) current(lang, id string) synthesis.Voice {
 			return synthesis.Voice{}
 		}
 	}
-	for _, voice := range f.voices {
-		if voice.ID == id {
-			return voice
-		}
+	if i, ok := f.draft.voices.byID[id]; ok {
+		return f.draft.voices.list[i]
 	}
 	name := id
 	if f.draft.edit.Service.ID == config.SystemSpeech {
@@ -48,25 +63,22 @@ func (f voiceFields) current(lang, id string) synthesis.Voice {
 }
 
 func (f voiceFields) options(lang string, current synthesis.Voice) []synthesis.Voice {
+	voices := f.draft.voices
 	if lang == "" && !f.automatic {
-		return f.voices
+		return voices.list
 	}
 	options := []synthesis.Voice{f.current(lang, "")}
 	if lang == "" {
-		return append(options, f.voices...)
+		return append(options, voices.list...)
 	}
 	// An override imported from another device may be absent or tagged
 	// with a different locale. Keep it visible until explicitly replaced.
-	found := false
-	for _, voice := range f.voices {
-		if voice.ID == current.ID {
-			found = true
-		}
+	for _, voice := range voices.list {
 		if voice.ID == current.ID || voice.Lang == "" || config.SpeechLanguage(voice.Lang) == lang {
 			options = append(options, voice)
 		}
 	}
-	if current.ID != "" && !found {
+	if _, found := voices.byID[current.ID]; current.ID != "" && !found {
 		options = append(options, current)
 	}
 	return options
@@ -116,24 +128,49 @@ func (v *View) renderVoiceField(c *ui.Context, p settingsPalette, f voiceFields,
 	}
 }
 
+type voiceMenu struct {
+	options    []synthesis.Voice
+	search     string
+	searchText []string
+}
+
+func (m *voiceMenu) matches(i int, query string) bool {
+	if query == "" {
+		return true
+	}
+	if m.searchText == nil {
+		m.searchText = make([]string, len(m.options))
+		for j, voice := range m.options {
+			m.searchText[j] = strings.ToLower(voice.Name + " " + voice.ID)
+		}
+	}
+	return strings.Contains(m.searchText[i], query)
+}
+
 func (v *View) renderVoiceMenu(c *ui.Context, p settingsPalette, parts ui.SelectParts[string], opts selectOptions, f voiceFields, current previewTarget) {
 	parts.Popup(func(panel ui.Element) {
-		options := f.options(current.lang, current.voice)
-		height := styleSelectPopup(c, p, parts.Trigger, panel, len(options), opts)
-		query := ""
-		if len(options) > 11 {
-			search := ui.Local(panel, "search", func() string { return "" })
+		// Rebuild the language subset only when the source or choice changes.
+		// Preview animation and typing can otherwise copy the list every frame.
+		key := struct {
+			catalog *voiceCatalog
+			current previewTarget
+		}{f.draft.voices, current}
+		menu := ui.Local(panel, key, func() voiceMenu {
+			return voiceMenu{options: f.options(current.lang, current.voice)}
+		})
+		height := styleSelectPopup(c, p, parts.Trigger, panel, len(menu.options), opts)
+		if len(menu.options) > 11 {
 			ui.Box(c).FillWidth().Padding(3, 3, 6, 3).Children(func() {
-				settingsTextInput(c.Key("search"), search).Label("搜索音色名称或 ID").FillWidth().
+				settingsTextInput(c.Key("search"), &menu.search).Label("搜索音色名称或 ID").FillWidth().
 					Placeholder("搜索音色名称或 ID").PlaceholderColor(p.placeholder)
 			})
 			height -= settingsFieldHeight + 9
-			query = strings.ToLower(strings.TrimSpace(*search))
 		}
+		query := strings.ToLower(strings.TrimSpace(menu.search))
 		ui.Scroll(c.Key("options:" + query)).MaxHeight(height).FillWidth().Children(func() {
 			matched := false
-			for _, voice := range options {
-				if query != "" && !strings.Contains(strings.ToLower(voice.Name+" "+voice.ID), query) {
+			for i, voice := range menu.options {
+				if !menu.matches(i, query) {
 					continue
 				}
 				matched = true
@@ -151,14 +188,11 @@ func (v *View) renderSpeechVoices(c *ui.Context, p settingsPalette, editor *spee
 	s := draft.edit.Service
 	local := s.ID == config.SystemSpeech
 	voices := draft.voices
-	if len(voices) == 0 {
-		voices = s.Voices()
-	}
 	busy := draft.saving || draft.loading
 	fields := voiceFields{
-		voices: voices, preview: preview, draft: &draft,
+		preview: preview, draft: &draft,
 		automatic: local || s.Provider == config.SpeechAzure || s.Provider == config.SpeechYoudao || s.Provider == plugin.Provider,
-		manual:    !local && (len(voices) == 0 || draft.manual),
+		manual:    !local && (len(voices.list) == 0 || draft.manual),
 		busy:      busy,
 		play:      func(target previewTarget) { v.togglePreview(editor, draft.edit, target) },
 	}
@@ -179,7 +213,7 @@ func (v *View) renderSpeechVoices(c *ui.Context, p settingsPalette, editor *spee
 			})
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Text(c, "未单独设置的语言使用默认音色").FontSize(12).TextColor(p.muted).Grow(1).MinWidth(0)
-				if !local && len(voices) > 0 {
+				if !local && len(voices.list) > 0 {
 					label := "手动填写"
 					if fields.manual {
 						label = "选择音色"
@@ -278,18 +312,20 @@ func addSpeechLanguageMenu(c *ui.Context, p settingsPalette, open *bool, availab
 }
 
 // Resolve the default without accidentally picking the override being edited.
-func inheritedVoiceName(s config.SpeechService, voices []synthesis.Voice, lang string) string {
+func inheritedVoiceName(s config.SpeechService, voices *voiceCatalog, lang string) string {
 	s.Languages = nil
 	id := s.Voice
 	if s.ID != config.SystemSpeech {
 		id = s.For(lang)
 	}
-	for _, list := range [][]synthesis.Voice{voices, s.Voices()} {
-		for _, voice := range list {
-			if voice.ID == id {
-				name, _, _ := strings.Cut(voice.Name, " · ")
-				return name
-			}
+	if i, ok := voices.byID[id]; ok {
+		name, _, _ := strings.Cut(voices.list[i].Name, " · ")
+		return name
+	}
+	for _, voice := range s.Voices() {
+		if voice.ID == id {
+			name, _, _ := strings.Cut(voice.Name, " · ")
+			return name
 		}
 	}
 	if s.ID == config.SystemSpeech {
@@ -318,7 +354,7 @@ func (v *View) renderVoiceOption(c *ui.Context, p settingsPalette, item ui.Eleme
 	item.Label(voice.Name).AlignItems(ui.Center).Gap(7).Children(func() {
 		name, detail, _ := strings.Cut(voice.Name, " · ")
 		if voice.ID == "" && target.lang != "" {
-			detail = inheritedVoiceName(f.draft.edit.Service, f.voices, target.lang)
+			detail = inheritedVoiceName(f.draft.edit.Service, f.draft.voices, target.lang)
 		} else if detail == "" && voice.Lang != "" {
 			detail = shared.LanguageName(voice.Lang)
 		}

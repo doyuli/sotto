@@ -48,7 +48,7 @@ func (e SpeechEdit) normalized() SpeechEdit {
 
 type speechEditor struct {
 	edit                      SpeechEdit
-	voices                    []synthesis.Voice
+	voices                    *voiceCatalog
 	message, openLanguage     string
 	failed                    previewTarget
 	voiceTab                  bool
@@ -119,6 +119,7 @@ func (v *View) editSpeech(s config.SpeechService) {
 	_, exists := v.settings.Speech.Find(s.ID)
 	editor := &speechEditor{
 		edit:     SpeechEdit{Service: s, Credentials: map[string]string{}},
+		voices:   newVoiceCatalog(s.Voices()),
 		voiceTab: exists || s.ID == config.SystemSpeech,
 	}
 	v.speechEditor = editor
@@ -140,13 +141,14 @@ func (v *View) editSpeech(s config.SpeechService) {
 		editor.loading = true
 		go func() {
 			voices, err := read()
+			catalog := newVoiceCatalog(voices)
 			v.mu.Lock()
 			if v.speechEditor != editor {
 				v.mu.Unlock()
 				return
 			}
-			editor.voices, editor.loading = voices, false
-			if err != nil || len(voices) == 0 {
+			editor.voices, editor.loading = catalog, false
+			if err != nil || len(catalog.list) == 0 {
 				editor.message = "未找到可选音色，将自动匹配系统语音"
 			}
 			v.mu.Unlock()
@@ -381,8 +383,9 @@ func (v *View) renderSpeechDialog(c *ui.Context, p settingsPalette) {
 		editor.clearMessage()
 		editor.stopLoading()
 		change(editor)
-		if !s.SameEndpoint(editor.edit.Service) || !maps.Equal(draft.edit.Credentials, editor.edit.Credentials) {
-			editor.voices = nil
+		next := editor.edit.Service
+		if s.Model != next.Model || !s.SameEndpoint(next) || !maps.Equal(draft.edit.Credentials, editor.edit.Credentials) {
+			editor.voices = newVoiceCatalog(next.Voices())
 		}
 	}
 	closeDialog := func() { update(func(*speechEditor) { v.closeSpeechLocked() }) }
@@ -493,6 +496,7 @@ func (v *View) loadSpeechVoices(editor *speechEditor) {
 	go func() {
 		defer cancel()
 		list, err := v.actions.SpeechVoices(ctx, edit)
+		catalog := newVoiceCatalog(list)
 		v.mu.Lock()
 		if v.speechEditor != editor || editor.load != ctx {
 			v.mu.Unlock()
@@ -501,10 +505,10 @@ func (v *View) loadSpeechVoices(editor *speechEditor) {
 		editor.stopLoading()
 		if err != nil {
 			editor.message = usermessage.Format("获取失败", err)
-		} else if len(list) == 0 {
+		} else if len(catalog.list) == 0 {
 			editor.message = "未找到可用音色"
 		} else {
-			editor.voices = list
+			editor.voices = catalog
 			editor.manual = false
 		}
 		v.mu.Unlock()

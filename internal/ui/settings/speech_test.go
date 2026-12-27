@@ -531,7 +531,9 @@ func TestSpeechVoiceSearch(t *testing.T) {
 			for _, r := range "ABCDEFGHIJKLM" {
 				voices = append(voices, synthesis.Voice{ID: "en-US-" + string(r), Name: "Speaker " + string(r), Lang: "en-US"})
 			}
-			return voices, nil
+			// Repeated IDs cannot represent separate choices. A blank ID
+			// would silently erase the override when the draft is saved.
+			return append(voices, synthesis.Voice{ID: "en-US-M", Name: "Duplicate"}, synthesis.Voice{ID: " ", Name: "Blank"}), nil
 		},
 		SaveSpeech: func(edit SpeechEdit, remove bool) error { saved = edit; return nil },
 	})
@@ -545,6 +547,9 @@ func TestSpeechVoiceSearch(t *testing.T) {
 	tt.Frame()
 	click("添加语言")
 	click("英语")
+	if tt.HasText("Duplicate") || tt.HasText("Blank") {
+		t.Fatal("offered ambiguous voice choices")
+	}
 	click("搜索音色名称或 ID")
 	tt.Type("us-m")
 	backupPreview(t, tt, "speech-search")
