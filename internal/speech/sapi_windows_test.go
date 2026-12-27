@@ -29,8 +29,8 @@ func TestSAPIIntegration(t *testing.T) {
 			e.speak(&request{lang: lang, onError: func(err error) { t.Errorf("language %s: %v", lang, err) }})
 		}
 		// The first utterance opens SAPI. Only then does a status check reach COM.
-		if _, err := e.(*sapi).playbackDone(); err != nil {
-			t.Fatal(err)
+		if status := e.(*sapi).playbackDone(); status.err != nil {
+			t.Fatal(status.err)
 		}
 
 		// MCI open returned 266 after system speech left COM initialized.

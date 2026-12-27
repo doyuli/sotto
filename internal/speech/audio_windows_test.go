@@ -23,15 +23,15 @@ func TestPronunciationFileCleanupRetriesAfterSharingViolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	player := sapi{clip: mpegClip{path: path}}
-	done, cleanupErr := player.playbackDone()
+	status := player.playbackDone()
 	if err := windows.CloseHandle(handle); err != nil {
 		t.Fatal(err)
 	}
-	if done || cleanupErr == nil {
+	if status.finished || status.err == nil || status.clipFailed {
 		t.Fatal("reported playback cleanup complete with the recording still locked")
 	}
-	if done, err := player.playbackDone(); !done || err != nil {
-		t.Fatalf("cleanup after unlock: done=%t err=%v", done, err)
+	if status := player.playbackDone(); !status.finished || status.err != nil {
+		t.Fatalf("cleanup after unlock: %+v", status)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("temporary file after cleanup: %v", err)

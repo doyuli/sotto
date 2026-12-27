@@ -108,9 +108,8 @@ func (p *pendingClip) wait(ctx context.Context, waiting func(bool)) ([]byte, err
 	}
 }
 
-// Keep each native callback tied to its own clip, even after the player has
-// moved on. On a decoder failure, include the failed clip in the local retry.
-func (r *request) nextClip(playErr error) (*request, <-chan error, error) {
+// On a decoder failure, include the failed clip in the local retry.
+func (r *request) nextClip(playErr error) (*request, error) {
 	clip := &request{ctx: r.ctx, options: r.options, lang: r.lang, onError: r.onError}
 	pending := r.next
 	r.next = nil
@@ -123,17 +122,15 @@ func (r *request) nextClip(playErr error) (*request, <-chan error, error) {
 	}
 	if playErr != nil {
 		if !r.options.Fallback {
-			return nil, nil, playErr
+			return nil, playErr
 		}
 		clip.audio = nil
 		clip.text = r.remaining
 		r.notice = fallbackNotice
-		return clip, nil, nil
+		return clip, nil
 	}
-	failed := make(chan error, 1)
-	clip.onError = func(err error) { failed <- err }
 	if pending.rest != "" && r.ctx.Err() == nil {
 		r.prefetch(pending.rest)
 	}
-	return clip, failed, nil
+	return clip, nil
 }

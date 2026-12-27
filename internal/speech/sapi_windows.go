@@ -168,27 +168,26 @@ func (s *sapi) call(text string, flags int) error {
 }
 
 func (s *sapi) checkPlayback(reply chan<- playbackStatus) {
-	finished, err := s.playbackDone()
-	reply <- playbackStatus{finished: finished, err: err}
+	reply <- s.playbackDone()
 }
 
-func (s *sapi) playbackDone() (bool, error) {
+func (s *sapi) playbackDone() playbackStatus {
 	if s.clip.alias != "" {
 		mode, err := mci("status " + s.clip.alias + " mode")
 		if err != nil {
 			s.clip.close()
-			return false, err
+			return playbackStatus{err: err, clipFailed: true}
 		}
 		if mode != "stopped" {
-			return false, nil
+			return playbackStatus{}
 		}
 	}
 	if s.clip.path != "" {
 		err := s.clip.close()
-		return err == nil, err
+		return playbackStatus{finished: err == nil, err: err}
 	}
 	if s.voice == nil {
-		return true, nil
+		return playbackStatus{finished: true}
 	}
 	// A zero timeout keeps the worker available to replace an active utterance.
 	result, err := oleutil.CallMethod(s.voice, "WaitUntilDone", 0)
@@ -196,12 +195,12 @@ func (s *sapi) playbackDone() (bool, error) {
 		defer result.Clear()
 	}
 	if err != nil {
-		return false, fmt.Errorf("speech: query playback completion: %w", err)
+		return playbackStatus{err: fmt.Errorf("speech: query playback completion: %w", err)}
 	}
 	if result == nil || result.VT != ole.VT_BOOL {
-		return false, fmt.Errorf("speech: unexpected playback completion result")
+		return playbackStatus{err: fmt.Errorf("speech: unexpected playback completion result")}
 	}
-	return result.Value().(bool), nil
+	return playbackStatus{finished: result.Value().(bool)}
 }
 
 func (s *sapi) stop() {

@@ -168,3 +168,89 @@ func TestSpeechChunkBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestSpeechCancelSkipsNativeOpen(t *testing.T) {
+	// Canceling a pending download used to initialize the local fallback engine.
+	synctest.Test(t, func(t *testing.T) {
+		opened := false
+		s := newSpeaker(func() (engine, error) {
+			opened = true
+			return nil, ErrUnavailable
+		})
+		started := make(chan struct{})
+		stop := s.SpeakWith("cancel", "en", Options{Fallback: true, Synthesize: func(ctx context.Context, _ string) ([]byte, error) {
+			close(started)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}}, nil)
+		<-started
+		stop()
+		s.Close()
+		if opened {
+			t.Fatal("canceled request opened the native engine")
+		}
+	})
+}
+
+type failedClipPlayer struct {
+	clipPlayer
+	checks     int
+	lateDecode bool
+	current    *request
+}
+
+func (p *failedClipPlayer) speak(r *request) {
+	p.current = r
+	p.clipPlayer.speak(r)
+}
+
+func (p *failedClipPlayer) checkPlayback(reply chan<- playbackStatus) {
+	p.checks++
+	if p.checks == 2 {
+		if !p.lateDecode {
+			// A failed MCI status query has already closed the clip.
+			reply <- playbackStatus{err: ErrUnavailable, clipFailed: true}
+			return
+		}
+		// AppKit can report a decoder error and an idle player in one turn.
+		p.current.reportError(ErrUnavailable)
+	}
+	reply <- playbackStatus{finished: true}
+}
+
+func TestSpeechClipStatusFailure(t *testing.T) {
+	// Retrying a closed clip a minute later incorrectly counted it as played.
+	for _, tc := range []struct{ fallback, lateDecode bool }{
+		{fallback: true}, {}, {fallback: true, lateDecode: true},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			p := &failedClipPlayer{lateDecode: tc.lateDecode, clipPlayer: clipPlayer{
+				fakeEngine: fakeEngine{closed: make(chan struct{})}, clips: make(chan *request, 3),
+			}}
+			s := newSpeaker(func() (engine, error) { return p, nil })
+			defer s.Close()
+			done := make(chan error, 1)
+			s.SpeakWith("甲乙丙", "zh", Options{MaxChars: 1, Fallback: tc.fallback, Synthesize: func(_ context.Context, text string) ([]byte, error) {
+				return []byte(text), nil
+			}}, func(err error) { done <- err })
+			for _, want := range []string{"甲", "乙"} {
+				clip := <-p.clips
+				if got := string(clip.audio); got != want {
+					t.Fatalf("played %q, want %q", got, want)
+				}
+			}
+			time.Sleep(playbackCheckInterval)
+			synctest.Wait()
+			if tc.fallback {
+				if len(p.clips) != 1 || (<-p.clips).text != "乙丙" {
+					t.Fatal("failed clip did not resume promptly with the unplayed suffix")
+				}
+				if got := <-done; got != fallbackNotice {
+					t.Fatalf("unexpected fallback result: %v", got)
+				}
+			} else if len(done) != 1 || <-done != ErrUnavailable || len(p.clips) != 0 {
+				t.Fatal("preview did not report the failed clip immediately")
+			}
+		})
+	}
+}

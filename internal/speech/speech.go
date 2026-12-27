@@ -159,8 +159,9 @@ func (s *Speaker) run(wake <-chan struct{}, done chan struct{}) {
 }
 
 type playbackStatus struct {
-	finished bool
-	err      error
+	finished   bool
+	err        error
+	clipFailed bool // The clip cannot resume. Cleanup errors alone remain retryable.
 }
 
 const (
@@ -173,7 +174,6 @@ func (s *Speaker) serve(wake <-chan struct{}) {
 	var e engine
 	var poll, idle <-chan time.Time
 	var status chan playbackStatus
-	var failed <-chan error
 	var playing *request
 	var checkFailures int
 	defer func() {
@@ -185,8 +185,6 @@ func (s *Speaker) serve(wake <-chan struct{}) {
 		var r *request
 		var err error
 		select {
-		case err = <-failed:
-			r = playing
 		case <-idle:
 			return
 		case <-poll:
@@ -194,6 +192,14 @@ func (s *Speaker) serve(wake <-chan struct{}) {
 			e.checkPlayback(status)
 			continue
 		case result := <-status:
+			if result.clipFailed {
+				if playing.options.Synthesize == nil {
+					s.finish(playing, result.err)
+					return
+				}
+				r, err = playing, result.err
+				break
+			}
 			if result.err != nil {
 				log.Printf("speech: %v", result.err)
 				checkFailures++
@@ -211,7 +217,6 @@ func (s *Speaker) serve(wake <-chan struct{}) {
 			} else if result.finished {
 				s.finish(playing, playing.notice)
 				playing, status = nil, nil
-				failed = nil
 				idle = time.After(engineIdleTimeout)
 				continue
 			} else {
@@ -229,7 +234,7 @@ func (s *Speaker) serve(wake <-chan struct{}) {
 			if r == nil {
 				if playing != nil {
 					e.stop()
-					playing, poll, status, failed = nil, nil, nil, nil
+					playing, poll, status = nil, nil, nil
 				}
 				if idle == nil {
 					idle = time.After(engineIdleTimeout)
@@ -247,7 +252,6 @@ func (s *Speaker) serve(wake <-chan struct{}) {
 		if r.ctx.Err() != nil {
 			continue
 		}
-		failed = nil
 		if r.audioURL != "" || r.options.Synthesize != nil {
 			// Stop the previous utterance before waiting on the network.
 			playing, poll, idle, status = nil, nil, nil, nil
@@ -261,25 +265,32 @@ func (s *Speaker) serve(wake <-chan struct{}) {
 			r.audio, err = fetchAudio(download, r.audioURL)
 			cancel()
 		} else if r.options.Synthesize != nil {
-			clip, failed, err = r.nextClip(err)
+			clip, err = r.nextClip(err)
+		}
+		if r.ctx.Err() != nil {
+			continue
 		}
 		if e == nil && err == nil {
 			e, err = s.open()
-		}
-		// A click or shutdown during initialization supersedes this request.
-		if r.ctx.Err() != nil {
-			continue
+			// A click or shutdown during initialization supersedes this request.
+			if r.ctx.Err() != nil {
+				continue
+			}
 		}
 		if err != nil {
 			r.reportError(err)
 			return
 		}
+		// A delayed AppKit start can fail just before a queued check sees
+		// an idle player. Keep both reports in order without blocking the UI.
+		status = make(chan playbackStatus, 2)
+		if r.options.Synthesize != nil && len(clip.audio) != 0 {
+			reply := status
+			clip.onError = func(err error) { reply <- playbackStatus{err: err, clipFailed: true} }
+		}
 		e.speak(clip)
 		playing = r
 		checkFailures = 0
-		// One buffered slot per utterance lets a superseded AppKit check
-		// finish without blocking the UI or retiring the replacement voice.
-		status = make(chan playbackStatus, 1)
 		idle = nil
 		poll = time.After(playbackCheckInterval)
 	}
