@@ -30,6 +30,10 @@ func TestBackupFeatureCombinations(t *testing.T) {
 	vision := NewOCRService(OCROpenAI)
 	vision.Model = "private-vision"
 	source.OCR.Services = []OCRService{vision}
+	voice := NewSpeechService()
+	voice.BaseURL, voice.Model, voice.Voice = "https://voice.example/v1", "test", "alloy"
+	source.Speech.Services = []SpeechService{voice}
+	source.Speech.Engine = voice.ID
 	source.Speech.Rate = 1.5
 	source.Speech.System.Languages = map[string]string{"en": "english"}
 	source = Normalize(source)
@@ -281,5 +285,101 @@ func TestEncryptedPartialBackup(t *testing.T) {
 	data, err := file.Decode("password")
 	if err != nil || data.Sections != BackupOCR || data.Settings.Translation.Input.StripMarkdown || data.Settings.Translation.Instructions != "" || data.Credentials["ocr-baidu-secret"] != "sample" {
 		t.Fatalf("encrypted partial backup lost its scope or credentials: %v", err)
+	}
+}
+
+func TestSpeechBackupOverrides(t *testing.T) {
+	// A rate-only restore used to clear system voices, deactivate the
+	// selected account and silently switch off fallback.
+	local := Default()
+	voice := NewProviderSpeech(SpeechSiliconFlow)
+	local.Speech.Services = []SpeechService{voice}
+	local.Speech.Engine = voice.ID
+	local.Speech.System = VoiceSettings{Voice: "local", Languages: map[string]string{"en": "local-en"}}
+	apply := func(platform, doc string) SpeechSettings {
+		t.Helper()
+		file := BackupFile{Format: backupFormat, Version: backupVersion, Platform: platform}
+		data, err := file.decodeSections([]byte(`{"schemaVersion":2,"speech":` + doc + `}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := data.Apply(local, BackupSpeech)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Speech
+	}
+	want := local.Speech.Clone()
+	want.Rate = 1.4
+	if got := apply(runtime.GOOS, `{"rate":1.4}`); !reflect.DeepEqual(got, want) {
+		t.Fatal("sparse backup overwrote omitted settings", got)
+	}
+	for _, platform := range []string{"windows", "darwin"} {
+		got := apply(platform, `{"rate":1.4,"fallback":false,"system":{"voice":"imported"}}`)
+		want := want.Clone()
+		want.Fallback = false
+		if platform == runtime.GOOS {
+			want.System = VoiceSettings{Voice: "imported"}
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("unexpected voice restore from %s: %+v", platform, got)
+		}
+	}
+	data, err := (BackupData{Settings: Default(), Sections: BackupSpeech}).newBackup("test", backupFormat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := data.decodeSections(data.Settings)
+	if err != nil || !decoded.HasSpeechServices() {
+		t.Fatal("missing explicit empty list", err)
+	}
+	restored, err := decoded.Apply(local, BackupSpeech)
+	if err != nil || !reflect.DeepEqual(restored.Speech, Default().Speech) {
+		t.Fatal("explicit defaults ignored", err, restored.Speech)
+	}
+}
+
+func TestSpeechUndoDraft(t *testing.T) {
+	// A local draft can be restored even when it cannot be exported.
+	cfg := Default()
+	voice := NewSpeechService()
+	voice.BaseURL = "https://example.org/v1"
+	cfg.Speech.Services = []SpeechService{voice}
+	cfg.Speech.Engine = voice.ID
+	data := BackupData{Settings: cfg, Sections: BackupAll}
+	if _, err := data.newBackup("test", backupFormat); err == nil {
+		t.Fatal("exported incomplete service")
+	}
+	file, err := data.newBackup("test", undoFormat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := file.decodeSections(file.Settings)
+	if err != nil || old.Settings.Speech.Engine != SystemSpeech || len(old.Settings.Speech.Services) != 1 {
+		t.Fatal("lost or enabled local draft", err)
+	}
+	cfg.Speech.Services[0].BaseURL = "https://user:pass@example.org"
+	if _, err := data.newBackup("test", undoFormat); err == nil {
+		t.Fatal("accepted unsafe URL in undo")
+	}
+}
+
+func TestUndoWithoutSpeech(t *testing.T) {
+	// A snapshot from before speech shipped leaves current voices and accounts intact.
+	local := Default()
+	local.Speech.System.Voice = "later"
+	local.Speech.Services = []SpeechService{NewProviderSpeech(SpeechSiliconFlow)}
+	file := BackupFile{Format: undoFormat, Version: backupVersion, Platform: runtime.GOOS}
+	const base = `{"schemaVersion":2,"app":{"autoUpdate":true},"services":[],"ocr":{"engine":"vision","services":[]}`
+	data, err := file.decodeSections([]byte(base + "}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := data.Apply(local, BackupAll)
+	if err != nil || !reflect.DeepEqual(got.Speech, local.Speech) {
+		t.Fatalf("undo restored the wrong speech state: %+v %v", got.Speech, err)
+	}
+	if _, err := file.decodeSections([]byte(base + `,"speech":{"rate":1.5}}`)); err == nil {
+		t.Fatal("accepted incomplete speech snapshot")
 	}
 }

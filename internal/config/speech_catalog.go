@@ -19,7 +19,7 @@ const (
 )
 
 func (s SpeechService) ProviderName() string {
-	switch s.Kind() {
+	switch s.Provider {
 	case plugin.Provider:
 		return s.Plugin.Data().Name
 	case SpeechYoudao:
@@ -30,13 +30,15 @@ func (s SpeechService) ProviderName() string {
 		return "火山引擎（豆包语音）"
 	case SpeechAzure:
 		return "微软 Azure"
-	default:
+	case SpeechOpenAI:
 		return "OpenAI 兼容"
+	default:
+		return s.Provider
 	}
 }
 
 func (s SpeechService) Destination() string {
-	switch s.Kind() {
+	switch s.Provider {
 	case SpeechOpenAI:
 		if u, err := url.Parse(s.BaseURL); err == nil {
 			return u.Host
@@ -67,17 +69,17 @@ func (s SpeechService) For(lang string) string {
 			return v.ID
 		}
 	}
-	if s.Kind() == SpeechAzure {
+	if s.Provider == SpeechAzure {
 		return "zh-CN-XiaoxiaoNeural"
 	}
-	if s.Kind() == SpeechYoudao {
+	if s.Provider == SpeechYoudao {
 		return "youxiaoshao"
 	}
 	return ""
 }
 
 func (s SpeechService) Voices() []synthesis.Voice {
-	switch s.Kind() {
+	switch s.Provider {
 	case SpeechAzure:
 		return []synthesis.Voice{
 			{ID: "zh-CN-XiaoxiaoNeural", Name: "晓晓 · 中文", Lang: "zh-HANS"},

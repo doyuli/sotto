@@ -114,51 +114,98 @@ func (m *serviceMerge) translations(local, incoming config.Settings) config.Serv
 	return result
 }
 
-func (m *serviceMerge) ocr(local, incoming config.OCRSettings, selected bool) config.OCRSettings {
-	result := config.OCRSettings{Engine: incoming.Engine}
-	for _, s := range incoming.Services {
-		old, exists := local.Find(s.ID)
+// OCR and speech have one selected engine. Restore each account as a unit,
+// then check the selected destination against the credentials that will remain.
+type engineService[T any] interface {
+	ServiceID() string
+	Equal(T) bool
+	SameEndpoint(T) bool
+	PluginKeys() []string
+	AccountStatus(func(string) string) config.AccountStatus
+	Supported() bool
+	DisplayName() string
+}
+
+type engineChoice struct {
+	previous, requested string
+	selected            bool
+	fallback, label     string
+}
+
+func mergeEngineServices[T engineService[T]](m *serviceMerge, local, incoming []T, choice engineChoice, keysFor func(T) []string) (string, []T) {
+	engine := choice.requested
+	remaining := make(map[string]T, len(local))
+	for _, s := range local {
+		remaining[s.ServiceID()] = s
+	}
+	previous, wasOnline := remaining[choice.previous]
+	var result []T
+	for _, s := range incoming {
+		id := s.ServiceID()
+		old, exists := remaining[id]
+		delete(remaining, id)
 		status := s.AccountStatus(m.get)
 		var localStatus config.AccountStatus
+		names := keysFor(s)
 		if exists {
 			localStatus = old.AccountStatus(m.local.Get)
-		}
-		names := keys.ForOCR(s)
-		if exists && old.Plugin.Data().Secrets != s.Plugin.Data().Secrets {
-			names = append(names, old.PluginKeys()...)
-		}
-		if !m.take(s.ID, names, exists, old == s, localStatus, status) {
-			if result.Engine == s.ID && !old.SameEndpoint(s) {
-				result.Engine = local.Engine
+			for _, name := range old.PluginKeys() {
+				if !slices.Contains(names, name) {
+					names = append(names, name)
+				}
 			}
-			s = old
-			status = localStatus
+		}
+		if !m.take(id, names, exists, old.Equal(s), localStatus, status) {
+			if engine == id && !old.SameEndpoint(s) {
+				engine = choice.previous
+				choice.selected = false
+			}
+			s, status = old, localStatus
 		}
 		if status == config.AccountPluginMissing {
 			m.missingPlugin++
 		} else if status == config.AccountIncomplete && s.Supported() {
-			m.pending = append(m.pending, "文字识别 · "+s.DisplayName())
+			m.pending = append(m.pending, choice.label+" · "+s.DisplayName())
 		}
-		result.Services = append(result.Services, s)
+		result = append(result, s)
 	}
-	for _, s := range local.Services {
-		if _, ok := incoming.Find(s.ID); !ok {
-			result.Services = append(result.Services, s)
+	for _, s := range local {
+		if _, ok := remaining[s.ServiceID()]; ok {
+			result = append(result, s)
 		}
 	}
-	// A list-only restore cannot grant consent to send images to a new endpoint.
-	active, online := result.Find(result.Engine)
-	previous, wasOnline := local.Find(local.Engine)
+	// A list-only restore cannot authorize sending images or text to a new endpoint.
+	idx := slices.IndexFunc(result, func(s T) bool { return s.ServiceID() == engine })
+	if idx < 0 {
+		return engine, result
+	}
+	active := result[idx]
 	get := func(name string) string {
 		if v, ok := m.writes[name]; ok {
 			return v
 		}
 		return m.local.Get(name)
 	}
-	if online && !active.Complete(get) || !selected && wasOnline && (!online || !previous.SameEndpoint(active)) {
-		result.Engine = config.Default().OCR.Engine
+	if active.AccountStatus(get) != config.AccountComplete || (!choice.selected && (!wasOnline || !previous.SameEndpoint(active))) {
+		engine = choice.fallback
 	}
-	return result
+	return engine, result
+}
+
+func (m *serviceMerge) ocr(local, incoming config.OCRSettings, selected bool) config.OCRSettings {
+	incoming.Engine, incoming.Services = mergeEngineServices(m, local.Services, incoming.Services, engineChoice{
+		previous: local.Engine, requested: incoming.Engine, selected: selected,
+		fallback: config.Default().OCR.Engine, label: "文字识别",
+	}, keys.ForOCR)
+	return incoming
+}
+
+func (m *serviceMerge) speech(local, incoming config.SpeechSettings, selected bool) config.SpeechSettings {
+	incoming.Engine, incoming.Services = mergeEngineServices(m, local.Services, incoming.Services, engineChoice{
+		previous: local.Engine, requested: incoming.Engine, selected: selected,
+		fallback: config.SystemSpeech, label: "语音合成",
+	}, keys.ForSpeech)
+	return incoming
 }
 
 // Manual exports can omit the affected section and retry.
@@ -204,47 +251,10 @@ func countIncompleteAccounts(cfg config.Settings, scope config.BackupScope, valu
 	}
 	if scope.Has(config.BackupSpeech) {
 		for _, s := range cfg.Speech.Services {
-			if s.AccountStatus(get) != config.AccountComplete {
+			if s.Supported() && s.AccountStatus(get) != config.AccountComplete {
 				missing++
 			}
 		}
 	}
 	return missing
-}
-
-func (m *serviceMerge) speech(local, incoming config.SpeechSettings) config.SpeechSettings {
-	result := incoming.Clone()
-	for i, s := range incoming.Services {
-		old, exists := local.Find(s.ID)
-		status := s.AccountStatus(m.get)
-		localStatus := old.AccountStatus(m.local.Get)
-		names := keys.ForSpeech(s)
-		if exists && old.Plugin.Data().Secrets != s.Plugin.Data().Secrets {
-			names = append(names, old.PluginKeys()...)
-		}
-		if !m.take(s.ID, names, exists, old.Equal(s), localStatus, status) {
-			// Keeping a different destination must not silently enable it.
-			if result.Engine == s.ID && !old.SameEndpoint(s) {
-				result.Engine = config.SystemSpeech
-			}
-			result.Services[i] = old
-			status = localStatus
-		}
-		if status != config.AccountComplete {
-			if status == config.AccountPluginMissing {
-				m.missingPlugin++
-			} else {
-				m.pending = append(m.pending, "语音合成 · "+result.Services[i].DisplayName())
-			}
-			if result.Engine == s.ID {
-				result.Engine = config.SystemSpeech
-			}
-		}
-	}
-	for _, s := range local.Services {
-		if _, exists := incoming.Find(s.ID); !exists {
-			result.Services = append(result.Services, s)
-		}
-	}
-	return result
 }

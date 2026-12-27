@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 
@@ -507,5 +508,55 @@ func TestRestoreRefreshesActiveServiceCredentials(t *testing.T) {
 	v.mu.Unlock()
 	if reads != 2 || !loaded || !slices.Equal(configured, []string{"deepl"}) {
 		t.Fatalf("credentials were not refreshed: reads=%d loaded=%v configured=%v", reads, loaded, configured)
+	}
+}
+
+func TestBackupSpeechAcrossPlatforms(t *testing.T) {
+	// Changing the restore selection must also update the destination and
+	// the notice about retaining device-specific voices.
+	source := "windows"
+	if runtime.GOOS == "windows" {
+		source = "darwin"
+	}
+	path := filepath.Join(t.TempDir(), "speech.sotto-backup")
+	raw := `{"format":"sotto-settings","version":2,"platform":"` + source + `","settings":{"schemaVersion":2,
+        "speech":{"engine":"tts-azure-ABCDEFGHIJKLMNOP","rate":1.3,"fallback":true,"system":{"voice":"other"},
+        "services":[{"id":"tts-azure-ABCDEFGHIJKLMNOP","provider":"azure","options":{"region":"eastasia"}}]}}}`
+	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	local := config.Default()
+	local.Speech.System.Voice = "local"
+	var restored config.Settings
+	v := NewView(TabGeneral, local, Actions{
+		OpenBackup: func(context.Context) (*config.BackupFile, error) { return config.OpenBackup(path) },
+		RestoreBackup: func(_ context.Context, data config.BackupData, sel config.BackupSelection) (string, error) {
+			var err error
+			restored, err = data.Apply(local, sel.Sections)
+			return "", err
+		},
+	})
+	defer v.Dispose()
+	tt := ui.NewTester(v.Render, 860, 660)
+	v.openBackup()
+	drainSettingsTasks(v)
+	tt.Frame()
+	backupPreview(t, tt, "backup-speech-platform")
+	check := func(want bool) {
+		t.Helper()
+		for _, label := range []string{"备份来自其他系统，将保留本机系统音色", "恢复后，朗读的文本可能会发送至 eastasia.tts.speech.microsoft.com"} {
+			if _, ok := tt.Find(label); ok != want {
+				t.Fatalf("restore preview for speech selected=%v: %s", want, label)
+			}
+		}
+	}
+	check(true)
+	settingsClick(t, tt, "恢复语音合成")
+	check(false)
+	settingsClick(t, tt, "恢复语音合成")
+	settingsClick(t, tt, "恢复设置")
+	drainSettingsTasks(v)
+	if restored.Speech.System.Voice != "local" || restored.Speech.Rate != 1.3 {
+		t.Fatal("lost local voice or imported rate")
 	}
 }

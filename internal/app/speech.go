@@ -49,7 +49,7 @@ func (a *application) speechVoices(ctx context.Context, edit settings.SpeechEdit
 	if err != nil {
 		return nil, err
 	}
-	if s.Kind() == config.SpeechAzure {
+	if s.Provider == config.SpeechAzure {
 		return azure.Voices(ctx, s.Region, creds["key"])
 	}
 	if p := s.Plugin.Package("tts"); p != nil && p.HasVoices() {
@@ -128,7 +128,7 @@ func (a *application) speak(text, lang string, waiting func(bool), done func(err
 	cfg := a.settings().Speech
 	s, online := cfg.Find(cfg.Engine)
 	if !online {
-		s = config.SpeechService{ID: config.SystemSpeech, VoiceSettings: cfg.System}
+		s = cfg.SystemService()
 	}
 	return a.playSpeech(settings.SpeechEdit{Service: s}, text, lang, cfg.Rate, false, waiting, done)
 }
@@ -207,7 +207,7 @@ func (a *application) speechSynthesizer(watched context.Context, edit settings.S
 }
 
 func synthesize(ctx context.Context, s config.SpeechService, creds service.Credentials, r synthesis.Request) ([]byte, error) {
-	switch s.Kind() {
+	switch s.Provider {
 	case config.SpeechAzure:
 		return azure.Speech(ctx, s.Region, creds["key"], r)
 	case config.SpeechVolcengine:

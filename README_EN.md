@@ -136,6 +136,8 @@ Backups exclude keyring credentials by default. Select **Include service credent
 
 Restore applies the selected preferences and merges services by ID, favoring complete accounts. If services conflict, choose whether to keep local services or replace their settings and credentials together. Replacing a service clears any of its local credentials omitted from the backup. After restoring, look under **待配置** in Translation Services to supply missing credentials.
 
+When restoring speech settings between Windows and macOS, Sotto keeps the system voices on this device. Online voice choices follow their service. If the selected service needs a missing credential or plugin, playback switches to system speech.
+
 Sotto keeps one encrypted snapshot on this device from before the latest restore. **Restore Automatic Backup** restores preferences, translation, OCR and speech services, and their credentials together, overwriting later changes.
 
 ## Download & Installation

@@ -122,7 +122,7 @@ func (v *View) editSpeech(s config.SpeechService) {
 		voiceTab: exists || s.ID == config.SystemSpeech,
 	}
 	v.speechEditor = editor
-	editor.canLoad = s.Kind() == config.SpeechAzure
+	editor.canLoad = s.Provider == config.SpeechAzure
 	if pack := s.Plugin.Package("tts"); pack != nil && pack.Source != plugin.SourceBob {
 		go func() {
 			available := pack.HasVoices()
@@ -302,7 +302,7 @@ func (v *View) renderSpeech(c *ui.Context, p settingsPalette, goos string) {
 		if goos == "darwin" {
 			platform = "macOS"
 		}
-		option(config.SpeechService{ID: config.SystemSpeech, VoiceSettings: cfg.System}, "系统语音", "使用 "+platform+" 已安装的语音", "")
+		option(cfg.SystemService(), "系统语音", "使用 "+platform+" 已安装的语音", "")
 	})
 	ui.Column(c).FillWidth().Gap(settingsSectionGap).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
@@ -326,8 +326,12 @@ func (v *View) renderSpeech(c *ui.Context, p settingsPalette, goos string) {
 				if err := s.Validate(); err != nil {
 					issue = usermessage.Format("配置不完整", err)
 				}
-				if s.Provider == plugin.Provider && s.Plugin.Package("tts") == nil {
-					renderEngineOption(c, p, cfg.Engine, s.ID, s.DisplayName(), "插件未安装或已更改，请在插件页重新导入", false, nil, nil, nil)
+				if !s.Supported() {
+					detail := "当前版本不支持此语音服务"
+					if s.Provider == plugin.Provider {
+						detail = "插件未安装或已更改，请在插件页重新导入"
+					}
+					renderEngineOption(c, p, cfg.Engine, s.ID, s.DisplayName(), detail, false, nil, nil, nil)
 					continue
 				}
 				detail := s.Destination()
@@ -442,7 +446,7 @@ func (v *View) renderSpeechDialog(c *ui.Context, p settingsPalette) {
 			msg = "点播放按钮试听，点音色名称选用"
 		} else if hasVoices && draft.voiceTab {
 			msg = "试听仅发送内置例句，可能产生费用"
-		} else if hasVoices && s.Kind() == config.SpeechOpenAI && s.Voice == "" {
+		} else if hasVoices && s.Provider == config.SpeechOpenAI && s.Voice == "" {
 			msg = "请在「音色设置」中填写默认音色 ID"
 		}
 		if draft.message != "" {
@@ -535,7 +539,7 @@ func (v *View) renderSpeechFields(c *ui.Context, p settingsPalette, old config.S
 		v.renderServiceField(c.Key(f.label), p, s.ID, f, draft.saving, func(x string) { update(func(e *speechEditor) { set(&e.edit, x) }) })
 	}
 	field(serviceEditorField{label: "服务名称", optional: true, placeholder: s.ProviderName(), value: s.Name}, func(e *SpeechEdit, x string) { e.Service.Name = x })
-	switch s.Kind() {
+	switch s.Provider {
 	case config.SpeechOpenAI:
 		field(serviceEditorField{label: "Base URL", value: s.BaseURL, placeholder: "https://example.com/v1", inlineHint: "自动追加 /audio/speech"}, func(e *SpeechEdit, x string) { e.Service.BaseURL = x })
 	case config.SpeechAzure:
@@ -561,7 +565,7 @@ func (v *View) renderSpeechFields(c *ui.Context, p settingsPalette, old config.S
 	if old.ID != "" && !reuse {
 		settingsDescription(c, "服务地址或插件配置已更改，请重新填写凭证，保存后需重新选用", p.warning)
 	}
-	switch s.Kind() {
+	switch s.Provider {
 	case config.SpeechOpenAI, config.SpeechSiliconFlow:
 		field(serviceEditorField{label: "语音模型", value: s.Model, placeholder: "填写服务支持的模型 ID"}, func(e *SpeechEdit, x string) { e.Service.Model = x })
 	case config.SpeechVolcengine:

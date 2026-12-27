@@ -305,8 +305,12 @@ func (a *application) commitSettingsBackup(ctx context.Context, data config.Back
 		}
 	}
 	if scope.Has(config.BackupSpeech) {
-		cfg.Speech = merge.speech(previous.Speech, cfg.Speech)
-		cfg.FallbackMissingSpeech(true)
+		if data.HasSpeechServices() {
+			cfg.Speech = merge.speech(previous.Speech, cfg.Speech, data.HasSpeechEngine())
+		}
+		if data.HasSpeechEngine() && cfg.Speech.Engine == data.Settings.Speech.Engine {
+			cfg.FallbackMissingSpeech(true)
+		}
 	}
 	if len(merge.conflicts) > 0 {
 		return "", serviceConflicts{ids: merge.conflicts, local: previous, stored: original}

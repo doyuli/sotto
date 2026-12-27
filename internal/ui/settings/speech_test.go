@@ -239,7 +239,7 @@ func TestSpeechProviderCatalog(t *testing.T) {
 	backupPreview(t, tt, "speech-youdao")
 	click("保存配置")
 	drainSettingsTasks(v)
-	if saved.Service.Kind() != config.SpeechYoudao || saved.Service.For("zh-HANS") != "youxiaoqin" || saved.Credentials["appkey"] != "sample" {
+	if saved.Service.Provider != config.SpeechYoudao || saved.Service.For("zh-HANS") != "youxiaoqin" || saved.Credentials["appkey"] != "sample" {
 		t.Fatal(saved)
 	}
 }

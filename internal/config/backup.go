@@ -268,6 +268,21 @@ func (f BackupFile) validateBackupOCR(ocr OCRSettings) error {
 	return nil
 }
 
+func (f BackupFile) validateBackupSpeech(speech SpeechSettings) error {
+	if err := speech.validate(); err != nil {
+		return err
+	}
+	if f.Format == undoFormat {
+		return nil
+	}
+	for _, s := range speech.Services {
+		if err := s.validateOptions(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func backupCipher(password string, salt []byte) (cipher.AEAD, error) {
 	key, err := pbkdf2.Key(sha256.New, password, salt, 600_000, 32)
 	if err != nil {

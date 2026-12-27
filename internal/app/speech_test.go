@@ -67,12 +67,12 @@ func TestSpeechBackupMissingKey(t *testing.T) {
 	cfg.Services = []config.SpeechService{s}
 	cfg.Engine = s.ID
 	merge := serviceMerge{local: a.keys.Snapshot(nil), writes: map[string]string{}}
-	got := merge.speech(a.cfg.Speech, cfg)
+	got := merge.speech(a.cfg.Speech, cfg, true)
 	if got.Engine != config.SystemSpeech || len(got.Services) != 1 || len(merge.pending) != 1 {
 		t.Fatal("incomplete account activated")
 	}
 	merge.incoming = map[string]string{s.KeyName(): "restored"}
-	got = merge.speech(a.cfg.Speech, cfg)
+	got = merge.speech(a.cfg.Speech, cfg, true)
 	if got.Engine != s.ID || merge.writes[s.KeyName()] != "restored" {
 		t.Fatal("lost account on restore")
 	}
@@ -214,7 +214,7 @@ func TestSpeechPluginLifecycle(t *testing.T) {
 	var restored config.Settings
 	must(json.Unmarshal(raw, &restored))
 	merge := serviceMerge{local: k.Snapshot(nil), incoming: map[string]string{names[0]: "tts-secret"}, writes: map[string]string{}}
-	got := merge.speech(config.Default().Speech, restored.Speech)
+	got := merge.speech(config.Default().Speech, restored.Speech, true)
 	if got.Engine != config.SystemSpeech || len(got.Services) != 1 || merge.missingPlugin != 1 || merge.writes[names[0]] != "tts-secret" {
 		t.Fatal("lost restored binding")
 	}
@@ -321,4 +321,55 @@ func TestSpeechCredentialSnapshot(t *testing.T) {
 	if _, err := synth(t.Context(), "third"); err == nil || calls != 2 {
 		t.Fatal("committed key change did not retire speech snapshot")
 	}
+}
+
+func TestSpeechRestoreAccountAndUndo(t *testing.T) {
+	// A settings-only backup must not mix its voice or endpoint with the
+	// local account's key. Explicit replacement and undo move all three.
+	a, k := ocrApp(t)
+	s := config.NewSpeechService()
+	s.BaseURL, s.Model, s.Voice = "https://local.example/v1", "old", "one"
+	a.cfg.Speech.Engine = s.ID
+	a.cfg.Speech.Services = []config.SpeechService{s}
+	k.values[s.KeyName()] = "local-key"
+	next := a.settings().Clone()
+	next.Speech.Rate = 1.3
+	incoming := &next.Speech.Services[0]
+	incoming.Voice = "two"
+	incoming.Languages = map[string]string{"en": "three"}
+	selection := config.BackupSelection{Sections: config.BackupSpeech}
+	check := func(want config.SpeechService, key string) {
+		t.Helper()
+		cfg, err := config.Load(a.cfgPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, got := range []config.SpeechSettings{a.settings().Speech, cfg.Speech} {
+			if got.Engine != want.ID || got.Rate != 1.3 || len(got.Services) != 1 || !got.Services[0].Equal(want) || k.values[want.KeyName()] != key {
+				t.Fatalf("unexpected restored account: %+v", got)
+			}
+		}
+	}
+	if _, err := a.restoreSettingsBackup(t.Context(), fullBackup(next, nil), selection); err != nil {
+		t.Fatal(err)
+	}
+	check(s, "local-key")
+	incoming.BaseURL = "https://new.example/v1"
+	if _, err := a.restoreSettingsBackup(t.Context(), fullBackup(next, nil), selection); err != nil {
+		t.Fatal(err)
+	}
+	check(s, "local-key")
+	data := fullBackup(next, map[string]string{s.KeyName(): "new-key"})
+	if _, err := restoreWithChoice(t, a, data, selection.Sections, true); err != nil {
+		t.Fatal(err)
+	}
+	check(*incoming, "new-key")
+	file, err := a.previousBackup(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.undoSettingsBackup(t.Context(), file); err != nil {
+		t.Fatal(err)
+	}
+	check(s, "local-key")
 }

@@ -525,32 +525,33 @@ func TestRestoreReleasedV1Backups(t *testing.T) {
 	}
 }
 
+func sparseBackup(t *testing.T, raw string) config.BackupData {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "sparse.sotto-backup")
+	file := `{"format":"sotto-settings","version":2,"platform":"windows","settings":` + raw + `}`
+	if err := os.WriteFile(path, []byte(file), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := config.OpenBackup(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := f.Decode("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
 func TestRestoreOmittedFields(t *testing.T) {
 	// Neither a missing nor an empty list should remove local services.
 	dir := t.TempDir()
-	importFile := func(raw string) config.BackupData {
-		t.Helper()
-		path := filepath.Join(dir, "sparse.sotto-backup")
-		file := `{"format":"sotto-settings","version":2,"platform":"windows","settings":` + raw + `}`
-		if err := os.WriteFile(path, []byte(file), 0600); err != nil {
-			t.Fatal(err)
-		}
-		f, err := config.OpenBackup(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		data, err := f.Decode("")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return data
-	}
 	local := config.Default()
 	local.Translation.Input = config.InputSettings{FlattenNewlines: true, StripMarkdown: true}
 	local.Translation.TargetLanguage = "ja"
 	local.OCR.Services = []config.OCRService{config.NewOCRService(config.OCRBaidu)}
 	a := &application{cfg: local, cfgPath: filepath.Join(dir, "settings.json"), keys: &serviceTestKeyring{values: map[string]string{}}, bubbles: bubble.NewManager(nil, bubble.Actions{})}
-	data := importFile(`{"schemaVersion":2,"ocr":{"engine":"vision"},"translation":{"input":{"stripMarkdown":false}}}`)
+	data := sparseBackup(t, `{"schemaVersion":2,"ocr":{"engine":"vision"},"translation":{"input":{"stripMarkdown":false}}}`)
 	if _, err := a.restoreSettingsBackup(t.Context(), data, config.BackupSelection{Sections: data.Sections}); err != nil {
 		t.Fatal(err)
 	}
@@ -564,7 +565,7 @@ func TestRestoreOmittedFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data = importFile(`{"schemaVersion":2,"ocr":{"services":[` + string(raw) + `]}}`)
+	data = sparseBackup(t, `{"schemaVersion":2,"ocr":{"services":[`+string(raw)+`]}}`)
 	for _, complete := range []bool{false, true} {
 		app, store := ocrApp(t)
 		app.cfg.OCR = config.OCRSettings{Engine: service.ID, Services: local.OCR.Services}
@@ -582,7 +583,7 @@ func TestRestoreOmittedFields(t *testing.T) {
 			t.Fatalf("complete=%v, restored %+v", complete, got)
 		}
 	}
-	data = importFile(`{"schemaVersion":2,"ocr":{"services":[]}}`)
+	data = sparseBackup(t, `{"schemaVersion":2,"ocr":{"services":[]}}`)
 	if _, err := a.restoreSettingsBackup(t.Context(), data, config.BackupSelection{Sections: data.Sections}); err != nil {
 		t.Fatal(err)
 	}
@@ -1287,11 +1288,12 @@ func TestRestoreRepairsIncompleteLocalAccountsAndCanUndo(t *testing.T) {
 }
 
 func TestUnknownServicesAreNotCredentialRepairTasks(t *testing.T) {
-	// A newer OCR provider cannot be repaired by entering a key in this build.
+	// A newer provider cannot be repaired by entering a key in this build.
 	a, _ := ocrApp(t)
 	cfg := config.Default()
 	cfg.Services = append(cfg.Services, config.Service{ID: "future", Provider: "future"})
 	cfg.OCR.Services = []config.OCRService{config.NewOCRService("future")}
+	cfg.Speech.Services = []config.SpeechService{config.NewProviderSpeech("future")}
 	msg, err := a.restoreSettingsBackup(t.Context(), fullBackup(cfg, nil), config.BackupSelection{Sections: config.BackupKeyGroups})
 	if err != nil {
 		t.Fatal(err)
@@ -1299,7 +1301,36 @@ func TestUnknownServicesAreNotCredentialRepairTasks(t *testing.T) {
 	if strings.Contains(msg, "future") || countIncompleteAccounts(a.cfg, config.BackupKeyGroups, nil) != 0 {
 		t.Errorf("requested credentials for an unsupported provider: %s", msg)
 	}
-	if s := a.cfg.Services.Find("future"); s == nil || s.HasAccount || s.Enabled || len(a.cfg.OCR.Services) != 1 {
+	if s := a.cfg.Services.Find("future"); s == nil || s.HasAccount || s.Enabled || len(a.cfg.OCR.Services) != 1 || len(a.cfg.Speech.Services) != 1 {
 		t.Fatal("unknown service identities were changed")
+	}
+}
+
+func TestRestoreSpeechListOnly(t *testing.T) {
+	// Updating an active account through a list-only restore must not
+	// authorize a new destination, even if the new service is keyless.
+	a, k := ocrApp(t)
+	s := config.NewSpeechService()
+	s.BaseURL, s.Model, s.Voice = "https://voice.example/v1", "model", "old"
+	a.cfg.Speech.Engine = s.ID
+	a.cfg.Speech.Services = []config.SpeechService{s}
+	k.values[s.KeyName()] = "local"
+	list := func(s config.SpeechService) config.BackupData {
+		t.Helper()
+		raw, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sparseBackup(t, `{"schemaVersion":2,"speech":{"services":[`+string(raw)+`]}}`)
+	}
+	if _, err := restoreWithChoice(t, a, list(s), config.BackupSpeech, true); err != nil || a.cfg.Speech.Engine != s.ID || k.values[s.KeyName()] != "local" {
+		t.Fatal("lost complete local account", err)
+	}
+	s.BaseURL = "http://127.0.0.1:8000/v1"
+	if _, err := restoreWithChoice(t, a, list(s), config.BackupSpeech, true); err != nil {
+		t.Fatal(err)
+	}
+	if a.cfg.Speech.Engine != config.SystemSpeech || !a.cfg.Speech.Services[0].Equal(s) || k.values[s.KeyName()] != "" {
+		t.Fatal("list change transferred playback or credentials")
 	}
 }

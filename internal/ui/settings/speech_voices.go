@@ -157,7 +157,7 @@ func (v *View) renderSpeechVoices(c *ui.Context, p settingsPalette, editor *spee
 	busy := draft.saving || draft.loading
 	fields := voiceFields{
 		voices: voices, preview: preview, draft: &draft,
-		automatic: local || s.Kind() == config.SpeechAzure || s.Kind() == config.SpeechYoudao || s.Provider == plugin.Provider,
+		automatic: local || s.Provider == config.SpeechAzure || s.Provider == config.SpeechYoudao || s.Provider == plugin.Provider,
 		manual:    !local && (len(voices) == 0 || draft.manual),
 		busy:      busy,
 		play:      func(target previewTarget) { v.togglePreview(editor, draft.edit, target) },

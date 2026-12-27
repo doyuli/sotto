@@ -407,6 +407,8 @@ func (f *backupForm) renderSections(c *ui.Context, p settingsPalette) {
 				help := g.help
 				if restore && g.scope == config.BackupOCR && !f.data.HasOCRServices() {
 					help = "仅恢复引擎选择"
+				} else if restore && g.scope == config.BackupSpeech && !f.data.HasSpeechServices() {
+					help = "仅恢复备份中的朗读设置"
 				} else if restore && g.scope.Has(config.BackupKeyGroups) && !f.credentialGroups.Has(g.scope) {
 					help = "不含服务凭证"
 				}
@@ -434,7 +436,7 @@ func (f *backupForm) renderSections(c *ui.Context, p settingsPalette) {
 		}
 		return
 	}
-	if sel.Sections.Has(config.BackupSpeech) || sel.Sections.Has(config.BackupServices) || (sel.Sections.Has(config.BackupOCR) && f.data.HasOCRServices()) {
+	if (sel.Sections.Has(config.BackupSpeech) && f.data.HasSpeechServices()) || sel.Sections.Has(config.BackupServices) || (sel.Sections.Has(config.BackupOCR) && f.data.HasOCRServices()) {
 		settingsDescription(c, "同一服务优先采用完整配置，冲突时由你决定是否覆盖本机配置", p.muted)
 		if available {
 			settingsDescription(c, "备份中的凭证会随对应服务一起导入", p.muted)
@@ -453,7 +455,10 @@ func (f *backupForm) renderSections(c *ui.Context, p settingsPalette) {
 			settingsDescription(c, "若恢复后使用「"+target+"」，截图识字和截图翻译会将图片发送给该服务", p.warning)
 		}
 	}
-	if sel.Sections.Has(config.BackupSpeech) {
+	if sel.Sections.Has(config.BackupSpeech) && f.file.Platform != runtime.GOOS {
+		settingsDescription(c, "备份来自其他系统，将保留本机系统音色", p.muted)
+	}
+	if sel.Sections.Has(config.BackupSpeech) && f.data.HasSpeechEngine() {
 		speech := f.data.Settings.Speech
 		if s, ok := speech.Find(speech.Engine); ok {
 			settingsDescription(c, "恢复后，朗读的文本可能会发送至 "+s.Destination(), p.warning)
