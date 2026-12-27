@@ -120,10 +120,10 @@ func (v *View) renderVoiceField(c *ui.Context, p settingsPalette, f voiceFields,
 		}
 		v.renderVoiceMenu(c, p, parts, opts, f, target)
 	}
-	if f.busy || (!f.defaultReady() && target.voice.ID == "") {
-		// Keep the field width stable while entering a required ID.
+	disabled := f.busy || (!f.defaultReady() && target.voice.ID == "")
+	if disabled && !f.manual {
 		ui.Box(c.Key("play")).Size(26, 26)
-	} else if voicePreviewButton(c.Key("play"), p, label, f.preview.matching(target)) {
+	} else if voicePreviewButton(c.Key("play"), p, label, f.preview.matching(target), disabled) {
 		f.play(target)
 	}
 }
@@ -184,7 +184,7 @@ func (v *View) renderVoiceMenu(c *ui.Context, p settingsPalette, parts ui.Select
 	})
 }
 
-func (v *View) renderSpeechVoices(c *ui.Context, p settingsPalette, editor *speechEditor, draft speechEditor, preview *speechPreview, height float32, update func(func(*speechEditor))) {
+func (v *View) renderSpeechVoices(c *ui.Context, p settingsPalette, editor *speechEditor, draft speechEditor, preview *speechPreview, update func(func(*speechEditor))) {
 	s := draft.edit.Service
 	local := s.ID == config.SystemSpeech
 	voices := draft.voices
@@ -202,78 +202,80 @@ func (v *View) renderSpeechVoices(c *ui.Context, p settingsPalette, editor *spee
 			available = append(available, lang)
 		}
 	}
-	ui.Scroll(c.Key("fields")).FillWidth().MaxHeight(height).Children(func() {
-		ui.Column(c).FillWidth().Gap(8).Padding(2, 6, 2, 2).Children(func() {
-			ui.Row(c.Key("default")).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-				ui.Text(c, "默认音色").FontSize(13).FontWeight(500).TextColor(p.fg).Width(84)
-				v.renderVoiceField(c, p, fields, "", "默认音色", s.Voice, func(value string) { update(func(e *speechEditor) { e.edit.Service.Voice = value }) })
-				if len(s.Languages) > 0 {
-					ui.Box(c).Size(26, 26)
+	ui.Column(c).FillWidth().Gap(8).Padding(2, 6, 2, 2).Children(func() {
+		ui.Row(c.Key("default")).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+			ui.Text(c, "默认音色").FontSize(13).FontWeight(500).TextColor(p.fg).Width(84)
+			v.renderVoiceField(c, p, fields, "", "默认音色", s.Voice, func(value string) { update(func(e *speechEditor) { e.edit.Service.Voice = value }) })
+			if len(s.Languages) > 0 {
+				ui.Box(c).Size(26, 26)
+			}
+		})
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			hint := "未单独设置的语言使用默认音色"
+			if fields.manual && !fields.defaultReady() {
+				hint = "填好服务配置和音色 ID 后即可试听，无需先保存"
+			}
+			ui.Text(c, hint).FontSize(12).TextColor(p.muted).Grow(1).MinWidth(0)
+			if !local && len(voices.list) > 0 {
+				label := "手动填写"
+				if fields.manual {
+					label = "选择音色"
 				}
-			})
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Text(c, "未单独设置的语言使用默认音色").FontSize(12).TextColor(p.muted).Grow(1).MinWidth(0)
-				if !local && len(voices.list) > 0 {
-					label := "手动填写"
-					if fields.manual {
-						label = "选择音色"
+				p.button(c.Key("manual"), label, busy, func() { update(func(e *speechEditor) { e.manual = !e.manual }) })
+			}
+			if draft.canLoad && v.actions.SpeechVoices != nil {
+				label := "获取音色"
+				if draft.cancel != nil {
+					label = "取消获取"
+				}
+				p.button(c.Key("fetch-voices"), label, busy, func() { v.loadSpeechVoices(editor) })
+			}
+		})
+		header := ui.Row(c.Key("language-header")).FillWidth().AlignItems(ui.Center).Height(30)
+		header.Children(func() {
+			renderServiceFieldLabel(c, p, "按语言指定音色", false)
+			ui.Spacer(c)
+			if len(available) == 0 {
+				return
+			}
+			open := ui.Local(header, "add-language", func() bool { return false })
+			if lang := addSpeechLanguageMenu(c, p, open, available, busy); lang != "" {
+				update(func(e *speechEditor) {
+					if e.edit.Service.Languages == nil {
+						e.edit.Service.Languages = make(map[string]string)
 					}
-					p.button(c.Key("manual"), label, busy, func() { update(func(e *speechEditor) { e.manual = !e.manual }) })
-				}
-				if draft.canLoad && v.actions.SpeechVoices != nil {
-					label := "获取音色"
-					if draft.cancel != nil {
-						label = "取消获取"
-					}
-					p.button(c.Key("fetch-voices"), label, busy, func() { v.loadSpeechVoices(editor) })
-				}
-			})
-			header := ui.Row(c.Key("language-header")).FillWidth().AlignItems(ui.Center).Height(30)
-			header.Children(func() {
-				renderServiceFieldLabel(c, p, "按语言指定音色", false)
-				ui.Spacer(c)
-				if len(available) == 0 {
-					return
-				}
-				open := ui.Local(header, "add-language", func() bool { return false })
-				if lang := addSpeechLanguageMenu(c, p, open, available, busy); lang != "" {
-					update(func(e *speechEditor) {
-						if e.edit.Service.Languages == nil {
-							e.edit.Service.Languages = make(map[string]string)
-						}
-						e.edit.Service.Languages[lang] = ""
-						e.openLanguage = lang
-					})
-				}
-			})
-			for _, lang := range languages.List {
-				id, ok := s.Languages[lang]
-				if !ok {
-					continue
-				}
-				label := languages.Names[lang] + "音色"
-				ui.Row(c.Key("voice-" + lang)).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-					ui.Text(c, languages.Names[lang]).FontSize(13).TextColor(p.fg).Width(84)
-					v.renderVoiceField(c, p, fields, lang, label, id, func(value string) {
-						update(func(e *speechEditor) {
-							if value == "" && !fields.manual {
-								delete(e.edit.Service.Languages, lang)
-							} else {
-								e.edit.Service.Languages[lang] = value
-							}
-						})
-					})
-					remove := ui.ButtonBase(c.Key("remove")).Size(26, 26).Center().Radius(6).Label("移除" + label).Tooltip("移除" + label).Disabled(busy).FocusRing(true).Cursor(ui.CursorPointer)
-					if remove.Hovered() {
-						remove.Background(p.hover)
-					}
-					remove.Children(func() { ui.Icon(c, shared.MinusIcon).Size(14, 14).TextColor(p.muted) })
-					if remove.Clicked() {
-						update(func(e *speechEditor) { delete(e.edit.Service.Languages, lang) })
-					}
+					e.edit.Service.Languages[lang] = ""
+					e.openLanguage = lang
 				})
 			}
 		})
+		for _, lang := range languages.List {
+			id, ok := s.Languages[lang]
+			if !ok {
+				continue
+			}
+			label := languages.Names[lang] + "音色"
+			ui.Row(c.Key("voice-" + lang)).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+				ui.Text(c, languages.Names[lang]).FontSize(13).TextColor(p.fg).Width(84)
+				v.renderVoiceField(c, p, fields, lang, label, id, func(value string) {
+					update(func(e *speechEditor) {
+						if value == "" && !fields.manual {
+							delete(e.edit.Service.Languages, lang)
+						} else {
+							e.edit.Service.Languages[lang] = value
+						}
+					})
+				})
+				remove := ui.ButtonBase(c.Key("remove")).Size(26, 26).Center().Radius(6).Label("移除" + label).Tooltip("移除" + label).Disabled(busy).FocusRing(true).Cursor(ui.CursorPointer)
+				if remove.Hovered() {
+					remove.Background(p.hover)
+				}
+				remove.Children(func() { ui.Icon(c, shared.MinusIcon).Size(14, 14).TextColor(p.muted) })
+				if remove.Clicked() {
+					update(func(e *speechEditor) { delete(e.edit.Service.Languages, lang) })
+				}
+			})
+		}
 	})
 }
 
@@ -385,7 +387,7 @@ func (v *View) renderVoiceOption(c *ui.Context, p settingsPalette, item ui.Eleme
 		if preview != nil && !preview.waiting.Load() && !c.Preferences().ReduceMotion {
 			renderVoiceActivity(c, p)
 		}
-		if voicePreviewButton(c, p, voice.Name, preview) {
+		if voicePreviewButton(c, p, voice.Name, preview, false) {
 			f.play(target)
 		}
 	})
@@ -402,7 +404,7 @@ func renderVoiceActivity(c *ui.Context, p settingsPalette) {
 	})
 }
 
-func voicePreviewButton(c *ui.Context, p settingsPalette, name string, preview *speechPreview) bool {
+func voicePreviewButton(c *ui.Context, p settingsPalette, name string, preview *speechPreview, disabled bool) bool {
 	active := preview != nil
 	waiting := active && preview.waiting.Load()
 	label := "试听 " + name
@@ -412,7 +414,10 @@ func voicePreviewButton(c *ui.Context, p settingsPalette, name string, preview *
 		label = "停止试听 " + name
 	}
 	button := ui.ButtonBase(c).Size(26, 26).Center().Radius(13).KeepFocus().FocusRing(true).
-		Label(label).Tooltip(label).Cursor(ui.CursorPointer)
+		Label(label).Disabled(disabled)
+	if !disabled {
+		button.Tooltip(label).Cursor(ui.CursorPointer)
+	}
 	ink := p.muted
 	if button.Pressed() {
 		button.Background(p.accent.Alpha(0.24))

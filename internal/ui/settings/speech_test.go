@@ -149,7 +149,28 @@ func TestSpeechDraft(t *testing.T) {
 		click("编辑" + field[0])
 		tt.Type(field[1])
 	}
+	backupPreview(t, tt, "speech-config")
+	// Switching to an empty voice list used to move the tabs and save button.
+	bounds := func(label string) ui.Rect {
+		t.Helper()
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("missing %s", label)
+		}
+		return r
+	}
+	tab, save := bounds("音色设置"), bounds("保存配置")
 	click("音色设置")
+	backupPreview(t, tt, "speech-empty-voice")
+	if bounds("音色设置") != tab || bounds("保存配置") != save {
+		t.Error("switching tabs moved the speech editor")
+	}
+	// A missing ID should leave a discoverable control without sending a request.
+	play := bounds("试听 默认音色")
+	tt.ClickAt(play.X+play.W/2, play.Y+play.H/2)
+	if sample != "" {
+		t.Fatal("preview sent without a voice ID")
+	}
 	click("编辑默认音色")
 	tt.Type("alloy")
 	click("试听 默认音色")
@@ -610,5 +631,46 @@ func TestSpeechLanguageRows(t *testing.T) {
 	drainSettingsTasks(v)
 	if stops != 3 || strings.Join(samples, ",") != "en/youxiaoying,en/youxiaomei,ja/youkejiang" || len(saved.Service.Languages) != 1 || saved.Service.Languages["ja"] != "youkejiang" {
 		t.Fatal(samples, stops, saved.Service.Languages)
+	}
+}
+
+func TestSpeechLongVoiceList(t *testing.T) {
+	// A newly added language below the fold must stay reachable without pushing
+	// the save button out of the smallest settings window.
+	cfg := config.Default()
+	s := config.NewSpeechService()
+	s.Name, s.Model, s.BaseURL, s.Voice = "工作", "model", "http://localhost/v1", "alloy"
+	s.Languages = map[string]string{"en": "a", "ja": "b", "ko": "c", "fr": "d", "de": "e", "ru": "f", "es": "g", "pt": "h"}
+	cfg.Speech.Services = []config.SpeechService{s}
+	var saved SpeechEdit
+	var preview string
+	v := NewView(TabSpeech, cfg, Actions{
+		PreviewSpeech: func(edit SpeechEdit, text, lang string, rate float64, waiting func(bool), done func(error)) func() {
+			preview = lang + "/" + edit.Service.For(lang)
+			return func() {}
+		},
+		SaveSpeech: func(edit SpeechEdit, remove bool) error { saved = edit; return nil },
+	})
+	defer v.Dispose()
+	tt := ui.NewTester(v.Render, 820, 560)
+	tt.SetDark(true)
+	click := func(label string) { t.Helper(); settingsClick(t, tt, label) }
+	click("编辑 工作")
+	click("添加语言")
+	click("意大利语")
+	tt.Type("nova")
+	backupPreview(t, tt, "speech-long")
+	click("试听 意大利语音色")
+	if preview != "it/nova" {
+		t.Fatalf("could not preview the newly focused row: %q", preview)
+	}
+	click("服务配置")
+	click("编辑语音模型")
+	tt.Key(0, ui.KeyEnd)
+	tt.Type("2")
+	click("保存配置")
+	drainSettingsTasks(v)
+	if saved.Service.For("it") != "nova" || saved.Service.Model != "model2" {
+		t.Fatal("switching tabs lost focus or draft changes")
 	}
 }

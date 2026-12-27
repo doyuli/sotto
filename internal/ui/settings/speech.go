@@ -421,7 +421,8 @@ func (v *View) renderSpeechDialog(c *ui.Context, p settingsPalette) {
 		renderServiceFormHeader(c, p, title, busy, back, closeDialog)
 		hasVoices := s.Provider != plugin.Provider || s.Plugin.Data().Source != plugin.SourceBob
 		bodyH := maxH - 178
-		if !local && hasVoices {
+		tabbed := !local && hasVoices
+		if tabbed {
 			current := 0
 			if draft.voiceTab {
 				current = 1
@@ -433,21 +434,31 @@ func (v *View) renderSpeechDialog(c *ui.Context, p settingsPalette) {
 			bodyH -= settingsFieldHeight + 12
 		}
 		bodyH = max(bodyH, 100)
-		if hasVoices && draft.voiceTab {
-			v.renderSpeechVoices(c.Key("voice-settings:"+s.ID), p, editor, draft, preview, bodyH, update)
-		} else {
-			fields := ui.Scroll(c.Key("speech-fields:" + s.ID)).FillWidth().MaxHeight(bodyH)
-			fields.Children(func() {
-				ui.Column(c).FillWidth().Gap(10).Padding(2, 12, 2, 2).Children(func() {
-					v.renderSpeechFields(c, p, old, draft, update)
-				})
-			})
+		voiceTab := hasVoices && draft.voiceTab
+		key := "speech-fields:" + s.ID
+		if voiceTab {
+			key = "voice-settings:" + s.ID
 		}
+		body := ui.Scroll(c.Key(key)).FillWidth().MaxHeight(bodyH)
+		if tabbed {
+			// Reserve room for the four standard fields on both tabs. Longer
+			// plugin forms and language lists scroll without moving the controls.
+			body.Height(min(bodyH, 256))
+		}
+		body.Children(func() {
+			if voiceTab {
+				v.renderSpeechVoices(c, p, editor, draft, preview, update)
+				return
+			}
+			ui.Column(c).FillWidth().Gap(10).Padding(2, 12, 2, 2).Children(func() {
+				v.renderSpeechFields(c, p, old, draft, update)
+			})
+		})
 		ui.Box(c).FillWidth().Height(1).Background(p.divider)
 		msg, ink := "凭证保存在系统密钥环中", p.muted
 		if local {
 			msg = "点播放按钮试听，点音色名称选用"
-		} else if hasVoices && draft.voiceTab {
+		} else if voiceTab {
 			msg = "试听仅发送内置例句，可能产生费用"
 		} else if hasVoices && s.Provider == config.SpeechOpenAI && s.Voice == "" {
 			msg = "请在「音色设置」中填写默认音色 ID"
