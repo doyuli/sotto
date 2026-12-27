@@ -29,10 +29,10 @@ func (a *application) pickPlugin(ctx context.Context) (*plugin.Package, error) {
 }
 
 func loadPlugins(dir string, cfg *config.Settings) {
-	for _, g := range cfg.PluginGrants {
+	for _, g := range cfg.Plugins {
 		p, err := g.Load(filepath.Join(dir, "plugins"), mygo.App.Version())
 		if err == nil {
-			plugin.Publish(g.Prefix, p, g.Network)
+			plugin.Publish(g.Prefix(), p, g.Network)
 		}
 	}
 	cfg.FallbackMissingOCR(false)
@@ -45,8 +45,8 @@ func (a *application) savePluginNetwork(p *plugin.Package, edit plugin.NetworkEd
 	defer a.configWriteMu.Unlock()
 	prefix := p.Prefix()
 	next := a.settings().Clone()
-	for i, g := range next.PluginGrants {
-		if g.Prefix != prefix || g.Digest != p.Digest || plugin.Lookup(prefix) != p {
+	for i, g := range next.Plugins {
+		if g.Prefix() != prefix || g.Digest != p.Digest || plugin.Lookup(prefix) != p {
 			continue
 		}
 		network, err := edit.Merge(g.Network)
@@ -56,7 +56,7 @@ func (a *application) savePluginNetwork(p *plugin.Package, edit plugin.NetworkEd
 		if network == g.Network {
 			return nil
 		}
-		next.PluginGrants[i].Network = network
+		next.Plugins[i].Network = network
 		return a.saveSettings(next)
 	}
 	return usermessage.New("插件已更改，请重新打开详情")
@@ -88,7 +88,7 @@ func (a *application) changePlugin(prefix string, p *plugin.Package, edit plugin
 	removed := next.ChangePlugin(prefix, p, network)
 	if err := a.commitService(next, true, removed); err != nil {
 		if p != nil && old.Digest != p.Digest {
-			_ = (plugin.Grant{Digest: p.Digest, Bob: p.Bob}).Remove(dir)
+			_ = (plugin.Grant{Metadata: p.Metadata()}).Remove(dir)
 		}
 		return err
 	}
@@ -107,16 +107,16 @@ func addPluginOrigins(cfg *config.Settings, p *plugin.Package, origins ...string
 		return nil
 	}
 	prefix := p.Prefix()
-	for i, g := range cfg.PluginGrants {
-		if g.Prefix == prefix && g.Digest == p.Digest {
+	for i, g := range cfg.Plugins {
+		if g.Prefix() == prefix && g.Digest == p.Digest {
 			updated, err := g.WithOrigins(origins...)
 			if err != nil {
 				return err
 			}
 			// The caller may share the original slice with the live settings.
 			if updated != g {
-				cfg.PluginGrants = slices.Clone(cfg.PluginGrants)
-				cfg.PluginGrants[i] = updated
+				cfg.Plugins = slices.Clone(cfg.Plugins)
+				cfg.Plugins[i] = updated
 			}
 			return nil
 		}

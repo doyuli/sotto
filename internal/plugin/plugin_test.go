@@ -51,7 +51,7 @@ func archive(t *testing.T, files map[string]string) []byte {
 
 func install(t *testing.T, files map[string]string, network string) Binding {
 	t.Helper()
-	p, err := parse(archive(t, files), false, "0.4.5")
+	p, err := parse(archive(t, files), SourceSotto, "0.4.5")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestArchiveAndModuleBoundary(t *testing.T) {
 	if err := p.Store(dir); err != nil {
 		t.Fatal(err)
 	}
-	grant := Grant{Prefix: p.Prefix(), Digest: p.Digest}
+	grant := Grant{Metadata: p.Metadata()}
 	file := filepath.Join(dir, "update.sottoplugin")
 	reject := func(b []byte) {
 		t.Helper()
@@ -107,7 +107,7 @@ func TestArchiveAndModuleBoundary(t *testing.T) {
 	if _, err := grant.Load(dir, "dev"); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, archiveName(p.Digest, false)), archive(t, many), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, archiveName(p.Digest, SourceSotto)), archive(t, many), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := grant.Load(dir, "dev"); err == nil {
@@ -116,6 +116,37 @@ func TestArchiveAndModuleBoundary(t *testing.T) {
 	got, err := current.Run(t.Context(), "translate", nil, nil, nil)
 	if err != nil || got.Text != "original" {
 		t.Fatal(got, err)
+	}
+}
+
+// The archive format owns the namespace even if a manifest claims another source.
+func TestPluginArchiveSource(t *testing.T) {
+	dir := t.TempDir()
+	for source, files := range map[Source]map[string]string{
+		SourceSotto: {
+			"manifest.json": strings.Replace(manifest, "{", `{"source":"bob",`, 1),
+			"index.js":      "export function translate(){}",
+		},
+		SourceBob: {
+			"info.json": `{"identifier":"test","name":"Demo","version":"1","category":"translate","source":"sotto"}`,
+			"main.js":   "function translate(){}",
+		},
+	} {
+		p, err := parse(archive(t, files), source, "dev")
+		if err != nil || p.Source != source {
+			t.Fatalf("wrong archive source for %s: %v", source, err)
+		}
+		if err := p.Store(dir); err != nil {
+			t.Fatal(err)
+		}
+		g := Grant{Metadata: p.Metadata()}
+		if loaded, err := g.Load(dir, "dev"); err != nil || loaded.Metadata() != p.Metadata() {
+			t.Fatalf("cannot reload %s: %v", source, err)
+		}
+		g.Source = "unknown"
+		if _, err := g.Load(dir, "dev"); err == nil {
+			t.Fatal("unknown source selected an installed archive")
+		}
 	}
 }
 
@@ -492,7 +523,7 @@ func TestNetworkChangeCancelsWholeJob(t *testing.T) {
 	b := native(t, `export function translate(){return "ok"}`, "api.example.com")
 	ctx, stop := Watch(t.Context(), b.Prefix()+"account")
 	defer stop()
-	other, end := Watch(t.Context(), Prefix("Sotto", "other")+"account")
+	other, end := Watch(t.Context(), Prefix(SourceSotto, "other")+"account")
 	defer end()
 	p := b.Package("translate")
 	Publish(b.Prefix(), p, "")
@@ -509,15 +540,15 @@ func TestInstalledArchiveChangedBeforeFirstUse(t *testing.T) {
 	if err := first.Store(dir); err != nil {
 		t.Fatal(err)
 	}
-	g := Grant{Prefix: first.Prefix(), Digest: first.Digest}
+	g := Grant{Metadata: first.Metadata()}
 	loaded, err := g.Load(dir, "dev")
 	if err != nil {
 		t.Fatal(err)
 	}
-	Publish(g.Prefix, loaded, "")
+	Publish(g.Prefix(), loaded, "")
 	b := loaded.Bind("")
 	other := archive(t, map[string]string{"manifest.json": manifest, "index.js": `export function translate(){return "other"}`})
-	if err := os.WriteFile(filepath.Join(dir, archiveName(g.Digest, false)), other, 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, archiveName(g.Digest, SourceSotto)), other, 0600); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := b.Run(t.Context(), "translate", nil, nil, nil); err == nil || got.Text != "" {
@@ -525,13 +556,39 @@ func TestInstalledArchiveChangedBeforeFirstUse(t *testing.T) {
 	}
 }
 
+// A single entry must never turn into multiple permissions or credentials
+// when it is converted to the comparable representation.
+func TestPluginArrayBoundaries(t *testing.T) {
+	for _, network := range []string{
+		`"api.example"`,
+		`["api.example, cdn.example"]`,
+		`["https://api.example/path?token=private"]`,
+	} {
+		raw := fmt.Sprintf(`{"source":"bob","id":"test","digest":%q,"network":%s}`, strings.Repeat("a", 64), network)
+		var g Grant
+		if err := json.Unmarshal([]byte(raw), &g); err == nil {
+			t.Errorf("accepted invalid grant %s", raw)
+		}
+	}
+	for _, raw := range []string{
+		`{"secrets":"apiKey"}`,
+		`{"secrets":["apiKey token"]}`,
+		`{"secrets":[""]}`,
+	} {
+		var b Binding
+		if err := json.Unmarshal([]byte(raw), &b); err == nil {
+			t.Errorf("accepted invalid credential names %s", raw)
+		}
+	}
+}
+
 // Account equality controls credential reuse, so decoding an existing
 // profile must preserve identity while editing a clone must isolate it.
 func TestBindingSnapshots(t *testing.T) {
-	p := &Package{Digest: strings.Repeat("a", 64), Manifest: Manifest{ID: "test", Name: "Demo", Version: "1", Settings: map[string]Field{"model": {Type: "text"}, "key": {Type: "secret"}}}}
+	p := &Package{Digest: strings.Repeat("a", 64), Manifest: Manifest{Source: SourceSotto, ID: "test", Name: "Demo", Version: "1", Settings: map[string]Field{"model": {Type: "text"}, "key": {Type: "secret"}}}}
 	initial := p.Bind(Encode(map[string]string{"model": "small"}))
 	id := p.Prefix() + strings.Repeat("A", 26)
-	raw := fmt.Sprintf(`{"id":"test","source":"Sotto","name":"Demo","version":"1","digest":%q,"secrets":"key","values":{"model":"small"}}`, p.Digest)
+	raw := fmt.Sprintf(`{"id":"test","source":"sotto","name":"Demo","version":"1","digest":%q,"secrets":["key"],"values":{"model":"small"}}`, p.Digest)
 	var restored Binding
 	if err := json.Unmarshal([]byte(raw), &restored); err != nil || restored != initial || !restored.Valid(id) {
 		t.Fatal("account changed after restore", err)

@@ -73,6 +73,18 @@ func Origins(raw string) ([]string, error) {
 	return parseOrigins(raw, false)
 }
 
+// Unlike editor text, one array element must never grant multiple destinations.
+func singleOrigin(raw string) (string, error) {
+	if strings.ContainsAny(raw, ",， \r\n\t") {
+		return "", denied
+	}
+	list, err := Origins(raw)
+	if err != nil || len(list) != 1 {
+		return "", denied
+	}
+	return list[0], nil
+}
+
 // NetworkInput accepts pasted endpoints only in the editor. Manifests and
 // saved permissions must still contain origins, never paths or API tokens.
 func NetworkInput(raw string) ([]string, error) {
@@ -243,7 +255,7 @@ func (p *Package) EditedEndpoints(before, after Values) []string {
 
 func (p *Package) SuggestedNetwork() string {
 	origins := slices.Clone(p.Permissions.Network)
-	if p.Bob {
+	if p.Source == SourceBob {
 		for _, k := range p.Fields() {
 			v, _ := p.Settings[k].Default.(string)
 			origins = append(origins, p.Endpoints(k, v)...)

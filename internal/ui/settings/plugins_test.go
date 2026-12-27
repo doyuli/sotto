@@ -18,7 +18,7 @@ import (
 // secret edits must take different paths, even when submitted together.
 func TestPluginManagement(t *testing.T) {
 	pack := &plugin.Package{Digest: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", Manifest: plugin.Manifest{
-		ID: "test.example", Name: "Example AI", Version: "1.0.0", Author: "Example", Capabilities: []string{"translate", "ocr"}, Settings: map[string]plugin.Field{
+		Source: plugin.SourceSotto, ID: "test.example", Name: "Example AI", Version: "1.0.0", Author: "Example", Capabilities: []string{"translate", "ocr"}, Settings: map[string]plugin.Field{
 			"apiKey": {Type: "secret", Label: "API Key", Required: true},
 			"model":  {Type: "text", Label: "模型名称", Default: ""},
 			"stream": {Type: "boolean", Label: "流式输出", Default: false},
@@ -58,12 +58,12 @@ func TestPluginManagement(t *testing.T) {
 	click("导入插件")
 	preview("confirm")
 	click("取消")
-	if len(cfg.PluginGrants) != 0 {
+	if len(cfg.Plugins) != 0 {
 		t.Fatal("canceled import granted access")
 	}
 	click("导入插件")
 	click("安装")
-	if len(cfg.PluginGrants) != 1 || cfg.PluginGrants[0].Network != "api.example.com" {
+	if len(cfg.Plugins) != 1 || cfg.Plugins[0].Network != "api.example.com" {
 		t.Fatal("missing grant")
 	}
 	preview("list")
@@ -101,13 +101,13 @@ func TestPluginManagement(t *testing.T) {
 	preview("uninstall")
 	click("取消")
 	click("保存权限")
-	if !strings.Contains(networkEdit, "new") || len(cfg.PluginGrants) != 1 {
+	if !strings.Contains(networkEdit, "new") || len(cfg.Plugins) != 1 {
 		t.Fatal("canceling uninstall lost the permissions draft or removed the plugin")
 	}
 	click("管理Example AI")
 	click("卸载Example AI")
 	click("卸载")
-	if len(cfg.PluginGrants) != 0 || cfg.Services.Find(id.ID) != nil || len(cfg.OCR.Services) != 0 {
+	if len(cfg.Plugins) != 0 || cfg.Services.Find(id.ID) != nil || len(cfg.OCR.Services) != 0 {
 		t.Fatal("uninstall left an active account")
 	}
 }
@@ -132,13 +132,13 @@ func TestPluginRestore(t *testing.T) {
 	t.Cleanup(plugin.Close)
 	cfg := config.Default()
 	missing := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{
-		ID: "test.reader", Name: "文档识别", Version: "1.2.1", Capabilities: []string{"ocr"},
+		Source: plugin.SourceSotto, ID: "test.reader", Name: "文档识别", Version: "1.2.1", Capabilities: []string{"ocr"},
 	}}
 	cfg.ChangePlugin(missing.Prefix(), missing, "")
-	cfg.PluginGrants = nil
+	cfg.Plugins = nil
 	account := cfg.OCR.Services[0].ID
 	installed := &plugin.Package{Digest: strings.Repeat("b", 64), Manifest: plugin.Manifest{
-		ID: "test.translation", Name: "双语翻译", Version: "2.4.0", Capabilities: []string{"translate", "ocr"},
+		Source: plugin.SourceSotto, ID: "test.translation", Name: "双语翻译", Version: "2.4.0", Capabilities: []string{"translate", "ocr"},
 	}}
 	cfg.ChangePlugin(installed.Prefix(), installed, "api.example.com")
 	plugin.Publish(installed.Prefix(), installed, "api.example.com")
@@ -161,7 +161,7 @@ func TestPluginRestore(t *testing.T) {
 	click("移除配置文档识别")
 	click("取消")
 	click("重新导入文档识别")
-	if !tt.HasText("不匹配，请选择原插件") || len(cfg.PluginGrants) != 1 {
+	if !tt.HasText("不匹配，请选择原插件") || len(cfg.Plugins) != 1 {
 		t.Fatal("unrelated plugin accepted for restore")
 	}
 	pick = missing
@@ -169,7 +169,7 @@ func TestPluginRestore(t *testing.T) {
 	previewPlugins(t, tt, "relink")
 	click("更新并关联")
 	restored, ok := cfg.OCR.Find(account)
-	if !ok || !restored.Supported() || len(cfg.PluginGrants) != 2 {
+	if !ok || !restored.Supported() || len(cfg.Plugins) != 2 {
 		t.Fatal("original OCR account was not restored")
 	}
 	previewPlugins(t, tt, "restored")
@@ -181,7 +181,7 @@ func TestPluginRestore(t *testing.T) {
 func TestPluginOCROptionalCredential(t *testing.T) {
 	t.Cleanup(plugin.Close)
 	pack := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{
-		ID: "test.reader", Name: "文档识别", Version: "1.2.1", Capabilities: []string{"ocr"},
+		Source: plugin.SourceSotto, ID: "test.reader", Name: "文档识别", Version: "1.2.1", Capabilities: []string{"ocr"},
 		Settings: map[string]plugin.Field{
 			"apiKey": {Type: "secret", Label: "API Key"},
 			"detail": {Type: "boolean", Label: "详细结果", Default: false},
@@ -212,13 +212,14 @@ func TestPluginInstallNetwork(t *testing.T) {
 	t.Cleanup(plugin.Close)
 	cfg := config.Default()
 	pack := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{
-		ID: "test.local", Name: "Local", Version: "1", Bob: true, Capabilities: []string{"translate"},
+		Source: plugin.SourceBob, ID: "test.local", Name: "Local", Version: "1", Capabilities: []string{"translate"},
 		Settings: map[string]plugin.Field{"url": {Type: "text", Default: "http://localhost:1188/translate"}},
 	}}
+	pick := pack
 	var grants []string
 	v := NewView(TabPlugins, cfg, Actions{
 		GetSettings: func() config.Settings { return cfg },
-		PickPlugin:  func(context.Context) (*plugin.Package, error) { return pack, nil },
+		PickPlugin:  func(context.Context) (*plugin.Package, error) { return pick, nil },
 		ChangePlugin: func(prefix string, p *plugin.Package, network plugin.NetworkEdit) error {
 			grants = append(grants, network.Value)
 			cfg.ChangePlugin(prefix, p, network.Value)
@@ -234,6 +235,15 @@ func TestPluginInstallNetwork(t *testing.T) {
 	click("切换安装时授权")
 	click("安装")
 	click("导入插件")
+	if tt.HasText("更新并关联") || len(grants) != 1 || pack.NetworkAllowed() {
+		t.Fatal("duplicate import offered to relink or changed a permission")
+	}
+	pick = &plugin.Package{Digest: strings.Repeat("b", 64), Manifest: pack.Manifest}
+	click("导入插件")
+	if !tt.HasText("版本号相同，文件指纹已改变") || len(grants) != 1 {
+		t.Fatal("same-version replacement did not warn before linking credentials")
+	}
+	previewPlugins(t, tt, "same-version")
 	click("更新并关联")
 	if len(grants) != 2 || grants[0] != "" || grants[1] != "" {
 		t.Fatal("unexpected preauthorization", grants)
@@ -245,12 +255,13 @@ func TestPluginInstallNetwork(t *testing.T) {
 func TestPluginNetworkKeepsProbe(t *testing.T) {
 	t.Cleanup(plugin.Close)
 	cfg := config.Default()
-	pack := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{ID: "test", Name: "Probe", Version: "1", Capabilities: []string{"translate"}}}
+	pack := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{Source: plugin.SourceSotto, ID: "test", Name: "Probe", Version: "1", Capabilities: []string{"translate"}}}
 	cfg.ChangePlugin(pack.Prefix(), pack, "")
 	plugin.Publish(pack.Prefix(), pack, "")
-	other := &plugin.Package{Digest: strings.Repeat("b", 64), Manifest: plugin.Manifest{ID: "other", Name: "Other", Version: "1", Capabilities: []string{"translate"}}}
+	other := &plugin.Package{Digest: strings.Repeat("b", 64), Manifest: plugin.Manifest{Source: plugin.SourceSotto, ID: "other", Name: "Other", Version: "1", Capabilities: []string{"translate"}}}
 	cfg.ChangePlugin(other.Prefix(), other, "")
 	plugin.Publish(other.Prefix(), other, "")
+	replacement := &plugin.Package{Digest: strings.Repeat("c", 64), Manifest: other.Manifest}
 	started := make(chan context.Context, 1)
 	var saved string
 	var updated bool
@@ -261,7 +272,7 @@ func TestPluginNetworkKeepsProbe(t *testing.T) {
 			return ""
 		},
 		SavePluginNetwork: func(_ *plugin.Package, network plugin.NetworkEdit) error { saved = network.Value; return nil },
-		PickPlugin:        func(context.Context) (*plugin.Package, error) { return other, nil },
+		PickPlugin:        func(context.Context) (*plugin.Package, error) { return replacement, nil },
 		ChangePlugin: func(prefix string, _ *plugin.Package, _ plugin.NetworkEdit) error {
 			updated = prefix == other.Prefix()
 			return nil
@@ -299,7 +310,7 @@ func TestPluginNetworkKeepsProbe(t *testing.T) {
 func TestPluginUpdateNetwork(t *testing.T) {
 	t.Cleanup(plugin.Close)
 	cfg := config.Default()
-	old := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{ID: "test", Name: "Test", Version: "1", Capabilities: []string{"translate"}}}
+	old := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{Source: plugin.SourceSotto, ID: "test", Name: "Test", Version: "1", Capabilities: []string{"translate"}}}
 	next := &plugin.Package{Digest: strings.Repeat("b", 64), Manifest: old.Manifest}
 	next.Version = "2"
 	next.Permissions.Network = []string{"another.example"}

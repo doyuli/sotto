@@ -47,7 +47,7 @@ var executionError = usermessage.New("插件执行失败，请检查配置或插
 // Probe returns false when the caller should run the ordinary service sample.
 func (b Binding) Probe(ctx context.Context, capability string, credentials map[string]string) (bool, error) {
 	p := b.Package(capability)
-	if p == nil || p.Bob {
+	if p == nil || p.Source == SourceBob {
 		return false, nil
 	}
 	if err := p.compile(); err != nil {
@@ -156,7 +156,7 @@ func (h *host) run(p *Package, values Values, capability string, input map[strin
 		if h.problem != nil {
 			return result, h.problem
 		}
-		if p.Bob {
+		if p.Source == SourceBob {
 			return result, bob.ErrExecution
 		}
 		return result, executionError

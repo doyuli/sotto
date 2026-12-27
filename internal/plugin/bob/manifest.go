@@ -33,7 +33,7 @@ func Convert(data []byte) (spec.Manifest, error) {
 	}
 	m := spec.Manifest{
 		ID: info.Identifier, Name: info.Name, Version: info.Version,
-		Author: info.Author, Description: info.Summary, APIVersion: 1, Bob: true,
+		Author: info.Author, Description: info.Summary, APIVersion: 1, Source: spec.SourceBob,
 		Capabilities: []string{info.Category}, Settings: map[string]spec.Field{},
 	}
 	for _, o := range info.Options {

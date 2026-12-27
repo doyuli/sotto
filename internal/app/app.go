@@ -249,7 +249,7 @@ func (a *application) updateSettings(s config.Settings) error {
 			return err
 		}
 	}
-	s.PluginGrants = current.PluginGrants
+	s.Plugins = current.Plugins
 	s.OCR.Services = current.OCR.Services
 	s.Hotkeys = current.Hotkeys
 	s.Appearance.BodyFontSize = current.Appearance.BodyFontSize
@@ -310,10 +310,11 @@ func (a *application) applySettings(s config.Settings) {
 
 	// Only publish committed grants. An install or code change is handled
 	// separately after its archive and account transaction has completed.
-	for _, g := range s.PluginGrants {
-		if prev := old.PluginGrant(g.Prefix); prev.Digest == g.Digest && prev.Network != g.Network {
-			if p := plugin.Lookup(g.Prefix); p != nil && p.Digest == g.Digest {
-				plugin.Publish(g.Prefix, p, g.Network)
+	for _, g := range s.Plugins {
+		prefix := g.Prefix()
+		if prev := old.PluginGrant(prefix); prev.Digest == g.Digest && prev.Network != g.Network {
+			if p := plugin.Lookup(prefix); p != nil && p.Digest == g.Digest {
+				plugin.Publish(prefix, p, g.Network)
 			}
 		}
 	}

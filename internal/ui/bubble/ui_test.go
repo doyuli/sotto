@@ -1595,7 +1595,7 @@ func TestBubbleSkipsUnknownProvider(t *testing.T) {
 func TestBubblePluginPermission(t *testing.T) {
 	cfg := config.Default()
 	pack := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{
-		ID: "test.translate", Name: "示例翻译", Version: "1.0.0", Capabilities: []string{"translate"},
+		Source: plugin.SourceSotto, ID: "test.translate", Name: "示例翻译", Version: "1.0.0", Capabilities: []string{"translate"},
 	}}
 	plugin.Publish(pack.Prefix(), pack, "")
 	t.Cleanup(plugin.Close)

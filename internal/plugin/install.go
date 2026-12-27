@@ -27,12 +27,49 @@ import (
 
 const maxArchive = 8 << 20
 
-// Grant is local to this installation. Backups carry Binding only.
+// A Grant records a local installation. Portable accounts carry only Metadata
+// and their own settings, so restoring them cannot authorize an archive.
 type Grant struct {
-	Prefix  string `json:"prefix"`
-	Digest  string `json:"digest"`
-	Network string `json:"network,omitempty"`
-	Bob     bool   `json:"bob,omitempty"`
+	Metadata
+	Network string `json:"-"`
+}
+
+// Grant stays comparable so a stale OCR selection can detect permission changes.
+type grantJSON struct {
+	Metadata
+	Network []string `json:"network,omitempty"`
+}
+
+func (g Grant) MarshalJSON() ([]byte, error) {
+	origins, err := Origins(g.Network)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(grantJSON{Metadata: g.Metadata, Network: origins})
+}
+
+func (g *Grant) UnmarshalJSON(data []byte) error {
+	var d grantJSON
+	// Never silently ignore a restriction on a local installation.
+	if err := json.Unmarshal(data, &d, json.RejectUnknownMembers(true)); err != nil {
+		return err
+	}
+	if !d.validIdentity() {
+		return usermessage.New("插件标识或权限无效")
+	}
+	for i, raw := range d.Network {
+		origin, err := singleOrigin(raw)
+		if err != nil {
+			return err
+		}
+		d.Network[i] = origin
+	}
+	network, err := formatOrigins(d.Network)
+	if err != nil {
+		return err
+	}
+	*g = Grant{Metadata: d.Metadata, Network: network}
+	return nil
 }
 
 type Package struct {
@@ -50,8 +87,13 @@ type Package struct {
 }
 
 func Read(filename, app string) (*Package, error) {
-	ext := strings.ToLower(filepath.Ext(filename))
-	if ext != ".sottoplugin" && ext != bob.Extension {
+	var source Source
+	switch strings.ToLower(filepath.Ext(filename)) {
+	case ".sottoplugin":
+		source = SourceSotto
+	case bob.Extension:
+		source = SourceBob
+	default:
 		return nil, usermessage.New("请选择 .sottoplugin 或 .bobplugin 文件")
 	}
 	f, err := os.Open(filename)
@@ -63,7 +105,7 @@ func Read(filename, app string) (*Package, error) {
 	if err != nil || !stat.Mode().IsRegular() || stat.Size() > maxArchive {
 		return nil, usermessage.New("请选择不超过 8 MB 的插件文件")
 	}
-	p, err := readArchive(f, stat.Size(), ext == bob.Extension, app)
+	p, err := readArchive(f, stat.Size(), source, app)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +116,7 @@ func Read(filename, app string) (*Package, error) {
 }
 
 // Compile and store only a bounded snapshot, never a mutable file.
-func readArchive(f *os.File, size int64, isBob bool, app string) (*Package, error) {
+func readArchive(f *os.File, size int64, source Source, app string) (*Package, error) {
 	// The extra byte detects a file that grew since Stat. A stable file
 	// ends exactly one byte short of filling the buffer.
 	raw := make([]byte, size+1)
@@ -82,11 +124,11 @@ func readArchive(f *os.File, size int64, isBob bool, app string) (*Package, erro
 	if int64(n) != size || err != io.ErrUnexpectedEOF {
 		return nil, usermessage.New("无法读取插件包")
 	}
-	return parse(raw[:n], isBob, app)
+	return parse(raw[:n], source, app)
 }
 
-func parse(raw []byte, isBob bool, app string) (*Package, error) {
-	p, err := parseManifest(bytes.NewReader(raw), int64(len(raw)), isBob, app)
+func parse(raw []byte, source Source, app string) (*Package, error) {
+	p, err := parseManifest(bytes.NewReader(raw), int64(len(raw)), source, app)
 	if err != nil {
 		return nil, err
 	}
@@ -95,13 +137,16 @@ func parse(raw []byte, isBob bool, app string) (*Package, error) {
 	return p, nil
 }
 
-func parseManifest(r io.ReaderAt, size int64, isBob bool, app string) (*Package, error) {
+func parseManifest(r io.ReaderAt, size int64, source Source, app string) (*Package, error) {
 	invalid := usermessage.New("插件包损坏、文件路径无效或超过大小限制")
 	z, err := zip.NewReader(r, size)
 	if err != nil || len(z.File) > 256 || size > maxArchive {
 		return nil, invalid
 	}
-	p := &Package{files: map[string]*zip.File{}}
+	if !source.Valid() {
+		return nil, usermessage.New("不支持此插件来源")
+	}
+	p := &Package{Manifest: Manifest{Source: source}, files: map[string]*zip.File{}}
 	seen := map[string]bool{}
 	total := uint64(0)
 	for _, f := range z.File {
@@ -120,7 +165,7 @@ func parseManifest(r io.ReaderAt, size int64, isBob bool, app string) (*Package,
 		}
 	}
 	meta, entry := "manifest.json", "index.js"
-	if isBob {
+	if source == SourceBob {
 		meta, entry = bob.Metadata, bob.Entry
 	}
 	if p.files[entry] == nil || p.files[meta] == nil || p.files[meta].UncompressedSize64 > 128<<10 {
@@ -130,7 +175,7 @@ func parseManifest(r io.ReaderAt, size int64, isBob bool, app string) (*Package,
 	if err != nil {
 		return nil, err
 	}
-	if isBob {
+	if source == SourceBob {
 		p.Manifest, err = bob.Convert(data)
 	} else {
 		err = json.Unmarshal(data, &p.Manifest, json.MatchCaseInsensitiveNames(true))
@@ -218,7 +263,7 @@ func (p *Package) source() (*Package, error) {
 }
 
 func (p *Package) link(ctx context.Context, source *Package) error {
-	if p.Bob {
+	if p.Source == SourceBob {
 		var err error
 		p.bobProgram, err = bob.Compile(ctx, p.Manifest, maps.Keys(source.files), source.read)
 		return err
@@ -285,24 +330,24 @@ func (p *Package) Store(dir string) error {
 	if closeErr != nil {
 		return fmt.Errorf("close plugin: %w", closeErr)
 	}
-	if err = os.Rename(f.Name(), filepath.Join(dir, archiveName(p.Digest, p.Bob))); err != nil {
+	if err = os.Rename(f.Name(), filepath.Join(dir, archiveName(p.Digest, p.Source))); err != nil {
 		return fmt.Errorf("install plugin: %w", err)
 	}
 	return nil
 }
 
-func archiveName(digest string, isBob bool) string {
-	if isBob {
+func archiveName(digest string, source Source) string {
+	if source == SourceBob {
 		return digest + bob.Extension
 	}
 	return digest + ".sottoplugin"
 }
 
 func (g Grant) Remove(dir string) error {
-	if !validDigest(g.Digest) {
+	if !g.validIdentity() {
 		return nil
 	}
-	err := os.Remove(filepath.Join(dir, archiveName(g.Digest, g.Bob)))
+	err := os.Remove(filepath.Join(dir, archiveName(g.Digest, g.Source)))
 	if os.IsNotExist(err) {
 		return nil
 	}
@@ -317,7 +362,7 @@ func (g Grant) Load(dir, app string) (*Package, error) {
 
 func (g Grant) load(dir, app string, metadataOnly bool) (*Package, error) {
 	invalid := usermessage.New("插件缺失或内容已更改，请重新导入")
-	if !validDigest(g.Digest) {
+	if !g.validIdentity() {
 		return nil, invalid
 	}
 	root, err := os.OpenRoot(dir)
@@ -325,11 +370,11 @@ func (g Grant) load(dir, app string, metadataOnly bool) (*Package, error) {
 		return nil, invalid
 	}
 	defer root.Close()
-	info, err := root.Lstat(archiveName(g.Digest, g.Bob))
+	info, err := root.Lstat(archiveName(g.Digest, g.Source))
 	if err != nil || !info.Mode().IsRegular() || info.Size() > maxArchive {
 		return nil, invalid
 	}
-	f, err := root.Open(archiveName(g.Digest, g.Bob))
+	f, err := root.Open(archiveName(g.Digest, g.Source))
 	if err != nil {
 		return nil, invalid
 	}
@@ -340,11 +385,11 @@ func (g Grant) load(dir, app string, metadataOnly bool) (*Package, error) {
 		if err != nil || n != info.Size() || fmt.Sprintf("%x", hash.Sum(nil)) != g.Digest {
 			return nil, invalid
 		}
-		p, err := parseManifest(f, n, g.Bob, app)
+		p, err := parseManifest(f, n, g.Source, app)
 		if err != nil {
 			return nil, err
 		}
-		if p.Prefix() != g.Prefix {
+		if p.ID != g.ID || p.Source != g.Source {
 			return nil, invalid
 		}
 		p.Digest = g.Digest
@@ -352,11 +397,11 @@ func (g Grant) load(dir, app string, metadataOnly bool) (*Package, error) {
 		p.reload = func() (*Package, error) { return g.load(dir, app, false) }
 		return p, nil
 	}
-	p, err := readArchive(f, info.Size(), g.Bob, app)
+	p, err := readArchive(f, info.Size(), g.Source, app)
 	if err != nil {
 		return nil, err
 	}
-	if p.Digest != g.Digest || p.Prefix() != g.Prefix {
+	if p.Digest != g.Digest || p.ID != g.ID || p.Source != g.Source {
 		return nil, invalid
 	}
 	return p, nil

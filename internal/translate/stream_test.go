@@ -145,7 +145,7 @@ func (slowPluginStream) Stream(ctx context.Context, r service.Request, _ service
 func TestPluginDocumentTimeout(t *testing.T) {
 	// Splitting a document must not give every chunk a new five-minute budget.
 	synctest.Test(t, func(t *testing.T) {
-		p := plugin.Package{Manifest: plugin.Manifest{ID: "slow"}}
+		p := plugin.Package{Manifest: plugin.Manifest{Source: plugin.SourceSotto, ID: "slow"}}
 		conn := service.Connection{Plugin: p.Bind("")}
 		start := time.Now()
 		r, err := translateParts(t.Context(), slowPluginStream{}, Request{}, conn, []string{"one", "two", "three"}, nil)

@@ -156,12 +156,13 @@ func (s Service) validateStored() error {
 	return nil
 }
 
-// Decode the rest of the document normally, deferring just the two lists.
+// Decode the rest of the document normally, deferring services and their grants.
 // A failure outside those lists still needs the usual damaged-file recovery.
 func recoverServices(data []byte) (Settings, error) {
 	var doc struct {
 		settingsDocument
-		Services json.RawMessage `json:"services"`
+		Plugins  []json.RawMessage `json:"plugins"`
+		Services json.RawMessage   `json:"services"`
 		OCR      struct {
 			OCRSettings
 			Services json.RawMessage `json:"services"`
@@ -172,6 +173,12 @@ func recoverServices(data []byte) (Settings, error) {
 		return Settings{}, fmt.Errorf("recover settings: %w", err)
 	}
 	cfg := Settings(doc.settingsDocument)
+	for _, row := range doc.Plugins {
+		var grant plugin.Grant
+		if jsonv2.Unmarshal(row, &grant) == nil {
+			cfg.Plugins = append(cfg.Plugins, grant)
+		}
+	}
 	if doc.Services != nil {
 		cfg.Services = nil
 		for _, row := range uniqueServiceRows(doc.Services) {

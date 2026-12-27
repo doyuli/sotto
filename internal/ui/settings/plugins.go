@@ -19,7 +19,7 @@ type pluginRow struct {
 	prefix, name, version string
 	pack                  *plugin.Package
 	count                 int
-	previous, digest      string
+	digest                string
 	network               plugin.NetworkEdit
 	missing               bool
 }
@@ -35,21 +35,24 @@ const (
 
 type pluginForm struct {
 	pluginRow
-	action    pluginAction
-	suggested string
+	action                          pluginAction
+	suggested                       string
+	previousVersion, previousDigest string
 }
 
 // Restored rows stay discoverable even if no code is present on this device.
 func pluginRows(cfg config.Settings) []pluginRow {
 	var rows []pluginRow
 	indexes := map[string]int{}
-	for _, g := range cfg.PluginGrants {
-		pack := plugin.Lookup(g.Prefix)
-		row := pluginRow{prefix: g.Prefix, network: plugin.NetworkEdit{Original: g.Network, Value: g.Network}, digest: g.Digest, pack: pack, missing: pack == nil}
+	for _, g := range cfg.Plugins {
+		prefix := g.Prefix()
+		pack := plugin.Lookup(prefix)
+		row := pluginRow{prefix: prefix, name: g.Name, version: g.Version, digest: g.Digest, pack: pack, missing: pack == nil,
+			network: plugin.NetworkEdit{Original: g.Network, Value: g.Network}}
 		if pack != nil {
 			row.name, row.version = pack.Name, pack.Version
 		}
-		indexes[g.Prefix] = len(rows)
+		indexes[prefix] = len(rows)
 		rows = append(rows, row)
 	}
 	add := func(b plugin.Binding, capability string) {
@@ -64,7 +67,7 @@ func pluginRows(cfg config.Settings) []pluginRow {
 		row.count++
 		if row.name == "" {
 			d := b.Data()
-			row.name, row.version, row.digest = d.Name, d.Version, d.Digest
+			row.name, row.version, row.digest = cmp.Or(d.Name, d.ID), d.Version, d.Digest
 		}
 		if b.Package(capability) == nil {
 			row.missing = true
@@ -211,6 +214,9 @@ func (v *View) pickPlugin(expected string) {
 				v.pluginError = "插件来源或标识不匹配，请选择原插件"
 			default:
 				v.pluginForm = importPluginForm(pack, pluginRows(v.settings))
+				if v.pluginForm == nil {
+					v.pendingToast = "该插件已安装"
+				}
 			}
 		}
 		v.mu.Unlock()
@@ -228,12 +234,16 @@ func importPluginForm(pack *plugin.Package, rows []pluginRow) *pluginForm {
 		if old.prefix != form.prefix {
 			continue
 		}
+		// An identical archive can still repair a restored or detached account.
+		if !old.missing && old.pack != nil && old.pack.Digest == pack.Digest {
+			return nil
+		}
 		form.action = updatePlugin
 		form.count = old.count
 		// Preserve an explicit empty grant even if the archive is missing.
 		form.network = old.network
 		if len(old.digest) >= 16 && old.digest != pack.Digest {
-			form.previous = "原版本 " + old.version + " · 指纹 " + old.digest[:16] + "，插件内容已改变"
+			form.previousVersion, form.previousDigest = old.version, old.digest
 		}
 		break
 	}
@@ -376,7 +386,7 @@ func renderPluginDetails(c *ui.Context, p settingsPalette, f pluginForm) {
 				ui.Text(c, value).Grow(1).MinWidth(0).FontSize(12).LineHeight(1.5).TextColor(p.fg).Tooltip(cmp.Or(tooltip, value))
 			})
 		}
-		detail("插件标识", pack.Source()+" · "+pack.ID, "")
+		detail("插件标识", pack.Source.Namespace()+" · "+pack.ID, "")
 		detail("文件指纹", pack.Digest[:16], pack.Digest)
 		var secrets []string
 		for _, key := range pack.SecretFields() {
@@ -385,8 +395,13 @@ func renderPluginDetails(c *ui.Context, p settingsPalette, f pluginForm) {
 		if len(secrets) > 0 {
 			detail("可读取的凭证", strings.Join(secrets, "、"), "")
 		}
-		if f.previous != "" {
-			settingsDescription(c, f.previous, p.warning)
+		if f.previousDigest != "" {
+			detail("原文件指纹", f.previousDigest[:16], f.previousDigest)
+			if f.previousVersion == pack.Version {
+				settingsDescription(c, "版本号相同，文件指纹已改变，请核实插件来源后再关联", p.warning)
+			} else {
+				settingsDescription(c, "原版本 "+f.previousVersion+"，插件内容已改变", p.warning)
+			}
 		}
 		if f.action == updatePlugin {
 			suggested, _ := plugin.Origins(f.suggested)

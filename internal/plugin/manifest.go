@@ -19,6 +19,13 @@ import (
 const Provider = "plugin"
 const prefixLength = len("plugin-") + 32 + 1
 
+type Source = spec.Source
+
+const (
+	SourceSotto = spec.SourceSotto
+	SourceBob   = spec.SourceBob
+)
+
 type Manifest = spec.Manifest
 type Field = spec.Field
 type Choice = spec.Choice
@@ -74,7 +81,7 @@ func validateManifest(m Manifest, app string) error {
 		}
 	}
 	for _, origin := range m.Permissions.Network {
-		if list, err := Origins(origin); err != nil || len(list) != 1 || strings.ContainsAny(origin, ",， \r\n\t") {
+		if _, err := singleOrigin(origin); err != nil {
 			return usermessage.New("插件网络地址无效")
 		}
 	}
@@ -139,15 +146,30 @@ type bindingRecord struct {
 	valid  bool
 }
 
+// Metadata pins an account to an exact archive and keeps it identifiable
+// after a restore, even when the package is absent on this device.
+type Metadata struct {
+	ID      string `json:"id"`
+	Source  Source `json:"source"`
+	Digest  string `json:"digest"`
+	Name    string `json:"name"`
+	Version string `json:"version"`
+}
+
+func (m Metadata) Prefix() string { return Prefix(m.Source, m.ID) }
+func (m Metadata) validIdentity() bool {
+	return m.Source.Valid() && identifier().MatchString(m.ID) && validDigest(m.Digest)
+}
+
+func (p *Package) Metadata() Metadata {
+	return Metadata{ID: p.ID, Source: p.Source, Digest: p.Digest, Name: p.Name, Version: p.Version}
+}
+
 // BindingData is the portable account. Only the names of secret fields
 // survive a restore without the package, never the credentials themselves.
 type BindingData struct {
-	ID      string `json:"id"`
-	Source  string `json:"source"`
-	Name    string `json:"name"`
-	Version string `json:"version"`
-	Digest  string `json:"digest"`
-	Secrets string `json:"secrets,omitempty"`
+	Metadata
+	Secrets string `json:"-"`
 	Values  Values `json:"values,omitempty"`
 }
 
@@ -179,13 +201,13 @@ func Encode(values map[string]string) Values {
 	return Values(b)
 }
 
-func Prefix(source, id string) string { return spec.Prefix(source, id) }
+func Prefix(source Source, id string) string { return spec.Prefix(source, id) }
 
 func newBinding(d BindingData) Binding {
 	if d == (BindingData{}) {
 		return Binding{}
 	}
-	return Binding{unique.Make(bindingRecord{d, Prefix(d.Source, d.ID), d.valid()})}
+	return Binding{unique.Make(bindingRecord{d, d.Prefix(), d.valid()})}
 }
 
 func (b Binding) IsZero() bool { return b == (Binding{}) }
@@ -206,14 +228,29 @@ func (b Binding) WithValues(values Values) Binding {
 	return newBinding(d)
 }
 
-func (b Binding) MarshalJSON() ([]byte, error) { return jsonv2.Marshal(b.Data()) }
+// Keep the interned snapshot comparable while preserving field boundaries on disk.
+type bindingJSON struct {
+	Metadata
+	Secrets []string `json:"secrets,omitempty"`
+	Values  Values   `json:"values,omitempty"`
+}
+
+func (b Binding) MarshalJSON() ([]byte, error) {
+	d := b.Data()
+	return jsonv2.Marshal(bindingJSON{Metadata: d.Metadata, Secrets: strings.Fields(d.Secrets), Values: d.Values})
+}
 
 func (b *Binding) UnmarshalJSON(data []byte) error {
-	var d BindingData
+	var d bindingJSON
 	if err := jsonv2.Unmarshal(data, &d); err != nil {
 		return err
 	}
-	*b = newBinding(d)
+	for _, name := range d.Secrets {
+		if !fieldName().MatchString(name) {
+			return usermessage.New("插件凭证字段名无效")
+		}
+	}
+	*b = newBinding(BindingData{Metadata: d.Metadata, Secrets: strings.Join(d.Secrets, " "), Values: d.Values})
 	return nil
 }
 
@@ -224,7 +261,7 @@ func (b Binding) Valid(id string) bool {
 }
 
 func (b BindingData) valid() bool {
-	if !identifier().MatchString(b.ID) || (b.Source != "Bob" && b.Source != "Sotto") || !validDigest(b.Digest) {
+	if !b.validIdentity() {
 		return false
 	}
 	fields := strings.Fields(b.Secrets)
@@ -276,7 +313,7 @@ func (p *Package) Bind(old Values) Binding {
 			delete(values, k)
 		}
 	}
-	return newBinding(BindingData{ID: p.ID, Source: p.Source(), Name: p.Name, Version: p.Version, Digest: p.Digest, Secrets: p.secretNames(), Values: Encode(values)})
+	return newBinding(BindingData{Metadata: p.Metadata(), Secrets: p.secretNames(), Values: Encode(values)})
 }
 
 func (b Binding) Package(capability string) *Package {

@@ -43,7 +43,7 @@ type request struct {
 	Timeout              float64
 }
 
-func (h *host) httpAPI(rt *moejs.Runtime, bob bool) map[string]any {
+func (h *host) httpAPI(rt *moejs.Runtime, source Source) map[string]any {
 	method := func(verb string, mode streamMode) moejs.NativeFunc {
 		return func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 			cb := moejs.Arg(args, 2)
@@ -58,7 +58,7 @@ func (h *host) httpAPI(rt *moejs.Runtime, bob bool) map[string]any {
 				promise, _, reject := rt.NewPromise()
 				return promise, reject(reason)
 			}
-			if mode == sseEvents || (bob && !cb.IsUndefined()) {
+			if mode == sseEvents || (source == SourceBob && !cb.IsUndefined()) {
 				r.mode = mode
 			}
 			if r.Method == "" {

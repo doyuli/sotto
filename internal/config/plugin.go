@@ -60,8 +60,8 @@ func (s OCRService) PluginKeys() []string {
 }
 
 func (cfg Settings) PluginGrant(prefix string) plugin.Grant {
-	for _, g := range cfg.PluginGrants {
-		if g.Prefix == prefix {
+	for _, g := range cfg.Plugins {
+		if g.Prefix() == prefix {
 			return g
 		}
 	}
@@ -71,9 +71,9 @@ func (cfg Settings) PluginGrant(prefix string) plugin.Grant {
 // Relink only after explicit confirmation, including for a restored account.
 // Report keys absent from the new schema so the same transaction deletes them.
 func (cfg *Settings) ChangePlugin(prefix string, p *plugin.Package, network string) map[string]string {
-	cfg.PluginGrants = slices.DeleteFunc(cfg.PluginGrants, func(g plugin.Grant) bool { return g.Prefix == prefix })
+	cfg.Plugins = slices.DeleteFunc(cfg.Plugins, func(g plugin.Grant) bool { return g.Prefix() == prefix })
 	if p != nil {
-		cfg.PluginGrants = append(cfg.PluginGrants, plugin.Grant{Prefix: prefix, Digest: p.Digest, Bob: p.Bob, Network: network})
+		cfg.Plugins = append(cfg.Plugins, plugin.Grant{Metadata: p.Metadata(), Network: network})
 	}
 	removed := map[string]string{}
 	// Keep an unavailable capability's original binding intact. A later

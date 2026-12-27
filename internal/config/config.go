@@ -354,7 +354,7 @@ var TrayClickActions = []string{
 
 // Settings is the current settings document used by the app and backups.
 type Settings struct {
-	PluginGrants  []plugin.Grant      `json:"pluginGrants,omitempty"`
+	Plugins       []plugin.Grant      `json:"plugins,omitempty"`
 	SchemaVersion int                 `json:"schemaVersion"`
 	App           AppSettings         `json:"app"`
 	Appearance    AppearanceSettings  `json:"appearance"`
@@ -437,7 +437,7 @@ func (s *TranslationSettings) SetMinimal(enabled bool) {
 // Clone isolates editable slices from other snapshots.
 func (s Settings) Clone() Settings {
 	s.Selection = s.Selection.Clone()
-	s.PluginGrants = slices.Clone(s.PluginGrants)
+	s.Plugins = slices.Clone(s.Plugins)
 	s.Services = s.Services.Clone()
 	s.OCR.Services = slices.Clone(s.OCR.Services)
 	s.Translation.CopyFormats = slices.Clone(s.Translation.CopyFormats)

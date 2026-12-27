@@ -14,7 +14,7 @@ type Manifest struct {
 	Capabilities                                            []string
 	Permissions                                             struct{ Network []string }
 	Settings                                                map[string]Field
-	Bob                                                     bool `json:"-"`
+	Source                                                  Source `json:"-"`
 }
 
 type Field struct {
@@ -28,16 +28,33 @@ type Choice struct{ Label, Value string }
 
 func (m Manifest) Fields() []string           { return slices.Sorted(maps.Keys(m.Settings)) }
 func (m Manifest) Has(capability string) bool { return slices.Contains(m.Capabilities, capability) }
-func (m Manifest) Source() string {
-	if m.Bob {
+
+// The archive format determines the source. A manifest cannot claim another
+// plugin namespace by supplying a source field.
+type Source string
+
+const (
+	SourceSotto Source = "sotto"
+	SourceBob   Source = "bob"
+)
+
+func (s Source) Valid() bool { return s == SourceSotto || s == SourceBob }
+
+// Namespace is also displayed in the UI. Its spelling is part of the stable account ID.
+func (s Source) Namespace() string {
+	switch s {
+	case SourceSotto:
+		return "Sotto"
+	case SourceBob:
 		return "Bob"
 	}
-	return "Sotto"
+	return string(s)
 }
 
-func (m Manifest) Prefix() string { return Prefix(m.Source(), m.ID) }
-func Prefix(source, id string) string {
-	sum := sha256.Sum256([]byte(source + "/" + id))
+func (m Manifest) Prefix() string { return Prefix(m.Source, m.ID) }
+func Prefix(source Source, id string) string {
+	// Keep the credential namespace independent of the lowercase JSON spelling.
+	sum := sha256.Sum256([]byte(source.Namespace() + "/" + id))
 	return fmt.Sprintf("plugin-%x-", sum[:16])
 }
 

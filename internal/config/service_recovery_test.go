@@ -13,6 +13,11 @@ func TestIsolateDamagedServices(t *testing.T) {
 	// One bad row used to reset every preference. Neither side of a duplicate
 	// may inherit the credential, even when only one row can be decoded.
 	const raw = `{"schemaVersion":2,"translation":{"targetLanguage":"ja"},"history":{"enabled":false,"retentionDays":7},
+	"plugins":[
+	  {"id":"broken","source":"sotto","digest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","network":["first.example, second.example"]},
+	  {"id":"missing","source":"sotto","digest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","detached":true},
+	  {"id":"kept","source":"sotto","digest":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","network":["https://api.example"]}
+	],
 	"services":[
 	  {"id":"google","provider":"google","enabled":true},
 	  {"id":"openai-work","provider":"openai-compatible","enabled":true,"options":{"baseURL":"https://example.org"}},
@@ -47,6 +52,9 @@ func TestIsolateDamagedServices(t *testing.T) {
 		t.Fatal("lost original rows after reload")
 	}
 	for _, s := range []Settings{cfg, saved} {
+		if len(s.Plugins) != 1 || s.Plugins[0].ID != "kept" || s.Plugins[0].Network != "https://api.example" {
+			t.Fatalf("recovery retained a placeholder or invalid installation: %+v", s.Plugins)
+		}
 		if s.Translation.TargetLanguage != "ja" || s.History != (HistorySettings{RetentionDays: 7}) ||
 			!slices.Equal(s.Services.ActiveIDs(), []string{"google", "dictionary"}) ||
 			s.Services.Find("openai-work") != nil || s.Services.Find("openai-bad") != nil || s.Services.Find("future") == nil ||

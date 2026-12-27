@@ -117,7 +117,7 @@ func TestPluginAccountLifecycle(t *testing.T) {
 	}
 	loaded, err := config.Load(a.cfgPath)
 	must(err)
-	if loaded.Services.Find(s.ID) == nil || loaded.Services.Find(s.ID).Plugin.Data().Values != values || loaded.OCR.Engine != o.ID || len(loaded.PluginGrants) != 1 {
+	if loaded.Services.Find(s.ID) == nil || loaded.Services.Find(s.ID).Plugin.Data().Values != values || loaded.OCR.Engine != o.ID || len(loaded.Plugins) != 1 {
 		t.Fatalf("settings reload failed: %+v", loaded.Services.Find(s.ID))
 	}
 	run := func(only, text string) map[string]string {
@@ -163,7 +163,7 @@ func TestPluginAccountLifecycle(t *testing.T) {
 		restored, err = doc.Decode(password)
 		must(err)
 		must(restored.Validate(config.BackupKeyGroups))
-		if len(restored.Settings.PluginGrants) != 0 || password == "" && len(restored.Credentials) != 0 {
+		if len(restored.Settings.Plugins) != 0 || password == "" && len(restored.Credentials) != 0 {
 			t.Fatal("portable backup includes local trust or secrets")
 		}
 	}
@@ -176,6 +176,17 @@ func TestPluginAccountLifecycle(t *testing.T) {
 	cfg = a.settings()
 	if cfg.Services.Find(s.ID) == nil || !cfg.Services.Find(s.ID).PluginMissing() || cfg.OCR.Engine == o.ID || ring.values[key] != "text-secret" || slices.Contains(cfg.Services.ActiveIDs(), s.ID) {
 		t.Fatal("missing plugin restore")
+	}
+	// A leftover archive must not be authorized by a restored display record.
+	must(pack.Store(filepath.Join(dir, "plugins")))
+	loaded, err = config.Load(a.cfgPath)
+	must(err)
+	loadPlugins(dir, &loaded)
+	account := loaded.Services.Find(s.ID)
+	ocr, ok := loaded.OCR.Find(o.ID)
+	if len(loaded.Plugins) != 0 || plugin.Lookup(prefix) != nil || account == nil || !ok ||
+		account.DisplayName() != pack.Name || ocr.DisplayName() != pack.Name || ocr.Plugin.Data().Version != pack.Version {
+		t.Fatal("restart lost plugin metadata or trusted the restored archive")
 	}
 	wrong := testPlugin(t, code+"\n// changed")
 	plugin.Publish(prefix, wrong, "")
@@ -209,7 +220,7 @@ func TestPluginOCRBackupSelection(t *testing.T) {
 	t.Cleanup(plugin.Close)
 	a, _ := ocrApp(t)
 	p := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{
-		ID: "test.reader", Name: "Reader", Version: "1", Capabilities: []string{"ocr"},
+		Source: plugin.SourceSotto, ID: "test.reader", Name: "Reader", Version: "1", Capabilities: []string{"ocr"},
 	}}
 	p.Permissions.Network = []string{"example.com"}
 	a.cfg.ChangePlugin(p.Prefix(), p, "")
@@ -319,7 +330,7 @@ func TestPluginNetworkKeepsAccounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if loaded.PluginGrants[0].Network != "https://changed.example" || len(loaded.OCR.Services) != 0 || ring.values[key] != "previous" || loaded.Services.Find(s.ID).Plugin != s.Plugin || loaded.Services.Find(s.ID).Supported() {
+	if loaded.Plugins[0].Network != "https://changed.example" || len(loaded.OCR.Services) != 0 || ring.values[key] != "previous" || loaded.Services.Find(s.ID).Plugin != s.Plugin || loaded.Services.Find(s.ID).Supported() {
 		t.Fatal("grant edit relinked a restored account or recreated a service")
 	}
 }
@@ -342,7 +353,7 @@ func TestPluginNetworkConcurrentEdit(t *testing.T) {
 	}
 	cfg, err := config.Load(a.cfgPath)
 	if err != nil || cfg.PluginGrant(p.Prefix()).Network != "https://download.example, https://new.example" {
-		t.Fatal(cfg.PluginGrants, err)
+		t.Fatal(cfg.Plugins, err)
 	}
 }
 
@@ -416,7 +427,7 @@ func TestPluginOCRCredentialChange(t *testing.T) {
 	t.Cleanup(plugin.Close)
 	a, ring := ocrApp(t)
 	p := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{
-		ID: "test.reader", Name: "Reader", Version: "1.0", Capabilities: []string{"ocr"},
+		Source: plugin.SourceSotto, ID: "test.reader", Name: "Reader", Version: "1.0", Capabilities: []string{"ocr"},
 		Settings: map[string]plugin.Field{
 			"token": {Type: "secret", Label: "Token", Required: true},
 			"extra": {Type: "secret", Label: "Extra"},
@@ -549,7 +560,7 @@ export async function ocr(_,ctx){return (await ctx.http.get("` + server.URL + `/
 	plugin.Close()
 	cfg, err := config.Load(a.cfgPath)
 	if err != nil || cfg.PluginGrant(p.Prefix()).Network != server.URL+", https://one.example" {
-		t.Fatal(cfg.PluginGrants, err)
+		t.Fatal(cfg.Plugins, err)
 	}
 	loadPlugins(filepath.Dir(a.cfgPath), &cfg)
 	a.cfg = cfg

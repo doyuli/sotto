@@ -79,7 +79,7 @@ func TestNetworkPromptRemember(t *testing.T) {
 func TestNetworkPromptConcurrent(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		defer Close()
-		p := &Package{Manifest: Manifest{ID: "test"}}
+		p := &Package{Manifest: Manifest{Source: SourceSotto, ID: "test"}}
 		Publish(p.Prefix(), p, "old.example")
 		i := lookup(p.Prefix())
 		var questions int
@@ -141,7 +141,7 @@ func TestNetworkEditor(t *testing.T) {
 			t.Error("invalid destination accepted", bad)
 		}
 	}
-	p := &Package{Manifest: Manifest{Bob: true, Settings: map[string]Field{"url": {Type: "text", Default: "http://localhost:1188/translate"}, "prompt": {Type: "text", Default: "https://other.example"}}}}
+	p := &Package{Manifest: Manifest{Source: SourceBob, Settings: map[string]Field{"url": {Type: "text", Default: "http://localhost:1188/translate"}, "prompt": {Type: "text", Default: "https://other.example"}}}}
 	multi := p.EditedEndpoints("", Encode(map[string]string{"url": "http://localhost:1188/a, http://127.0.0.1:1189/b"}))
 	if !slices.Equal(multi, []string{"http://localhost:1188", "http://127.0.0.1:1189"}) {
 		t.Fatal(multi)

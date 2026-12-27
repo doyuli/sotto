@@ -58,7 +58,7 @@ func (h *host) start(rt *moejs.Runtime, p *Package, capability string, input, se
 			return moejs.Undefined(), err
 		}),
 	}
-	if p.Bob {
+	if p.Source == SourceBob {
 		fn, err = p.bobProgram.Load(rt, resolve)
 		if err != nil {
 			return moejs.Undefined(), err
@@ -76,13 +76,13 @@ func (h *host) start(rt *moejs.Runtime, p *Package, capability string, input, se
 	}
 	ctx := map[string]any{
 		"settings": settings,
-		"http":     h.httpAPI(rt, p.Bob),
-		"emit":     h.publisher(emit, capability == "translate", p.Bob),
+		"http":     h.httpAPI(rt, p.Source),
+		"emit":     h.publisher(emit, capability == "translate", p.Source == SourceBob),
 		"log": moejs.NativeFunc(func(*moejs.Realm, moejs.Value, []moejs.Value) (moejs.Value, error) {
 			return moejs.Undefined(), nil
 		}),
 	}
-	if p.Bob && capability == "ocr" {
+	if p.Source == SourceBob && capability == "ocr" {
 		ctx["ocrTimeout"] = moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 			if v := moejs.Arg(args, 0); v.IsNumber() {
 				h.timeout.extendOCR(v.AsNumber())
