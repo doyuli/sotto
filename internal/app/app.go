@@ -308,16 +308,6 @@ func (a *application) applySettings(s config.Settings) {
 	a.cfg = s
 	a.mu.Unlock()
 
-	// Only publish committed grants. An install or code change is handled
-	// separately after its archive and account transaction has completed.
-	for _, g := range s.Plugins {
-		prefix := g.Prefix()
-		if prev := old.PluginGrant(prefix); prev.Digest == g.Digest && prev.Network != g.Network {
-			if p := plugin.Lookup(prefix); p != nil && p.Digest == g.Digest {
-				plugin.Publish(prefix, p, g.Network)
-			}
-		}
-	}
 	for _, item := range old.Services {
 		if item.Provider == plugin.Provider {
 			next := s.Services.Find(item.ID)

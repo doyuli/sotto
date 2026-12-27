@@ -101,10 +101,6 @@ func (s ConfigSvc) SaveService(name string, changes settings.ServiceChanges) (se
 		}
 		if changes.PluginValues != nil {
 			item.Plugin = item.Plugin.WithValues(*changes.PluginValues)
-			origins := p.EditedEndpoints(before.Plugin.Data().Values, *changes.PluginValues)
-			if err := addPluginOrigins(&next, p, origins...); err != nil {
-				return settings.ServiceSaveResult{}, err
-			}
 		}
 		if changes.Create || changes.PluginValues != nil {
 			if err := p.Validate(item.Plugin.Data().Values); err != nil {

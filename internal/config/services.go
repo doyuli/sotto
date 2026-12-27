@@ -172,14 +172,43 @@ func (s Service) CustomHost() string {
 	return strings.ToLower(u.Host)
 }
 
+// AccountStatus is derived from the local catalog and an account's own
+// credentials. A missing package cannot tell us which fields are required.
+type AccountStatus uint8
+
+const (
+	AccountIncomplete AccountStatus = iota
+	AccountComplete
+	AccountPluginMissing
+)
+
+func (s Service) AccountStatus(get func(string) string) AccountStatus {
+	if !s.Supported() {
+		if s.Provider == plugin.Provider {
+			return AccountPluginMissing
+		}
+		return AccountIncomplete
+	}
+	if s.ValidateEndpoint() != nil {
+		return AccountIncomplete
+	}
+	return credentialStatus(s.ID, translationDefinition(s.ID).Credentials, get)
+}
+
+func credentialStatus(id string, fields CredentialFields, get func(string) string) AccountStatus {
+	value := func(field string) string {
+		if get == nil {
+			return ""
+		}
+		return get(service.CredentialName(id, field))
+	}
+	if fields.Complete(value) {
+		return AccountComplete
+	}
+	return AccountIncomplete
+}
+
 // Complete checks the connection independently of activation and prompt mode.
 func (s Service) Complete(get func(string) string) bool {
-	if !s.Supported() || s.ValidateEndpoint() != nil {
-		return false
-	}
-	fields := translationDefinition(s.ID).Credentials
-	if get == nil {
-		return fields.Complete(nil)
-	}
-	return fields.Complete(func(field string) string { return get(s.CredentialName(field)) })
+	return s.AccountStatus(get) == AccountComplete
 }

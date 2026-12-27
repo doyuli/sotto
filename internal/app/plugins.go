@@ -43,8 +43,12 @@ func loadPlugins(dir string, cfg *config.Settings) {
 func (a *application) savePluginNetwork(p *plugin.Package, edit plugin.NetworkEdit) error {
 	a.configWriteMu.Lock()
 	defer a.configWriteMu.Unlock()
+	return a.savePluginNetworkLocked(p, edit)
+}
+
+func (a *application) savePluginNetworkLocked(p *plugin.Package, edit plugin.NetworkEdit) error {
 	prefix := p.Prefix()
-	next := a.settings().Clone()
+	next := a.settings()
 	for i, g := range next.Plugins {
 		if g.Prefix() != prefix || g.Digest != p.Digest || plugin.Lookup(prefix) != p {
 			continue
@@ -56,8 +60,16 @@ func (a *application) savePluginNetwork(p *plugin.Package, edit plugin.NetworkEd
 		if network == g.Network {
 			return nil
 		}
+		next.Plugins = slices.Clone(next.Plugins)
 		next.Plugins[i].Network = network
-		return a.saveSettings(next)
+		// Publish only this installation, after persistence succeeds. Ordinary
+		// preference saves and portable restores never change local grants.
+		if err := a.persistSettings(next); err != nil {
+			return err
+		}
+		plugin.Publish(prefix, p, network)
+		a.applySettings(next)
+		return nil
 	}
 	return usermessage.New("插件已更改，请重新打开详情")
 }
@@ -81,11 +93,19 @@ func (a *application) changePlugin(prefix string, p *plugin.Package, edit plugin
 		if err != nil {
 			return err
 		}
-		if err = p.Store(dir); err != nil {
-			return usermessage.Explain(err, "无法保存插件文件")
+		if plugin.AddsWildcard(old.Network, strings.Split(network, ", ")) {
+			return usermessage.New("如需新增通配符，请在安装或更新后前往「详情与权限」设置")
 		}
 	}
 	removed := next.ChangePlugin(prefix, p, network)
+	if p != nil {
+		if err := a.checkLinkedPluginCredentials(&next, p); err != nil {
+			return err
+		}
+		if err := p.Store(dir); err != nil {
+			return usermessage.Explain(err, "无法保存插件文件")
+		}
+	}
 	if err := a.commitService(next, true, removed); err != nil {
 		if p != nil && old.Digest != p.Digest {
 			_ = (plugin.Grant{Metadata: p.Metadata()}).Remove(dir)
@@ -101,27 +121,48 @@ func (a *application) changePlugin(prefix string, p *plugin.Package, edit plugin
 	return nil
 }
 
-// Merge all of an edit's endpoints in one transaction with its settings.
-func addPluginOrigins(cfg *config.Settings, p *plugin.Package, origins ...string) error {
-	if len(origins) == 0 {
+// The catalog still holds the old package until the transaction commits.
+// Check active accounts against the incoming manifest, including new requirements.
+func (a *application) checkLinkedPluginCredentials(cfg *config.Settings, p *plugin.Package) error {
+	fields := config.PluginCredentials(p)
+	if fields.Complete(nil) {
 		return nil
 	}
+	complete := func(id string) (bool, error) {
+		bound := fields.Bind(id)
+		var names []string
+		for _, field := range bound {
+			if !field.Optional {
+				names = append(names, field.Name)
+			}
+		}
+		stored := a.keys.Snapshot(names)
+		if err := stored.Err(); err != nil {
+			return false, usermessage.Explain(err, "无法读取系统凭证，请检查系统凭证存储后重试")
+		}
+		return bound.Complete(stored.Get), nil
+	}
 	prefix := p.Prefix()
-	for i, g := range cfg.Plugins {
-		if g.Prefix() == prefix && g.Digest == p.Digest {
-			updated, err := g.WithOrigins(origins...)
+	for i := range cfg.Services {
+		s := &cfg.Services[i]
+		if s.Enabled && s.Plugin.Prefix() == prefix {
+			ok, err := complete(s.ID)
 			if err != nil {
 				return err
 			}
-			// The caller may share the original slice with the live settings.
-			if updated != g {
-				cfg.Plugins = slices.Clone(cfg.Plugins)
-				cfg.Plugins[i] = updated
-			}
-			return nil
+			s.Enabled = ok
 		}
 	}
-	return usermessage.New("插件已更改，请重新打开详情")
+	if s, selected := cfg.OCR.Find(cfg.OCR.Engine); selected && s.Plugin.Prefix() == prefix {
+		ok, err := complete(s.ID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			cfg.OCR.Engine = config.Default().OCR.Engine
+		}
+	}
+	return nil
 }
 
 func (a *application) askPluginNetwork(ctx context.Context, p *plugin.Package, origin string) (bool, error) {
@@ -153,11 +194,8 @@ func (a *application) rememberPluginOrigin(ctx context.Context, p *plugin.Packag
 	if ctx.Err() != nil || plugin.Lookup(p.Prefix()) != p {
 		return false, context.Canceled
 	}
-	next := a.settings()
-	if err := addPluginOrigins(&next, p, origin); err != nil {
-		return false, err
-	}
-	if err := a.saveSettings(next); err != nil {
+	// An empty original list makes this an addition to the latest grant.
+	if err := a.savePluginNetworkLocked(p, plugin.NetworkEdit{Value: origin}); err != nil {
 		return false, usermessage.Explain(err, "无法保存插件联网权限")
 	}
 	return true, nil

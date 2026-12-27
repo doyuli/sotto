@@ -17,22 +17,19 @@ type serviceMerge struct {
 	writes          map[string]string
 	conflicts       []string
 	pending         []string
+	missingPlugin   int
 	added, replaced int
-}
-
-func backupNames(s config.Service) []string {
-	if s.Provider == "plugin" {
-		return s.PluginKeys()
-	}
-	return keys.ForServices(s.ID)
 }
 
 func (m *serviceMerge) get(name string) string { return m.incoming[name] }
 
-func (m *serviceMerge) take(id string, names []string, exists, same, localComplete, incomingComplete bool) bool {
+func (m *serviceMerge) take(id string, names []string, exists, same bool, local, incoming config.AccountStatus) bool {
 	for _, k := range names {
 		same = same && m.local.Get(k) == m.get(k)
 	}
+	// Only a complete account wins automatically. A missing plugin can
+	// still have saved credentials worth keeping over an incomplete draft.
+	localComplete, incomingComplete := local == config.AccountComplete, incoming == config.AccountComplete
 	switch {
 	case !exists:
 		m.added++
@@ -65,7 +62,7 @@ func (m *serviceMerge) translations(local, incoming config.Settings) config.Serv
 	result := make(config.ServiceSettings, 0, len(incoming.Services))
 	for _, s := range incoming.Services {
 		old := local.Services.Find(s.ID)
-		names := backupNames(s)
+		names := keys.ForTranslation(s)
 		if old != nil && old.Plugin.Data().Secrets != s.Plugin.Data().Secrets {
 			names = append(names, old.PluginKeys()...)
 		}
@@ -80,28 +77,31 @@ func (m *serviceMerge) translations(local, incoming config.Settings) config.Serv
 			result = append(result, s)
 			continue
 		}
-		complete := s.Complete(m.get)
-		if !complete && s.Supported() {
+		status := s.AccountStatus(m.get)
+		if status == config.AccountIncomplete && s.Supported() {
 			s.Enabled = false
 			s.HasAccount = true
 		} else if hasIncoming && s.Unconfigured() {
 			s.HasAccount = true
 		}
 		exists := old != nil && (!account || !old.Unconfigured() || slices.ContainsFunc(names, func(k string) bool { return m.local.Get(k) != "" }))
-		localComplete := exists && old.Complete(m.local.Get)
+		var localStatus config.AccountStatus
 		same := false
 		if exists {
+			localStatus = old.AccountStatus(m.local.Get)
 			before := *old
 			// Only an activation change on an otherwise identical account is automatic.
 			before.Enabled = s.Enabled
 			before.HasAccount = s.HasAccount
 			same = before == s
 		}
-		if !m.take(s.ID, names, exists, same, localComplete, complete) {
+		if !m.take(s.ID, names, exists, same, localStatus, status) {
 			s = *old
-			complete = localComplete
+			status = localStatus
 		}
-		if !complete && s.Supported() {
+		if status == config.AccountPluginMissing {
+			m.missingPlugin++
+		} else if status == config.AccountIncomplete && s.Supported() {
 			m.pending = append(m.pending, s.DisplayName())
 		}
 		result = append(result, s)
@@ -118,20 +118,25 @@ func (m *serviceMerge) ocr(local, incoming config.OCRSettings, selected bool) co
 	result := config.OCRSettings{Engine: incoming.Engine}
 	for _, s := range incoming.Services {
 		old, exists := local.Find(s.ID)
-		complete := s.Complete(m.get)
-		localComplete := exists && old.Complete(m.local.Get)
+		status := s.AccountStatus(m.get)
+		var localStatus config.AccountStatus
+		if exists {
+			localStatus = old.AccountStatus(m.local.Get)
+		}
 		names := keys.ForOCR(s)
 		if exists && old.Plugin.Data().Secrets != s.Plugin.Data().Secrets {
 			names = append(names, old.PluginKeys()...)
 		}
-		if !m.take(s.ID, names, exists, old == s, localComplete, complete) {
+		if !m.take(s.ID, names, exists, old == s, localStatus, status) {
 			if result.Engine == s.ID && !old.SameEndpoint(s) {
 				result.Engine = local.Engine
 			}
 			s = old
-			complete = localComplete
+			status = localStatus
 		}
-		if !complete && s.Supported() {
+		if status == config.AccountPluginMissing {
+			m.missingPlugin++
+		} else if status == config.AccountIncomplete && s.Supported() {
 			m.pending = append(m.pending, "文字识别 · "+s.DisplayName())
 		}
 		result.Services = append(result.Services, s)
@@ -159,7 +164,7 @@ func (m *serviceMerge) ocr(local, incoming config.OCRSettings, selected bool) co
 // Manual exports can omit the affected section and retry.
 func backupReadError(cfg config.Settings, stored keys.Snapshot, err error) error {
 	for _, s := range cfg.Services {
-		if names := backupNames(s); len(names) > 0 && stored.Err(names...) != nil {
+		if names := keys.ForTranslation(s); len(names) > 0 && stored.Err(names...) != nil {
 			return usermessage.Explain(err, fmt.Sprintf("无法读取「%s」的凭证，请稍后重试，或取消勾选翻译服务", s.DisplayName()))
 		}
 	}
@@ -176,7 +181,7 @@ func countIncompleteAccounts(cfg config.Settings, scope config.BackupScope, valu
 	missing := 0
 	if scope.Has(config.BackupServices) {
 		for _, s := range cfg.Services {
-			group := backupNames(s)
+			group := keys.ForTranslation(s)
 			if s.Unconfigured() && !slices.ContainsFunc(group, func(k string) bool { return values[k] != "" }) {
 				continue
 			}

@@ -6,8 +6,50 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+
+	"sotto/internal/plugin"
 )
+
+// Settings looked up the first installation while the runtime loaded the last.
+// Keep the accounts for relinking, but never pick a grant based on file order.
+func TestDuplicatePluginRecovery(t *testing.T) {
+	p := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{
+		ID: "shared", Source: plugin.SourceSotto, Capabilities: []string{"translate", "ocr"},
+	}}
+	cfg := Default()
+	cfg.ChangePlugin(p.Prefix(), p, "api.example")
+	txt, ocr := cfg.Services[len(cfg.Services)-1], cfg.OCR.Services[0]
+	bob := plugin.Grant{Metadata: p.Metadata()}
+	bob.Source = plugin.SourceBob
+	duplicate := cfg.Plugins[0]
+	duplicate.Network = "*"
+	cfg.Plugins = append(cfg.Plugins, bob, duplicate)
+	if _, err := json.Marshal(cfg); err == nil {
+		t.Fatal("saved duplicate plugin grants")
+	}
+	raw, err := json.Marshal(settingsDocument(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, data := range [][]byte{raw, bytes.Replace(raw, []byte(`["*"]`), []byte(`["bad url"]`), 1)} {
+		path := filepath.Join(t.TempDir(), "settings.json")
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		loaded, reset, err := LoadWithStatus(path)
+		if err != nil || reset || !slices.Equal(loaded.Plugins, []plugin.Grant{bob}) {
+			t.Fatalf("unexpected recovered grants: %+v, %v", loaded.Plugins, err)
+		}
+		if s, ok := loaded.OCR.Find(ocr.ID); !ok || s != ocr || loaded.Services.Find(txt.ID) == nil {
+			t.Fatal("discarded service accounts with ambiguous installation")
+		}
+		if original, err := os.ReadFile(path + ".bak"); err != nil || !bytes.Equal(original, data) {
+			t.Fatal("lost original settings")
+		}
+	}
+}
 
 func TestIsolateDamagedServices(t *testing.T) {
 	// One bad row used to reset every preference. Neither side of a duplicate

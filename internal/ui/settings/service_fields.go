@@ -41,10 +41,12 @@ func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc stri
 	}
 	if pack := plugin.Lookup(svc); pack != nil {
 		var values plugin.Values
-		if opts != nil {
+		if draft.pluginValues != nil {
+			values = *draft.pluginValues
+		} else if opts != nil {
 			values = opts.Plugin.Data().Values
 		}
-		v.renderPluginFields(c.Key("plugin"), p, pack, values, draft.pluginValues, locked, func(next plugin.Values) {
+		v.renderPluginFields(c.Key("plugin"), p, pack, values, locked, func(next plugin.Values) {
 			v.mu.Lock()
 			defer v.mu.Unlock()
 			if !v.canEditServiceLocked(svc) {

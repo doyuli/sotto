@@ -166,6 +166,8 @@ For built-in translation services with account settings, handle untouched templa
 | Complete | Complete, different | Ask |
 | Incomplete | Incomplete, different | Ask |
 
+If the installed package does not match the saved fingerprint or lacks the required capability, restore reports the account as missing its plugin. This also applies when the package is absent. Treat these accounts as incomplete for the merge table above. Keep the translator's enabled preference but skip execution, and fall back to local OCR. Relinking checks active accounts against the incoming package's configuration and required credentials before publishing it.
+
 An imported incomplete translator stays disabled. Supported incomplete accounts remain editable. Even a model change or an optional credential difference can trigger a conflict when both sides have equal completeness.
 
 The [conflict dialog](../internal/app/backup.go) lists names and applies one choice to all conflicts. **保留本机** keeps those local accounts, **覆盖服务** takes those backup accounts, and **取消恢复** cancels the entire restore. Automatic decisions stand for either of the first two choices. If local settings or credentials change while the dialog is open, restart the restore.

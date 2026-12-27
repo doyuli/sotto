@@ -13,6 +13,33 @@ import (
 
 const maxOrigins = 32
 
+// AllOrigins is a local grant, never a manifest suggestion or a request URL.
+const AllOrigins = "*"
+
+func AllowsOrigin(origins []string, origin string) bool {
+	host, https := strings.CutPrefix(origin, "https://")
+	for _, rule := range origins {
+		if rule == AllOrigins || rule == origin {
+			return true
+		}
+		// Canonical origins include non-default ports. Match the leading dot
+		// too, so neither the apex nor a sibling like badexample.com matches.
+		suffix, wildcard := strings.CutPrefix(rule, "https://*.")
+		if wildcard && https && len(host) > len(suffix)+1 && strings.HasSuffix(host, "."+suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// An update may retain or remove manual wildcards, but never introduce one.
+func AddsWildcard(previous string, origins []string) bool {
+	before := strings.Split(previous, ", ")
+	return slices.ContainsFunc(origins, func(rule string) bool {
+		return strings.Contains(rule, "*") && !slices.Contains(before, rule)
+	})
+}
+
 // A permissions dialog can stay open while a running plugin receives a
 // permanent grant. Apply only the changes made against the displayed list.
 type NetworkEdit struct {
@@ -47,17 +74,6 @@ func (e NetworkEdit) Merge(current string) (string, error) {
 	return formatOrigins(allowed)
 }
 
-// WithOrigins adds the already validated origins of an explicit service edit
-// or an approved request, without parsing the stored list once per address.
-func (g Grant) WithOrigins(origins ...string) (Grant, error) {
-	allowed, err := Origins(g.Network)
-	if err != nil {
-		return g, err
-	}
-	g.Network, err = formatOrigins(append(allowed, origins...))
-	return g, err
-}
-
 func formatOrigins(origins []string) (string, error) {
 	slices.Sort(origins)
 	origins = slices.Compact(origins)
@@ -90,6 +106,9 @@ func singleOrigin(raw string) (string, error) {
 func NetworkInput(raw string) ([]string, error) {
 	origins, err := parseOrigins(raw, true)
 	if err == denied {
+		if strings.Contains(raw, AllOrigins) {
+			return nil, usermessage.New("通配符格式无效，请使用 *.example.com 匹配子域名，或用 * 允许所有地址")
+		}
 		return nil, usermessage.New("请输入 HTTPS 域名，或带协议和端口的本机、内网 IP 地址")
 	}
 	return origins, err
@@ -106,21 +125,15 @@ func parseOrigins(raw string, endpoints bool) ([]string, error) {
 				if afterPath {
 					break
 				}
-				item = "https://" + item
+				if item != AllOrigins {
+					item = "https://" + item
+				}
 			}
-			u, err := url.Parse(item)
-			if err != nil {
-				return nil, denied
-			}
-			afterPath = u.Path != "" && u.Path != "/"
-			hasSuffix := u.ForceQuery || u.RawQuery != "" || strings.Contains(item, "#")
-			if !endpoints && (afterPath || hasSuffix) {
-				return nil, denied
-			}
-			origin, err := originOf(u)
+			origin, path, hasSuffix, err := parseRule(item, endpoints)
 			if err != nil {
 				return nil, err
 			}
+			afterPath = path
 			if !slices.Contains(out, origin) {
 				out = append(out, origin)
 				if len(out) > maxOrigins {
@@ -134,6 +147,42 @@ func parseOrigins(raw string, endpoints bool) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// Wildcards are permission syntax only. The transport still validates every
+// request as a concrete URL using originOf.
+func parseRule(item string, endpoints bool) (origin string, path, suffix bool, err error) {
+	if item == AllOrigins {
+		return AllOrigins, false, false, nil
+	}
+	u, err := url.Parse(item)
+	if err != nil {
+		return "", false, false, denied
+	}
+	path = u.Path != "" && u.Path != "/"
+	suffix = u.ForceQuery || u.RawQuery != "" || strings.Contains(item, "#")
+	if !endpoints && (path || suffix) {
+		return "", false, false, denied
+	}
+	var wildcard bool
+	u.Host, wildcard = strings.CutPrefix(u.Host, "*.")
+	if wildcard {
+		domain := u.Hostname()
+		// Numeric suffixes such as *.0.0.1 would also match IP literals.
+		if u.Scheme != "https" || !strings.Contains(domain, ".") || strings.Trim(domain, "0123456789.") == "" {
+			return "", false, false, denied
+		}
+		for label := range strings.SplitSeq(domain, ".") {
+			if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+				return "", false, false, denied
+			}
+		}
+	}
+	origin, err = originOf(u)
+	if wildcard && err == nil {
+		origin = "https://*." + strings.TrimPrefix(origin, "https://")
+	}
+	return origin, path, suffix, err
 }
 
 func originOf(u *url.URL) (string, error) {
@@ -172,7 +221,7 @@ func originOf(u *url.URL) (string, error) {
 }
 
 // Dial the checked address directly. A public hostname must never resolve
-// back to a LAN service. Private destinations require an explicit IP grant.
+// back to a LAN service, even with a wildcard grant.
 func dial(ctx context.Context, network, addr string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -199,67 +248,4 @@ func dial(ctx context.Context, network, addr string) (net.Conn, error) {
 		}
 	}
 	return nil, failed
-}
-
-var endpointKey = strings.NewReplacer("_", "", "-", "")
-
-// Only explicit address fields participate. A prompt, model or arbitrary
-// text containing a URL cannot silently extend network access.
-func (p *Package) Endpoints(key, value string) []string {
-	if p.Settings[key].Type != "text" {
-		return nil
-	}
-	switch strings.ToLower(endpointKey.Replace(key)) {
-	case "url", "apiurl", "baseurl", "apibaseurl", "endpoint", "apiendpoint":
-	default:
-		return nil
-	}
-	// DeepLX accepts a comma-separated list. Never infer a host from a
-	// fragment of an address or a signed query.
-	var out []string
-	for item := range strings.SplitSeq(value, ",") {
-		u, err := url.Parse(strings.TrimSpace(item))
-		if err != nil {
-			break
-		}
-		origin, err := originOf(u)
-		if err != nil {
-			break
-		}
-		if !slices.Contains(out, origin) {
-			out = append(out, origin)
-		}
-		if len(out) > maxOrigins || u.ForceQuery || u.RawQuery != "" || strings.Contains(item, "#") {
-			break
-		}
-	}
-	return out
-}
-
-func (p *Package) EditedEndpoints(before, after Values) []string {
-	if before == after {
-		return nil
-	}
-	prev, next := before.Map(), after.Map()
-	var out []string
-	for _, key := range p.Fields() {
-		field := p.Settings[key]
-		value := field.Value(next, key)
-		if value == field.Value(prev, key) {
-			continue
-		}
-		out = append(out, p.Endpoints(key, value)...)
-	}
-	return out
-}
-
-func (p *Package) SuggestedNetwork() string {
-	origins := slices.Clone(p.Permissions.Network)
-	if p.Source == SourceBob {
-		for _, k := range p.Fields() {
-			v, _ := p.Settings[k].Default.(string)
-			origins = append(origins, p.Endpoints(k, v)...)
-		}
-	}
-	return strings.Join(origins, ", ")
 }

@@ -349,6 +349,9 @@ func (a *application) commitSettingsBackup(ctx context.Context, data config.Back
 	if merge.replaced > 0 {
 		msg += fmt.Sprintf("，覆盖 %d 个服务", merge.replaced)
 	}
+	if merge.missingPlugin > 0 {
+		msg += fmt.Sprintf("，%d 个服务需要重新导入插件", merge.missingPlugin)
+	}
 	if len(merge.pending) > 0 {
 		msg += "，待配置：" + strings.Join(merge.pending, "、")
 	}

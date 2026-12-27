@@ -136,39 +136,129 @@ func TestNetworkEditor(t *testing.T) {
 	if err != nil || !slices.Equal(got, []string{"https://api.example", "http://[::1]:1188", "http://localhost"}) {
 		t.Fatal(got, err)
 	}
-	for _, bad := range []string{"http://public.example/v1", "https://name:password@example.com", "https://*.example", "http://localhost:65536"} {
+	for _, bad := range []string{
+		"http://public.example/v1", "https://name:password@example.com", "http://localhost:65536",
+		"*.example", "*.127.0.0.1", "*.0.0.1", "*..example.com", "*.example..com", "*.*.example.com",
+		"api.*.example.com", "http://*.example.com", "*.example.com:65536",
+	} {
 		if _, err := NetworkInput(bad); err == nil {
 			t.Error("invalid destination accepted", bad)
 		}
 	}
-	p := &Package{Manifest: Manifest{Source: SourceBob, Settings: map[string]Field{"url": {Type: "text", Default: "http://localhost:1188/translate"}, "prompt": {Type: "text", Default: "https://other.example"}}}}
-	multi := p.EditedEndpoints("", Encode(map[string]string{"url": "http://localhost:1188/a, http://127.0.0.1:1189/b"}))
-	if !slices.Equal(multi, []string{"http://localhost:1188", "http://127.0.0.1:1189"}) {
-		t.Fatal(multi)
+}
+
+// A manual wildcard covers all valid origins without changing the transport
+// rules. Expanding the grant keeps active jobs, narrowing it retires them.
+func TestNetworkWildcard(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "ok") }))
+	defer server.Close()
+	b := native(t, `export async function translate({url},ctx){return (await ctx.http.get(url)).text}`, "other.example")
+	p := b.Package("translate")
+	var questions atomic.Int32
+	SetNetworkPrompt(func(_ context.Context, _ *Package, origin string) (bool, error) {
+		if origin != server.URL {
+			t.Error("unexpected origin", origin)
+		}
+		questions.Add(1)
+		return false, nil
+	})
+	run := func(url string) (Result, error) {
+		return b.Run(t.Context(), "translate", map[string]any{"url": url}, nil, nil)
 	}
-	if got := p.SuggestedNetwork(); got != "http://localhost:1188" {
-		t.Fatal(got)
+	if _, err := run(server.URL); err == nil || questions.Load() != 1 {
+		t.Fatal("unknown origin was not denied")
+	}
+	ctx, stop := Watch(t.Context(), p.Prefix()+"active")
+	defer stop()
+	Publish(p.Prefix(), p, "other.example, *")
+	if r, err := run(server.URL); err != nil || r.Text != "ok" || questions.Load() != 1 || ctx.Err() != nil {
+		t.Fatal("wildcard did not override a prior denial without interrupting work", r, err)
+	}
+	if _, err := run("http://public.example"); err == nil || questions.Load() != 1 {
+		t.Fatal("wildcard bypassed URL checks")
+	}
+	Publish(p.Prefix(), p, "other.example")
+	if _, err := run(server.URL); err == nil || questions.Load() != 2 || ctx.Err() != context.Canceled {
+		t.Fatal("revocation did not stop work and restore prompts", err, questions.Load(), ctx.Err())
 	}
 }
 
-// An OCR probe before save can use an edited address only for that test.
-func TestDraftEndpointPermission(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "ok") }))
-	defer server.Close()
-	b := install(t, map[string]string{
-		"manifest.json": `{"id":"ocr","name":"OCR","version":"1","apiVersion":1,"capabilities":["ocr"],"settings":{"endpoint":{"type":"text","label":"URL"}}}`,
-		"index.js":      `export async function ocr(_,ctx){return (await ctx.http.get(ctx.settings.endpoint)).text}`,
-	}, "")
-	p := b.Package("ocr")
-	v := Encode(map[string]string{"endpoint": server.URL + "/ocr"})
-	b = b.WithValues(v)
-	ctx := p.WithDraftEndpoints(t.Context(), "", v)
-	if r, err := b.Run(ctx, "ocr", nil, nil, nil); err != nil || r.Text != "ok" {
-		t.Fatal(r, err)
+// A broad grant must not discard specific rules that still apply after
+// revocation. A stale edit must not restore a removed wildcard.
+func TestWildcardEdit(t *testing.T) {
+	for _, tc := range []struct{ original, edit, current, want string }{
+		{"", " * ", "", "*"},
+		{"", "*", "https://other.example", "*, https://other.example"},
+		{"", "https://other.example", "*", "*, https://other.example"},
+		{"*", "*", "https://other.example", "https://other.example"},
+		{"*", "https://other.example", "*", "https://other.example"},
+		{"*", "", "*", ""},
+	} {
+		got, err := (NetworkEdit{Original: tc.original, Value: tc.edit}).Merge(tc.current)
+		if err != nil || got != tc.want {
+			t.Errorf("%+v: got %q, %v", tc, got, err)
+		}
 	}
-	if _, err := b.Run(t.Context(), "ocr", nil, nil, nil); err == nil || p.NetworkAllowed() {
-		t.Fatal("test saved a grant")
+}
+
+// The dot, scheme and port are part of the boundary. Subdomains can
+// be nested, but a wildcard must not authorize the parent or a lookalike.
+func TestSubdomainPermissions(t *testing.T) {
+	rules, err := NetworkInput("api.other.example,*.EXAMPLE.com:443，https://*.images.test:8443")
+	if err != nil || !slices.Equal(rules, []string{"https://api.other.example", "https://*.example.com", "https://*.images.test:8443"}) {
+		t.Fatal(rules, err)
 	}
+	for origin, want := range map[string]bool{
+		"https://api.other.example":  true,
+		"https://example.com":        false,
+		"https://a.example.com":      true,
+		"https://a.b.example.com":    true,
+		"https://badexample.com":     false,
+		"https://example.com.other":  false,
+		"https://a.example.com:8443": false,
+		"http://a.example.com":       false,
+		"https://a.images.test:8443": true,
+		"https://a.images.test":      false,
+		"https://images.test:8443":   false,
+	} {
+		if AllowsOrigin(rules, origin) != want {
+			t.Errorf("permission for %q should be %v", origin, want)
+		}
+	}
+	// A wildcard in a pasted URL's path or query must not become a grant.
+	for _, value := range []string{"https://api.example/v1,*", "https://api.example/?next=*,*.example.com"} {
+		if got, err := NetworkInput(value); err != nil || !slices.Equal(got, []string{"https://api.example"}) {
+			t.Fatal(got, err)
+		}
+	}
+}
+
+func TestSubdomainRevocation(t *testing.T) {
+	defer Close()
+	p := &Package{Manifest: Manifest{Source: SourceSotto, ID: "subdomains"}}
+	Publish(p.Prefix(), p, "api.example.com")
+	ctx, stop := Watch(t.Context(), p.Prefix()+"active")
+	defer stop()
+	Publish(p.Prefix(), p, "*.example.com")
+	if ctx.Err() != nil {
+		t.Fatal("expanding to subdomains interrupted work")
+	}
+	check := func(origin string, allowed bool) {
+		t.Helper()
+		h := host{ctx: t.Context(), installation: lookup(p.Prefix())}
+		if err := h.authorize(origin); (err == nil) != allowed {
+			t.Fatalf("access to %s: %v", origin, err)
+		}
+	}
+	check("https://cdn.example.com", true)
+	check("https://example.com", false)
+	Publish(p.Prefix(), p, "*.assets.example.com, api.example.com")
+	if ctx.Err() != context.Canceled {
+		t.Fatal("narrowing a wildcard did not retire previous jobs")
+	}
+	check("https://cdn.example.com", false)
+	check("https://cdn.assets.example.com", true)
+	check("https://api.example.com", true)
 }
 
 // Retrying a blocked origin used to fail without offering a second decision.

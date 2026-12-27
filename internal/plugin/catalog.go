@@ -41,10 +41,12 @@ func Publish(prefix string, p *Package, network string) {
 		// Expanding a grant must not cancel the request that asked for it.
 		if old.pkg == p {
 			// An unrelated permission edit must not revive denied prompts.
-			for _, o := range origins {
-				delete(old.blocked, o)
+			for o := range old.blocked {
+				if AllowsOrigin(origins, o) {
+					delete(old.blocked, o)
+				}
 			}
-			if !slices.ContainsFunc(old.origins, func(o string) bool { return !slices.Contains(origins, o) }) {
+			if !slices.ContainsFunc(old.origins, func(o string) bool { return !AllowsOrigin(origins, o) }) {
 				old.origins = origins
 				return
 			}

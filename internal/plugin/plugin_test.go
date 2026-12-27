@@ -88,6 +88,11 @@ func TestArchiveAndModuleBoundary(t *testing.T) {
 		}
 	}
 	reject([]byte("broken"))
+	// Only users can opt into unrestricted destinations.
+	for _, pattern := range []string{"*", "*.example.com", "https://*.example.com:8443"} {
+		m := strings.Replace(manifest, "{", fmt.Sprintf(`{"permissions":{"network":[%q]},`, pattern), 1)
+		reject(archive(t, map[string]string{"manifest.json": m, "index.js": `export function translate(){}`}))
+	}
 	for _, bad := range []string{"../x", "x/../index.js", "/abs", "C:/x", "a\\b", "NUL.js", "link.js", "INDEX.JS", "bad./a.js"} {
 		reject(archive(t, map[string]string{"manifest.json": manifest, "index.js": `export function translate(){}`, bad: "x"}))
 	}
@@ -405,7 +410,7 @@ func TestOptionalHooks(t *testing.T) {
 }
 
 func TestOriginRules(t *testing.T) {
-	for _, url := range []string{"http://example.com", "https://user:pass@example.com", "*.example.com", "https://169.254.169.254", "https://example.com/path", "file:///tmp/path"} {
+	for _, url := range []string{"http://example.com", "https://user:pass@example.com", "*example.com", "https://169.254.169.254", "https://example.com/path", "file:///tmp/path"} {
 		if _, err := Origins(url); err == nil {
 			t.Fatal("allowed", url)
 		}
@@ -562,6 +567,7 @@ func TestPluginArrayBoundaries(t *testing.T) {
 	for _, network := range []string{
 		`"api.example"`,
 		`["api.example, cdn.example"]`,
+		`["api.example, *"]`,
 		`["https://api.example/path?token=private"]`,
 	} {
 		raw := fmt.Sprintf(`{"source":"bob","id":"test","digest":%q,"network":%s}`, strings.Repeat("a", 64), network)

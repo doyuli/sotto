@@ -117,7 +117,7 @@ func (s OCRService) Definition() OCRDefinition {
 func (s OCRService) definition() OCRDefinition {
 	if s.Provider == plugin.Provider {
 		if p := s.Plugin.Package("ocr"); p != nil {
-			return OCRDefinition{Provider: plugin.Provider, Name: p.Name, Summary: "插件 · " + p.Name + " " + p.Version, InstancePrefix: p.Prefix(), Credentials: pluginCredentials(p), ImageLimit: 12 << 20}
+			return OCRDefinition{Provider: plugin.Provider, Name: p.Name, Summary: "插件 · " + p.Name + " " + p.Version, InstancePrefix: p.Prefix(), Credentials: PluginCredentials(p), ImageLimit: 12 << 20}
 		}
 		return OCRDefinition{Name: s.Plugin.Data().Name}
 	}
@@ -164,15 +164,18 @@ func (s OCRService) CredentialFields() CredentialFields {
 
 func (s OCRService) CredentialName(field string) string { return service.CredentialName(s.ID, field) }
 
-func (s OCRService) Complete(get func(string) string) bool {
+func (s OCRService) AccountStatus(get func(string) string) AccountStatus {
 	if s.Validate() != nil {
-		return false
+		if s.Provider == plugin.Provider && !s.Supported() {
+			return AccountPluginMissing
+		}
+		return AccountIncomplete
 	}
-	fields := s.CredentialFields()
-	if get == nil {
-		return fields.Complete(nil)
-	}
-	return fields.Complete(func(field string) string { return get(s.CredentialName(field)) })
+	return credentialStatus(s.ID, s.CredentialFields(), get)
+}
+
+func (s OCRService) Complete(get func(string) string) bool {
+	return s.AccountStatus(get) == AccountComplete
 }
 
 func (s OCRService) DisplayName() string {

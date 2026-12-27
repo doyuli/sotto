@@ -10,7 +10,7 @@ import (
 	"sotto/internal/usermessage"
 )
 
-func pluginCredentials(p *plugin.Package) CredentialFields {
+func PluginCredentials(p *plugin.Package) CredentialFields {
 	var fields CredentialFields
 	for _, k := range p.SecretFields() {
 		f := p.Settings[k]
@@ -24,7 +24,7 @@ func pluginDefinition(p *plugin.Package) ServiceDefinition {
 	return ServiceDefinition{
 		ID: prefix, Name: p.Name, Provider: plugin.Provider,
 		InstanceName: p.Name, InstancePrefix: prefix, InstanceHint: "插件 · " + p.Version,
-		Description: "插件 · " + p.Name + " " + p.Version, Credentials: pluginCredentials(p),
+		Description: "插件 · " + p.Name + " " + p.Version, Credentials: PluginCredentials(p),
 	}
 }
 

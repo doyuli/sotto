@@ -10,6 +10,37 @@ import (
 	"sotto/internal/plugin"
 )
 
+// A missing package used to look like an account with missing credentials.
+// The same saved rows must be reevaluated when the local installation changes.
+func TestPluginAccountStatus(t *testing.T) {
+	t.Cleanup(plugin.Close)
+	p := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{
+		Source: plugin.SourceSotto, ID: "sample.dual", Capabilities: []string{"translate", "ocr"},
+		Settings: map[string]plugin.Field{"token": {Type: "secret", Required: true}},
+	}}
+	cfg := Default()
+	cfg.ChangePlugin(p.Prefix(), p, "")
+	txt, ocr := cfg.Services[len(cfg.Services)-1], cfg.OCR.Services[0]
+	values := map[string]string{}
+	get := func(name string) string { return values[name] }
+	check := func(wantText, wantOCR AccountStatus) {
+		t.Helper()
+		if a, b := txt.AccountStatus(get), ocr.AccountStatus(get); a != wantText || b != wantOCR {
+			t.Fatalf("translation and OCR status = %v, %v, want %v, %v", a, b, wantText, wantOCR)
+		}
+	}
+	check(AccountPluginMissing, AccountPluginMissing)
+	plugin.Publish(p.Prefix(), p, "")
+	check(AccountIncomplete, AccountIncomplete)
+	values[txt.CredentialName("token")] = "text"
+	check(AccountComplete, AccountIncomplete)
+	values[ocr.CredentialName("token")] = "image"
+	check(AccountComplete, AccountComplete)
+	other := &plugin.Package{Digest: strings.Repeat("b", 64), Manifest: p.Manifest}
+	plugin.Publish(p.Prefix(), other, "")
+	check(AccountPluginMissing, AccountPluginMissing)
+}
+
 // Installation permissions stay local, while accounts carry their credential
 // field names even when the plugin is missing on the destination machine.
 func TestPluginSettingsArrays(t *testing.T) {
@@ -153,7 +184,7 @@ func TestPluginUpdateKeepsMissingCapability(t *testing.T) {
 	removed := cfg.ChangePlugin(prefix, next, "https://local.example")
 	plugin.Publish(prefix, next, "https://local.example")
 	txt := cfg.Services[len(cfg.Services)-1]
-	if _, ok := removed[txt.CredentialName("token")]; !ok || len(removed) != 1 || cfg.OCR.Engine == ocr.ID || cfg.OCR.Services[0] != ocr || cfg.OCR.Services[0].Supported() {
+	if _, ok := removed[txt.CredentialName("token")]; !ok || len(removed) != 1 || cfg.OCR.Engine == ocr.ID || cfg.OCR.Services[0] != ocr || cfg.OCR.Services[0].AccountStatus(nil) != AccountPluginMissing {
 		t.Fatal("update damaged unavailable OCR account")
 	}
 	raw, err := json.Marshal(cfg)

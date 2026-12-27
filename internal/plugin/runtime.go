@@ -88,9 +88,6 @@ func (b Binding) Run(ctx context.Context, capability string, input map[string]an
 		return Result{}, context.Canceled
 	}
 	h := host{ctx: ctx, installation: i, client: pluginHTTP, timeout: timer}
-	if draft, ok := ctx.Value(draftKey{}).(draftPermission); ok && draft.pkg == i.pkg {
-		h.once = slices.Clone(draft.origins)
-	}
 	result, err := h.run(i.pkg, b.Data().Values, capability, input, credentials, emit)
 	if i.ctx.Err() != nil {
 		return Result{}, context.Canceled

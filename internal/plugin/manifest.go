@@ -81,7 +81,7 @@ func validateManifest(m Manifest, app string) error {
 		}
 	}
 	for _, origin := range m.Permissions.Network {
-		if _, err := singleOrigin(origin); err != nil {
+		if _, err := singleOrigin(origin); err != nil || strings.Contains(origin, "*") {
 			return usermessage.New("插件网络地址无效")
 		}
 	}

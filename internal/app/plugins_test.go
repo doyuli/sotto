@@ -3,6 +3,7 @@ package app
 import (
 	"archive/zip"
 	"context"
+	"errors"
 	"image"
 	"image/color"
 	"io"
@@ -171,8 +172,11 @@ func TestPluginAccountLifecycle(t *testing.T) {
 	if a.settings().Services.Find(s.ID) != nil || a.settings().OCR.Engine == o.ID || ring.values[key] != "" || ring.values[o.CredentialName("apiKey")] != "" {
 		t.Fatal("uninstall incomplete")
 	}
-	_, err = a.commitSettingsBackup(ctx, restored, config.BackupSelection{Sections: config.BackupKeyGroups}, nil)
+	msg, err := a.commitSettingsBackup(ctx, restored, config.BackupSelection{Sections: config.BackupKeyGroups}, nil)
 	must(err)
+	if !strings.Contains(msg, "2 个服务需要重新导入插件") || strings.Contains(msg, "待配置") {
+		t.Fatal("missing plugin accounts were not reported separately", msg)
+	}
 	cfg = a.settings()
 	if cfg.Services.Find(s.ID) == nil || !cfg.Services.Find(s.ID).PluginMissing() || cfg.OCR.Engine == o.ID || ring.values[key] != "text-secret" || slices.Contains(cfg.Services.ActiveIDs(), s.ID) {
 		t.Fatal("missing plugin restore")
@@ -195,7 +199,7 @@ func TestPluginAccountLifecycle(t *testing.T) {
 	}
 	plugin.Close()
 	must(a.changePlugin(prefix, pack, plugin.NetworkEdit{}))
-	if got := run(s.ID, "test"); got[s.ID] != "model:text-secrettest" {
+	if got := run("", "test"); got[s.ID] != "model:text-secrettest" {
 		t.Fatalf("relink failed: %v", got)
 	}
 	plugin.Close()
@@ -211,6 +215,135 @@ func TestPluginAccountLifecycle(t *testing.T) {
 	must(err)
 	if a.settings().Services.Find(s.ID) != nil || ring.values[key] != "" {
 		t.Fatal("undo left imported account")
+	}
+}
+
+// An unavailable account may still own credentials. Only a complete account
+// should replace it automatically, for both translation and OCR.
+func TestPluginRestoreAccountConflicts(t *testing.T) {
+	t.Cleanup(plugin.Close)
+	p := testPlugin(t, `export function translate(){} export function ocr(){}`)
+	other := testPlugin(t, `export function translate(){return "old"} export function ocr(){}`)
+	plugin.Publish(p.Prefix(), p, "")
+	base := config.Default()
+	base.ChangePlugin(p.Prefix(), p, "")
+	txt := base.Services[len(base.Services)-1]
+	ocr := base.OCR.Services[0]
+	txtKey, ocrKey := txt.CredentialName("apiKey"), ocr.CredentialName("apiKey")
+	account := func(pack *plugin.Package, label string) config.Settings {
+		cfg := base.Clone()
+		binding := pack.Bind(plugin.Encode(map[string]string{"model": label}))
+		cfg.Services.Find(txt.ID).Plugin = binding
+		cfg.OCR.Services[0].Plugin = binding
+		return cfg
+	}
+	for _, tc := range []struct {
+		name                  string
+		local, incoming       *plugin.Package
+		localKey, incomingKey string
+		conflict, replace     bool
+	}{
+		{"complete beats missing", p, other, "local", "backup", false, false},
+		{"missing yields to complete", other, p, "local", "backup", false, true},
+		{"keep missing over incomplete", other, p, "local", "", true, false},
+		{"replace missing with incomplete", other, p, "local", "", true, true},
+		{"incomplete versus missing", p, other, "", "backup", true, true},
+		{"both missing", other, other, "local", "backup", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, store := ocrApp(t)
+			local, incoming := account(tc.local, "local"), account(tc.incoming, "backup")
+			a.cfg = local
+			store.values[txtKey], store.values[ocrKey] = tc.localKey, tc.localKey
+			creds := map[string]string{}
+			if tc.incomingKey != "" {
+				creds[txtKey], creds[ocrKey] = tc.incomingKey, tc.incomingKey
+			}
+			data := fullBackup(incoming, creds)
+			sel := config.BackupSelection{Sections: config.BackupKeyGroups}
+			msg, err := a.commitSettingsBackup(t.Context(), data, sel, nil)
+			if tc.conflict {
+				var conflict serviceConflicts
+				if !errors.As(err, &conflict) || !slices.Contains(conflict.ids, txt.ID) || !slices.Contains(conflict.ids, ocr.ID) || len(store.writes) != 0 {
+					t.Fatalf("expected both accounts to wait for a decision, got %v", err)
+				}
+				conflict.replace = tc.replace
+				msg, err = a.commitSettingsBackup(t.Context(), data, sel, &conflict)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, key := local, tc.localKey
+			if tc.replace {
+				want, key = incoming, tc.incomingKey
+			}
+			if a.cfg.Services.Find(txt.ID).Plugin != want.Services.Find(txt.ID).Plugin || a.cfg.OCR.Services[0].Plugin != want.OCR.Services[0].Plugin ||
+				store.values[txtKey] != key || store.values[ocrKey] != key {
+				t.Fatal("restore split settings from credentials or chose the wrong account")
+			}
+			if strings.Contains(msg, "重新导入插件") != (tc.replace && tc.incoming == other) ||
+				strings.Contains(msg, "待配置") != (tc.replace && tc.incoming == p && key == "") {
+				t.Fatalf("unexpected restore summary: %s", msg)
+			}
+		})
+	}
+}
+
+// Relinking a settings-only backup used to reactivate a translator without
+// its required key. An unreadable key must abort the change instead.
+func TestPluginRelinkCredentials(t *testing.T) {
+	t.Cleanup(plugin.Close)
+	a, store := ocrApp(t)
+	p := testPlugin(t, `export function translate(){} export function ocr(){}`)
+	cfg := config.Default()
+	cfg.ChangePlugin(p.Prefix(), p, "")
+	txt := &cfg.Services[len(cfg.Services)-1]
+	txt.Enabled = true
+	ocr := cfg.OCR.Services[0]
+	cfg.OCR.Engine = ocr.ID
+	sel := config.BackupSelection{Sections: config.BackupKeyGroups}
+	if _, err := a.commitSettingsBackup(t.Context(), fullBackup(cfg, nil), sel, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !a.cfg.Services.IsEnabled(txt.ID) || a.cfg.OCR.Engine == ocr.ID {
+		t.Fatal("restore lost the translation preference or selected a missing OCR service")
+	}
+	store.failRead = txt.CredentialName("apiKey")
+	if err := a.changePlugin(p.Prefix(), p, plugin.NetworkEdit{}); err == nil || plugin.Lookup(p.Prefix()) != nil || !a.cfg.Services.IsEnabled(txt.ID) {
+		t.Fatal("keyring failure changed the installation or saved preference")
+	}
+	store.failRead = ""
+	if err := a.changePlugin(p.Prefix(), p, plugin.NetworkEdit{}); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := config.Load(a.cfgPath)
+	if err != nil || saved.Services.IsEnabled(txt.ID) || !saved.Services.KnowsService(txt.ID) || a.cfg.Services.IsEnabled(txt.ID) {
+		t.Fatal("incomplete translator was reactivated", err)
+	}
+}
+
+// Before publication the old manifest can still consider both accounts
+// complete, even though the update adds a required field.
+func TestPluginUpdateRequiresNewCredential(t *testing.T) {
+	t.Cleanup(plugin.Close)
+	a, store := ocrApp(t)
+	next := testPlugin(t, `export function translate(){} export function ocr(){}`)
+	old := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: next.Manifest}
+	old.Settings = nil
+	a.cfg.ChangePlugin(old.Prefix(), old, "")
+	plugin.Publish(old.Prefix(), old, "")
+	txt := &a.cfg.Services[len(a.cfg.Services)-1]
+	txt.Enabled = true
+	ocr := a.cfg.OCR.Services[0]
+	a.cfg.OCR.Engine = ocr.ID
+	if err := a.changePlugin(next.Prefix(), next, plugin.NetworkEdit{}); err != nil {
+		t.Fatal(err)
+	}
+	if a.cfg.Services.IsEnabled(txt.ID) || a.cfg.OCR.Engine != config.Default().OCR.Engine {
+		t.Fatal("the old manifest kept incomplete services active")
+	}
+	if _, ok := a.cfg.OCR.Find(ocr.ID); !ok || a.cfg.Services.Find(txt.ID) == nil || len(store.writes) != 0 {
+		t.Fatal("upgrade removed an account or changed credentials")
 	}
 }
 
@@ -278,6 +411,14 @@ func TestPluginUpdateRollback(t *testing.T) {
 	key := s.CredentialName("apiKey")
 	ring.values[key] = "original"
 	a.cfgPath = filepath.Join(dir, "plugins")
+	// A failed permission save must not revoke access or cancel live requests.
+	ctx, stop := plugin.Watch(t.Context(), s.ID)
+	defer stop()
+	grant := cfg.PluginGrant(old.Prefix())
+	if err := a.savePluginNetwork(old, plugin.NetworkEdit{Original: grant.Network}); err == nil ||
+		!old.NetworkAllowed() || ctx.Err() != nil || a.settings().PluginGrant(old.Prefix()) != grant {
+		t.Fatal("failed save changed permissions")
+	}
 	for _, p := range []*plugin.Package{update, nil} {
 		if err := a.changePlugin(old.Prefix(), p, plugin.NetworkEdit{}); err == nil {
 			t.Fatal("expected save error")
@@ -461,12 +602,15 @@ func TestPluginOCRCredentialChange(t *testing.T) {
 	}
 }
 
-// The permission and the endpoint must commit together. A rejected save must
-// not grant a URL, and unrelated settings may also contain URL-like text.
+// Saving a URL or testing an OCR draft used to silently grant its origin.
+// Only an actual request should prompt, even for a familiar field name.
 func TestPluginEditedEndpoints(t *testing.T) {
 	t.Cleanup(plugin.Close)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "ok") }))
+	defer server.Close()
 	a, ring := ocrApp(t)
-	p := testPlugin(t, `export function translate(){return "ok"} export function ocr(){return "ok"}`)
+	p := testPlugin(t, `export function translate(){return "ok"}
+ export async function ocr(_,ctx){return (await ctx.http.get(ctx.settings.apiBaseUrl)).text}`)
 	p.Settings["apiBaseUrl"] = plugin.Field{Type: "text", Label: "API 地址", Default: ""}
 	prefix := p.Prefix()
 	if err := a.changePlugin(prefix, p, plugin.NetworkEdit{}); err != nil {
@@ -476,29 +620,38 @@ func TestPluginEditedEndpoints(t *testing.T) {
 	o := a.cfg.OCR.Services[0]
 	ring.values[o.CredentialName("apiKey")] = "original"
 	a.cfg.OCR.Engine = o.ID
-	cfgPath := a.cfgPath
-	a.cfgPath = ""
-	v := plugin.Encode(map[string]string{"apiBaseUrl": "http://localhost:1188/translate", "model": "https://other.example"})
-	save := func() error {
-		_, err := (ConfigSvc{a}).SaveService(s.ID, settings.ServiceChanges{PluginValues: &v})
-		return err
-	}
-	if save() == nil || p.NetworkAllowed() || a.cfg.PluginGrant(prefix).Network != "" {
-		t.Fatal("failed save granted access")
-	}
-	a.cfgPath = cfgPath
-	if err := save(); err != nil {
+	v := plugin.Encode(map[string]string{"apiBaseUrl": "https://api.example/v1"})
+	if _, err := (ConfigSvc{a}).SaveService(s.ID, settings.ServiceChanges{PluginValues: &v}); err != nil {
 		t.Fatal(err)
 	}
-	if !p.NetworkAllowed() || a.cfg.PluginGrant(prefix).Network != "http://localhost:1188" {
-		t.Fatal(a.cfg.PluginGrant(prefix))
+	if p.NetworkAllowed() || a.cfg.PluginGrant(prefix).Network != "" {
+		t.Fatal("translation URL became a permission")
 	}
-	o.Plugin = o.Plugin.WithValues(plugin.Encode(map[string]string{"apiBaseUrl": "https://API.example:443/v1"}))
+	o.Plugin = o.Plugin.WithValues(plugin.Encode(map[string]string{"apiBaseUrl": server.URL + "/ocr"}))
+	prompted := make(chan string, 1)
+	plugin.SetNetworkPrompt(func(_ context.Context, _ *plugin.Package, origin string) (bool, error) {
+		prompted <- origin
+		return true, nil
+	})
+	if err := a.testOCR(t.Context(), settings.OCREdit{Service: o}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case origin := <-prompted:
+		if origin != server.URL {
+			t.Fatal(origin)
+		}
+	default:
+		t.Fatal("draft URL bypassed the permission prompt")
+	}
 	if err := a.saveOCR(settings.OCREdit{Service: o}); err != nil {
 		t.Fatal(err)
 	}
-	if a.cfg.PluginGrant(prefix).Network != "http://localhost:1188, https://api.example" || a.cfg.OCR.Engine != o.ID || ring.values[o.CredentialName("apiKey")] != "original" {
-		t.Fatal("address change lost activation, permission or key")
+	if p.NetworkAllowed() || a.cfg.PluginGrant(prefix).Network != "" || a.cfg.OCR.Engine != o.ID || ring.values[o.CredentialName("apiKey")] != "original" {
+		t.Fatal("saving OCR persisted a one-time grant or changed activation or credentials")
+	}
+	if err := a.savePluginNetwork(p, plugin.NetworkEdit{Value: "api.example, http://localhost:1188"}); err != nil {
+		t.Fatal(err)
 	}
 	ctx, stop := plugin.Watch(t.Context(), o.ID)
 	defer stop()
@@ -519,6 +672,58 @@ func TestPluginEditedEndpoints(t *testing.T) {
 	}
 	if ctx.Err() == nil || a.cfg.OCR.Engine != o.ID {
 		t.Fatal("revocation should retire the call and preserve selection")
+	}
+}
+
+// Mixed rules must survive an update and restart. Removing the global
+// wildcard must preserve named hosts and subdomains without retyping them.
+func TestPluginWildcardLifecycle(t *testing.T) {
+	t.Cleanup(plugin.Close)
+	a, _ := ocrApp(t)
+	p := testPlugin(t, `export function translate(){return "ok"} export function ocr(){return "ok"}`)
+	prefix := p.Prefix()
+	for _, grant := range []string{"*", "api.example, *", "*.example.com"} {
+		if err := a.changePlugin(prefix, p, plugin.NetworkEdit{Value: grant}); err == nil {
+			t.Fatal("installer granted wildcard", grant)
+		}
+	}
+	if err := a.changePlugin(prefix, p, plugin.NetworkEdit{Value: "api.example"}); err != nil {
+		t.Fatal(err)
+	}
+	const named = "https://*.example.com, https://api.example"
+	const all = "*, " + named
+	if err := a.savePluginNetwork(p, plugin.NetworkEdit{Original: "https://api.example", Value: "api.example, *.example.com, *"}); err != nil {
+		t.Fatal(err)
+	}
+	next := testPlugin(t, `export function translate(){return "new"} export function ocr(){return "new"}`)
+	if err := a.changePlugin(prefix, next, plugin.NetworkEdit{Original: all, Value: all + ", *.new.example"}); err == nil {
+		t.Fatal("update introduced a new wildcard")
+	}
+	if err := a.changePlugin(prefix, next, plugin.NetworkEdit{Original: all, Value: all}); err != nil {
+		t.Fatal(err)
+	}
+	plugin.Close()
+	cfg, err := config.Load(a.cfgPath)
+	if err != nil || cfg.PluginGrant(prefix).Network != all {
+		t.Fatal(cfg.Plugins, err)
+	}
+	a.cfg = cfg
+	loadPlugins(filepath.Dir(a.cfgPath), &a.cfg)
+	loaded := plugin.Lookup(prefix)
+	if loaded == nil || !loaded.NetworkAllowed() {
+		t.Fatal("wildcard lost after restart")
+	}
+	if err := a.savePluginNetwork(loaded, plugin.NetworkEdit{Original: all, Value: named}); err != nil {
+		t.Fatal(err)
+	}
+	if a.cfg.PluginGrant(prefix).Network != named {
+		t.Fatal("removing wildcard changed other permissions")
+	}
+	if err := a.savePluginNetwork(loaded, plugin.NetworkEdit{Original: named}); err != nil {
+		t.Fatal(err)
+	}
+	if loaded.NetworkAllowed() || a.cfg.PluginGrant(prefix).Network != "" {
+		t.Fatal("wildcard survived revocation")
 	}
 }
 

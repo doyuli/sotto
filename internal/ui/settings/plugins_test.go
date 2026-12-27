@@ -177,6 +177,49 @@ func TestPluginRestore(t *testing.T) {
 	click("关闭详情与权限")
 }
 
+// Losing OCR on update used to put the working translator under missing
+// plugins and offer to reinstall a package that could not restore OCR.
+func TestPluginPartialRestore(t *testing.T) {
+	t.Cleanup(plugin.Close)
+	cfg := config.Default()
+	both := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{
+		Source: plugin.SourceSotto, ID: "test.dual", Name: "双语翻译", Version: "1", Capabilities: []string{"translate", "ocr"},
+	}}
+	text := &plugin.Package{Digest: strings.Repeat("b", 64), Manifest: both.Manifest}
+	text.Version, text.Capabilities = "2", []string{"translate"}
+	cfg.ChangePlugin(both.Prefix(), both, "")
+	cfg.ChangePlugin(text.Prefix(), text, "https://api.example")
+	plugin.Publish(text.Prefix(), text, "https://api.example")
+	pick := text
+	v := NewView(TabPlugins, cfg, Actions{
+		GetSettings: func() config.Settings { return cfg },
+		PickPlugin:  func(context.Context) (*plugin.Package, error) { return pick, nil },
+		ChangePlugin: func(prefix string, p *plugin.Package, edit plugin.NetworkEdit) error {
+			cfg = cfg.Clone()
+			cfg.ChangePlugin(prefix, p, edit.Value)
+			plugin.Publish(prefix, p, edit.Value)
+			return nil
+		},
+	})
+	defer v.Dispose()
+	tt := ui.NewTester(v.Render, 820, 560)
+	click := func(label string) { t.Helper(); settingsClick(t, tt, label); drainSettingsTasks(v); tt.Frame() }
+	tt.Frame()
+	previewPlugins(t, tt, "partial")
+	click("重新导入双语翻译")
+	if _, ok := tt.Find("更新并关联"); ok || !tt.HasText("不支持待恢复的服务") {
+		t.Fatal("offered to replace the translator without restoring OCR")
+	}
+	click("管理双语翻译")
+	click("关闭详情与权限")
+	pick = both
+	click("重新导入双语翻译")
+	click("更新并关联")
+	if _, ok := tt.Find("重新导入双语翻译"); ok || !cfg.OCR.Services[0].Supported() || cfg.PluginGrant(both.Prefix()).Network != "https://api.example" {
+		t.Fatal("relink did not restore OCR with the existing permission")
+	}
+}
+
 // Toggling an OCR option must not force replacement of an existing key.
 func TestPluginOCROptionalCredential(t *testing.T) {
 	t.Cleanup(plugin.Close)
@@ -206,8 +249,8 @@ func TestPluginOCROptionalCredential(t *testing.T) {
 	}
 }
 
-// Turning off the suggested Bob endpoint must leave the plugin in ask-on-use
-// mode, including when the same archive is imported again.
+// Bob defaults used to preauthorize endpoints even though they were just
+// service settings. Neither installing nor updating should grant them.
 func TestPluginInstallNetwork(t *testing.T) {
 	t.Cleanup(plugin.Close)
 	cfg := config.Default()
@@ -232,7 +275,9 @@ func TestPluginInstallNetwork(t *testing.T) {
 	click := func(label string) { t.Helper(); settingsClick(t, tt, label); drainSettingsTasks(v); tt.Frame() }
 	click("导入插件")
 	previewPlugins(t, tt, "bob-install")
-	click("切换安装时授权")
+	if tt.HasText("允许访问以下地址") {
+		t.Fatal("inferred a grant from Bob settings")
+	}
 	click("安装")
 	click("导入插件")
 	if tt.HasText("更新并关联") || len(grants) != 1 || pack.NetworkAllowed() {
@@ -248,6 +293,58 @@ func TestPluginInstallNetwork(t *testing.T) {
 	if len(grants) != 2 || grants[0] != "" || grants[1] != "" {
 		t.Fatal("unexpected preauthorization", grants)
 	}
+}
+
+// Declining a suggested host must leave no grant. A subsequent explicit
+// wildcard edit goes through the permission-only action.
+func TestPluginWildcardEditor(t *testing.T) {
+	t.Cleanup(plugin.Close)
+	cfg := config.Default()
+	pack := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{Source: plugin.SourceSotto, ID: "example", Name: "Demo", Version: "1", Capabilities: []string{"translate"}}}
+	pack.Permissions.Network = []string{"api.example"}
+	v := NewView(TabPlugins, cfg, Actions{
+		GetSettings: func() config.Settings { return cfg },
+		PickPlugin:  func(context.Context) (*plugin.Package, error) { return pack, nil },
+		ChangePlugin: func(prefix string, p *plugin.Package, network plugin.NetworkEdit) error {
+			cfg.ChangePlugin(prefix, p, network.Value)
+			plugin.Publish(prefix, p, network.Value)
+			return nil
+		},
+		SavePluginNetwork: func(p *plugin.Package, edit plugin.NetworkEdit) error {
+			network, err := edit.Merge(cfg.Plugins[0].Network)
+			if err != nil {
+				return err
+			}
+			cfg.Plugins[0].Network = network
+			plugin.Publish(p.Prefix(), p, network)
+			return nil
+		},
+	})
+	defer v.Dispose()
+	tt := ui.NewTester(v.Render, 820, 560)
+	click := func(label string) { t.Helper(); settingsClick(t, tt, label); drainSettingsTasks(v); tt.Frame() }
+	click("导入插件")
+	click("切换安装时授权")
+	click("安装")
+	if pack.NetworkAllowed() {
+		t.Fatal("declined suggestion granted access")
+	}
+	click("管理Demo")
+	click("编辑允许访问的地址")
+	tt.Type("api.example, *.example.com")
+	tt.Frame()
+	previewPlugins(t, tt, "subdomain")
+	tt.Type(", *")
+	tt.Frame()
+	if pack.NetworkAllowed() {
+		t.Fatal("wildcard applied before saving")
+	}
+	previewPlugins(t, tt, "wildcard")
+	click("保存权限")
+	if cfg.PluginGrant(pack.Prefix()).Network != "*, https://*.example.com, https://api.example" || !pack.NetworkAllowed() {
+		t.Fatal("wildcard not saved")
+	}
+	previewPlugins(t, tt, "wildcard-list")
 }
 
 // The settings controller used to cancel every connection test, even if the

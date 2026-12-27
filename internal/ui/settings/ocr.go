@@ -344,8 +344,7 @@ func (v *View) renderOCRFields(c *ui.Context, p settingsPalette, old config.OCRS
 
 	if pack := s.Plugin.Package("ocr"); pack != nil {
 		field(serviceEditorField{label: "服务名称", optional: true, placeholder: pack.Name, value: s.Name}, func(e *OCREdit, x string) { e.Service.Name = x })
-		values := s.Plugin.Data().Values
-		v.renderPluginFields(c.Key("plugin"), p, pack, old.Plugin.Data().Values, &values, busy, func(next plugin.Values) {
+		v.renderPluginFields(c.Key("plugin"), p, pack, s.Plugin.Data().Values, busy, func(next plugin.Values) {
 			update(func(e *OCREdit) { e.Service.Plugin = e.Service.Plugin.WithValues(next) })
 		})
 	} else if def.Vision {

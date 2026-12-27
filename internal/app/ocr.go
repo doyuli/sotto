@@ -116,15 +116,6 @@ func (a *application) saveOCR(edit settings.OCREdit) error {
 	s := edit.Service
 	idx := slices.IndexFunc(next.OCR.Services, func(item config.OCRService) bool { return item.ID == s.ID })
 	reuse := idx >= 0 && next.OCR.Services[idx].CanReuseCredentials(s)
-	if p := s.Plugin.Package("ocr"); p != nil {
-		var before plugin.Values
-		if idx >= 0 {
-			before = next.OCR.Services[idx].Plugin.Data().Values
-		}
-		if err := addPluginOrigins(&next, p, p.EditedEndpoints(before, s.Plugin.Data().Values)...); err != nil {
-			return err
-		}
-	}
 	if idx < 0 {
 		next.OCR.Services = append(next.OCR.Services, s)
 	} else {
@@ -169,10 +160,6 @@ func (a *application) testOCR(ctx context.Context, edit settings.OCREdit) error 
 	}
 	defer cancel()
 	a.configWriteMu.Lock()
-	if p := edit.Service.Plugin.Package("ocr"); p != nil {
-		old, _ := a.settings().OCR.Find(edit.Service.ID)
-		ctx = p.WithDraftEndpoints(ctx, old.Plugin.Data().Values, edit.Service.Plugin.Data().Values)
-	}
 	creds, err := a.ocrCredentials(ctx, edit)
 	a.configWriteMu.Unlock()
 	if err != nil {

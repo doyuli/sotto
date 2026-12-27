@@ -38,7 +38,7 @@ func (h *host) authorize(origin string) error {
 		catalog.Unlock()
 		return context.Canceled
 	}
-	if slices.Contains(i.origins, origin) {
+	if AllowsOrigin(i.origins, origin) {
 		catalog.Unlock()
 		return nil
 	}
@@ -136,15 +136,3 @@ func (e *NetworkDenied) Error() string {
 }
 
 func (e *NetworkDenied) Unwrap() error { return usermessage.New(e.Error()) }
-
-type draftKey struct{}
-type draftPermission struct {
-	pkg     *Package
-	origins []string
-}
-
-// An explicit OCR test can use the edited URL without saving the draft or
-// authorizing another service that happens to share this package.
-func (p *Package) WithDraftEndpoints(ctx context.Context, before, after Values) context.Context {
-	return context.WithValue(ctx, draftKey{}, draftPermission{p, p.EditedEndpoints(before, after)})
-}
