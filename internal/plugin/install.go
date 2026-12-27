@@ -185,7 +185,7 @@ func parseManifest(r io.ReaderAt, size int64, source Source, app string) (*Packa
 		}
 	}
 	if err != nil {
-		return nil, usermessage.New("无法解析插件信息，请检查 " + meta)
+		return nil, usermessage.New(usermessage.Explicit(err, "无法解析插件信息，请检查 "+meta))
 	}
 	if err = validateManifest(p.Manifest, app); err != nil {
 		return nil, err
@@ -303,7 +303,7 @@ func (p *Package) link(ctx context.Context, source *Package) error {
 	if err != nil {
 		return err
 	}
-	for _, cap := range p.Capabilities {
+	for _, cap := range p.Capabilities.Names() {
 		if !slices.Contains(p.module.Exports(), cap) {
 			return moejs.ErrHookNotFound
 		}

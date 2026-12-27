@@ -18,6 +18,7 @@ import (
 	"sotto/internal/config"
 	"sotto/internal/keys"
 	"sotto/internal/plugin"
+	"sotto/internal/plugin/spec"
 	"sotto/internal/translate"
 	"sotto/internal/ui/bubble"
 	"sotto/internal/ui/settings"
@@ -25,7 +26,7 @@ import (
 
 func testPlugin(t *testing.T, code string) *plugin.Package {
 	t.Helper()
-	return testPluginCapabilities(t, code, `"translate","ocr"`)
+	return testPluginCapabilities(t, code, `["translate","ocr"]`)
 }
 
 func testPluginCapabilities(t *testing.T, code, capabilities string) *plugin.Package {
@@ -37,7 +38,7 @@ func testPluginCapabilities(t *testing.T, code, capabilities string) *plugin.Pac
 	}
 	w := zip.NewWriter(f)
 	for filename, content := range map[string]string{
-		"manifest.json": `{"id":"test.local","name":"Demo","version":"1.0.0","apiVersion":1,"capabilities":[` + capabilities + `],"settings":{"apiKey":{"type":"secret","label":"Key","required":true},"model":{"type":"text","label":"模型"}}}`,
+		"manifest.json": `{"id":"test.local","name":"Demo","version":"1.0.0","apiVersion":1,"capabilities":` + capabilities + `,"settings":{"apiKey":{"type":"secret","label":"Key","required":true},"model":{"type":"text","label":"模型"}}}`,
 		"index.js":      code,
 	} {
 		entry, err := w.Create(filename)
@@ -358,7 +359,7 @@ func TestPluginOCRBackupSelection(t *testing.T) {
 	t.Cleanup(plugin.Close)
 	a, _ := ocrApp(t)
 	p := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{
-		Source: plugin.SourceSotto, ID: "test.reader", Name: "Reader", Version: "1", Capabilities: []string{"ocr"},
+		Source: plugin.SourceSotto, ID: "test.reader", Name: "Reader", Version: "1", Capabilities: spec.Capabilities{OCR: &spec.OCRCapability{}},
 	}}
 	p.Permissions.Network = []string{"example.com"}
 	a.cfg.ChangePlugin(p.Prefix(), p, "")
@@ -573,7 +574,7 @@ func TestPluginOCRCredentialChange(t *testing.T) {
 	t.Cleanup(plugin.Close)
 	a, ring := ocrApp(t)
 	p := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{
-		Source: plugin.SourceSotto, ID: "test.reader", Name: "Reader", Version: "1.0", Capabilities: []string{"ocr"},
+		Source: plugin.SourceSotto, ID: "test.reader", Name: "Reader", Version: "1.0", Capabilities: spec.Capabilities{OCR: &spec.OCRCapability{}},
 		Settings: map[string]plugin.Field{
 			"token": {Type: "secret", Label: "Token", Required: true},
 			"extra": {Type: "secret", Label: "Extra"},

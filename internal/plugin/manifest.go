@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
-	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
@@ -14,7 +13,6 @@ import (
 	"unique"
 
 	"sotto/internal/plugin/spec"
-	"sotto/internal/service/synthesis"
 	"sotto/internal/usermessage"
 )
 
@@ -74,21 +72,8 @@ func validateManifest(m Manifest, app string) error {
 	if !identifier().MatchString(m.ID) || strings.TrimSpace(m.Name) == "" || len(m.Name) > 160 || !identifier().MatchString(m.Version) || len(m.Settings) > 64 || len(m.Permissions.Network) > maxOrigins {
 		return usermessage.New("插件信息不完整或标识无效")
 	}
-	if len(m.Capabilities) == 0 || len(m.Capabilities) > 3 {
+	if m.Capabilities == (spec.Capabilities{}) {
 		return usermessage.New("插件未声明有效的能力")
-	}
-	if limit := m.Limits.TTS.MaxChars; limit != nil {
-		if !m.Has("tts") {
-			return usermessage.New("仅语音合成插件可设置 limits.tts.maxChars")
-		}
-		if *limit < 1 || *limit > synthesis.MaxChars {
-			return usermessage.New(fmt.Sprintf("limits.tts.maxChars 须为 1 至 %d 的整数", synthesis.MaxChars))
-		}
-	}
-	for i, c := range m.Capabilities {
-		if (c != "translate" && c != "ocr" && c != "tts") || slices.Contains(m.Capabilities[:i], c) {
-			return usermessage.New("仅支持翻译、文字识别和语音合成插件")
-		}
 	}
 	for _, origin := range m.Permissions.Network {
 		if _, err := singleOrigin(origin); err != nil || strings.Contains(origin, "*") {
@@ -169,14 +154,6 @@ type Metadata struct {
 func (m Metadata) Prefix() string { return spec.Prefix(m.Source, m.ID) }
 func (m Metadata) validIdentity() bool {
 	return m.Source.Valid() && identifier().MatchString(m.ID) && validDigest(m.Digest)
-}
-
-// The host must know the limit before it starts the first script invocation.
-func (p *Package) SpeechLimit() int {
-	if limit := p.Limits.TTS.MaxChars; limit != nil {
-		return *limit
-	}
-	return synthesis.MaxChars
 }
 
 func (p *Package) Metadata() Metadata {

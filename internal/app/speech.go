@@ -149,7 +149,7 @@ func (a *application) playSpeech(edit settings.SpeechEdit, text, lang string, ra
 		Fallback: !preview && cfg.Fallback,
 	}
 	if p := s.Plugin.Package("tts"); p != nil {
-		opts.MaxChars = p.SpeechLimit()
+		opts.MaxChars = p.Capabilities.TTS.MaxChars
 	}
 	// Watch the entire utterance, including audio already fetched for the
 	// next clip. Credential changes retire this snapshot for all providers.

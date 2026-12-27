@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -176,7 +177,7 @@ func TestSpeechPluginLifecycle(t *testing.T) {
 	p := testPluginCapabilities(t, `export function tts({text,voice,lang,rate},ctx){
  if(ctx.settings.apiKey!=="tts-secret"||voice!=="guest"||text!=="hi"||lang!=="en"||rate!==1)throw Error()
  return {type:"base64",value:"SUQzY2xpcA=="}
- }`, `"tts"`)
+ }`, `["tts"]`)
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -216,6 +217,36 @@ func TestSpeechPluginLifecycle(t *testing.T) {
 	got := merge.speech(config.Default().Speech, restored.Speech)
 	if got.Engine != config.SystemSpeech || len(got.Services) != 1 || merge.missingPlugin != 1 || merge.writes[names[0]] != "tts-secret" {
 		t.Fatal("lost restored binding")
+	}
+}
+
+func TestSpeechPluginChunkLimit(t *testing.T) {
+	// The host must split the very first request before the plugin sees the text.
+	t.Cleanup(plugin.Close)
+	received := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		received <- r.URL.Query().Get("text")
+		io.WriteString(w, "ok")
+	}))
+	defer server.Close()
+	a, _ := ocrApp(t)
+	a.speaker = speech.New()
+	defer a.speaker.Close()
+	p := testPluginCapabilities(t, `export async function tts({text},ctx){
+		await ctx.http.get("`+server.URL+`/?text="+encodeURIComponent(text))
+		throw Error("stop before native playback")
+	}`, `{"tts":{"maxChars":2}}`)
+	if err := a.changePlugin(p.Prefix(), p, plugin.NetworkEdit{Value: server.URL}); err != nil {
+		t.Fatal(err)
+	}
+	edit := settings.SpeechEdit{Service: a.settings().Speech.Services[0], Credentials: map[string]string{"apiKey": "test"}}
+	done := make(chan error, 1)
+	if a.previewSpeech(edit, "一二三", "zh", 1, func(err error) { done <- err }) == nil {
+		t.Fatal("preview rejected")
+	}
+	err := <-done
+	if err == nil || len(received) != 1 || <-received != "一二" {
+		t.Fatalf("plugin did not receive the bounded first segment: %v", err)
 	}
 }
 

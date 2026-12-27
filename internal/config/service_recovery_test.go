@@ -10,13 +10,14 @@ import (
 	"testing"
 
 	"sotto/internal/plugin"
+	"sotto/internal/plugin/spec"
 )
 
 // Settings looked up the first installation while the runtime loaded the last.
 // Keep the accounts for relinking, but never pick a grant based on file order.
 func TestDuplicatePluginRecovery(t *testing.T) {
 	p := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{
-		ID: "shared", Source: plugin.SourceSotto, Capabilities: []string{"translate", "ocr"},
+		ID: "shared", Source: plugin.SourceSotto, Capabilities: spec.Capabilities{Translate: &spec.TranslateCapability{}, OCR: &spec.OCRCapability{}},
 	}}
 	cfg := Default()
 	cfg.ChangePlugin(p.Prefix(), p, "api.example")

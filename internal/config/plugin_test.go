@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"sotto/internal/plugin"
+	"sotto/internal/plugin/spec"
 )
 
 // A missing package used to look like an account with missing credentials.
@@ -15,7 +16,7 @@ import (
 func TestPluginAccountStatus(t *testing.T) {
 	t.Cleanup(plugin.Close)
 	p := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{
-		Source: plugin.SourceSotto, ID: "sample.dual", Capabilities: []string{"translate", "ocr"},
+		Source: plugin.SourceSotto, ID: "sample.dual", Capabilities: spec.Capabilities{Translate: &spec.TranslateCapability{}, OCR: &spec.OCRCapability{}},
 		Settings: map[string]plugin.Field{"token": {Type: "secret", Required: true}},
 	}}
 	cfg := Default()
@@ -45,7 +46,7 @@ func TestPluginAccountStatus(t *testing.T) {
 // field names even when the plugin is missing on the destination machine.
 func TestPluginSettingsArrays(t *testing.T) {
 	p := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{
-		Source: plugin.SourceSotto, ID: "sample.test", Name: "Example", Version: "1", Capabilities: []string{"translate"},
+		Source: plugin.SourceSotto, ID: "sample.test", Name: "Example", Version: "1", Capabilities: spec.Capabilities{Translate: &spec.TranslateCapability{}},
 		Settings: map[string]plugin.Field{"token": {Type: "secret"}, "appId": {Type: "secret"}},
 	}}
 	cfg := Default()
@@ -106,7 +107,7 @@ func TestPluginSettingsArrays(t *testing.T) {
 // A shared manifest ID and credential name must not cause cross-source updates
 // or make one plugin's credentials eligible for removal with another plugin.
 func TestPluginSourceIsolation(t *testing.T) {
-	manifest := plugin.Manifest{ID: "same", Source: plugin.SourceSotto, Name: "Native", Version: "1", Capabilities: []string{"translate"}, Settings: map[string]plugin.Field{"token": {Type: "secret"}}}
+	manifest := plugin.Manifest{ID: "same", Source: plugin.SourceSotto, Name: "Native", Version: "1", Capabilities: spec.Capabilities{Translate: &spec.TranslateCapability{}}, Settings: map[string]plugin.Field{"token": {Type: "secret"}}}
 	native := &plugin.Package{Manifest: manifest, Digest: strings.Repeat("a", 64)}
 	manifest.Source, manifest.Name = plugin.SourceBob, "Imported"
 	bob := &plugin.Package{Manifest: manifest, Digest: strings.Repeat("b", 64)}
@@ -144,7 +145,7 @@ func TestPluginOCRRestorePermissions(t *testing.T) {
 		{[]string{"example.com"}, "api.example.com", false},
 		{nil, "", false},
 	} {
-		p := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{Source: plugin.SourceSotto, ID: "sample.ocr", Name: "OCR", Version: "1.0", Capabilities: []string{"ocr"}}}
+		p := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{Source: plugin.SourceSotto, ID: "sample.ocr", Name: "OCR", Version: "1.0", Capabilities: spec.Capabilities{OCR: &spec.OCRCapability{}}}}
 		p.Permissions.Network = tc.declared
 		cfg := Default()
 		cfg.ChangePlugin(p.Prefix(), p, tc.allowed)
@@ -171,10 +172,10 @@ func TestPluginOCRRestorePermissions(t *testing.T) {
 // and keyring entries even though the service itself stayed in the list.
 func TestPluginUpdateKeepsMissingCapability(t *testing.T) {
 	t.Cleanup(plugin.Close)
-	old := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{Source: plugin.SourceSotto, ID: "sample.dual", Name: "Example", Version: "1", Capabilities: []string{"translate", "ocr"}, Settings: map[string]plugin.Field{
+	old := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{Source: plugin.SourceSotto, ID: "sample.dual", Name: "Example", Version: "1", Capabilities: spec.Capabilities{Translate: &spec.TranslateCapability{}, OCR: &spec.OCRCapability{}}, Settings: map[string]plugin.Field{
 		"model": {Type: "text"}, "token": {Type: "secret"},
 	}}}
-	next := &plugin.Package{Digest: strings.Repeat("b", 64), Manifest: plugin.Manifest{Source: plugin.SourceSotto, ID: old.ID, Name: old.Name, Version: "2", Capabilities: []string{"translate"}}}
+	next := &plugin.Package{Digest: strings.Repeat("b", 64), Manifest: plugin.Manifest{Source: plugin.SourceSotto, ID: old.ID, Name: old.Name, Version: "2", Capabilities: spec.Capabilities{Translate: &spec.TranslateCapability{}}}}
 	cfg := Default()
 	prefix := old.Prefix()
 	cfg.ChangePlugin(prefix, old, "")
@@ -234,7 +235,7 @@ func TestPluginUpdateKeepsMissingCapability(t *testing.T) {
 func TestSpeechPluginRestorePermissions(t *testing.T) {
 	// An imported engine selection cannot grant permission to send speech text.
 	defer plugin.Close()
-	p := &plugin.Package{Digest: strings.Repeat("e", 64), Manifest: plugin.Manifest{Source: plugin.SourceSotto, ID: "example.voice", Name: "Voice", Version: "1.0", Capabilities: []string{"tts"}}}
+	p := &plugin.Package{Digest: strings.Repeat("e", 64), Manifest: plugin.Manifest{Source: plugin.SourceSotto, ID: "example.voice", Name: "Voice", Version: "1.0", Capabilities: spec.Capabilities{TTS: &spec.TTSCapability{MaxChars: 400}}}}
 	p.Permissions.Network = []string{"example.org"}
 	cfg := Default()
 	cfg.ChangePlugin(p.Prefix(), p, "")

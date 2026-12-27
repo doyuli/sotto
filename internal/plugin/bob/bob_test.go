@@ -153,6 +153,9 @@ func TestBobSpeech(t *testing.T) {
  completion({result:{type:"base64",value:$data.fromUTF8("ID3"+q.text).toBase64()}})
  }`,
 	}, "")
+	if p := b.Package("tts"); p == nil || p.Capabilities.TTS.MaxChars != 400 {
+		t.Fatal("Bob speech must use the default segment limit")
+	}
 	r, err := b.Run(t.Context(), "tts", map[string]any{"text": "你好", "lang": "zh-HANS"}, nil, nil)
 	if err != nil || string(r.Audio) != "ID3你好" {
 		t.Fatal(err, string(r.Audio))

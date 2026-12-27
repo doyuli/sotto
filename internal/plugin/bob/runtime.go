@@ -30,7 +30,11 @@ type Program struct {
 }
 
 func Compile(ctx context.Context, m spec.Manifest, names iter.Seq[string], read func(string) ([]byte, error)) (*Program, error) {
-	p := &Program{id: m.ID, version: m.Version, capability: m.Capabilities[0], scripts: map[string]*moejs.Script{}}
+	caps := m.Capabilities.Names()
+	if len(caps) != 1 {
+		return nil, usermessage.New("Bob 插件须声明一项能力")
+	}
+	p := &Program{id: m.ID, version: m.Version, capability: caps[0], scripts: map[string]*moejs.Script{}}
 	for name := range names {
 		if !strings.HasSuffix(name, ".js") || strings.HasPrefix(name, "__MACOSX/") {
 			continue

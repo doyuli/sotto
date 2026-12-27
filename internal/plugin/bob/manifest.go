@@ -31,10 +31,14 @@ func Convert(data []byte) (spec.Manifest, error) {
 	if err := json.Unmarshal(data, &info); err != nil {
 		return spec.Manifest{}, usermessage.New("Bob 插件信息无效")
 	}
+	capabilities, err := spec.SingleCapability(info.Category)
+	if err != nil {
+		return spec.Manifest{}, err
+	}
 	m := spec.Manifest{
 		ID: info.Identifier, Name: info.Name, Version: info.Version,
 		Author: info.Author, Description: info.Summary, APIVersion: 1, Source: spec.SourceBob,
-		Capabilities: []string{info.Category}, Settings: map[string]spec.Field{},
+		Capabilities: capabilities, Settings: map[string]spec.Field{},
 	}
 	for _, o := range info.Options {
 		if _, ok := m.Settings[o.Identifier]; ok {

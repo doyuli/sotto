@@ -12,13 +12,14 @@ import (
 
 	"sotto/internal/config"
 	"sotto/internal/plugin"
+	"sotto/internal/plugin/spec"
 )
 
 // Import must not grant network access before confirmation. Plugin options and
 // secret edits must take different paths, even when submitted together.
 func TestPluginManagement(t *testing.T) {
 	pack := &plugin.Package{Digest: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", Manifest: plugin.Manifest{
-		Source: plugin.SourceSotto, ID: "test.example", Name: "Example AI", Version: "1.0.0", Author: "Example", Capabilities: []string{"translate", "ocr"}, Settings: map[string]plugin.Field{
+		Source: plugin.SourceSotto, ID: "test.example", Name: "Example AI", Version: "1.0.0", Author: "Example", Capabilities: spec.Capabilities{Translate: &spec.TranslateCapability{}, OCR: &spec.OCRCapability{}}, Settings: map[string]plugin.Field{
 			"apiKey": {Type: "secret", Label: "API Key", Required: true},
 			"model":  {Type: "text", Label: "模型名称", Default: ""},
 			"stream": {Type: "boolean", Label: "流式输出", Default: false},
@@ -117,7 +118,7 @@ func TestPluginDetailTooltips(t *testing.T) {
 	t.Cleanup(plugin.Close)
 	pack := &plugin.Package{Digest: strings.Repeat("ab", 32), Manifest: plugin.Manifest{
 		Source: plugin.SourceSotto, ID: "example.microsoft.translate", Name: "微软翻译", Version: "1.0.0",
-		Capabilities: []string{"translate"}, Description: strings.Repeat("翻译选中的文本。", 24),
+		Capabilities: spec.Capabilities{Translate: &spec.TranslateCapability{}}, Description: strings.Repeat("翻译选中的文本。", 24),
 	}}
 	plugin.Publish(pack.Prefix(), pack, "")
 	cfg := config.Default()
@@ -151,13 +152,13 @@ func TestPluginRestore(t *testing.T) {
 	t.Cleanup(plugin.Close)
 	cfg := config.Default()
 	missing := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{
-		Source: plugin.SourceSotto, ID: "test.reader", Name: "文档识别", Version: "1.2.1", Capabilities: []string{"ocr"},
+		Source: plugin.SourceSotto, ID: "test.reader", Name: "文档识别", Version: "1.2.1", Capabilities: spec.Capabilities{OCR: &spec.OCRCapability{}},
 	}}
 	cfg.ChangePlugin(missing.Prefix(), missing, "")
 	cfg.Plugins = nil
 	account := cfg.OCR.Services[0].ID
 	installed := &plugin.Package{Digest: strings.Repeat("b", 64), Manifest: plugin.Manifest{
-		Source: plugin.SourceSotto, ID: "test.translation", Name: "双语翻译", Version: "2.4.0", Capabilities: []string{"translate", "ocr"},
+		Source: plugin.SourceSotto, ID: "test.translation", Name: "双语翻译", Version: "2.4.0", Capabilities: spec.Capabilities{Translate: &spec.TranslateCapability{}, OCR: &spec.OCRCapability{}},
 	}}
 	cfg.ChangePlugin(installed.Prefix(), installed, "api.example.com")
 	plugin.Publish(installed.Prefix(), installed, "api.example.com")
@@ -202,10 +203,10 @@ func TestPluginPartialRestore(t *testing.T) {
 	t.Cleanup(plugin.Close)
 	cfg := config.Default()
 	both := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{
-		Source: plugin.SourceSotto, ID: "test.dual", Name: "双语翻译", Version: "1", Capabilities: []string{"translate", "ocr"},
+		Source: plugin.SourceSotto, ID: "test.dual", Name: "双语翻译", Version: "1", Capabilities: spec.Capabilities{Translate: &spec.TranslateCapability{}, OCR: &spec.OCRCapability{}},
 	}}
 	text := &plugin.Package{Digest: strings.Repeat("b", 64), Manifest: both.Manifest}
-	text.Version, text.Capabilities = "2", []string{"translate"}
+	text.Version, text.Capabilities.OCR = "2", nil
 	cfg.ChangePlugin(both.Prefix(), both, "")
 	cfg.ChangePlugin(text.Prefix(), text, "https://api.example")
 	plugin.Publish(text.Prefix(), text, "https://api.example")
@@ -243,7 +244,7 @@ func TestPluginPartialRestore(t *testing.T) {
 func TestPluginOCROptionalCredential(t *testing.T) {
 	t.Cleanup(plugin.Close)
 	pack := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{
-		Source: plugin.SourceSotto, ID: "test.reader", Name: "文档识别", Version: "1.2.1", Capabilities: []string{"ocr"},
+		Source: plugin.SourceSotto, ID: "test.reader", Name: "文档识别", Version: "1.2.1", Capabilities: spec.Capabilities{OCR: &spec.OCRCapability{}},
 		Settings: map[string]plugin.Field{
 			"apiKey": {Type: "secret", Label: "API Key"},
 			"detail": {Type: "boolean", Label: "详细结果", Default: false},
@@ -274,7 +275,7 @@ func TestPluginInstallNetwork(t *testing.T) {
 	t.Cleanup(plugin.Close)
 	cfg := config.Default()
 	pack := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{
-		Source: plugin.SourceBob, ID: "test.local", Name: "Local", Version: "1", Capabilities: []string{"translate"},
+		Source: plugin.SourceBob, ID: "test.local", Name: "Local", Version: "1", Capabilities: spec.Capabilities{Translate: &spec.TranslateCapability{}},
 		Settings: map[string]plugin.Field{"url": {Type: "text", Default: "http://localhost:1188/translate"}},
 	}}
 	pick := pack
@@ -319,7 +320,7 @@ func TestPluginInstallNetwork(t *testing.T) {
 func TestPluginWildcardEditor(t *testing.T) {
 	t.Cleanup(plugin.Close)
 	cfg := config.Default()
-	pack := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{Source: plugin.SourceSotto, ID: "example", Name: "Demo", Version: "1", Capabilities: []string{"translate"}}}
+	pack := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{Source: plugin.SourceSotto, ID: "example", Name: "Demo", Version: "1", Capabilities: spec.Capabilities{Translate: &spec.TranslateCapability{}}}}
 	pack.Permissions.Network = []string{"api.example"}
 	v := NewView(TabPlugins, cfg, Actions{
 		GetSettings: func() config.Settings { return cfg },
@@ -371,10 +372,10 @@ func TestPluginWildcardEditor(t *testing.T) {
 func TestPluginNetworkKeepsProbe(t *testing.T) {
 	t.Cleanup(plugin.Close)
 	cfg := config.Default()
-	pack := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{Source: plugin.SourceSotto, ID: "test", Name: "Probe", Version: "1", Capabilities: []string{"translate"}}}
+	pack := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{Source: plugin.SourceSotto, ID: "test", Name: "Probe", Version: "1", Capabilities: spec.Capabilities{Translate: &spec.TranslateCapability{}}}}
 	cfg.ChangePlugin(pack.Prefix(), pack, "")
 	plugin.Publish(pack.Prefix(), pack, "")
-	other := &plugin.Package{Digest: strings.Repeat("b", 64), Manifest: plugin.Manifest{Source: plugin.SourceSotto, ID: "other", Name: "Other", Version: "1", Capabilities: []string{"translate"}}}
+	other := &plugin.Package{Digest: strings.Repeat("b", 64), Manifest: plugin.Manifest{Source: plugin.SourceSotto, ID: "other", Name: "Other", Version: "1", Capabilities: spec.Capabilities{Translate: &spec.TranslateCapability{}}}}
 	cfg.ChangePlugin(other.Prefix(), other, "")
 	plugin.Publish(other.Prefix(), other, "")
 	replacement := &plugin.Package{Digest: strings.Repeat("c", 64), Manifest: other.Manifest}
@@ -426,7 +427,7 @@ func TestPluginNetworkKeepsProbe(t *testing.T) {
 func TestPluginUpdateNetwork(t *testing.T) {
 	t.Cleanup(plugin.Close)
 	cfg := config.Default()
-	old := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{Source: plugin.SourceSotto, ID: "test", Name: "Test", Version: "1", Capabilities: []string{"translate"}}}
+	old := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{Source: plugin.SourceSotto, ID: "test", Name: "Test", Version: "1", Capabilities: spec.Capabilities{Translate: &spec.TranslateCapability{}}}}
 	next := &plugin.Package{Digest: strings.Repeat("b", 64), Manifest: old.Manifest}
 	next.Version = "2"
 	next.Permissions.Network = []string{"another.example"}
@@ -459,7 +460,7 @@ func TestPluginCatalogTiles(t *testing.T) {
 	t.Cleanup(plugin.Close)
 	pack := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{
 		Source: plugin.SourceSotto, ID: "test.catalog", Name: "微软翻译", Version: "1.0.0",
-		Capabilities: []string{"translate", "ocr"},
+		Capabilities: spec.Capabilities{Translate: &spec.TranslateCapability{}, OCR: &spec.OCRCapability{}},
 		Settings:     map[string]plugin.Field{"region": {Type: "text", Label: "服务区域", Default: ""}},
 	}}
 	plugin.Publish(pack.Prefix(), pack, "")
@@ -509,7 +510,7 @@ func TestAddPluginWithDefaults(t *testing.T) {
 			t.Cleanup(plugin.Close)
 			pack := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{
 				Source: plugin.SourceSotto, ID: "test.defaults", Name: "微软翻译", Version: "1.0.0",
-				Capabilities: []string{"translate"},
+				Capabilities: spec.Capabilities{Translate: &spec.TranslateCapability{}},
 			}}
 			if withOption {
 				// Plugin names can already include the service suffix.

@@ -10,6 +10,7 @@ import (
 	"sotto/internal/config"
 	"sotto/internal/keys"
 	"sotto/internal/plugin"
+	"sotto/internal/plugin/spec"
 	"sotto/internal/service"
 )
 
@@ -202,7 +203,7 @@ func TestRelayAddressErrorReachesProbeAndBubble(t *testing.T) {
 // RunWith must never start a JS service omitted from the caller's provider list.
 func TestRunWithExcludesUnlistedPlugins(t *testing.T) {
 	t.Cleanup(plugin.Close)
-	p := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{Source: plugin.SourceSotto, ID: "test", Name: "Demo", Capabilities: []string{"translate"}}}
+	p := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{Source: plugin.SourceSotto, ID: "test", Name: "Demo", Capabilities: spec.Capabilities{Translate: &spec.TranslateCapability{}}}}
 	cfg := config.Default()
 	cfg.ChangePlugin(p.Prefix(), p, "")
 	plugin.Publish(p.Prefix(), p, "")

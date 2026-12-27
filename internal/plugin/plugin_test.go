@@ -129,6 +129,7 @@ func TestArchiveAndModuleBoundary(t *testing.T) {
 func TestNativeManifestFieldNames(t *testing.T) {
 	for _, tc := range []struct{ field, extra string }{
 		{"source", `"source":"bob"`},
+		{"limits", `"limits":{"tts":{"maxChars":150}}`},
 		{"api_version", `"api_version":1`},
 		{"minSottoversion", `"minSottoversion":"9.0.0"`},
 		{"Network", `"permissions":{"Network":["api.example"]}`},
@@ -725,30 +726,74 @@ func TestElevenLabsExample(t *testing.T) {
 	}
 }
 
-func TestSpeechManifestLimits(t *testing.T) {
-	// Segment sizes must be checked before a plugin can receive text, including explicit zero.
+func TestManifestCapabilities(t *testing.T) {
+	// Object and shorthand declarations must resolve identically, even when reloaded from disk.
 	for _, tc := range []struct {
-		capability, extra string
-		want              int
+		raw  string
+		want int
 	}{
-		{"tts", "", 400},
-		{"tts", `"limits":{"tts":{"maxChars":150}},`, 150},
-		{"tts", `"limits":{"tts":{"maxChars":1}},`, 1},
-		{"tts", `"limits":{"tts":{"maxChars":400}},`, 400},
-		{"tts", `"limits":{"tts":{"maxChars":0}},`, 0},
-		{"tts", `"limits":{"tts":{"maxChars":401}},`, 0},
-		{"tts", `"limits":{"tts":{"maxChars":1.5}},`, 0},
-		{"tts", `"limits":{"tts":{"maxChar":2}},`, 0},
-		{"translate", `"limits":{"tts":{"maxChars":2}},`, 0},
+		{`["translate","ocr","tts"]`, 400},
+		{`{"tts":{},"ocr":{},"translate":{}}`, 400},
+		{`{"translate":{},"ocr":{},"tts":{"maxChars":150}}`, 150},
+		{`{"translate":{},"ocr":{},"tts":{"maxChars":1}}`, 1},
+		{`{"translate":{},"ocr":{},"tts":{"maxChars":400}}`, 400},
 	} {
-		doc := strings.Replace(strings.Replace(manifest, "translate", tc.capability, 1), "{", "{"+tc.extra, 1)
-		p, err := parse(archive(t, map[string]string{"manifest.json": doc, "index.js": "export function " + tc.capability + "(){}"}), SourceSotto, "dev")
-		if tc.want == 0 {
-			if err == nil {
-				t.Errorf("accepted %s", doc)
+		t.Run(tc.raw, func(t *testing.T) {
+			doc := strings.Replace(manifest, `["translate"]`, tc.raw, 1)
+			b := install(t, map[string]string{
+				"manifest.json": doc,
+				"index.js":      `export function translate(){} export function ocr(){} export function tts(){}`,
+			}, "")
+			p := b.Package("tts")
+			if p == nil || b.Package("translate") != p || b.Package("ocr") != p || p.Capabilities.TTS.MaxChars != tc.want {
+				t.Fatal("incorrect capabilities after installation")
 			}
-		} else if err != nil || p.SpeechLimit() != tc.want {
-			t.Errorf("limit %d for %s: %v", tc.want, doc, err)
+			dir := t.TempDir()
+			if err := p.Store(dir); err != nil {
+				t.Fatal(err)
+			}
+			inst := Installation{Metadata: p.Metadata()}
+			reloaded, err := inst.Load(dir, "dev")
+			if err != nil || !reloaded.Has("tts") || reloaded.Capabilities.TTS.MaxChars != tc.want {
+				t.Fatalf("lost speech limit on reload: %v", err)
+			}
+		})
+	}
+}
+
+func TestInvalidManifestCapabilities(t *testing.T) {
+	// Never ignore a typo, a null option or a duplicate that could change the effective limit.
+	for _, raw := range []string{
+		`[]`, `{}`, `null`, `"tts"`, `["tts","tts"]`, `["unknown"]`, `["tts",{}]`, `[{"tts":{}}]`,
+		`{"tts":{},"tts":{}}`, `{"unknown":{}}`, `{"TTS":{}}`, `{"tts":true}`, `{"tts":[]}`, `{"ocr":{},"tts":null}`,
+		`{"translate":{"maxChars":7}}`, `{"ocr":{"maxChars":7}}`, `{"tts":{"maxChars":0}}`,
+		`{"tts":{"maxChars":401}}`, `{"tts":{"maxChars":1.5}}`, `{"tts":{"maxChars":null}}`,
+		`{"tts":{"maxChars":"1"}}`, `{"tts":{"maxChars":1,"maxChars":2}}`,
+	} {
+		doc := strings.Replace(manifest, `["translate"]`, raw, 1)
+		if _, err := parse(archive(t, map[string]string{"manifest.json": doc, "index.js": ""}), SourceSotto, "dev"); err == nil {
+			t.Errorf("accepted %s", raw)
 		}
+	}
+}
+
+func TestCapabilityOptionTypo(t *testing.T) {
+	// Report the actual misspelled option even through the custom decoder.
+	doc := strings.Replace(manifest, `["translate"]`, `{"tts":{"maxChar":2}}`, 1)
+	_, err := parse(archive(t, map[string]string{"manifest.json": doc, "index.js": ""}), SourceSotto, "dev")
+	if err == nil || !strings.Contains(err.Error(), "maxChar") {
+		t.Fatalf("missing diagnostic for maxChar: %v", err)
+	}
+}
+
+func TestCapabilityExports(t *testing.T) {
+	// An object declaration must require every named export before installation.
+	doc := strings.Replace(manifest, `["translate"]`, `{"translate":{},"tts":{"maxChars":50}}`, 1)
+	p, err := parse(archive(t, map[string]string{"manifest.json": doc, "index.js": "export function translate(){}"}), SourceSotto, "dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.compile() == nil {
+		t.Fatal("missing tts export accepted")
 	}
 }

@@ -9,6 +9,7 @@ import (
 
 	"sotto/internal/config"
 	"sotto/internal/plugin"
+	"sotto/internal/plugin/spec"
 	"sotto/internal/service/synthesis"
 )
 
@@ -219,7 +220,7 @@ func TestSpeechPluginEditor(t *testing.T) {
 	// Credentials must not be copied into portable plugin options.
 	defer plugin.Close()
 	pack := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{
-		Source: plugin.SourceBob, ID: "test.voice", Name: "Sample TTS", Version: "1.0", Capabilities: []string{"tts"},
+		Source: plugin.SourceBob, ID: "test.voice", Name: "Sample TTS", Version: "1.0", Capabilities: spec.Capabilities{TTS: &spec.TTSCapability{MaxChars: 400}},
 		Settings: map[string]plugin.Field{"apiKey": {Type: "secret", Label: "插件密钥", Required: true}, "speaker": {Type: "text", Label: "发音人", Default: ""}},
 	}}
 	plugin.Publish(pack.Prefix(), pack, "")

@@ -195,14 +195,32 @@ export async function translate({ text, from, to }, ctx) {
 | `name` | 是 | 非空显示名称，UTF-8 编码不超过 160 字节 |
 | `version` | 是 | 插件版本字符串，字符规则同 `id`，建议使用 `1.0.0` 这样的三段版本号 |
 | `apiVersion` | 是 | 数字 `1` |
-| `capabilities` | 是 | 数组，可选 `"translate"`、`"ocr"`、`"tts"` 中的一项或多项，不能重复。每项都须在 `index.js` 中具名导出 |
+| `capabilities` | 是 | 用数组或对象[声明能力](#声明能力)，至少一项，每项都须在 `index.js` 中具名导出 |
 | `minSottoVersion` | 否 | 最低应用版本，比较三段数字。无法确定当前版本的开发构建跳过比较 |
 | `author`、`description` | 否 | 展示给安装者的作者和说明 |
-| `limits` | 否 | 按能力声明上游限制，未填写时使用宿主默认值，详见[语音合成](#语音合成) |
 | `permissions.network` | 否 | 最多 32 项，每项一个[授权地址](#网络权限)，不含接口路径、查询参数或片段。仅支持具体地址，通配符只能由用户在「详情与权限」中添加。由用户填写接口地址的插件可省略此项 |
 | `settings` | 否 | 最多 64 个字段，按键名排序，凭证单独排列。多能力插件共用字段定义，各个服务的值独立保存 |
 
-字段键以英文字母开头，最长 64 个字符，其余字符可用英文字母、数字、点、短横线和下划线，不能用 `constructor` 和 `prototype`。每个字段须填写 `type` 和 `label`，可补充 `required`、`placeholder`、`description` 和 `default`。通过 `ctx.settings` 按键读取，含点或短横线的键使用方括号，例如 `ctx.settings["model.name"]`。
+#### 声明能力
+
+`capabilities` 支持 `translate`、`ocr` 和 `tts`，每项能力只能声明一次。使用默认配置时，可以简写为名称数组，例如 `["translate", "tts"]`，等价于 `{"translate": {}, "tts": {}}`。
+
+需要为某项能力指定参数时，整个 `capabilities` 改用对象写法。下面的清单片段声明了翻译和语音合成，翻译使用默认配置，语音合成每段最多 150 个字符。
+
+```json
+{
+  "capabilities": {
+    "translate": {},
+    "tts": { "maxChars": 150 }
+  }
+}
+```
+
+`translate` 和 `ocr` 目前只接受空对象，`tts` 可设置[分段长度](#语音合成)。不提供的能力直接省略。数组中只能填写名称，对象中每项的值必须是配置对象，不能使用 `true` 或 `null`。
+
+#### 设置字段
+
+`settings` 的字段键以英文字母开头，最长 64 个字符，其余字符可用英文字母、数字、点、短横线和下划线，不能用 `constructor` 和 `prototype`。每个字段须填写 `type` 和 `label`，可补充 `required`、`placeholder`、`description` 和 `default`。通过 `ctx.settings` 按键读取，含点或短横线的键使用方括号，例如 `ctx.settings["model.name"]`。
 
 | `type` | JavaScript 值 | 默认值与选项 |
 | --- | --- | --- |
@@ -291,16 +309,7 @@ export async function ocr({ image }, ctx) {
 | `voice` | 按语言指定的音色 ID 或默认音色，未设置时为空字符串，插件可自行匹配 |
 | `rate` | 0.5 至 2 的语速倍数，1 为正常速度，请按上游范围转换 |
 
-如果服务每次只能接收 150 个字符，可在 `manifest.json` 中加入下面的配置。宿主在调用 `tts` 前完成分段，`limits.tts.maxChars` 仅适用于声明了 `tts` 的插件，取值为 1 至 400 的整数，省略时默认 400。
-
-```json
-{
-  "capabilities": ["tts"],
-  "limits": {
-    "tts": { "maxChars": 150 }
-  }
-}
-```
+宿主在调用 `tts` 前完成分段，默认每段最多 400 个字符。上游限制更短时，可在[声明能力](#声明能力)时设置 `capabilities.tts.maxChars`，取值为 1 至 400 的整数，按 Unicode 码点计数。
 
 每次返回一个完整的 MP3 片段，可直接返回或通过 Promise 返回。返回 `{ type: "base64", value: response.base64, format: "mp3" }` 时，`value` 不带数据网址前缀。也可返回 `{ type: "url", value: audioURL }`，宿主通过插件的网络权限发起 GET 请求，下载地址须单独授权，不会附带原请求的认证头，也不跟随重定向。需要认证的下载请在插件内通过 `ctx.http` 完成后返回 Base64。
 

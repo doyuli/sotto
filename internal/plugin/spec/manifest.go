@@ -9,20 +9,15 @@ import (
 )
 
 type Manifest struct {
-	ID              string   `json:"id"`
-	Name            string   `json:"name"`
-	Version         string   `json:"version"`
-	APIVersion      int      `json:"apiVersion"`
-	MinSottoVersion string   `json:"minSottoVersion,omitempty"`
-	Author          string   `json:"author,omitempty"`
-	Description     string   `json:"description,omitempty"`
-	Capabilities    []string `json:"capabilities"`
-	Limits          struct {
-		TTS struct {
-			MaxChars *int `json:"maxChars,omitempty"`
-		} `json:"tts,omitzero"`
-	} `json:"limits,omitzero"`
-	Permissions struct {
+	ID              string       `json:"id"`
+	Name            string       `json:"name"`
+	Version         string       `json:"version"`
+	APIVersion      int          `json:"apiVersion"`
+	MinSottoVersion string       `json:"minSottoVersion,omitempty"`
+	Author          string       `json:"author,omitempty"`
+	Description     string       `json:"description,omitempty"`
+	Capabilities    Capabilities `json:"capabilities"`
+	Permissions     struct {
 		Network []string `json:"network,omitempty"`
 	} `json:"permissions,omitzero"`
 	Settings map[string]Field `json:"settings,omitempty"`
@@ -44,8 +39,7 @@ type Choice struct {
 	Value string `json:"value"`
 }
 
-func (m Manifest) Fields() []string           { return slices.Sorted(maps.Keys(m.Settings)) }
-func (m Manifest) Has(capability string) bool { return slices.Contains(m.Capabilities, capability) }
+func (m Manifest) Fields() []string { return slices.Sorted(maps.Keys(m.Settings)) }
 
 // The archive format determines the source. A manifest cannot claim another
 // plugin namespace by supplying a source field.
