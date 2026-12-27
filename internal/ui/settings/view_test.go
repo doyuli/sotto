@@ -1336,6 +1336,27 @@ func settingsClick(t *testing.T, tt *ui.Tester, label string) {
 	}
 }
 
+func assertSettingsTooltip(t *testing.T, tt *ui.Tester, label, want string) {
+	t.Helper()
+	r, ok := tt.Find(label)
+	if !ok {
+		t.Fatalf("missing hover target %q", label)
+	}
+	tt.Move(r.X+8, r.Y+r.H/2)
+	tt.Advance(time.Second)
+	tt.Frame()
+	var got string
+	for _, item := range tt.AccessAll() {
+		if item.Role == ui.RoleTooltip {
+			got = item.Name
+			break
+		}
+	}
+	if got != want {
+		t.Errorf("hovering %q showed %q, want %q", label, got, want)
+	}
+}
+
 func settingsScrollClick(t *testing.T, tt *ui.Tester, label string, width, height int) {
 	t.Helper()
 	// Font metrics differ across platforms; scroll the real viewport instead of

@@ -174,7 +174,8 @@ func renderModelInput(c *ui.Context, p settingsPalette, field serviceEditorField
 					item.Background(p.hover)
 				}
 				item.Children(func() {
-					ui.Text(c, model).FontSize(13).TextColor(p.fg).SingleLine().Ellipsis("…").Tooltip(model)
+					modelText := ui.Text(c, model).FontSize(13).TextColor(p.fg).SingleLine().Ellipsis("…")
+					tooltipIfTruncated(modelText, model)
 				})
 			}
 		})

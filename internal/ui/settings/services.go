@@ -100,9 +100,7 @@ func (v *View) renderServices(c *ui.Context, p settingsPalette) {
 					message, color = credErr, p.error
 				}
 				subtitle := settingsDescription(c, message, color).SingleLine().Ellipsis("…")
-				if subtitle.Truncated() {
-					subtitle.Tooltip(message)
-				}
+				tooltipIfTruncated(subtitle, message)
 			})
 			if credErr != "" {
 				p.button(c.Key("retry-credentials"), "重试", readingCredentials, v.RefreshCredentialsAsync)
@@ -365,9 +363,7 @@ func (v *View) renderLeftServiceRow(c *ui.Context, p settingsPalette, cfg config
 			}
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 				name := ui.Text(c, title).MinWidth(0).FontSize(13).FontWeight(weight).TextColor(p.fg).SingleLine().Ellipsis("…")
-				if name.Truncated() {
-					name.Tooltip(title)
-				}
+				tooltipIfTruncated(name, title)
 				if cfg.Services.Find(svc).Provider == "plugin" {
 					ui.Text(c, "  插件").Shrink(0).FontSize(11).TextColor(p.muted).SingleLine()
 				}

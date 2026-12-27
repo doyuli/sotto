@@ -117,7 +117,7 @@ func TestSelectionAppPicker(t *testing.T) {
 				return []config.SelectionApp{{ID: "editor.exe", Name: "Editor"}, {ID: "com.example.notes", Name: "Notes"}}, nil
 			}
 			<-firstLoad
-			return []config.SelectionApp{{ID: "Editor.exe", Name: "Editor"}, {ID: "browser.exe", Name: "Browser"}}, nil
+			return []config.SelectionApp{{ID: "Editor.exe", Name: "Editor"}, {ID: "browser.exe", Name: "Browser"}, {ID: "viewer.exe"}}, nil
 		},
 	})
 	defer v.Dispose()
@@ -144,6 +144,9 @@ func TestSelectionAppPicker(t *testing.T) {
 	if browser, ok := tt.Access("Browser"); !ok || browser.Disabled {
 		t.Fatal("first load did not show a selectable application")
 	}
+	// Missing display names fall back to the ID, which used to appear again on hover.
+	assertSettingsTooltip(t, tt, "viewer.exe", "")
+	assertSettingsTooltip(t, tt, "Browser", "browser.exe")
 	click("搜索应用")
 	tt.Type("BROW")
 	click("Browser")
@@ -248,12 +251,15 @@ func TestRemoveWrappedSelectionApp(t *testing.T) {
 	cfg.Selection.AppFilter.Exclude = []config.SelectionApp{
 		{ID: "other.exe", Name: "Other Application"},
 		long,
-		{ID: "notes.exe", Name: "Notes"},
+		{ID: "notes.exe"},
 	}
+	cfg = config.Normalize(cfg)
 	v := NewView(TabSelection, cfg, Actions{SaveSettings: func(next config.Settings) error { cfg = next; return nil }})
 	defer v.Dispose()
 	tt := ui.NewTester(v.Render, 660, 560)
 	tt.Frame()
+	assertSettingsTooltip(t, tt, "notes.exe", "")
+	assertSettingsTooltip(t, tt, long.Name, long.Name+" · "+long.ID)
 	settingsClick(t, tt, "移除"+long.Name)
 	drainSettingsTasks(v)
 	if !cfg.Selection.AppFilter.AllowsApp(long.ID) || cfg.Selection.AppFilter.AllowsApp("other.exe") || cfg.Selection.AppFilter.AllowsApp("notes.exe") {

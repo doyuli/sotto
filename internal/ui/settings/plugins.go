@@ -160,9 +160,7 @@ func (v *View) renderPluginGroup(c *ui.Context, p settingsPalette, title, hint s
 						detail = pluginCapabilities(r.pack) + " · " + detail + " · " + access
 					}
 					line := settingsDescription(c, detail, p.muted).SingleLine().Ellipsis("…")
-					if line.Truncated() {
-						line.Tooltip(detail)
-					}
+					tooltipIfTruncated(line, detail)
 				})
 				if r.pack == nil || len(r.pending) > 0 {
 					p.button(c.Key("link"), "重新导入", busy, func() { v.pickPlugin(r.prefix) }).Label("重新导入" + r.name)
@@ -181,11 +179,10 @@ func renderPluginName(c *ui.Context, p settingsPalette, r pluginRow) {
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 		name := cmp.Or(r.name, "无法加载的插件")
 		title := settingsTitle(c, p, name, 13).MinWidth(0).SingleLine().Ellipsis("…")
-		if title.Truncated() {
-			title.Tooltip(name)
-		}
+		tooltipIfTruncated(title, name)
 		if r.version != "" {
-			ui.Text(c, r.version).FontSize(12).TextColor(p.muted).MaxWidth(110).Shrink(0).SingleLine().Ellipsis("…").Tooltip(r.version)
+			version := ui.Text(c, r.version).FontSize(12).TextColor(p.muted).MaxWidth(110).Shrink(0).SingleLine().Ellipsis("…")
+			tooltipIfTruncated(version, r.version)
 		}
 	})
 }
@@ -330,7 +327,8 @@ func (v *View) renderPluginDialog(c *ui.Context, p settingsPalette) {
 		})
 		ui.Box(c).FillWidth().Height(1).Background(p.divider)
 		if problem != "" {
-			settingsDescription(c, problem, p.error).MaxLines(2).Ellipsis("…").Tooltip(problem)
+			errorText := settingsDescription(c, problem, p.error).MaxLines(2).Ellipsis("…")
+			tooltipIfTruncated(errorText, problem)
 		}
 		if f.action == updatePlugin && f.count > 0 {
 			settingsDescription(c, fmt.Sprintf("共 %d 个已有服务，确认后将关联插件支持的服务并沿用原有凭证，已删除字段的凭证将清除", f.count), p.warning)
@@ -399,16 +397,21 @@ func renderPluginDetails(c *ui.Context, p settingsPalette, f pluginForm, granted
 		if pack.Author != "" {
 			info += " · " + pack.Author
 		}
-		settingsDescription(c, info, p.muted).MaxLines(2).Ellipsis("…").Tooltip(info)
+		summary := settingsDescription(c, info, p.muted).MaxLines(2).Ellipsis("…")
+		tooltipIfTruncated(summary, info)
 		if pack.Description != "" {
-			settingsDescription(c, pack.Description, p.muted).MaxLines(3).Ellipsis("…").Tooltip(pack.Description)
+			description := settingsDescription(c, pack.Description, p.muted).MaxLines(3).Ellipsis("…")
+			tooltipIfTruncated(description, pack.Description)
 		}
 	})
 	ui.Column(c).FillWidth().Gap(4).Children(func() {
 		detail := func(label, value, tooltip string) {
 			ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(12).Children(func() {
 				ui.Text(c, label).Width(72).FontSize(12).LineHeight(1.5).TextColor(p.muted)
-				ui.Text(c, value).Grow(1).MinWidth(0).FontSize(12).LineHeight(1.5).TextColor(p.fg).Tooltip(cmp.Or(tooltip, value))
+				text := ui.Text(c, value).Grow(1).MinWidth(0).FontSize(12).LineHeight(1.5).TextColor(p.fg)
+				if tooltip != "" {
+					text.Tooltip(tooltip)
+				}
 			})
 		}
 		detail("插件标识", pack.Source.DisplayName()+" · "+pack.ID, "")
@@ -530,7 +533,8 @@ func (v *View) renderPluginFields(c *ui.Context, p settingsPalette, pack *plugin
 			v.renderServiceField(field, p, pack.Prefix(), serviceEditorField{label: f.Label, optional: !f.Required, placeholder: f.Placeholder, value: value}, busy, set)
 		}
 		if f.Description != "" {
-			settingsDescription(field.Key("help"), f.Description, p.muted).MaxLines(2).Ellipsis("…").Tooltip(f.Description)
+			help := settingsDescription(field.Key("help"), f.Description, p.muted).MaxLines(2).Ellipsis("…")
+			tooltipIfTruncated(help, f.Description)
 		}
 	}
 }

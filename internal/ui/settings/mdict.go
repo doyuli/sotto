@@ -43,7 +43,8 @@ func (v *View) renderMDict(c *ui.Context, p settingsPalette) {
 					ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 						ui.Text(c, title).Tooltip(book.Path).MaxLines(2).Ellipsis("…").FontSize(13).LineHeight(1.4).TextColor(p.fg)
 						if book.Unavailable {
-							ui.Text(c, "路径不可用 · "+book.Path).Tooltip(book.Path).SingleLine().Ellipsis("…").FontSize(12).TextColor(p.warning)
+							path := ui.Text(c, "路径不可用 · "+book.Path).SingleLine().Ellipsis("…").FontSize(12).TextColor(p.warning)
+							tooltipIfTruncated(path, book.Path)
 						}
 					})
 					if book.Unavailable {

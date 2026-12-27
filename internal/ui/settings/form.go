@@ -14,6 +14,12 @@ func settingsDescription(c *ui.Context, message string, color ui.Color) ui.Eleme
 	return ui.Text(c, message).FillWidth().FontSize(12).LineHeight(1.5).TextColor(color)
 }
 
+func tooltipIfTruncated(text ui.Element, full string) {
+	if text.Truncated() {
+		text.Tooltip(full)
+	}
+}
+
 func renderSettingsHeading(c *ui.Context, p settingsPalette, title, description string, size float32) {
 	if description == "" {
 		settingsTitle(c, p, title, size)

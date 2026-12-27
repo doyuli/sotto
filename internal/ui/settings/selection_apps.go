@@ -19,6 +19,16 @@ func (v *View) DisableSelectionApp(app config.SelectionApp) {
 	})
 }
 
+func selectionAppTooltip(label ui.Element, app config.SelectionApp) {
+	if app.Name == app.ID {
+		tooltipIfTruncated(label, app.ID)
+	} else if label.Truncated() {
+		label.Tooltip(app.Name + " · " + app.ID)
+	} else {
+		label.Tooltip(app.ID)
+	}
+}
+
 func (v *View) renderAppFilter(c *ui.Context, p settingsPalette, s config.SelectionAppFilter) {
 	renderSettingsSection(c, p, "应用过滤", "", func() {
 		help := "仅影响自动划词，仍可使用快捷键翻译"
@@ -39,7 +49,8 @@ func (v *View) renderAppFilter(c *ui.Context, p settingsPalette, s config.Select
 			for _, app := range s.Apps() {
 				key := c.Key(app.ID)
 				ui.Row(key).Height(28).Padding(0, 3, 0, 10).Gap(3).AlignItems(ui.Center).Radius(7).Background(p.control).Children(func() {
-					ui.Text(key, app.Name).FontSize(13).TextColor(p.fg).SingleLine().MaxWidth(200).Ellipsis("…").Tooltip(app.Name + " · " + app.ID)
+					name := ui.Text(key, app.Name).FontSize(13).TextColor(p.fg).SingleLine().MaxWidth(200).Ellipsis("…")
+					selectionAppTooltip(name, app)
 					remove := ui.ButtonBase(key).Size(22, 22).Radius(5).Center().Label("移除" + app.Name).Tooltip("移除" + app.Name).Cursor(ui.CursorPointer)
 					ink := p.muted
 					if remove.Hovered() {
@@ -173,7 +184,9 @@ func (v *View) renderAppPicker(c *ui.Context, p settingsPalette) {
 						continue
 					}
 					found = true
-					ui.Checkbox(c.Key(id), &on, app.Name).Disabled(added || busy).Tooltip(app.ID).MinHeight(28).OnClick(func() {
+					checkbox := ui.Checkbox(c.Key(id), &on, app.Name).Disabled(added || busy).MinHeight(28)
+					selectionAppTooltip(checkbox, app)
+					checkbox.OnClick(func() {
 						v.mu.Lock()
 						d.selected[id] = on
 						v.mu.Unlock()

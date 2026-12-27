@@ -112,6 +112,25 @@ func TestPluginManagement(t *testing.T) {
 	}
 }
 
+// Hovering a fully visible plugin ID used to cover the description with a duplicate.
+func TestPluginDetailTooltips(t *testing.T) {
+	t.Cleanup(plugin.Close)
+	pack := &plugin.Package{Digest: strings.Repeat("ab", 32), Manifest: plugin.Manifest{
+		Source: plugin.SourceSotto, ID: "example.microsoft.translate", Name: "微软翻译", Version: "1.0.0",
+		Capabilities: []string{"translate"}, Description: strings.Repeat("翻译选中的文本。", 24),
+	}}
+	plugin.Publish(pack.Prefix(), pack, "")
+	cfg := config.Default()
+	cfg.ChangePlugin(pack.Prefix(), pack, "")
+	v := NewView(TabPlugins, cfg, Actions{})
+	defer v.Dispose()
+	tt := ui.NewTester(v.Render, 820, 636)
+	settingsClick(t, tt, "管理"+pack.Name)
+	assertSettingsTooltip(t, tt, "Sotto · "+pack.ID, "")
+	assertSettingsTooltip(t, tt, pack.Description, pack.Description)
+	assertSettingsTooltip(t, tt, pack.Digest[:16], pack.Digest)
+}
+
 func previewPlugins(t *testing.T, tt *ui.Tester, name string) {
 	t.Helper()
 	if dir := os.Getenv("SOTTO_SETTINGS_PREVIEW"); dir != "" {

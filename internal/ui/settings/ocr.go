@@ -112,13 +112,9 @@ func (v *View) renderOCR(c *ui.Context, p settingsPalette, goos string) {
 				}
 				ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 					title := ui.Text(c, name).FontSize(13).FontWeight(weight).TextColor(titleColor).SingleLine().Ellipsis("…")
-					if title.Truncated() {
-						title.Tooltip(name)
-					}
+					tooltipIfTruncated(title, name)
 					sub := ui.Text(c, detail).FontSize(12).LineHeight(1.5).TextColor(p.muted).SingleLine().Ellipsis("…")
-					if sub.Truncated() {
-						sub.Tooltip(detail)
-					}
+					tooltipIfTruncated(sub, detail)
 				})
 			})
 			if edit != nil {
@@ -253,7 +249,8 @@ func (v *View) renderOCRDialog(c *ui.Context, p settingsPalette) {
 				color = p.error
 			}
 		}
-		settingsDescription(c, message, color).SingleLine().Ellipsis("…").Tooltip(message)
+		statusText := settingsDescription(c, message, color).SingleLine().Ellipsis("…")
+		tooltipIfTruncated(statusText, message)
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 			if exists {
 				p.button(c, "删除服务", busy, func() { v.confirmOCRDeletion(editor, true) })

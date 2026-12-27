@@ -83,9 +83,7 @@ func (v *View) renderDetailBoxAndActions(c *ui.Context, p settingsPalette, cfg c
 		ui.Column(c).FillWidth().Padding(16, 18).Gap(12).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
 				name := settingsTitle(c, p, title, settingsSectionTitleSize).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-				if name.Truncated() {
-					name.Tooltip(title)
-				}
+				tooltipIfTruncated(name, title)
 				v.renderExecutionSwitch(c.Key("execution"), p, svc, cfg.Services.IsManual(svc), locked)
 			})
 
@@ -129,8 +127,10 @@ func (v *View) renderDetailBoxAndActions(c *ui.Context, p settingsPalette, cfg c
 				}
 				ui.Row(c.Key("connection")).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 					ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-						ui.Text(c, model).FontSize(13).FontWeight(500).TextColor(p.fg).SingleLine().Ellipsis("…").Tooltip(model)
-						ui.Text(c, description).FontSize(12).TextColor(p.muted).SingleLine().Ellipsis("…").Tooltip(description)
+						modelText := ui.Text(c, model).FontSize(13).FontWeight(500).TextColor(p.fg).SingleLine().Ellipsis("…")
+						tooltipIfTruncated(modelText, model)
+						detailText := ui.Text(c, description).FontSize(12).TextColor(p.muted).SingleLine().Ellipsis("…")
+						tooltipIfTruncated(detailText, description)
 					})
 					label := "编辑连接"
 					if showFields {
@@ -192,9 +192,7 @@ func (v *View) renderDetailBoxAndActions(c *ui.Context, p settingsPalette, cfg c
 					TextColor(color).
 					SingleLine().
 					Ellipsis("…")
-				if statusText.Truncated() {
-					statusText.Tooltip(message)
-				}
+				tooltipIfTruncated(statusText, message)
 			}
 		})
 		p.button(c.Key("discard"), "放弃更改", !dirty || locked, func() {
