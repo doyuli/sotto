@@ -101,7 +101,7 @@ func (h *host) authorize(origin string) error {
 	}
 }
 
-func (i *installation) ask(ctx context.Context, prompt NetworkPrompt, origin string, q *question) {
+func (i *catalogEntry) ask(ctx context.Context, prompt NetworkPrompt, origin string, q *question) {
 	defer q.cancel()
 	allowed, err := prompt(ctx, i.pkg, origin)
 	catalog.Lock()

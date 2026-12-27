@@ -82,7 +82,7 @@ func (a *application) changePlugin(prefix string, p *plugin.Package, edit plugin
 	}
 	next := a.settings().Clone()
 	dir := filepath.Join(filepath.Dir(a.cfgPath), "plugins")
-	old := next.PluginGrant(prefix)
+	old := next.PluginInstallation(prefix)
 	var network string
 	if p != nil {
 		if p.Prefix() != prefix {
@@ -108,7 +108,7 @@ func (a *application) changePlugin(prefix string, p *plugin.Package, edit plugin
 	}
 	if err := a.commitService(next, true, removed); err != nil {
 		if p != nil && old.Digest != p.Digest {
-			_ = (plugin.Grant{Metadata: p.Metadata()}).Remove(dir)
+			_ = (plugin.Installation{Metadata: p.Metadata()}).Remove(dir)
 		}
 		return err
 	}

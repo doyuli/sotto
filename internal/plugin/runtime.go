@@ -19,7 +19,7 @@ var slots = make(chan struct{}, 4)
 type host struct {
 	ctx                      context.Context
 	loop                     *eventloop.Loop
-	installation             *installation
+	installation             *catalogEntry
 	timeout                  *callTimer
 	once                     []string
 	client                   *http.Client

@@ -354,16 +354,16 @@ var TrayClickActions = []string{
 
 // Settings is the current settings document used by the app and backups.
 type Settings struct {
-	Plugins       []plugin.Grant      `json:"plugins,omitempty"`
-	SchemaVersion int                 `json:"schemaVersion"`
-	App           AppSettings         `json:"app"`
-	Appearance    AppearanceSettings  `json:"appearance"`
-	Selection     SelectionSettings   `json:"selection"`
-	OCR           OCRSettings         `json:"ocr"`
-	Translation   TranslationSettings `json:"translation"`
-	Services      ServiceSettings     `json:"services"`
-	Hotkeys       HotkeySettings      `json:"hotkeys"`
-	History       HistorySettings     `json:"history"`
+	Plugins       []plugin.Installation `json:"plugins,omitempty"`
+	SchemaVersion int                   `json:"schemaVersion"`
+	App           AppSettings           `json:"app"`
+	Appearance    AppearanceSettings    `json:"appearance"`
+	Selection     SelectionSettings     `json:"selection"`
+	OCR           OCRSettings           `json:"ocr"`
+	Translation   TranslationSettings   `json:"translation"`
+	Services      ServiceSettings       `json:"services"`
+	Hotkeys       HotkeySettings        `json:"hotkeys"`
+	History       HistorySettings       `json:"history"`
 }
 
 type AppSettings struct {

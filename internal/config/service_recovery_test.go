@@ -21,7 +21,7 @@ func TestDuplicatePluginRecovery(t *testing.T) {
 	cfg := Default()
 	cfg.ChangePlugin(p.Prefix(), p, "api.example")
 	txt, ocr := cfg.Services[len(cfg.Services)-1], cfg.OCR.Services[0]
-	bob := plugin.Grant{Metadata: p.Metadata()}
+	bob := plugin.Installation{Metadata: p.Metadata()}
 	bob.Source = plugin.SourceBob
 	duplicate := cfg.Plugins[0]
 	duplicate.Network = "*"
@@ -39,7 +39,7 @@ func TestDuplicatePluginRecovery(t *testing.T) {
 			t.Fatal(err)
 		}
 		loaded, reset, err := LoadWithStatus(path)
-		if err != nil || reset || !slices.Equal(loaded.Plugins, []plugin.Grant{bob}) {
+		if err != nil || reset || !slices.Equal(loaded.Plugins, []plugin.Installation{bob}) {
 			t.Fatalf("unexpected recovered grants: %+v, %v", loaded.Plugins, err)
 		}
 		if s, ok := loaded.OCR.Find(ocr.ID); !ok || s != ocr || loaded.Services.Find(txt.ID) == nil {

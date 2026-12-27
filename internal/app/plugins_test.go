@@ -414,9 +414,9 @@ func TestPluginUpdateRollback(t *testing.T) {
 	// A failed permission save must not revoke access or cancel live requests.
 	ctx, stop := plugin.Watch(t.Context(), s.ID)
 	defer stop()
-	grant := cfg.PluginGrant(old.Prefix())
+	grant := cfg.PluginInstallation(old.Prefix())
 	if err := a.savePluginNetwork(old, plugin.NetworkEdit{Original: grant.Network}); err == nil ||
-		!old.NetworkAllowed() || ctx.Err() != nil || a.settings().PluginGrant(old.Prefix()) != grant {
+		!old.NetworkAllowed() || ctx.Err() != nil || a.settings().PluginInstallation(old.Prefix()) != grant {
 		t.Fatal("failed save changed permissions")
 	}
 	for _, p := range []*plugin.Package{update, nil} {
@@ -460,7 +460,7 @@ func TestPluginNetworkKeepsAccounts(t *testing.T) {
 	if err := a.saveSettings(cfg); err != nil {
 		t.Fatal(err)
 	}
-	edit := plugin.NetworkEdit{Original: cfg.PluginGrant(p.Prefix()).Network, Value: "changed.example"}
+	edit := plugin.NetworkEdit{Original: cfg.PluginInstallation(p.Prefix()).Network, Value: "changed.example"}
 	if err := a.savePluginNetwork(old, edit); err == nil {
 		t.Fatal("accepted stale dialog")
 	}
@@ -485,7 +485,7 @@ func TestPluginNetworkConcurrentEdit(t *testing.T) {
 	if err := a.changePlugin(p.Prefix(), p, plugin.NetworkEdit{Value: "old.example"}); err != nil {
 		t.Fatal(err)
 	}
-	edit := plugin.NetworkEdit{Original: a.cfg.PluginGrant(p.Prefix()).Network, Value: "https://new.example/v1"}
+	edit := plugin.NetworkEdit{Original: a.cfg.PluginInstallation(p.Prefix()).Network, Value: "https://new.example/v1"}
 	if ok, err := a.rememberPluginOrigin(t.Context(), p, "https://download.example"); !ok || err != nil {
 		t.Fatal(err)
 	}
@@ -493,7 +493,7 @@ func TestPluginNetworkConcurrentEdit(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg, err := config.Load(a.cfgPath)
-	if err != nil || cfg.PluginGrant(p.Prefix()).Network != "https://download.example, https://new.example" {
+	if err != nil || cfg.PluginInstallation(p.Prefix()).Network != "https://download.example, https://new.example" {
 		t.Fatal(cfg.Plugins, err)
 	}
 }
@@ -542,7 +542,7 @@ func TestPluginOCRRejectsStaleNetworkSelection(t *testing.T) {
 	if err := a.updateSettings(selected); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.savePluginNetwork(p, plugin.NetworkEdit{Original: a.cfg.PluginGrant(p.Prefix()).Network, Value: "two.example"}); err != nil {
+	if err := a.savePluginNetwork(p, plugin.NetworkEdit{Original: a.cfg.PluginInstallation(p.Prefix()).Network, Value: "two.example"}); err != nil {
 		t.Fatal(err)
 	}
 	if a.settings().OCR.Engine != s.ID {
@@ -624,7 +624,7 @@ func TestPluginEditedEndpoints(t *testing.T) {
 	if _, err := (ConfigSvc{a}).SaveService(s.ID, settings.ServiceChanges{PluginValues: &v}); err != nil {
 		t.Fatal(err)
 	}
-	if p.NetworkAllowed() || a.cfg.PluginGrant(prefix).Network != "" {
+	if p.NetworkAllowed() || a.cfg.PluginInstallation(prefix).Network != "" {
 		t.Fatal("translation URL became a permission")
 	}
 	o.Plugin = o.Plugin.WithValues(plugin.Encode(map[string]string{"apiBaseUrl": server.URL + "/ocr"}))
@@ -647,7 +647,7 @@ func TestPluginEditedEndpoints(t *testing.T) {
 	if err := a.saveOCR(settings.OCREdit{Service: o}); err != nil {
 		t.Fatal(err)
 	}
-	if p.NetworkAllowed() || a.cfg.PluginGrant(prefix).Network != "" || a.cfg.OCR.Engine != o.ID || ring.values[o.CredentialName("apiKey")] != "original" {
+	if p.NetworkAllowed() || a.cfg.PluginInstallation(prefix).Network != "" || a.cfg.OCR.Engine != o.ID || ring.values[o.CredentialName("apiKey")] != "original" {
 		t.Fatal("saving OCR persisted a one-time grant or changed activation or credentials")
 	}
 	if err := a.savePluginNetwork(p, plugin.NetworkEdit{Value: "api.example, http://localhost:1188"}); err != nil {
@@ -655,7 +655,7 @@ func TestPluginEditedEndpoints(t *testing.T) {
 	}
 	ctx, stop := plugin.Watch(t.Context(), o.ID)
 	defer stop()
-	edit := plugin.NetworkEdit{Original: a.cfg.PluginGrant(prefix).Network, Value: "https://api.example/v1, http://localhost:1188/translate"}
+	edit := plugin.NetworkEdit{Original: a.cfg.PluginInstallation(prefix).Network, Value: "https://api.example/v1, http://localhost:1188/translate"}
 	if err := a.savePluginNetwork(p, edit); err != nil {
 		t.Fatal(err)
 	}
@@ -704,7 +704,7 @@ func TestPluginWildcardLifecycle(t *testing.T) {
 	}
 	plugin.Close()
 	cfg, err := config.Load(a.cfgPath)
-	if err != nil || cfg.PluginGrant(prefix).Network != all {
+	if err != nil || cfg.PluginInstallation(prefix).Network != all {
 		t.Fatal(cfg.Plugins, err)
 	}
 	a.cfg = cfg
@@ -716,13 +716,13 @@ func TestPluginWildcardLifecycle(t *testing.T) {
 	if err := a.savePluginNetwork(loaded, plugin.NetworkEdit{Original: all, Value: named}); err != nil {
 		t.Fatal(err)
 	}
-	if a.cfg.PluginGrant(prefix).Network != named {
+	if a.cfg.PluginInstallation(prefix).Network != named {
 		t.Fatal("removing wildcard changed other permissions")
 	}
 	if err := a.savePluginNetwork(loaded, plugin.NetworkEdit{Original: named}); err != nil {
 		t.Fatal(err)
 	}
-	if loaded.NetworkAllowed() || a.cfg.PluginGrant(prefix).Network != "" {
+	if loaded.NetworkAllowed() || a.cfg.PluginInstallation(prefix).Network != "" {
 		t.Fatal("wildcard survived revocation")
 	}
 }
@@ -753,7 +753,7 @@ export async function ocr(_,ctx){return (await ctx.http.get("` + server.URL + `/
 		t.Fatal(err)
 	}
 	other := testPlugin(t, code+"\n// updated")
-	if err := a.changePlugin(p.Prefix(), other, plugin.NetworkEdit{Value: a.cfg.PluginGrant(p.Prefix()).Network}); err != nil {
+	if err := a.changePlugin(p.Prefix(), other, plugin.NetworkEdit{Value: a.cfg.PluginInstallation(p.Prefix()).Network}); err != nil {
 		t.Fatal(err)
 	}
 	if a.cfg.OCR.Engine != current.ID {
@@ -764,7 +764,7 @@ export async function ocr(_,ctx){return (await ctx.http.get("` + server.URL + `/
 	}
 	plugin.Close()
 	cfg, err := config.Load(a.cfgPath)
-	if err != nil || cfg.PluginGrant(p.Prefix()).Network != server.URL+", https://one.example" {
+	if err != nil || cfg.PluginInstallation(p.Prefix()).Network != server.URL+", https://one.example" {
 		t.Fatal(cfg.Plugins, err)
 	}
 	loadPlugins(filepath.Dir(a.cfgPath), &cfg)

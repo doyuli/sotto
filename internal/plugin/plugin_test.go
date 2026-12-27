@@ -76,7 +76,7 @@ func TestArchiveAndModuleBoundary(t *testing.T) {
 	if err := p.Store(dir); err != nil {
 		t.Fatal(err)
 	}
-	grant := Grant{Metadata: p.Metadata()}
+	installed := Installation{Metadata: p.Metadata()}
 	file := filepath.Join(dir, "update.sottoplugin")
 	reject := func(b []byte) {
 		t.Helper()
@@ -109,13 +109,13 @@ func TestArchiveAndModuleBoundary(t *testing.T) {
 		many[fmt.Sprint(i)] = ""
 	}
 	reject(archive(t, many))
-	if _, err := grant.Load(dir, "dev"); err != nil {
+	if _, err := installed.Load(dir, "dev"); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, archiveName(p.Digest, SourceSotto)), archive(t, many), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := grant.Load(dir, "dev"); err == nil {
+	if _, err := installed.Load(dir, "dev"); err == nil {
 		t.Fatal("modified archive loaded")
 	}
 	got, err := current.Run(t.Context(), "translate", nil, nil, nil)
@@ -124,12 +124,38 @@ func TestArchiveAndModuleBoundary(t *testing.T) {
 	}
 }
 
-// The archive format owns the namespace even if a manifest claims another source.
+// A typo in optional fields used to silently change the permissions or
+// credential requirements shown to the installer.
+func TestNativeManifestFieldNames(t *testing.T) {
+	for _, tc := range []struct{ field, extra string }{
+		{"source", `"source":"bob"`},
+		{"api_version", `"api_version":1`},
+		{"minSottoversion", `"minSottoversion":"9.0.0"`},
+		{"Network", `"permissions":{"Network":["api.example"]}`},
+		{"requried", `"settings":{"token":{"type":"secret","label":"Token","requried":true}}`},
+		{"Value", `"settings":{"mode":{"type":"select","label":"Mode","options":[{"Value":"fast"}]}}`},
+	} {
+		raw := archive(t, map[string]string{
+			"manifest.json": strings.Replace(manifest, "{", "{"+tc.extra+",", 1),
+			"index.js":      "export function translate(){}",
+		})
+		if _, err := parse(raw, SourceSotto, "1.0.0"); err == nil || !strings.Contains(err.Error(), tc.field) {
+			t.Errorf("expected a diagnostic for %q, got %v", tc.field, err)
+		}
+	}
+}
+
+// The archive format owns the namespace. Persisted IDs must remain stable
+// even if the display names of the two sources change.
 func TestPluginArchiveSource(t *testing.T) {
 	dir := t.TempDir()
+	prefixes := map[Source]string{
+		SourceSotto: "plugin-78465208df44af3f4dfd8c5cdecd730a-",
+		SourceBob:   "plugin-4e996796a245a29840a7c888430065a2-",
+	}
 	for source, files := range map[Source]map[string]string{
 		SourceSotto: {
-			"manifest.json": strings.Replace(manifest, "{", `{"source":"bob",`, 1),
+			"manifest.json": manifest,
 			"index.js":      "export function translate(){}",
 		},
 		SourceBob: {
@@ -141,10 +167,13 @@ func TestPluginArchiveSource(t *testing.T) {
 		if err != nil || p.Source != source {
 			t.Fatalf("wrong archive source for %s: %v", source, err)
 		}
+		if p.Prefix() != prefixes[source] || !p.Bind("").Valid(prefixes[source]+strings.Repeat("A", 26)) {
+			t.Fatalf("account IDs for %s no longer match their saved binding", source)
+		}
 		if err := p.Store(dir); err != nil {
 			t.Fatal(err)
 		}
-		g := Grant{Metadata: p.Metadata()}
+		g := Installation{Metadata: p.Metadata()}
 		if loaded, err := g.Load(dir, "dev"); err != nil || loaded.Metadata() != p.Metadata() {
 			t.Fatalf("cannot reload %s: %v", source, err)
 		}
@@ -528,7 +557,7 @@ func TestNetworkChangeCancelsWholeJob(t *testing.T) {
 	b := native(t, `export function translate(){return "ok"}`, "api.example.com")
 	ctx, stop := Watch(t.Context(), b.Prefix()+"account")
 	defer stop()
-	other, end := Watch(t.Context(), Prefix(SourceSotto, "other")+"account")
+	other, end := Watch(t.Context(), (Manifest{Source: SourceSotto, ID: "other"}).Prefix()+"account")
 	defer end()
 	p := b.Package("translate")
 	Publish(b.Prefix(), p, "")
@@ -545,7 +574,7 @@ func TestInstalledArchiveChangedBeforeFirstUse(t *testing.T) {
 	if err := first.Store(dir); err != nil {
 		t.Fatal(err)
 	}
-	g := Grant{Metadata: first.Metadata()}
+	g := Installation{Metadata: first.Metadata()}
 	loaded, err := g.Load(dir, "dev")
 	if err != nil {
 		t.Fatal(err)
@@ -571,7 +600,7 @@ func TestPluginArrayBoundaries(t *testing.T) {
 		`["https://api.example/path?token=private"]`,
 	} {
 		raw := fmt.Sprintf(`{"source":"bob","id":"test","digest":%q,"network":%s}`, strings.Repeat("a", 64), network)
-		var g Grant
+		var g Installation
 		if err := json.Unmarshal([]byte(raw), &g); err == nil {
 			t.Errorf("accepted invalid grant %s", raw)
 		}

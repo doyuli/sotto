@@ -187,9 +187,9 @@ func recoverServices(data []byte) (Settings, error) {
 	}
 	cfg := Settings(doc.settingsDocument)
 	for _, row := range uniqueRows[pluginIdentity](doc.Plugins) {
-		var grant plugin.Grant
-		if jsonv2.Unmarshal(row, &grant) == nil {
-			cfg.Plugins = append(cfg.Plugins, grant)
+		var installed plugin.Installation
+		if jsonv2.Unmarshal(row, &installed) == nil {
+			cfg.Plugins = append(cfg.Plugins, installed)
 		}
 	}
 	type serviceID struct {

@@ -187,6 +187,8 @@ export async function translate({ text, from, to }, ctx) {
 
 ### 清单与配置
 
+`manifest.json` 的字段名区分大小写，未定义的字段会导致导入失败。例如，API 版本写作 `apiVersion`，联网地址写在 `permissions` 对象的 `network` 数组中。插件来源由文件格式确定，请勿在清单中填写 `source`。
+
 | `manifest.json` 字段 | 必填 | 约束和用途 |
 | --- | --- | --- |
 | `id` | 是 | 稳定的插件标识，建议使用反向域名。以英文字母或数字开头，只含英文字母、数字、点、短横线和下划线，最长 128 个字符 |

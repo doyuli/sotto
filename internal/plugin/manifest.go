@@ -156,7 +156,7 @@ type Metadata struct {
 	Version string `json:"version"`
 }
 
-func (m Metadata) Prefix() string { return Prefix(m.Source, m.ID) }
+func (m Metadata) Prefix() string { return spec.Prefix(m.Source, m.ID) }
 func (m Metadata) validIdentity() bool {
 	return m.Source.Valid() && identifier().MatchString(m.ID) && validDigest(m.Digest)
 }
@@ -200,8 +200,6 @@ func Encode(values map[string]string) Values {
 	b, _ := json.Marshal(values)
 	return Values(b)
 }
-
-func Prefix(source Source, id string) string { return spec.Prefix(source, id) }
 
 func newBinding(d BindingData) Binding {
 	if d == (BindingData{}) {
@@ -323,7 +321,7 @@ func (b Binding) Package(capability string) *Package {
 	return nil
 }
 
-func (b Binding) installation(capability string) *installation {
+func (b Binding) installation(capability string) *catalogEntry {
 	r := b.record()
 	if !r.valid {
 		return nil

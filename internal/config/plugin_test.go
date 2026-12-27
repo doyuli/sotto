@@ -122,11 +122,11 @@ func TestPluginSourceIsolation(t *testing.T) {
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.Plugins) != 2 || cfg.PluginGrant(bob.Prefix()).Source != "bob" || a.CredentialName("token") == b.CredentialName("token") {
+	if len(cfg.Plugins) != 2 || cfg.PluginInstallation(bob.Prefix()).Source != "bob" || a.CredentialName("token") == b.CredentialName("token") {
 		t.Fatal("same-ID imports shared an installation or credentials")
 	}
 	removed := cfg.ChangePlugin(bob.Prefix(), nil, "")
-	if _, ok := removed[b.CredentialName("token")]; !ok || len(removed) != 1 || cfg.Services.Find(a.ID) == nil || cfg.PluginGrant(native.Prefix()).Network != "https://native.example" {
+	if _, ok := removed[b.CredentialName("token")]; !ok || len(removed) != 1 || cfg.Services.Find(a.ID) == nil || cfg.PluginInstallation(native.Prefix()).Network != "https://native.example" {
 		t.Fatal("removing the Bob import affected the native account")
 	}
 }
@@ -191,7 +191,7 @@ func TestPluginUpdateKeepsMissingCapability(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var stored struct{ Plugins []plugin.Grant }
+	var stored struct{ Plugins []plugin.Installation }
 	if err := json.Unmarshal(raw, &stored); err != nil || !slices.Equal(stored.Plugins, cfg.Plugins) {
 		t.Fatalf("missing capability created an extra installation: %+v, %v", stored.Plugins, err)
 	}

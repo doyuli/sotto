@@ -215,7 +215,7 @@ func TestPluginPartialRestore(t *testing.T) {
 	pick = both
 	click("重新导入双语翻译")
 	click("更新并关联")
-	if _, ok := tt.Find("重新导入双语翻译"); ok || !cfg.OCR.Services[0].Supported() || cfg.PluginGrant(both.Prefix()).Network != "https://api.example" {
+	if _, ok := tt.Find("重新导入双语翻译"); ok || !cfg.OCR.Services[0].Supported() || cfg.PluginInstallation(both.Prefix()).Network != "https://api.example" {
 		t.Fatal("relink did not restore OCR with the existing permission")
 	}
 }
@@ -341,7 +341,7 @@ func TestPluginWildcardEditor(t *testing.T) {
 	}
 	previewPlugins(t, tt, "wildcard")
 	click("保存权限")
-	if cfg.PluginGrant(pack.Prefix()).Network != "*, https://*.example.com, https://api.example" || !pack.NetworkAllowed() {
+	if cfg.PluginInstallation(pack.Prefix()).Network != "*, https://*.example.com, https://api.example" || !pack.NetworkAllowed() {
 		t.Fatal("wildcard not saved")
 	}
 	previewPlugins(t, tt, "wildcard-list")

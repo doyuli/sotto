@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -27,29 +28,29 @@ import (
 
 const maxArchive = 8 << 20
 
-// A Grant records a local installation. Portable accounts carry only Metadata
-// and their own settings, so restoring them cannot authorize an archive.
-type Grant struct {
+// Installation binds a local archive to the permissions granted on this device.
+// Portable accounts carry only Metadata and their own settings.
+type Installation struct {
 	Metadata
 	Network string `json:"-"`
 }
 
-// Grant stays comparable so a stale OCR selection can detect permission changes.
-type grantJSON struct {
+// Installation stays comparable so a stale OCR selection can detect permission changes.
+type installationJSON struct {
 	Metadata
 	Network []string `json:"network,omitempty"`
 }
 
-func (g Grant) MarshalJSON() ([]byte, error) {
-	origins, err := Origins(g.Network)
+func (inst Installation) MarshalJSON() ([]byte, error) {
+	origins, err := Origins(inst.Network)
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(grantJSON{Metadata: g.Metadata, Network: origins})
+	return json.Marshal(installationJSON{Metadata: inst.Metadata, Network: origins})
 }
 
-func (g *Grant) UnmarshalJSON(data []byte) error {
-	var d grantJSON
+func (inst *Installation) UnmarshalJSON(data []byte) error {
+	var d installationJSON
 	// Never silently ignore a restriction on a local installation.
 	if err := json.Unmarshal(data, &d, json.RejectUnknownMembers(true)); err != nil {
 		return err
@@ -68,7 +69,7 @@ func (g *Grant) UnmarshalJSON(data []byte) error {
 	if err != nil {
 		return err
 	}
-	*g = Grant{Metadata: d.Metadata, Network: network}
+	*inst = Installation{Metadata: d.Metadata, Network: network}
 	return nil
 }
 
@@ -178,7 +179,10 @@ func parseManifest(r io.ReaderAt, size int64, source Source, app string) (*Packa
 	if source == SourceBob {
 		p.Manifest, err = bob.Convert(data)
 	} else {
-		err = json.Unmarshal(data, &p.Manifest, json.MatchCaseInsensitiveNames(true))
+		err = json.Unmarshal(data, &p.Manifest, json.RejectUnknownMembers(true))
+		if field, ok := errors.AsType[*json.SemanticError](err); ok && field.Err == json.ErrUnknownName {
+			return nil, usermessage.New(fmt.Sprintf("manifest.json 中的字段 %.64q 无法识别，请检查拼写和大小写", field.JSONPointer.LastToken()))
+		}
 	}
 	if err != nil {
 		return nil, usermessage.New("无法解析插件信息，请检查 " + meta)
@@ -343,11 +347,11 @@ func archiveName(digest string, source Source) string {
 	return digest + ".sottoplugin"
 }
 
-func (g Grant) Remove(dir string) error {
-	if !g.validIdentity() {
+func (inst Installation) Remove(dir string) error {
+	if !inst.validIdentity() {
 		return nil
 	}
-	err := os.Remove(filepath.Join(dir, archiveName(g.Digest, g.Source)))
+	err := os.Remove(filepath.Join(dir, archiveName(inst.Digest, inst.Source)))
 	if os.IsNotExist(err) {
 		return nil
 	}
@@ -356,13 +360,13 @@ func (g Grant) Remove(dir string) error {
 
 // At startup retain just the manifest. The first invocation reopens and
 // verifies the snapshot under the package's compile-once guard.
-func (g Grant) Load(dir, app string) (*Package, error) {
-	return g.load(dir, app, true)
+func (inst Installation) Load(dir, app string) (*Package, error) {
+	return inst.load(dir, app, true)
 }
 
-func (g Grant) load(dir, app string, metadataOnly bool) (*Package, error) {
+func (inst Installation) load(dir, app string, metadataOnly bool) (*Package, error) {
 	invalid := usermessage.New("插件缺失或内容已更改，请重新导入")
-	if !g.validIdentity() {
+	if !inst.validIdentity() {
 		return nil, invalid
 	}
 	root, err := os.OpenRoot(dir)
@@ -370,11 +374,11 @@ func (g Grant) load(dir, app string, metadataOnly bool) (*Package, error) {
 		return nil, invalid
 	}
 	defer root.Close()
-	info, err := root.Lstat(archiveName(g.Digest, g.Source))
+	info, err := root.Lstat(archiveName(inst.Digest, inst.Source))
 	if err != nil || !info.Mode().IsRegular() || info.Size() > maxArchive {
 		return nil, invalid
 	}
-	f, err := root.Open(archiveName(g.Digest, g.Source))
+	f, err := root.Open(archiveName(inst.Digest, inst.Source))
 	if err != nil {
 		return nil, invalid
 	}
@@ -382,26 +386,26 @@ func (g Grant) load(dir, app string, metadataOnly bool) (*Package, error) {
 	if metadataOnly {
 		hash := sha256.New()
 		n, err := io.Copy(hash, io.LimitReader(f, maxArchive+1))
-		if err != nil || n != info.Size() || fmt.Sprintf("%x", hash.Sum(nil)) != g.Digest {
+		if err != nil || n != info.Size() || fmt.Sprintf("%x", hash.Sum(nil)) != inst.Digest {
 			return nil, invalid
 		}
-		p, err := parseManifest(f, n, g.Source, app)
+		p, err := parseManifest(f, n, inst.Source, app)
 		if err != nil {
 			return nil, err
 		}
-		if p.ID != g.ID || p.Source != g.Source {
+		if p.ID != inst.ID || p.Source != inst.Source {
 			return nil, invalid
 		}
-		p.Digest = g.Digest
+		p.Digest = inst.Digest
 		p.files = nil
-		p.reload = func() (*Package, error) { return g.load(dir, app, false) }
+		p.reload = func() (*Package, error) { return inst.load(dir, app, false) }
 		return p, nil
 	}
-	p, err := readArchive(f, info.Size(), g.Source, app)
+	p, err := readArchive(f, info.Size(), inst.Source, app)
 	if err != nil {
 		return nil, err
 	}
-	if p.Digest != g.Digest || p.ID != g.ID || p.Source != g.Source {
+	if p.Digest != inst.Digest || p.ID != inst.ID || p.Source != inst.Source {
 		return nil, invalid
 	}
 	return p, nil

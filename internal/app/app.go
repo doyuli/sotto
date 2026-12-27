@@ -241,7 +241,7 @@ func (a *application) updateSettings(s config.Settings) error {
 		// A queued selection must still match the permissions the user saw.
 		if actual.Provider == plugin.Provider {
 			prefix := actual.Plugin.Prefix()
-			if s.PluginGrant(prefix) != current.PluginGrant(prefix) {
+			if s.PluginInstallation(prefix) != current.PluginInstallation(prefix) {
 				return usermessage.New("插件网络权限已更改，请重新选择文字识别服务")
 			}
 		}

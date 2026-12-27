@@ -411,7 +411,7 @@ func renderPluginDetails(c *ui.Context, p settingsPalette, f pluginForm, granted
 				ui.Text(c, value).Grow(1).MinWidth(0).FontSize(12).LineHeight(1.5).TextColor(p.fg).Tooltip(cmp.Or(tooltip, value))
 			})
 		}
-		detail("插件标识", pack.Source.Namespace()+" · "+pack.ID, "")
+		detail("插件标识", pack.Source.DisplayName()+" · "+pack.ID, "")
 		detail("文件指纹", pack.Digest[:16], pack.Digest)
 		var secrets []string
 		for _, key := range pack.SecretFields() {

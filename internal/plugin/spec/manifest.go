@@ -9,22 +9,35 @@ import (
 )
 
 type Manifest struct {
-	ID, Name, Version, MinSottoVersion, Author, Description string
-	APIVersion                                              int
-	Capabilities                                            []string
-	Permissions                                             struct{ Network []string }
-	Settings                                                map[string]Field
-	Source                                                  Source `json:"-"`
+	ID              string   `json:"id"`
+	Name            string   `json:"name"`
+	Version         string   `json:"version"`
+	APIVersion      int      `json:"apiVersion"`
+	MinSottoVersion string   `json:"minSottoVersion,omitempty"`
+	Author          string   `json:"author,omitempty"`
+	Description     string   `json:"description,omitempty"`
+	Capabilities    []string `json:"capabilities"`
+	Permissions     struct {
+		Network []string `json:"network,omitempty"`
+	} `json:"permissions,omitzero"`
+	Settings map[string]Field `json:"settings,omitempty"`
+	Source   Source           `json:"-"`
 }
 
 type Field struct {
-	Type, Label, Placeholder, Description string
-	Required                              bool
-	Default                               any
-	Options                               []Choice
+	Type        string   `json:"type"`
+	Label       string   `json:"label"`
+	Placeholder string   `json:"placeholder,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Required    bool     `json:"required,omitzero"`
+	Default     any      `json:"default,omitzero"`
+	Options     []Choice `json:"options,omitempty"`
 }
 
-type Choice struct{ Label, Value string }
+type Choice struct {
+	Label string `json:"label,omitempty"`
+	Value string `json:"value"`
+}
 
 func (m Manifest) Fields() []string           { return slices.Sorted(maps.Keys(m.Settings)) }
 func (m Manifest) Has(capability string) bool { return slices.Contains(m.Capabilities, capability) }
@@ -40,8 +53,7 @@ const (
 
 func (s Source) Valid() bool { return s == SourceSotto || s == SourceBob }
 
-// Namespace is also displayed in the UI. Its spelling is part of the stable account ID.
-func (s Source) Namespace() string {
+func (s Source) DisplayName() string {
 	switch s {
 	case SourceSotto:
 		return "Sotto"
@@ -53,8 +65,8 @@ func (s Source) Namespace() string {
 
 func (m Manifest) Prefix() string { return Prefix(m.Source, m.ID) }
 func Prefix(source Source, id string) string {
-	// Keep the credential namespace independent of the lowercase JSON spelling.
-	sum := sha256.Sum256([]byte(source.Namespace() + "/" + id))
+	// Persisted service IDs and credential names must be independent of UI labels.
+	sum := sha256.Sum256([]byte(string(source) + "/" + id))
 	return fmt.Sprintf("plugin-%x-", sum[:16])
 }
 

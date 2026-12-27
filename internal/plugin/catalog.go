@@ -9,7 +9,7 @@ import (
 
 // Published packages are immutable. Replacing an entry retires every request
 // using its code or permissions, including outstanding HTTP reads.
-type installation struct {
+type catalogEntry struct {
 	pkg     *Package
 	origins []string
 	pending map[string]*question
@@ -20,10 +20,10 @@ type installation struct {
 
 var catalog = struct {
 	sync.RWMutex
-	entries map[string]*installation
+	entries map[string]*catalogEntry
 	active  map[*call]struct{}
 	prompt  NetworkPrompt
-}{entries: map[string]*installation{}, active: map[*call]struct{}{}}
+}{entries: map[string]*catalogEntry{}, active: map[*call]struct{}{}}
 
 func Publish(prefix string, p *Package, network string) {
 	var origins []string
@@ -64,7 +64,7 @@ func Publish(prefix string, p *Package, network string) {
 	}
 	if p != nil {
 		ctx, cancel := context.WithCancel(context.Background())
-		catalog.entries[prefix] = &installation{
+		catalog.entries[prefix] = &catalogEntry{
 			pkg: p, origins: origins, blocked: blocked,
 			ctx: ctx, cancel: cancel,
 		}
@@ -85,7 +85,7 @@ func Close() {
 	clear(catalog.active)
 }
 
-func lookup(id string) *installation {
+func lookup(id string) *catalogEntry {
 	if !strings.HasPrefix(id, "plugin-") || len(id) < prefixLength {
 		return nil
 	}
