@@ -154,7 +154,7 @@ type bubbleViewActions struct {
 	discardReplacement func(sessionID string, showID int64)
 	copyText           func(text string) error
 	playAudio          func(url string, onDone func(error)) func()
-	speakText          func(text, lang string, onDone func(error)) func()
+	speakText          func(text, lang string, waiting func(bool), onDone func(error)) func()
 	onHeightMeasured   func(bubbleHeightMeasurement)
 }
 
@@ -237,7 +237,7 @@ type bubbleView struct {
 	reduceMotion      bool
 
 	playback    shared.Playback
-	speechError bool
+	speechError error
 
 	replacementSource string
 
@@ -852,7 +852,7 @@ func (v *bubbleView) copyAndToast(c *ui.Context, text string, toast string) {
 
 func (v *bubbleView) stopPlayback() {
 	v.playback.Stop()
-	v.speechError = false
+	v.speechError = nil
 }
 
 func (v *bubbleView) onHidden() {
@@ -861,22 +861,25 @@ func (v *bubbleView) onHidden() {
 }
 
 func (v *bubbleView) renderSpeakButton(c *ui.Context, p bubblePalette, key, label, tip, text, lang string, ready bool) {
-	v.renderPlaybackButton(c, p, key, label, tip, ready, func(done func(error)) func() {
+	v.renderPlaybackButton(c, p, key, label, tip, ready, func(waiting func(bool), done func(error)) func() {
 		if strings.TrimSpace(text) == "" || v.actions.speakText == nil {
 			return nil
 		}
-		return v.actions.speakText(text, lang, done)
+		return v.actions.speakText(text, lang, waiting, done)
 	})
 }
 
-func (v *bubbleView) renderPlaybackButton(c *ui.Context, p bubblePalette, key, label, tip string, ready bool, play func(func(error)) func()) {
+func (v *bubbleView) renderPlaybackButton(c *ui.Context, p bubblePalette, key, label, tip string, ready bool, play func(func(bool), func(error)) func()) {
 	icon := shared.SpeakIcon
 	if v.playback.Active(key) {
 		icon, label, tip, ready = shared.StopIcon, "停止"+label, "停止播放", true
+		if v.playback.Waiting(key) {
+			icon, tip = shared.WaitingIcon, "正在合成，点击取消"
+		}
 	}
 	actionButton(c, p, icon, label, tip, ready).OnClick(func() {
-		v.speechError = false
-		v.playback.Toggle(key, play, func() { v.speechError = true })
+		v.speechError = nil
+		v.playback.Toggle(key, play, func(err error) { v.speechError = err })
 	})
 }
 
@@ -909,9 +912,9 @@ func actionButton(c *ui.Context, p bubblePalette, icon *ui.SVG, label, tip strin
 func (v *bubbleView) render(c *ui.Context) {
 	shared.BodyFontShortcuts(c, v.actions.adjustBodyFontSize)
 	v.reduceMotion = c.Preferences().ReduceMotion
-	if v.speechError {
-		v.speechError = false
-		c.Toast("朗读不可用")
+	if v.speechError != nil {
+		c.Toast(usermessage.Explicit(v.speechError, "朗读不可用"))
+		v.speechError = nil
 	}
 	p := paletteForTheme(c.Theme())
 	c.SetTheme(p.theme)

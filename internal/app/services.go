@@ -16,6 +16,7 @@ import (
 	"sotto/internal/platform"
 	"sotto/internal/plugin"
 	"sotto/internal/providers/deepl"
+	"sotto/internal/service"
 	"sotto/internal/translate"
 	"sotto/internal/ui/settings"
 	"sotto/internal/usermessage"
@@ -207,6 +208,45 @@ func (s ConfigSvc) DeleteService(name string) error {
 		clearKeys[key] = ""
 	}
 	return a.commitService(next, true, clearKeys)
+}
+
+// Callers validate the service and check account identity under configWriteMu.
+// A draft can override individual fields, but only a matching account can
+// supply omitted values. Ignore undeclared fields even on explicit edits.
+func (a *application) accountCredentials(id string, fields service.CredentialFields, draft map[string]string, reuse bool) (service.Credentials, error) {
+	var missing []string
+	creds := fields.Scope(func(field string) string {
+		value := strings.TrimSpace(draft[field])
+		if reuse && value == "" {
+			missing = append(missing, service.CredentialName(id, field))
+		}
+		return value
+	})
+	if len(missing) == 0 {
+		return creds, nil
+	}
+	stored := a.keys.Snapshot(missing)
+	if stored.Err() != nil {
+		return nil, usermessage.New("无法读取系统凭证，请稍后重试")
+	}
+	for field, value := range creds {
+		if value == "" {
+			creds[field] = stored.Get(service.CredentialName(id, field))
+		}
+	}
+	return creds, nil
+}
+
+// Never write a reused snapshot back. A new destination must also clear
+// omitted optional secrets that could still exist under the same ID.
+func accountWrites(id string, creds service.Credentials, draft map[string]string, reuse bool) map[string]string {
+	writes := make(map[string]string)
+	for field, value := range creds {
+		if !reuse || strings.TrimSpace(draft[field]) != "" {
+			writes[service.CredentialName(id, field)] = value
+		}
+	}
+	return writes
 }
 
 // The caller holds configWriteMu. Restore only completed keyring writes if a

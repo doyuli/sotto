@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"encoding/base64"
 	"errors"
 	"strings"
 	"sync"
@@ -8,6 +9,7 @@ import (
 	"github.com/MoeForge/moejs"
 
 	"sotto/internal/ocr/pipeline"
+	"sotto/internal/service/synthesis"
 )
 
 // Keep await and finally in the realm: timers and unawaited requests must
@@ -20,11 +22,23 @@ const invoke = `(async (fn, {input, ctx, hooks}) => {
       if (await validate(ctx) === false) throw Error()
       return hooks.complete("ok")
     }
+    if (hooks.voices) return hooks.complete({voices: await fn(ctx)})
     if (languages) {
       const allowed = await languages()
-      if (!allowed.includes(input.to) || (input.from !== "auto" && !allowed.includes(input.from))) throw "unsupportedLanguage"
+      if (hooks.tts) {
+        if (!allowed.includes(input.lang)) throw "unsupportedLanguage"
+      } else if (!allowed.includes(input.to) || (input.from !== "auto" && !allowed.includes(input.from))) throw "unsupportedLanguage"
     }
-    hooks.complete(await fn(input, ctx))
+    const result = await fn(input, ctx)
+    if (!hooks.tts) return hooks.complete(result)
+    if (result.format && result.format !== "mp3") throw Error()
+    if (result.type === "url") {
+      const response = await ctx.http.get(result.value)
+      if (response.status !== 200) throw Error()
+      return hooks.complete(response.base64)
+    }
+    if (result.type !== "base64") throw Error()
+    hooks.complete(result.value)
   } finally {
     hooks.stop()
   }
@@ -42,7 +56,10 @@ func (h *host) start(rt *moejs.Runtime, p *Package, capability string, input, se
 		return moejs.Undefined(), err
 	}
 	var fn moejs.Value
+	voices := capability == "tts" && input["voices"] == true
+	audio := capability == "tts" && !voices && input["probe"] != true
 	hooks := map[string]any{
+		"tts": audio, "voices": voices,
 		"stop": moejs.NativeFunc(func(*moejs.Realm, moejs.Value, []moejs.Value) (moejs.Value, error) {
 			h.loop.StopNoWait()
 			return moejs.Undefined(), nil
@@ -51,7 +68,13 @@ func (h *host) start(rt *moejs.Runtime, p *Package, capability string, input, se
 			return moejs.Bool(h.ctx.Err() != nil), nil
 		}),
 		"complete": moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
-			err := h.complete(rt, moejs.Arg(args, 0))
+			value := moejs.Arg(args, 0)
+			var err error
+			if audio {
+				err = h.completeAudio(value)
+			} else {
+				err = h.complete(rt, value)
+			}
 			if err != nil {
 				h.problem = err
 			}
@@ -68,9 +91,11 @@ func (h *host) start(rt *moejs.Runtime, p *Package, capability string, input, se
 			return moejs.Undefined(), err
 		}
 		fn, _ = rt.Export(capability)
-		if input["probe"] == true {
+		if voices {
+			fn, _ = rt.Export("voices")
+		} else if input["probe"] == true {
 			hooks["validate"], _ = rt.Export("validate")
-		} else if capability == "translate" {
+		} else if capability == "translate" || audio {
 			hooks["languages"], _ = rt.Export("languages")
 		}
 	}
@@ -82,10 +107,10 @@ func (h *host) start(rt *moejs.Runtime, p *Package, capability string, input, se
 			return moejs.Undefined(), nil
 		}),
 	}
-	if p.Source == SourceBob && capability == "ocr" {
-		ctx["ocrTimeout"] = moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+	if p.Source == SourceBob && (capability == "ocr" || capability == "tts") {
+		ctx["batchTimeout"] = moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 			if v := moejs.Arg(args, 0); v.IsNumber() {
-				h.timeout.extendOCR(v.AsNumber())
+				h.timeout.extendBatch(v.AsNumber())
 			}
 			return moejs.Undefined(), nil
 		})
@@ -158,4 +183,24 @@ func (h *host) complete(rt *moejs.Runtime, value moejs.Value) error {
 		return tooLarge
 	}
 	return nil
+}
+
+// Decode only the audio string. It may exceed the text and OCR result budgets.
+func (h *host) completeAudio(value moejs.Value) error {
+	if !value.IsString() {
+		return executionError
+	}
+	encoded := value.String()
+	if len(encoded) > base64.StdEncoding.EncodedLen(maxResponseBytes) {
+		return tooLarge
+	}
+	data, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return executionError
+	}
+	if len(data) > maxResponseBytes {
+		return tooLarge
+	}
+	h.final.Audio, err = synthesis.MP3(data)
+	return err
 }

@@ -10,15 +10,18 @@ type Playback struct {
 }
 
 type playback struct {
-	key    string
-	cancel func()
+	key     string
+	cancel  func()
+	waiting bool
 }
 
 func (p *Playback) Active(key string) bool {
 	return p.active != nil && p.active.key == key
 }
 
-func (p *Playback) Toggle(key string, start func(func(error)) func(), onError func()) {
+func (p *Playback) Waiting(key string) bool { return p.Active(key) && p.active.waiting }
+
+func (p *Playback) Toggle(key string, start func(func(bool), func(error)) func(), onError func(error)) {
 	wasActive := p.Active(key)
 	p.Stop()
 	if wasActive {
@@ -33,14 +36,20 @@ func (p *Playback) Toggle(key string, start func(func(error)) func(), onError fu
 		p.active = nil
 		if err != nil {
 			log.Printf("speech: %v", err)
-			onError()
+			onError(err)
 		}
 	}
-	if post := p.Post; post != nil {
-		request.cancel = start(func(err error) { post(func() { complete(err) }) })
-	} else {
-		request.cancel = start(complete)
+	post := p.Post
+	if post == nil {
+		post = func(fn func()) { fn() }
 	}
+	request.cancel = start(func(waiting bool) {
+		post(func() {
+			if p.active == request {
+				request.waiting = waiting
+			}
+		})
+	}, func(err error) { post(func() { complete(err) }) })
 	if request.cancel == nil && p.active == request {
 		p.active = nil
 	}

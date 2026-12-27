@@ -698,6 +698,9 @@ func (v *View) renderSpeakButton(c *ui.Context, p palette, id int64, key, label,
 		icon := shared.SpeakIcon
 		if v.playback.Active(key) {
 			icon, label, tip = shared.StopIcon, "停止"+label, "停止播放"
+			if v.playback.Waiting(key) {
+				icon, tip = shared.WaitingIcon, "正在合成，点击取消"
+			}
 		}
 		iconButton(c.Key("speak"), p, icon, label, tip, false, func() { v.speak(id, key, text, lang()) })
 	}

@@ -37,7 +37,7 @@ func TestBubbleAutomaticTargetAcrossSubmissions(t *testing.T) {
 	var spokenLang string
 	v := newBubbleView(1, cfg, bubbleViewActions{
 		run: func(r RunReq) { req = r },
-		speakText: func(_, lang string, _ func(error)) func() {
+		speakText: func(_, lang string, _ func(bool), _ func(error)) func() {
 			spokenLang = lang
 			return func() {}
 		},

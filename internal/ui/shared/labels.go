@@ -43,6 +43,7 @@ var PlusIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24"><path d="M12 5v1
 var MinusIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24"><path d="M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`))
 var CopyIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`))
 var SpeakIcon = strokeIcon("M11 3 5.5 8H2v8h3.5l5.5 5zM15 8a6 6 0 0 1 0 8M18.5 4.5a11 11 0 0 1 0 15")
+var WaitingIcon = strokeIcon("M12 3a9 9 0 1 0 9 9 9 9 0 0 0-9-9M12 7v5l3 2")
 var StopIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2"/></svg>`))
 
 func PromptLabel(mode config.PromptMode) string {

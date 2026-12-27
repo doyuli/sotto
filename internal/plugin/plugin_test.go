@@ -636,3 +636,119 @@ func TestBindingSnapshots(t *testing.T) {
 		t.Fatal("allowed a secret in ordinary settings")
 	}
 }
+
+func TestSpeechResults(t *testing.T) {
+	// URL results must go through the same grant check as requests initiated by a script.
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.URL.Path == "/redirect" {
+			http.Redirect(w, r, "/clip", 302)
+			return
+		}
+		io.WriteString(w, "ID3sample")
+	}))
+	defer server.Close()
+	b := install(t, map[string]string{
+		"manifest.json": strings.Replace(manifest, `["translate"]`, `["translate","ocr","tts"]`, 1),
+		"index.js": `export function translate(){};export function ocr(){}
+ export function languages(){return ["en"]}
+ export function voices(ctx){return [{id:"x",name:"Test",lang:"en"}]}
+ export function tts({text,voice,rate}){
+ if(voice!=="x"||rate!==1.2)throw Error()
+ if(text==="large")return {type:"base64",value:"SUQz"+"YWFh".repeat(400000)}
+ if(text==="invalid")return {type:"base64",value:"YmFkIQ=="}
+ return {type:"url",value:text}
+ }`,
+	}, "")
+	run := func(text, lang string) (Result, error) {
+		return b.Run(t.Context(), "tts", map[string]any{"text": text, "lang": lang, "voice": "x", "rate": 1.2}, nil, nil)
+	}
+	if _, err := run(server.URL, "en"); err == nil || calls.Load() != 0 {
+		t.Fatal("unapproved audio download")
+	}
+	p := b.Package("tts")
+	Publish(p.Prefix(), p, server.URL)
+	for _, input := range []string{server.URL + "/redirect", "invalid"} {
+		if _, err := run(input, "en"); err == nil {
+			t.Fatal("accepted invalid clip", input)
+		}
+	}
+	if _, err := run(server.URL, "fr"); err == nil {
+		t.Fatal("unsupported language")
+	}
+	r, err := run(server.URL, "en")
+	if err != nil || string(r.Audio) != "ID3sample" || calls.Load() != 2 {
+		t.Fatal(err, calls.Load(), string(r.Audio))
+	}
+	r, err = run("large", "en")
+	if err != nil || len(r.Audio) != 1200003 {
+		t.Fatal("truncated audio", len(r.Audio), err)
+	}
+	r, err = b.Run(t.Context(), "tts", map[string]any{"voices": true}, nil, nil)
+	if err != nil || len(r.Voices) != 1 || r.Voices[0].ID != "x" || !p.HasVoices() {
+		t.Fatal(r.Voices, err)
+	}
+}
+
+func TestElevenLabsExample(t *testing.T) {
+	// The sample must pass raw MP3 through the host even when the body isn't valid UTF-8.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("xi-api-key") != "example" {
+			t.Error("missing key")
+		}
+		switch r.URL.Path {
+		case "/v2/voices":
+			io.WriteString(w, `{"voices":[{"voice_id":"alice","name":"Alice"}]}`)
+		case "/v1/text-to-speech/alice":
+			body, _ := io.ReadAll(r.Body)
+			if !bytes.Contains(body, []byte(`"speed":1.2`)) || !bytes.Contains(body, []byte("hello")) {
+				t.Error("missing speed or text")
+			}
+			w.Write([]byte{0xff, 0xfb, 0x90, 0x44})
+		default:
+			t.Error("wrong path", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	files := exampleFiles(t, "elevenlabs")
+	files["index.js"] = strings.ReplaceAll(files["index.js"], "https://api.elevenlabs.io", server.URL)
+	b := install(t, files, server.URL)
+	credentials := map[string]string{"apiKey": "example"}
+	list, err := b.Run(t.Context(), "tts", map[string]any{"voices": true}, credentials, nil)
+	if err != nil || len(list.Voices) != 1 {
+		t.Fatal(err, list.Voices)
+	}
+	res, err := b.Run(t.Context(), "tts", map[string]any{"text": "hello", "voice": list.Voices[0].ID, "rate": 2.0}, credentials, nil)
+	if err != nil || !bytes.Equal(res.Audio, []byte{0xff, 0xfb, 0x90, 0x44}) {
+		t.Fatal(res.Audio, err)
+	}
+}
+
+func TestSpeechManifestLimits(t *testing.T) {
+	// Segment sizes must be checked before a plugin can receive text, including explicit zero.
+	for _, tc := range []struct {
+		capability, extra string
+		want              int
+	}{
+		{"tts", "", 400},
+		{"tts", `"limits":{"tts":{"maxChars":150}},`, 150},
+		{"tts", `"limits":{"tts":{"maxChars":1}},`, 1},
+		{"tts", `"limits":{"tts":{"maxChars":400}},`, 400},
+		{"tts", `"limits":{"tts":{"maxChars":0}},`, 0},
+		{"tts", `"limits":{"tts":{"maxChars":401}},`, 0},
+		{"tts", `"limits":{"tts":{"maxChars":1.5}},`, 0},
+		{"tts", `"limits":{"tts":{"maxChar":2}},`, 0},
+		{"translate", `"limits":{"tts":{"maxChars":2}},`, 0},
+	} {
+		doc := strings.Replace(strings.Replace(manifest, "translate", tc.capability, 1), "{", "{"+tc.extra, 1)
+		p, err := parse(archive(t, map[string]string{"manifest.json": doc, "index.js": "export function " + tc.capability + "(){}"}), SourceSotto, "dev")
+		if tc.want == 0 {
+			if err == nil {
+				t.Errorf("accepted %s", doc)
+			}
+		} else if err != nil || p.SpeechLimit() != tc.want {
+			t.Errorf("limit %d for %s: %v", tc.want, doc, err)
+		}
+	}
+}

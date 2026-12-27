@@ -116,7 +116,7 @@ func (h *host) prepare(rt *moejs.Runtime, address, options moejs.Value, verb str
 	if h.bytes > maxRequestBytes || h.pending >= 4 {
 		return r, tooLarge
 	}
-	h.timeout.extendOCR(r.Timeout)
+	h.timeout.extendBatch(r.Timeout)
 	if err := h.authorize(origin); err != nil {
 		return r, err
 	}

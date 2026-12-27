@@ -12,6 +12,7 @@ import (
 	"sotto/internal/langdetect"
 	"sotto/internal/selection"
 	"sotto/internal/ui/shared"
+	"sotto/internal/usermessage"
 )
 
 func visibleSelectionActions(cfg config.SelectionSettings, sel selection.Selection) []string {
@@ -59,7 +60,13 @@ func (a *application) toggleSelectionSpeech(pending *confirmedButtonSelection) {
 				return
 			}
 			win := b.win
-			b.stopSpeech = a.speaker.Speak(text, lang, func(err error) {
+			b.stopSpeech = a.speak(text, lang, func(waiting bool) {
+				win.Update(func() {
+					if b.pending == pending && b.stopSpeech != nil {
+						b.speechWaiting = waiting
+					}
+				})
+			}, func(err error) {
 				if err != nil {
 					log.Printf("speak selection: %v", err)
 				}
@@ -67,6 +74,10 @@ func (a *application) toggleSelectionSpeech(pending *confirmedButtonSelection) {
 				win.Update(func() {
 					if b.pending == pending {
 						b.stopSpeech = nil
+						b.speechWaiting = false
+						if err != nil {
+							a.notify("语音合成", usermessage.Explicit(err, "朗读不可用"))
+						}
 					}
 				})
 			})

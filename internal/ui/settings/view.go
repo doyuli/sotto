@@ -14,6 +14,7 @@ const (
 	TabBehavior  Tab = "behavior"
 	TabServices  Tab = "services"
 	TabOCR       Tab = "ocr"
+	TabSpeech    Tab = "speech"
 	TabPlugins   Tab = "plugins"
 	TabHotkeys   Tab = "hotkeys"
 	TabText      Tab = "text"
@@ -34,6 +35,7 @@ var settingsNavItems = []settingsNavItem{
 
 	{id: TabSelection, label: "划词辅助", groupHeading: "取词与识别"},
 	{id: TabOCR, label: "文字识别"},
+	{id: TabSpeech, label: "语音合成"},
 
 	{id: TabGeneral, label: "通用", groupHeading: "应用"},
 	{id: TabPlugins, label: "插件"},
@@ -89,6 +91,8 @@ func (v *View) render(c *ui.Context, goos string) {
 							v.renderBehavior(c, p)
 						case TabPlugins:
 							v.renderPlugins(c, p)
+						case TabSpeech:
+							v.renderSpeech(c, p, goos)
 						case TabOCR:
 							v.renderOCR(c, p, goos)
 						case TabHotkeys:
@@ -102,6 +106,9 @@ func (v *View) render(c *ui.Context, goos string) {
 		})
 		if active == TabPlugins {
 			v.renderPluginDialog(c, p)
+		}
+		if active == TabSpeech {
+			v.renderSpeechDialog(c, p)
 		}
 		if active == TabOCR {
 			v.renderOCRDialog(c, p)

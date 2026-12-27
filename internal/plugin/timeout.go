@@ -23,7 +23,7 @@ type probeKey struct{}
 // short budget. A user deciding whether to grant access gets separate time.
 func WithProbeTimeout(ctx context.Context, capability string) (context.Context, context.CancelFunc) {
 	limit := 12 * time.Second
-	if capability == "ocr" {
+	if capability == "ocr" || capability == "tts" {
 		limit = 20 * time.Second
 	}
 	return context.WithTimeout(context.WithValue(ctx, probeKey{}, limit), limit+permissionTimeout)
@@ -35,14 +35,14 @@ type callTimer struct {
 	timer           *time.Timer
 	start, deadline time.Time
 	wait            time.Duration
-	stream, ocr     bool
+	stream, batch   bool
 }
 
 func newCallTimer(ctx context.Context, capability string) (context.Context, *callTimer, context.CancelFunc) {
 	limit, probe := ctx.Value(probeKey{}).(time.Duration)
 	if !probe {
 		limit = translationTimeout
-		if capability == "ocr" {
+		if capability == "ocr" || capability == "tts" {
 			limit = ocrTimeout
 		}
 	}
@@ -50,7 +50,7 @@ func newCallTimer(ctx context.Context, capability string) (context.Context, *cal
 	now := time.Now()
 	t := &callTimer{
 		start: now, deadline: now.Add(limit), wait: permissionTimeout,
-		stream: !probe && capability == "translate", ocr: !probe && capability == "ocr",
+		stream: !probe && capability == "translate", batch: !probe && (capability == "ocr" || capability == "tts"),
 	}
 	t.timer = time.AfterFunc(limit, func() { cancel(context.DeadlineExceeded) })
 	return ctx, t, func() {
@@ -73,9 +73,9 @@ func (t *callTimer) progress() {
 }
 
 // A long HTTP request or Bob's pluginTimeoutInterval can extend the initial
-// OCR budget. Polling never starts a fresh budget.
-func (t *callTimer) extendOCR(seconds float64) {
-	if !t.ocr || !(seconds > ocrTimeout.Seconds()) {
+// OCR or speech budget. Polling never starts a fresh budget.
+func (t *callTimer) extendBatch(seconds float64) {
+	if !t.batch || !(seconds > ocrTimeout.Seconds()) {
 		return
 	}
 	limit := time.Duration(min(seconds, maxOCRTimeout.Seconds()) * float64(time.Second))

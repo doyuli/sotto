@@ -115,6 +115,12 @@ func (v *View) runBackupLocked(job func(context.Context) (*backupForm, string, e
 		if refresh && err == nil && restoring.Sections.Has(config.BackupPreferences) && !restoring.KeepHotkeys {
 			clear(v.hotkeyConflicts)
 		}
+		if refresh && restoring.Sections.Has(config.BackupSpeech) {
+			v.speechIssues = nil
+			if v.activeTab == TabSpeech {
+				v.refreshSpeechLocked()
+			}
+		}
 		if refresh && restoring.Sections.Has(config.BackupOCR) {
 			v.ocrIssues = nil
 			if v.activeTab == TabOCR {
@@ -154,6 +160,7 @@ var backupGroups = []struct {
 	{config.BackupPreferences, "应用偏好", "通用设置、翻译偏好、划词辅助、文本与复制和快捷键"},
 	{config.BackupServices, "翻译服务", "服务配置、模型、提示词和排序"},
 	{config.BackupOCR, "文字识别", "识别引擎和在线服务配置"},
+	{config.BackupSpeech, "语音合成", "朗读偏好、音色和在线服务配置"},
 }
 
 func (v *View) openBackup() { v.openBackupWith(v.actions.OpenBackup, false) }
@@ -230,6 +237,9 @@ func (v *View) backupDraftsLocked(scope config.BackupScope) string {
 	if services && scope.Has(config.BackupServices) {
 		dirty = append(dirty, "翻译服务")
 	}
+	if v.speechEditor != nil && v.speechEditor.edit.Service.ID != "" && scope.Has(config.BackupSpeech) {
+		dirty = append(dirty, "语音合成")
+	}
 	if v.ocrEditor != nil && v.ocrEditor.edit.Service.ID != "" && scope.Has(config.BackupOCR) {
 		dirty = append(dirty, "文字识别")
 	}
@@ -272,7 +282,7 @@ func (v *View) renderBackupForm(c *ui.Context, p settingsPalette) {
 		ui.Scroll(c.Key("backup-scroll")).FillWidth().MaxHeight(maxH - 132).Children(func() {
 			ui.Column(c).FillWidth().Gap(9).Children(func() {
 				if f.undo {
-					settingsDescription(c, "将还原 "+f.file.CreatedAt.Local().Format("2006-01-02 15:04")+" 的应用偏好、翻译服务、文字识别设置及相关凭证", p.muted)
+					settingsDescription(c, "将还原 "+f.file.CreatedAt.Local().Format("2006-01-02 15:04")+" 的应用偏好、服务设置及相关凭证", p.muted)
 					settingsDescription(c, "此后新增的服务及凭证将被删除，其他更改也会被覆盖，此操作无法撤销", p.warning)
 					valid = true
 				} else if showPassword {
@@ -424,7 +434,7 @@ func (f *backupForm) renderSections(c *ui.Context, p settingsPalette) {
 		}
 		return
 	}
-	if sel.Sections.Has(config.BackupServices) || (sel.Sections.Has(config.BackupOCR) && f.data.HasOCRServices()) {
+	if sel.Sections.Has(config.BackupSpeech) || sel.Sections.Has(config.BackupServices) || (sel.Sections.Has(config.BackupOCR) && f.data.HasOCRServices()) {
 		settingsDescription(c, "同一服务优先采用完整配置，冲突时由你决定是否覆盖本机配置", p.muted)
 		if available {
 			settingsDescription(c, "备份中的凭证会随对应服务一起导入", p.muted)
@@ -441,6 +451,12 @@ func (f *backupForm) renderSections(c *ui.Context, p settingsPalette) {
 				target, _ = ocrServiceHint(service)
 			}
 			settingsDescription(c, "若恢复后使用「"+target+"」，截图识字和截图翻译会将图片发送给该服务", p.warning)
+		}
+	}
+	if sel.Sections.Has(config.BackupSpeech) {
+		speech := f.data.Settings.Speech
+		if s, ok := speech.Find(speech.Engine); ok {
+			settingsDescription(c, "恢复后，朗读的文本可能会发送至 "+s.Destination(), p.warning)
 		}
 	}
 	settingsDescription(c, "恢复前会在本机加密备份当前设置和服务凭证，自动备份只保留最近一份", p.muted)

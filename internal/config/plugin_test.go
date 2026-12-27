@@ -230,3 +230,29 @@ func TestPluginUpdateKeepsMissingCapability(t *testing.T) {
 		t.Fatal("unable to reattach previous OCR account")
 	}
 }
+
+func TestSpeechPluginRestorePermissions(t *testing.T) {
+	// An imported engine selection cannot grant permission to send speech text.
+	defer plugin.Close()
+	p := &plugin.Package{Digest: strings.Repeat("e", 64), Manifest: plugin.Manifest{Source: plugin.SourceSotto, ID: "example.voice", Name: "Voice", Version: "1.0", Capabilities: []string{"tts"}}}
+	p.Permissions.Network = []string{"example.org"}
+	cfg := Default()
+	cfg.ChangePlugin(p.Prefix(), p, "")
+	plugin.Publish(p.Prefix(), p, "")
+	id := cfg.Speech.Services[0].ID
+	cfg.Speech.Engine = id
+	cfg.FallbackMissingSpeech(false)
+	if cfg.Speech.Engine != id {
+		t.Fatal("lost local selection")
+	}
+	cfg.FallbackMissingSpeech(true)
+	if cfg.Speech.Engine != SystemSpeech {
+		t.Fatal("restored online selection without grant")
+	}
+	plugin.Publish(p.Prefix(), p, "example.org")
+	cfg.Speech.Engine = id
+	cfg.FallbackMissingSpeech(true)
+	if cfg.Speech.Engine != id {
+		t.Fatal("lost authorized selection")
+	}
+}

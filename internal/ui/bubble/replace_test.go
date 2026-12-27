@@ -131,7 +131,7 @@ func TestBubblePromptActions(t *testing.T) {
 	var written, spoken string
 	v := newBubbleView(1, cfg, bubbleViewActions{
 		replaceText: func(_ string, _ int64, text string) { written = text },
-		speakText:   func(_, lang string, _ func(error)) func() { spoken = lang; return func() {} },
+		speakText:   func(_, lang string, _ func(bool), _ func(error)) func() { spoken = lang; return func() {} },
 	})
 	v.applyState(BubbleState{SessionID: "s", ShowID: 1, ReqID: "run", Trigger: "selection", CanReplace: true, Text: "input", Settings: cfg}, false)
 	v.applyMeta(RunMetaMsg{ReqID: "run", Services: []string{"openai", "zhipu"}, TargetLang: "zh-HANS"})

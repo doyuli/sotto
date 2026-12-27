@@ -27,7 +27,7 @@ func (v *bubbleView) renderDictionary(c *ui.Context, p bubblePalette, service st
 					if pron.Accent != "" {
 						label = "播放" + pron.Accent + "音"
 					}
-					v.renderPlaybackButton(c.Key("play"), p, "audio:"+service+":"+pron.Accent, label, label, ready, func(done func(error)) func() {
+					v.renderPlaybackButton(c.Key("play"), p, "audio:"+service+":"+pron.Accent, label, label, ready, func(_ func(bool), done func(error)) func() {
 						if v.actions.playAudio == nil {
 							return nil
 						}

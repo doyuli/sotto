@@ -214,7 +214,7 @@ func TestSelectionButtonDragCanFocusItsSource(t *testing.T) {
 func TestSelectionButtonClick(t *testing.T) {
 	clicks := 0
 	tester := ui.NewTester(func(c *ui.Context) {
-		renderSelectionButton(c, []string{"translate"}, false, func(int) { clicks++ })
+		renderSelectionButton(c, []string{"translate"}, false, false, func(int) { clicks++ })
 	}, selectionButtonSize, selectionButtonSize)
 	tester.Frame()
 	// A native theme background would bring back the square around the mark.
@@ -294,7 +294,7 @@ func TestSelectionToolbarClick(t *testing.T) {
 	}
 	var got []string
 	tt := ui.NewTester(func(c *ui.Context) {
-		renderSelectionButton(c, ids, false, func(i int) { got = append(got, ids[i]) })
+		renderSelectionButton(c, ids, false, false, func(i int) { got = append(got, ids[i]) })
 	}, len(ids)*selectionButtonSize, selectionButtonSize)
 	tt.Frame()
 	tt.Press(15, 15)
@@ -326,9 +326,9 @@ func TestSelectionToolbarClick(t *testing.T) {
 func TestSelectionToolbarPlayback(t *testing.T) {
 	// Stopping speech should remain possible after other actions change its position.
 	actions := []string{"translate", "translateReplace", "speak", "copy", "paste"}
-	var speaking bool
+	var speaking, waiting bool
 	tt := ui.NewTester(func(c *ui.Context) {
-		renderSelectionButton(c, actions, speaking, func(index int) {
+		renderSelectionButton(c, actions, speaking, waiting, func(index int) {
 			if actions[index] == "speak" {
 				speaking = !speaking
 			}
@@ -343,6 +343,13 @@ func TestSelectionToolbarPlayback(t *testing.T) {
 	}
 	if speaking {
 		t.Fatal("playback did not stop")
+	}
+	waiting = true
+	if err := tt.Click("朗读"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("取消合成"); err != nil || speaking {
+		t.Fatalf("cancel while waiting: %v", err)
 	}
 }
 

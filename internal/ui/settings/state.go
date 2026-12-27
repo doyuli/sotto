@@ -18,6 +18,8 @@ import (
 	"sotto/internal/plugin"
 	"sotto/internal/providers/magpie"
 	"sotto/internal/service"
+	"sotto/internal/service/synthesis"
+	"sotto/internal/speech"
 	"sotto/internal/ui/shared"
 	"sotto/internal/usermessage"
 )
@@ -52,6 +54,11 @@ type Actions struct {
 	SaveService            func(name string, changes ServiceChanges) (ServiceSaveResult, error)
 	DeleteService          func(name string) error
 	TestService            func(ctx context.Context, name string) string
+	SpeechVoices           func(context.Context, SpeechEdit) ([]synthesis.Voice, error)
+	SpeechIssues           func() map[string]string
+	SaveSpeech             func(SpeechEdit, bool) error
+	PreviewSpeech          func(SpeechEdit, string, string, float64, func(error)) func()
+	Voices                 func() ([]speech.Voice, error)
 	OCRCredentialIssues    func() map[string]string
 	SaveOCR                func(OCREdit) error
 	DeleteOCR              func(string) error
@@ -165,6 +172,9 @@ type View struct {
 	pluginError              string
 	mdictCancel              context.CancelFunc
 	mdictError               string
+	speechEditor             *speechEditor
+	speechIssues             map[string]string
+	preview                  *speechPreview
 	ocrEditor                *ocrEditor
 	ocrIssues                map[string]string
 	backupForm               *backupForm
@@ -221,6 +231,9 @@ func NewView(initialTab Tab, cfg config.Settings, actions Actions) *View {
 	for _, item := range settingsHotkeys {
 		v.hotkeyRecorders[item.id] = &ui.Handle{}
 	}
+	if initialTab == TabSpeech {
+		v.refreshSpeechLocked()
+	}
 	if initialTab == TabOCR {
 		v.refreshOCRCredentialsLocked()
 	}
@@ -239,6 +252,7 @@ func (v *View) Dispose() {
 		return
 	}
 	v.disposed = true
+	v.closeSpeechLocked()
 	v.cancelBackupLocked()
 	v.closeOCREditorLocked()
 	clear(v.serviceDrafts)
@@ -274,7 +288,7 @@ func (v *View) unsavedPagesLocked() (behavior, services bool) {
 func (v *View) SetActiveTab(tab Tab) {
 	v.mu.Lock()
 	// An external navigation request must not orphan a new service's draft.
-	if tab != v.activeTab && ((v.addingMode && v.addingService != "") || (v.ocrEditor != nil && v.ocrEditor.edit.Service.ID != "")) {
+	if tab != v.activeTab && (v.speechEditor != nil || (v.addingMode && v.addingService != "") || (v.ocrEditor != nil && v.ocrEditor.edit.Service.ID != "")) {
 		v.mu.Unlock()
 		return
 	}
@@ -292,6 +306,11 @@ func (v *View) SetActiveTab(tab Tab) {
 		v.addingMode = false
 		v.addingService = ""
 		v.deletingService = ""
+	}
+	if tab == TabSpeech {
+		v.refreshSpeechLocked()
+	} else {
+		v.closeSpeechLocked()
 	}
 	if tab != TabOCR {
 		v.closeOCREditorLocked()
@@ -374,6 +393,7 @@ func (v *View) changeSetting(change func(*config.Settings)) {
 
 func (v *View) enqueueSaveLocked(next config.Settings) {
 	previous := v.settings.Services
+	previousSpeech := v.settings.Speech
 	engineChanged := next.OCR.Engine != v.settings.OCR.Engine
 	snap := next.Clone()
 	v.enqueueSettingsWriteLocked(next, func() error {
@@ -384,6 +404,17 @@ func (v *View) enqueueSaveLocked(next config.Settings) {
 		if v.actions.GetSettings != nil {
 			current := v.actions.GetSettings()
 			snap.Hotkeys = current.Hotkeys
+			if previousSpeech.Engine == snap.Speech.Engine {
+				snap.Speech.Engine = current.Speech.Engine
+				snap.Speech.Services = current.Speech.Services
+			}
+			if previousSpeech.Rate == snap.Speech.Rate {
+				snap.Speech.Rate = current.Speech.Rate
+			}
+			if previousSpeech.Fallback == snap.Speech.Fallback {
+				snap.Speech.Fallback = current.Speech.Fallback
+			}
+			snap.Speech.System = current.Speech.System
 			if !engineChanged {
 				snap.OCR = current.OCR
 			}
@@ -577,6 +608,8 @@ func (v *View) DetachWindow() {
 	v.pluginError = ""
 	v.windowAttached = false
 	v.picker = nil
+	v.closeSpeechLocked()
+	v.speechIssues = nil
 	v.ocrIssues = nil
 	v.editingGlobal = false
 	v.cancelBackupLocked()

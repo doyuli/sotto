@@ -237,7 +237,7 @@ func (a *application) showHistory() {
 		OpenStore:    a.initializeHistory,
 		Post:         func(f func()) { w.Update(f) },
 		Copy:         func(text string) error { return mygo.Clipboard.Write(transfer.TextData(text)) },
-		Speak:        a.speaker.Speak,
+		Speak:        a.speak,
 		Close:        func() { w.Close() },
 		OpenServices: func() { a.showServiceSettings(w) },
 		GetSettings:  a.settings,

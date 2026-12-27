@@ -57,7 +57,7 @@ func (s Settings) validateStored() error {
 		}
 		seen[item.ID] = true
 	}
-	return nil
+	return s.Speech.validate()
 }
 
 func (s Settings) MarshalJSON() ([]byte, error) {
@@ -176,12 +176,17 @@ func recoverServices(data []byte) (Settings, error) {
 		settingsDocument
 		Plugins  json.RawMessage `json:"plugins"`
 		Services json.RawMessage `json:"services"`
-		OCR      struct {
+		Speech   struct {
+			SpeechSettings
+			Services json.RawMessage `json:"services"`
+		} `json:"speech"`
+		OCR struct {
 			OCRSettings
 			Services json.RawMessage `json:"services"`
 		} `json:"ocr"`
 	}
 	doc.settingsDocument = settingsDocument(Default())
+	doc.Speech.SpeechSettings = Default().Speech
 	if err := jsonv2.Unmarshal(data, &doc); err != nil {
 		return Settings{}, fmt.Errorf("recover settings: %w", err)
 	}
@@ -202,6 +207,13 @@ func recoverServices(data []byte) (Settings, error) {
 			if jsonv2.Unmarshal(row, &item) == nil && item.validateStored() == nil {
 				cfg.Services = append(cfg.Services, item)
 			}
+		}
+	}
+	cfg.Speech = doc.Speech.SpeechSettings
+	for _, row := range uniqueRows[serviceID](doc.Speech.Services) {
+		var item SpeechService
+		if jsonv2.Unmarshal(row, &item) == nil && item.validateStored() == nil {
+			cfg.Speech.Services = append(cfg.Speech.Services, item)
 		}
 	}
 	cfg.OCR = doc.OCR.OCRSettings

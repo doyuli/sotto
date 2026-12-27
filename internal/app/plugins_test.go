@@ -25,6 +25,11 @@ import (
 
 func testPlugin(t *testing.T, code string) *plugin.Package {
 	t.Helper()
+	return testPluginCapabilities(t, code, `"translate","ocr"`)
+}
+
+func testPluginCapabilities(t *testing.T, code, capabilities string) *plugin.Package {
+	t.Helper()
 	name := filepath.Join(t.TempDir(), "sample.sottoplugin")
 	f, err := os.Create(name)
 	if err != nil {
@@ -32,7 +37,7 @@ func testPlugin(t *testing.T, code string) *plugin.Package {
 	}
 	w := zip.NewWriter(f)
 	for filename, content := range map[string]string{
-		"manifest.json": `{"id":"test.local","name":"Demo","version":"1.0.0","apiVersion":1,"capabilities":["translate","ocr"],"settings":{"apiKey":{"type":"secret","label":"Key","required":true},"model":{"type":"text","label":"模型"}}}`,
+		"manifest.json": `{"id":"test.local","name":"Demo","version":"1.0.0","apiVersion":1,"capabilities":[` + capabilities + `],"settings":{"apiKey":{"type":"secret","label":"Key","required":true},"model":{"type":"text","label":"模型"}}}`,
 		"index.js":      code,
 	} {
 		entry, err := w.Create(filename)

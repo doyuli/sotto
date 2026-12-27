@@ -88,21 +88,21 @@ func visionHTTPError(status int, body io.Reader) error {
 
 func LocalEndpoint(raw string) bool {
 	u, err := url.Parse(raw)
-	return err == nil && localOCRHost(u.Hostname())
+	return err == nil && loopbackHost(u.Hostname())
 }
 
-func localOCRHost(host string) bool {
+func loopbackHost(host string) bool {
 	return strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback()
 }
 
-// ValidateVisionAddress permits an empty local draft, but never credentials
+// ValidateBaseURL permits an empty local draft, but never credentials
 // in the URL. Only loopback connections may use plain HTTP.
-func ValidateVisionAddress(raw string) error {
+func ValidateBaseURL(raw string) error {
 	if strings.TrimSpace(raw) == "" {
 		return nil
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Scheme != "https" && !(u.Scheme == "http" && localOCRHost(u.Hostname()))) {
+	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Scheme != "https" && !(u.Scheme == "http" && loopbackHost(u.Hostname()))) {
 		return usermessage.New("请填写不带凭证和查询参数的 HTTPS 地址，本机服务可用 HTTP")
 	}
 	return nil

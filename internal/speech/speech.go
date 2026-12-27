@@ -22,6 +22,10 @@ type engine interface {
 }
 
 type request struct {
+	options    Options
+	remaining  string
+	next       *pendingClip
+	notice     error
 	text, lang string
 	audioURL   string
 	audio      []byte
@@ -66,10 +70,7 @@ func newSpeaker(open func() (engine, error)) *Speaker {
 // onDone may run on any thread and must return promptly. It receives nil on
 // completion, cancellation, or replacement.
 func (s *Speaker) Speak(text, lang string, onDone func(error)) func() {
-	if strings.TrimSpace(text) == "" {
-		return nil
-	}
-	return s.submit(&request{text: text, lang: lang, onDone: onDone})
+	return s.SpeakWith(text, lang, Options{}, onDone)
 }
 
 // PlayAudio shares the same replacement queue as system speech.
@@ -170,6 +171,7 @@ func (s *Speaker) serve(wake <-chan struct{}) {
 	var e engine
 	var poll, idle <-chan time.Time
 	var status chan playbackStatus
+	var failed <-chan error
 	var playing *request
 	var checkFailures int
 	defer func() {
@@ -178,7 +180,11 @@ func (s *Speaker) serve(wake <-chan struct{}) {
 		}
 	}()
 	for {
+		var r *request
+		var err error
 		select {
+		case err = <-failed:
+			r = playing
 		case <-idle:
 			return
 		case <-poll:
@@ -197,46 +203,63 @@ func (s *Speaker) serve(wake <-chan struct{}) {
 				continue
 			}
 			checkFailures = 0
-			if result.finished {
-				s.finish(playing, nil)
+			if result.finished && playing.next != nil {
+				r = playing
+				r.remaining = r.next.text
+			} else if result.finished {
+				s.finish(playing, playing.notice)
 				playing, status = nil, nil
+				failed = nil
 				idle = time.After(engineIdleTimeout)
+				continue
 			} else {
 				poll = time.After(playbackCheckInterval)
+				continue
 			}
-			continue
 		case <-wake:
-		}
-
-		s.mu.Lock()
-		r, closed := s.current, s.closed
-		s.mu.Unlock()
-		if closed || (r == nil && e == nil) {
-			return
-		}
-		if r == nil {
-			if playing != nil {
-				e.stop()
-				playing, poll, status = nil, nil, nil
+			s.mu.Lock()
+			var closed bool
+			r, closed = s.current, s.closed
+			s.mu.Unlock()
+			if closed || (r == nil && e == nil) {
+				return
 			}
-			if idle == nil {
-				idle = time.After(engineIdleTimeout)
+			if r == nil {
+				if playing != nil {
+					e.stop()
+					playing, poll, status, failed = nil, nil, nil, nil
+				}
+				if idle == nil {
+					idle = time.After(engineIdleTimeout)
+				}
+				continue
 			}
+			if r == playing {
+				continue
+			}
+			if r.options.Synthesize != nil {
+				r.remaining = r.text
+				r.prefetch(r.text)
+			}
+		}
+		if r.ctx.Err() != nil {
 			continue
 		}
-		if r == playing {
-			continue
-		}
-		var err error
-		if r.audioURL != "" {
+		failed = nil
+		if r.audioURL != "" || r.options.Synthesize != nil {
 			// Stop the previous utterance before waiting on the network.
 			playing, poll, idle, status = nil, nil, nil, nil
 			if e != nil {
 				e.stop()
 			}
+		}
+		clip := r
+		if r.audioURL != "" {
 			download, cancel := context.WithTimeout(r.ctx, 10*time.Second)
 			r.audio, err = fetchAudio(download, r.audioURL)
 			cancel()
+		} else if r.options.Synthesize != nil {
+			clip, failed, err = r.nextClip(err)
 		}
 		if e == nil && err == nil {
 			e, err = s.open()
@@ -249,7 +272,7 @@ func (s *Speaker) serve(wake <-chan struct{}) {
 			r.reportError(err)
 			return
 		}
-		e.speak(r)
+		e.speak(clip)
 		playing = r
 		checkFailures = 0
 		// One buffered slot per utterance lets a superseded AppKit check

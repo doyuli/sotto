@@ -173,6 +173,11 @@ func backupReadError(cfg config.Settings, stored keys.Snapshot, err error) error
 			return usermessage.Explain(err, fmt.Sprintf("无法读取「%s」的凭证，请稍后重试，或取消勾选文字识别", s.DisplayName()))
 		}
 	}
+	for _, s := range cfg.Speech.Services {
+		if names := keys.ForSpeech(s); len(names) > 0 && stored.Err(names...) != nil {
+			return usermessage.Explain(err, fmt.Sprintf("无法读取「%s」的凭证，请稍后重试，或取消勾选语音合成", s.DisplayName()))
+		}
+	}
 	return usermessage.Explain(err, "无法读取系统凭证，请稍后重试")
 }
 
@@ -197,5 +202,49 @@ func countIncompleteAccounts(cfg config.Settings, scope config.BackupScope, valu
 			}
 		}
 	}
+	if scope.Has(config.BackupSpeech) {
+		for _, s := range cfg.Speech.Services {
+			if s.AccountStatus(get) != config.AccountComplete {
+				missing++
+			}
+		}
+	}
 	return missing
+}
+
+func (m *serviceMerge) speech(local, incoming config.SpeechSettings) config.SpeechSettings {
+	result := incoming.Clone()
+	for i, s := range incoming.Services {
+		old, exists := local.Find(s.ID)
+		status := s.AccountStatus(m.get)
+		localStatus := old.AccountStatus(m.local.Get)
+		names := keys.ForSpeech(s)
+		if exists && old.Plugin.Data().Secrets != s.Plugin.Data().Secrets {
+			names = append(names, old.PluginKeys()...)
+		}
+		if !m.take(s.ID, names, exists, old.Equal(s), localStatus, status) {
+			// Keeping a different destination must not silently enable it.
+			if result.Engine == s.ID && !old.SameEndpoint(s) {
+				result.Engine = config.SystemSpeech
+			}
+			result.Services[i] = old
+			status = localStatus
+		}
+		if status != config.AccountComplete {
+			if status == config.AccountPluginMissing {
+				m.missingPlugin++
+			} else {
+				m.pending = append(m.pending, "语音合成 · "+result.Services[i].DisplayName())
+			}
+			if result.Engine == s.ID {
+				result.Engine = config.SystemSpeech
+			}
+		}
+	}
+	for _, s := range local.Services {
+		if _, exists := incoming.Find(s.ID); !exists {
+			result.Services = append(result.Services, s)
+		}
+	}
+	return result
 }

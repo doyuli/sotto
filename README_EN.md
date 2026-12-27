@@ -42,6 +42,8 @@
 ### 3. Native, Lightweight & Private by Default
 - Pure-Go Native UI: Built with `CGO_ENABLED=0` with no bundled browser runtime—the system WebView (WebView2 on Windows) is loaded only on demand when viewing an imported MDict entry. Runs as a menu-bar accessory with no Dock icon on macOS; non-activating result overlays stay out of your focus and dismiss automatically on blur.
 - Clipboard-Friendly Selection: Sotto prefers Windows UIA or macOS AX and tries to restore the clipboard after simulated copy or paste. Enable clipboard protection in selection settings to skip clipboard-based selection and replacement when backup fails. By default, these operations can continue and leave the source text or translation on the clipboard.
+- Speech uses system voices by default. In Settings → 语音合成 (Speech Synthesis), adjust the speed, assign voices by language, or use **添加服务** to add Azure Speech, Volcengine Doubao, Youdao, SiliconFlow, an OpenAI-compatible service or an installed speech plugin. Azure and Youdao can select voices by language. For OpenAI-compatible endpoints, enter the base URL, model and voice ID. Sotto appends `/audio/speech` and requests MP3 audio.
+- Online previews send a built-in sentence. Once you select an online service, it receives the text you choose to hear from the selection toolbar, bubble and history. Charges may apply. Changing the active URL resets playback to system speech. Dictionary recordings retain their original voices.
 - Screen OCR runs locally by default. Windows defaults to the bundled PP-OCR and falls back to Windows OCR if initialization fails. You can also select Windows OCR directly in Settings → 文字识别 (Text Recognition). macOS defaults to Apple Vision.
 - Under Settings → 文字识别 (Text Recognition), add an OpenAI-compatible vision model, Baidu OCR, Tencent Cloud OCR, or Volcengine OCR. OCR credentials are separate from translation credentials. Testing sends a bundled sample. Once you select an online service, both Screen OCR and Screenshot Translation send the confirmed crop to that service. Charges may apply. Editing the active vision endpoint switches OCR back to the local engine. Enter credentials for the new address if required and select the service again.
 - A bundled offline dictionary gives instant phonetics and Chinese definitions for single English words, and you can import local MDX/MDD dictionaries under Settings → Translation Services → Dictionary to render full entries with companion styles and audio.
@@ -80,7 +82,7 @@ Sotto replaces `{{source}}` with the source language (`auto` for automatic detec
 
 ## Plugins
 
-Import a local `.sottoplugin` or compatible `.bobplugin` in **Settings → 插件**, review network access, then configure the service in **翻译服务** or **文字识别**. Only install code you trust. Plugins can read the text, cropped image and credentials supplied to them. Backups include service settings and exclude code and local permissions.
+Import a local `.sottoplugin` or compatible `.bobplugin` in **Settings → 插件**, review network access, then configure the service in **翻译服务**, **文字识别** or **语音合成**. Only install code you trust. Plugins can read the text, cropped image and credentials supplied to them. Backups include service settings and exclude code and local permissions.
 
 The [plugin guide](docs/plugins.md) (in Chinese) covers installation, network permissions and [Bob plugin compatibility](docs/plugins.md#bob-兼容范围).
 
@@ -128,13 +130,13 @@ If the toolbars overlap, turn off Sotto’s selection toolbar in **Settings → 
 
 ## Back up and restore settings
 
-In **Settings → General → Settings Backup**, choose which app preferences, translation services, and OCR settings to back up or restore.
+In **Settings → General → Settings Backup**, choose which app preferences, translation services, OCR settings and speech settings to back up or restore.
 
 Backups exclude keyring credentials by default. Select **Include service credentials** and set a password to encrypt the entire file. **URLs and prompts are part of the settings.** Secrets embedded in them appear in plain text in local settings and unencrypted backups. Check both before sharing a file.
 
 Restore applies the selected preferences and merges services by ID, favoring complete accounts. If services conflict, choose whether to keep local services or replace their settings and credentials together. Replacing a service clears any of its local credentials omitted from the backup. After restoring, look under **待配置** in Translation Services to supply missing credentials.
 
-Sotto keeps one encrypted snapshot on this device from before the latest restore. **Restore Automatic Backup** restores preferences, translation and OCR services, and their credentials together, overwriting later changes.
+Sotto keeps one encrypted snapshot on this device from before the latest restore. **Restore Automatic Backup** restores preferences, translation, OCR and speech services, and their credentials together, overwriting later changes.
 
 ## Download & Installation
 
@@ -156,7 +158,7 @@ Download the package for your platform from [GitHub Releases](https://github.com
 
 ## Development & Building
 
-You can add a translation or OCR service in JavaScript without building Sotto. Follow the [plugin development guide](docs/plugins.md#开发第一个插件) (in Chinese) to package an offline plugin, or adapt the [streaming translation](examples/plugins/translate) and [OCR](examples/plugins/ocr) examples.
+You can add a translation, OCR or speech service in JavaScript without building Sotto. Follow the [plugin development guide](docs/plugins.md#开发第一个插件) (in Chinese) to package an offline plugin, or adapt the [streaming translation](examples/plugins/translate), [OCR](examples/plugins/ocr) and [ElevenLabs speech](examples/plugins/elevenlabs) examples.
 
 To add a built-in service, see the [provider guide](docs/services.md) for configuration, credentials, registration and tests.
 

@@ -17,7 +17,12 @@ type Manifest struct {
 	Author          string   `json:"author,omitempty"`
 	Description     string   `json:"description,omitempty"`
 	Capabilities    []string `json:"capabilities"`
-	Permissions     struct {
+	Limits          struct {
+		TTS struct {
+			MaxChars *int `json:"maxChars,omitempty"`
+		} `json:"tts,omitzero"`
+	} `json:"limits,omitzero"`
+	Permissions struct {
 		Network []string `json:"network,omitempty"`
 	} `json:"permissions,omitzero"`
 	Settings map[string]Field `json:"settings,omitempty"`

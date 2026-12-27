@@ -48,7 +48,7 @@ func (fields CredentialFields) Scope(get func(string) string) Credentials {
 
 func CredentialName(id, field string) string {
 	// Encode case-sensitive field names for the Windows credential store.
-	if strings.HasPrefix(id, "plugin-") || strings.HasPrefix(id, "ocr-plugin-") {
+	if strings.HasPrefix(id, "plugin-") || strings.HasPrefix(id, "ocr-plugin-") || strings.HasPrefix(id, "tts-plugin-") {
 		field = hex.EncodeToString([]byte(field))
 	}
 	return id + "-" + field

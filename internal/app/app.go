@@ -172,7 +172,7 @@ func (a *application) ready() {
 	a.speaker = speech.New()
 	mygo.App.OnQuit(a.speaker.Close)
 	a.bubbles = bubble.NewManager(a.isQuitting, bubble.Actions{
-		Speak:               a.speaker.Speak,
+		Speak:               a.speak,
 		PlayAudio:           a.speaker.PlayAudio,
 		Run:                 a.runTranslation,
 		Settings:            a.settings,
@@ -249,6 +249,21 @@ func (a *application) updateSettings(s config.Settings) error {
 			return err
 		}
 	}
+	if s.Speech.Engine != current.Speech.Engine && s.Speech.Engine != config.SystemSpeech {
+		service, ok := current.Speech.Find(s.Speech.Engine)
+		requested, _ := s.Speech.Find(s.Speech.Engine)
+		if !ok || !service.Equal(requested) {
+			return usermessage.New("语音服务已更改，请重新选择")
+		}
+		if prefix := service.Plugin.Prefix(); prefix != "" && s.PluginInstallation(prefix) != current.PluginInstallation(prefix) {
+			return usermessage.New("插件网络权限已更改，请重新选择语音服务")
+		}
+		if _, err := a.speechCredentials(settings.SpeechEdit{Service: service}); err != nil {
+			return err
+		}
+	}
+	s.Speech.Services = current.Speech.Services
+	s.Speech.System = current.Speech.System
 	s.Plugins = current.Plugins
 	s.OCR.Services = current.OCR.Services
 	s.Hotkeys = current.Hotkeys
@@ -318,6 +333,12 @@ func (a *application) applySettings(s config.Settings) {
 			if next == nil || *next != item {
 				plugin.CancelInstance(item.ID)
 			}
+		}
+	}
+	for _, item := range old.Speech.Services {
+		next, ok := s.Speech.Find(item.ID)
+		if !ok || !item.SameSynthesis(next) || item.ID == old.Speech.Engine && item.ID != s.Speech.Engine {
+			plugin.CancelInstance(item.ID)
 		}
 	}
 	for _, item := range old.OCR.Services {
@@ -965,6 +986,11 @@ func (a *application) settingsController() *settings.View {
 		SaveOpenAtLogin:        a.setOpenAtLogin,
 		Credentials:            svc.Credentials,
 		SaveService:            svc.SaveService,
+		SpeechIssues:           a.speechIssues,
+		SpeechVoices:           a.speechVoices,
+		SaveSpeech:             a.saveSpeech,
+		PreviewSpeech:          a.previewSpeech,
+		Voices:                 speech.Voices,
 		OCRCredentialIssues:    a.ocrCredentialIssues,
 		SaveOCR:                a.saveOCR,
 		DeleteOCR:              a.deleteOCR,

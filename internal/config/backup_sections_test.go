@@ -30,6 +30,8 @@ func TestBackupFeatureCombinations(t *testing.T) {
 	vision := NewOCRService(OCROpenAI)
 	vision.Model = "private-vision"
 	source.OCR.Services = []OCRService{vision}
+	source.Speech.Rate = 1.5
+	source.Speech.System.Languages = map[string]string{"en": "english"}
 	source = Normalize(source)
 	base := Default()
 	base.History.RetentionDays = 0
@@ -65,6 +67,9 @@ func TestBackupFeatureCombinations(t *testing.T) {
 		if scope.Has(BackupOCR) {
 			want.OCR = source.OCR
 		}
+		if scope.Has(BackupSpeech) {
+			want.Speech = source.Speech
+		}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("scope %d: got %+v, want %+v", scope, got, want)
 		}
@@ -88,6 +93,7 @@ func TestLegacyBackupOmittedOCR(t *testing.T) {
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		t.Fatal(err)
 	}
+	delete(doc, "speech")
 	delete(doc, "ocr")
 	raw, err = json.Marshal(doc)
 	if err != nil {
@@ -121,7 +127,7 @@ func TestLegacyBackupOmittedOCR(t *testing.T) {
 			t.Fatal(err)
 		}
 		got, err := f.Decode(password)
-		if err != nil || got.Sections != BackupAll&^BackupOCR || !got.Settings.Services.IsEnabled("google") || got.Settings.Hotkeys.Panel != "" || (password != "") != (got.Credentials["deepl-key"] == "fake") {
+		if err != nil || got.Sections != BackupServices|BackupPreferences || !got.Settings.Services.IsEnabled("google") || got.Settings.Hotkeys.Panel != "" || (password != "") != (got.Credentials["deepl-key"] == "fake") {
 			t.Fatalf("legacy import failed, scope=%v %v", got.Sections, err)
 		}
 	}
@@ -151,6 +157,9 @@ func checkBackupPaths(t *testing.T, file *BackupFile, source Settings, scope Bac
 	}
 	if !scope.Has(BackupOCR) {
 		delete(want, "ocr")
+	}
+	if !scope.Has(BackupSpeech) {
+		delete(want, "speech")
 	}
 	if !scope.Has(BackupServices) {
 		delete(want, "services")
@@ -217,7 +226,7 @@ func TestBackupSparseSettings(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if data.Sections != BackupAll&^BackupOCR {
+		if data.Sections != BackupServices|BackupPreferences {
 			t.Fatalf("wrong scope %v", data.Sections)
 		}
 		got, err := data.Apply(base, data.Sections&^BackupServices)

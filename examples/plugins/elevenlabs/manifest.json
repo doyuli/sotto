@@ -1,0 +1,12 @@
+{
+  "id": "example.elevenlabs",
+  "name": "ElevenLabs",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "capabilities": ["tts"],
+  "permissions": { "network": ["api.elevenlabs.io"] },
+  "settings": {
+    "apiKey": { "type": "secret", "label": "API Key", "required": true },
+    "model": { "type": "text", "label": "语音模型", "default": "eleven_multilingual_v2", "required": true }
+  }
+}

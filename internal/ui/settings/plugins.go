@@ -83,6 +83,11 @@ func pluginRows(cfg config.Settings) []pluginRow {
 			add(s.Plugin, "ocr")
 		}
 	}
+	for _, s := range cfg.Speech.Services {
+		if s.Provider == plugin.Provider {
+			add(s.Plugin, "tts")
+		}
+	}
 	return rows
 }
 
@@ -94,6 +99,9 @@ func pluginCapabilities(pack *plugin.Package) string {
 	if pack.Has("ocr") {
 		parts = append(parts, "文字识别")
 	}
+	if pack.Has("tts") {
+		parts = append(parts, "语音合成")
+	}
 	return strings.Join(parts, " · ")
 }
 
@@ -104,7 +112,7 @@ func (v *View) renderPlugins(c *ui.Context, p settingsPalette) {
 	v.mu.Unlock()
 
 	rows := pluginRows(cfg)
-	renderSettingsHeading(c, p, "插件", "安装后，前往「翻译服务」或「文字识别」配置并启用服务", settingsPageTitleSize)
+	renderSettingsHeading(c, p, "插件", "安装后，前往「翻译服务」「文字识别」或「语音合成」配置并启用服务", settingsPageTitleSize)
 	ui.Column(c).FillWidth().Gap(settingsSectionGap).Children(func() {
 		renderSettingsCard(c, p, func() {
 			title := "安装与更新"
@@ -290,7 +298,7 @@ func (v *View) renderPluginDialog(c *ui.Context, p settingsPalette) {
 		open := true
 		shared.ConfirmDialog(c.Key("remove-plugin"), &open, shared.ConfirmDialogOptions{
 			Title:   confirm + "「" + cmp.Or(f.name, "无法加载的插件") + "」？",
-			Message: fmt.Sprintf("将删除 %d 个关联服务及其配置和凭证。若正在使用该插件识别文字，将切回本机识别。", f.count),
+			Message: fmt.Sprintf("将删除 %d 个关联服务及其配置和凭证。正在使用的识别或语音服务将切回本机", f.count),
 			Colors:  shared.ConfirmDialogColors{Dark: p.dark, Panel: p.panel, Border: p.border, Text: p.fg, Muted: p.muted},
 			Content: func() {
 				if problem != "" {

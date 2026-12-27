@@ -24,7 +24,7 @@ import (
 
 type Actions struct {
 	PlayAudio           func(url string, onDone func(error)) func()
-	Speak               func(text, lang string, onDone func(error)) func()
+	Speak               func(text, lang string, waiting func(bool), onDone func(error)) func()
 	Run                 func(win *mygo.Window, req RunReq)
 	Settings            func() config.Settings
 	StartOCR            func(trigger string)

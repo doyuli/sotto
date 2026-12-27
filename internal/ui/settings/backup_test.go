@@ -247,6 +247,7 @@ func TestBackupScopeSelection(t *testing.T) {
 	click("返回")
 	click("备份翻译服务")
 	click("备份文字识别")
+	click("备份语音合成")
 	click("备份应用偏好")
 	backupPreview(t, tt, "backup-disabled")
 	if bounds, ok := tt.Find("保存备份"); ok {
@@ -283,8 +284,12 @@ func TestBackupCredentialSelection(t *testing.T) {
 	relay.Enabled, relay.BaseURL = true, "https://relay.example/v1"
 	cfg.OCR.Services = []config.OCRService{config.NewOCRService(config.OCRBaidu)}
 	cfg.OCR.Engine = cfg.OCR.Services[0].ID
+	voice := config.NewSpeechService()
+	voice.Model, voice.Voice, voice.BaseURL = "model", "voice", "https://voice.example/v1"
+	cfg.Speech.Services = []config.SpeechService{voice}
+	cfg.Speech.Engine = voice.ID
 	path := filepath.Join(t.TempDir(), "encrypted.sotto-backup")
-	creds := map[string]string{keys.DeeplKey: "translation", "ocr-baidu-secret": "ocr", "ocr-baidu-access": "example"}
+	creds := map[string]string{voice.KeyName(): "speech", keys.DeeplKey: "translation", "ocr-baidu-secret": "ocr", "ocr-baidu-access": "example"}
 	err := config.SaveBackup(path, cfg, config.BackupSelection{Sections: config.BackupKeyGroups, Credentials: true}, creds, "password", "test")
 	if err != nil {
 		t.Fatal(err)
@@ -322,7 +327,7 @@ func TestBackupCredentialSelection(t *testing.T) {
 	}
 	settingsClick(t, tt, "恢复设置")
 	drainSettingsTasks(v)
-	if restored.Sections != config.BackupOCR {
+	if restored.Sections != config.BackupOCR|config.BackupSpeech {
 		t.Fatalf("unexpected selection %+v", restored)
 	}
 }

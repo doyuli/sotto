@@ -33,6 +33,7 @@ type selectionButton struct {
 	pending       *confirmedButtonSelection
 	toolbar       platform.SelectionToolbar
 	stopSpeech    func()
+	speechWaiting bool
 	gesture       selectionButtonGesture
 	ignoreThrough uint64
 }
@@ -141,6 +142,7 @@ func (b *selectionButton) hide() {
 
 func (b *selectionButton) discardSelection() {
 	b.stopSpeech = nil
+	b.speechWaiting = false
 	b.toolbar = platform.SelectionToolbar{}
 	b.pending.release()
 	b.pending = nil
@@ -367,7 +369,7 @@ func (a *application) showSelectionButton(point mygo.Point, pending *confirmedBu
 			DisableMove:   runtime.GOOS == "darwin",
 			DisableShadow: true,
 			Content: ui.View(func(c *ui.Context) {
-				renderSelectionButton(c, b.toolbar.Actions, b.stopSpeech != nil, b.toolbar.Click)
+				renderSelectionButton(c, b.toolbar.Actions, b.stopSpeech != nil, b.speechWaiting, b.toolbar.Click)
 			}),
 		})
 		if err := platform.ConfigureSelectionButtonWindow(w, &b.toolbar); err != nil {
@@ -409,7 +411,7 @@ func (a *application) showSelectionButton(point mygo.Point, pending *confirmedBu
 	b.win.ShowInactive()
 }
 
-func renderSelectionButton(c *ui.Context, actions []string, speaking bool, click func(int)) {
+func renderSelectionButton(c *ui.Context, actions []string, speaking, waiting bool, click func(int)) {
 	c.Root().Background(ui.Transparent)
 	theme := c.Theme()
 	ui.Row(c).Fill().Center().Children(func() {
@@ -423,6 +425,10 @@ func renderSelectionButton(c *ui.Context, actions []string, speaking bool, click
 				if id == config.SelectSpeak && speaking {
 					tool.Label = "停止朗读"
 					tool.Icon = shared.StopIcon
+					if waiting {
+						tool.Icon = shared.WaitingIcon
+						tool.Label = "取消合成"
+					}
 				}
 				key := c.Key(id)
 				button := ui.ButtonBase(key).Size(selectionButtonSize, 28).Center().Label(tool.Label).OnClick(func() { click(i) })

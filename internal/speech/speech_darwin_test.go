@@ -5,9 +5,14 @@ package speech
 import (
 	"context"
 	"errors"
+	"os"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/ebitengine/purego/objc"
+
+	"sotto/internal/macnative"
 )
 
 func TestMacSpeechCanceledBeforeMainQueueDispatch(t *testing.T) {
@@ -15,7 +20,7 @@ func TestMacSpeechCanceledBeforeMainQueueDispatch(t *testing.T) {
 	var queued func()
 	e := &macSpeaker{
 		post: func(fn func()) { queued = fn },
-		play: func(string, string) error {
+		play: func(string, string, Options) error {
 			t.Error("a canceled request reached the native voice")
 			return nil
 		},
@@ -30,7 +35,7 @@ func TestMacSpeechQueuedReplacementAndClose(t *testing.T) {
 	var queue []func()
 	var spoken []string
 	released := 0
-	e := &macSpeaker{post: func(fn func()) { queue = append(queue, fn) }, play: func(text, lang string) error { spoken = append(spoken, text); return nil }, dispose: func() { released++ }}
+	e := &macSpeaker{post: func(fn func()) { queue = append(queue, fn) }, play: func(text, lang string, _ Options) error { spoken = append(spoken, text); return nil }, dispose: func() { released++ }}
 	e.speak(&request{text: "old", lang: "en"})
 	e.speak(&request{text: "new", lang: "en"})
 	queue[0]()
@@ -57,7 +62,7 @@ func TestMacSpeechPendingPlaybackCheckDuringReplacementAndQuit(t *testing.T) {
 		released := 0
 		e := &macSpeaker{
 			post:    func(fn func()) { queue <- fn },
-			play:    func(text, lang string) error { spoken = append(spoken, text); return nil },
+			play:    func(text, lang string, _ Options) error { spoken = append(spoken, text); return nil },
 			dispose: func() { released++ },
 		}
 		s := newSpeaker(func() (engine, error) { return e, nil })
@@ -86,7 +91,7 @@ func TestMacSpeechPendingPlaybackCheckDuringReplacementAndQuit(t *testing.T) {
 
 func TestMacSpeechPlaybackCheckWaitsForQueuedUtterance(t *testing.T) {
 	var queue []func()
-	e := &macSpeaker{post: func(fn func()) { queue = append(queue, fn) }, play: func(string, string) error { return nil }}
+	e := &macSpeaker{post: func(fn func()) { queue = append(queue, fn) }, play: func(string, string, Options) error { return nil }}
 	e.speak(&request{text: "queued", lang: "en"})
 	reply := make(chan playbackStatus, 1)
 	check := func() bool {
@@ -108,11 +113,40 @@ func TestMacSpeechReportsQueuedPlaybackError(t *testing.T) {
 	// Voice selection can fail after the worker already dispatched the request.
 	var queued func()
 	want := errors.New("native voice unavailable")
-	e := &macSpeaker{post: func(fn func()) { queued = fn }, play: func(string, string) error { return want }}
+	e := &macSpeaker{post: func(fn func()) { queued = fn }, play: func(string, string, Options) error { return want }}
 	var got error
 	e.speak(&request{text: "test", lang: "en", onError: func(err error) { got = err }})
 	queued()
 	if !errors.Is(got, want) {
 		t.Fatalf("playback error = %v, want %v", got, want)
 	}
+}
+
+// Exercise the actual voice identifiers and float bridge without starting audio.
+func TestMacVoiceOptions(t *testing.T) {
+	if os.Getenv("SOTTO_MACOS_NATIVE") != "1" {
+		t.Skip("requires installed macOS voices")
+	}
+	voices, err := Voices()
+	if err != nil || len(voices) == 0 {
+		t.Fatalf("voices: %d, %v", len(voices), err)
+	}
+	macnative.Pool(func() {
+		voice := voices[0]
+		normal, err := makeUtterance("test", "auto", Options{Voice: voice.ID, Rate: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		slower, err := makeUtterance("test", "auto", Options{Voice: voice.ID, Rate: 0.8})
+		if err != nil {
+			t.Fatal(err)
+		}
+		selected := slower.Send(macnative.Sel("voice"))
+		if selected == 0 || macnative.GoString(selected.Send(macnative.Sel("identifier"))) != voice.ID {
+			t.Error("voice selection was lost")
+		}
+		if objc.Send[float32](slower, macnative.Sel("rate")) >= objc.Send[float32](normal, macnative.Sel("rate")) {
+			t.Error("rate did not decrease")
+		}
+	})
 }

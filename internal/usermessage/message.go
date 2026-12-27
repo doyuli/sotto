@@ -40,6 +40,15 @@ func Format(operation string, err error) string {
 	return operation + "：" + detail
 }
 
+// Explicit keeps low-level native diagnostics out of compact playback controls.
+func Explicit(err error, fallback string) string {
+	var explained explanation
+	if errors.As(err, &explained) {
+		return string(explained)
+	}
+	return fallback
+}
+
 func Text(err error) string {
 	var explained explanation
 	var networkErr net.Error

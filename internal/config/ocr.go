@@ -261,7 +261,7 @@ func (s OCRService) validateStored() error {
 			return invalid
 		}
 	case d.Vision:
-		return openai.ValidateVisionAddress(s.BaseURL)
+		return openai.ValidateBaseURL(s.BaseURL)
 	default:
 		for _, def := range ocrDefinitions {
 			if id == def.Provider || (def.InstancePrefix != "" && strings.HasPrefix(id, def.InstancePrefix)) {

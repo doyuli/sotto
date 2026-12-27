@@ -45,6 +45,7 @@
       if (answer?.error?.type === "unsupportedLanguage") return reject("unsupportedLanguage")
       if (!answer?.result || answer.error) return reject(Error())
       try {
+        if (capability === "tts") return resolve({type: answer.result.type, value: answer.result.value})
         resolve(input.image ? recognition(answer.result, input.image) : translation(answer.result))
       } catch (e) { reject(e) }
     }
@@ -81,11 +82,11 @@
       }
     })
     const api = requireModule("main.js")
-    if (capability === "ocr" && typeof api.pluginTimeoutInterval === "function") {
-      ctx.ocrTimeout(api.pluginTimeoutInterval())
+    if ((capability === "ocr" || capability === "tts") && typeof api.pluginTimeoutInterval === "function") {
+      ctx.batchTimeout(api.pluginTimeoutInterval())
     }
     const query = {
-      text: input.text, originalText: input.text, image: input.image && new Data(input.image.base64),
+      lang: bobLang(input.lang), text: input.text, originalText: input.text, image: input.image && new Data(input.image.base64),
       from: bobLang(input.from || "auto"), to: bobLang(input.to),
       detectFrom: bobLang(input.detectedFrom || input.from || "auto"), detectTo: bobLang(input.to),
       cancelSignal: { get canceled() { return ctx.signal.aborted } },
@@ -98,7 +99,8 @@
       }
     }
     const languages = api.supportLanguages?.()
-    if (query.to && languages?.length && !languages.includes(query.to)) throw "unsupportedLanguage"
+    const lang = capability === "tts" ? query.lang : query.to
+    if (lang && languages?.length && !languages.includes(lang)) throw "unsupportedLanguage"
     Promise.resolve(api[capability](query, complete)).catch(reject)
   })
 })

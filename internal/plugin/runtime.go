@@ -11,6 +11,7 @@ import (
 	"github.com/MoeForge/moejs/eventloop"
 
 	"sotto/internal/plugin/bob"
+	"sotto/internal/service/synthesis"
 	"sotto/internal/usermessage"
 )
 
@@ -31,6 +32,8 @@ type host struct {
 }
 
 type Result struct {
+	Audio              []byte `json:"-"`
+	Voices             []synthesis.Voice
 	Text, DetectedLang string
 	Lines              []struct {
 		Text string
@@ -144,6 +147,9 @@ func (h *host) run(p *Package, values Values, capability string, input map[strin
 	}
 	state, out, ok := moejs.PromiseResult(promise)
 	if state == moejs.PromiseRejected && out.IsString() && out.String() == "unsupportedLanguage" {
+		if capability == "tts" {
+			return result, usermessage.New("插件不支持此朗读语言")
+		}
 		return result, ErrDirection
 	}
 	if errors.Is(err, moejs.ErrMemoryLimit) {
@@ -158,8 +164,27 @@ func (h *host) run(p *Package, values Values, capability string, input map[strin
 		}
 		return result, executionError
 	}
+	if capability == "tts" && input["probe"] != true {
+		if input["voices"] == true {
+			if len(h.final.Voices) == 0 || len(h.final.Voices) > 2000 {
+				return result, usermessage.New("插件未返回可用的音色列表")
+			}
+			for _, v := range h.final.Voices {
+				if v.ID == "" || v.Name == "" || len(v.ID) > 512 || len(v.Name) > 256 || len(v.Lang) > 64 {
+					return result, executionError
+				}
+			}
+		} else if len(h.final.Audio) == 0 {
+			return result, usermessage.New("插件未返回可用的音频")
+		}
+		return h.final, nil
+	}
 	if h.final.Text == "" && len(h.final.Lines) == 0 {
 		return result, usermessage.New("插件未返回可用的文本")
 	}
 	return h.final, nil
+}
+
+func (p *Package) HasVoices() bool {
+	return p.Source != SourceBob && p.Has("tts") && p.compile() == nil && slices.Contains(p.module.Exports(), "voices")
 }

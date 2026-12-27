@@ -13,18 +13,18 @@ import (
 	"sotto/internal/config"
 	"sotto/internal/history"
 	"sotto/internal/ui/shared"
+	"sotto/internal/usermessage"
 )
 
 const pageSize = 30
 const searchDelay = 100 * time.Millisecond
-const speechUnavailable = "朗读不可用"
 
 type Actions struct {
 	OpenStore          func(context.Context) error
 	Run                func(func())
 	Post               func(func())
 	Copy               func(string) error
-	Speak              func(text, lang string, onDone func(error)) func()
+	Speak              func(text, lang string, waiting func(bool), onDone func(error)) func()
 	Close              func()
 	OpenServices       func()
 	GetSettings        func() config.Settings
@@ -75,6 +75,7 @@ type View struct {
 	entry                         history.Entry
 	results                       []history.Result
 	status                        string
+	speechStatus                  string
 	copySerial                    uint64
 	playback                      shared.Playback
 	clearOpen, deleting           bool
@@ -441,7 +442,7 @@ func (v *View) loadDetail(id int64) {
 
 func (v *View) StopPlayback() {
 	v.playback.Stop()
-	if v.status == speechUnavailable {
+	if v.status == v.speechStatus {
 		v.status = ""
 	}
 }
@@ -452,14 +453,15 @@ func (v *View) speak(id int64, key, text, lang string) {
 	if id != v.selected || (!v.playback.Active(key) && (!v.detailUsable() || text == "")) {
 		return
 	}
-	if v.status == speechUnavailable {
+	if v.status == v.speechStatus {
 		v.status = ""
 	}
-	v.playback.Toggle(key, func(done func(error)) func() {
-		return v.actions.Speak(text, lang, done)
-	}, func() {
+	v.playback.Toggle(key, func(waiting func(bool), done func(error)) func() {
+		return v.actions.Speak(text, lang, waiting, done)
+	}, func(err error) {
 		if v.detailUsable() {
-			v.status = speechUnavailable
+			v.speechStatus = usermessage.Explicit(err, "朗读不可用")
+			v.status = v.speechStatus
 		}
 	})
 }

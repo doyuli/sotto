@@ -71,3 +71,47 @@ func renderSwitchRow(c *ui.Context, p settingsPalette, title, help, label string
 		row.Cursor(ui.CursorPointer).OnClick(func() { change(!before) })
 	}
 }
+
+// Keep secondary actions outside the hit target that enables an online service.
+func renderEngineOption(c *ui.Context, p settingsPalette, selected, id, name, detail string, available bool, selectEngine, extra, edit func()) {
+	active := selected == id
+	choose := func() {
+		if available && !active {
+			selectEngine()
+		}
+	}
+	row := ui.Row(c.Key(id)).FillWidth().AlignItems(ui.Center).Gap(12).Padding(0, 16, 0, 0)
+	weight, titleColor := 500, p.fg
+	if active {
+		row.Background(p.selectedRow)
+		weight, titleColor = 600, p.accentText
+	} else if available && row.Hovered() {
+		row.Background(p.rowHover)
+	}
+	row.Children(func() {
+		// The edit action has a separate hit target so inspecting a service never enables it.
+		target := ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Padding(10, 0, 10, 16).Gap(10)
+		if available {
+			target.Cursor(ui.CursorPointer).OnClick(choose)
+		}
+		target.Children(func() {
+			if available {
+				ui.Radio(c, &selected, id, "").Label("使用 " + name).Cursor(ui.CursorPointer).OnClick(choose)
+			}
+			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+				title := ui.Text(c, name).FontSize(13).FontWeight(weight).TextColor(titleColor).SingleLine().Ellipsis("…")
+				tooltipIfTruncated(title, name)
+				sub := ui.Text(c, detail).FontSize(12).LineHeight(1.5).TextColor(p.muted).SingleLine().Ellipsis("…")
+				tooltipIfTruncated(sub, detail)
+			})
+		})
+		if extra != nil {
+			extra()
+		}
+		if edit != nil {
+			p.button(c.Key("edit"), "编辑", false, edit).Label("编辑 " + name)
+		} else if !available {
+			ui.Text(c, "不可用").FontSize(12).TextColor(p.muted)
+		}
+	})
+}

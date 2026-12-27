@@ -57,7 +57,7 @@ func Publish(prefix string, p *Package, network string) {
 		// A permissions-only change keeps the same digest. Stop callers
 		// between chunks as well as the JS invocations currently executing.
 		for c := range catalog.active {
-			if strings.HasPrefix(strings.TrimPrefix(c.id, "ocr-"), prefix) {
+			if strings.HasPrefix(c.id, prefix) || strings.HasPrefix(c.id, "ocr-"+prefix) || strings.HasPrefix(c.id, "tts-"+prefix) {
 				c.cancel()
 			}
 		}
@@ -121,7 +121,7 @@ func Installed(capability string) []*Package {
 	return out
 }
 
-// An edit invalidates an entire translation, including gaps between chunks.
+// An edit invalidates the whole request, including gaps between chunks.
 type call struct {
 	id     string
 	cancel context.CancelFunc

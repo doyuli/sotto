@@ -213,7 +213,7 @@ func testDictionaryCardActions(t *testing.T, service string) {
 	cfg.Services = cfg.Services.Reorder(cfg.Services.EnabledIDs()...)
 	var spokenText, spokenLanguage string
 	v := newBubbleView(1, cfg, bubbleViewActions{
-		speakText: func(text, lang string, _ func(error)) func() {
+		speakText: func(text, lang string, _ func(bool), _ func(error)) func() {
 			spokenText, spokenLanguage = text, lang
 			return func() {}
 		},

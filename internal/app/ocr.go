@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"slices"
-	"strings"
 
 	"sotto/internal/config"
 	"sotto/internal/keys"
@@ -72,27 +71,11 @@ func (a *application) ocrCredentials(ctx context.Context, edit settings.OCREdit)
 	old, exists := a.settings().OCR.Find(s.ID)
 	reuse := exists && old.CanReuseCredentials(s)
 	fields := s.CredentialFields()
-	creds := make(ocr.Credentials, len(fields))
-	var missing []string
-	for _, f := range fields {
-		value := strings.TrimSpace(edit.Credentials[f.Name])
-		if value == "" && reuse {
-			missing = append(missing, s.CredentialName(f.Name))
-		}
-		creds[f.Name] = value
+	creds, err := a.accountCredentials(s.ID, fields, edit.Credentials, reuse)
+	if err != nil {
+		return nil, err
 	}
-	if len(missing) > 0 {
-		stored := a.keys.Snapshot(missing)
-		if stored.Err() != nil {
-			return nil, usermessage.New("无法读取系统凭证，请稍后重试")
-		}
-		for _, f := range fields {
-			if creds[f.Name] == "" {
-				creds[f.Name] = stored.Get(s.CredentialName(f.Name))
-			}
-		}
-	}
-	if !fields.Complete(func(name string) string { return creds[name] }) {
+	if !fields.Complete(creds.Get) {
 		if exists && !reuse {
 			if !s.Plugin.IsZero() {
 				return nil, usermessage.New("插件配置已更改，请重新填写必填凭证")
@@ -124,14 +107,7 @@ func (a *application) saveOCR(edit settings.OCREdit) error {
 		}
 		next.OCR.Services[idx] = s
 	}
-	// Omitted fields reuse saved credentials without writing a snapshot back
-	// over newer keyring values. A different account must clear any old local key.
-	writes := map[string]string{}
-	for _, f := range s.CredentialFields() {
-		if !reuse || strings.TrimSpace(edit.Credentials[f.Name]) != "" {
-			writes[s.CredentialName(f.Name)] = creds[f.Name]
-		}
-	}
+	writes := accountWrites(s.ID, creds, edit.Credentials, reuse)
 	return a.commitService(next, true, writes)
 }
 

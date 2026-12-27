@@ -14,7 +14,8 @@ const (
 	BackupPreferences BackupScope = 1 << iota
 	BackupServices
 	BackupOCR
-	BackupKeyGroups = BackupServices | BackupOCR
+	BackupSpeech
+	BackupKeyGroups = BackupServices | BackupOCR | BackupSpeech
 	BackupAll       = BackupPreferences | BackupKeyGroups
 )
 
@@ -64,6 +65,7 @@ func (b BackupData) marshalSettings() ([]byte, error) {
 		SchemaVersion int `json:"schemaVersion"`
 		*backupPreferences
 		Services *ServiceSettings `json:"services,omitzero"`
+		Speech   *SpeechSettings  `json:"speech,omitzero"`
 		OCR      *backupOCR       `json:"ocr,omitzero"`
 	}
 	doc.SchemaVersion = schemaVersion
@@ -76,6 +78,9 @@ func (b BackupData) marshalSettings() ([]byte, error) {
 	}
 	if b.Sections.Has(BackupOCR) {
 		doc.OCR = (*backupOCR)(&b.Settings.OCR)
+	}
+	if b.Sections.Has(BackupSpeech) {
+		doc.Speech = &b.Settings.Speech
 	}
 	return jsonv2.Marshal(doc)
 }
@@ -92,7 +97,7 @@ type BackupData struct {
 	Credentials                        map[string]string
 	rawSettings                        []byte
 	noHotkeys, noEngine, noOCRServices bool
-	serviceErr, ocrErr                 error
+	speechErr, serviceErr, ocrErr      error
 }
 
 // Keep service errors scoped to their page so unrelated preferences can
@@ -100,6 +105,9 @@ type BackupData struct {
 func (b BackupData) Validate(scope BackupScope) error {
 	if scope.Has(BackupServices) && b.serviceErr != nil {
 		return b.serviceErr
+	}
+	if scope.Has(BackupSpeech) && b.speechErr != nil {
+		return b.speechErr
 	}
 	if scope.Has(BackupOCR) {
 		return b.ocrErr
@@ -150,6 +158,9 @@ func (b BackupData) Apply(local Settings, scope BackupScope) (Settings, error) {
 	if scope.Has(BackupOCR) && b.HasOCRServices() {
 		local.OCR.Services = slices.Clone(b.Settings.OCR.Services)
 	}
+	if scope.Has(BackupSpeech) {
+		local.Speech = b.Settings.Speech.Clone()
+	}
 	return local, nil
 }
 
@@ -164,6 +175,7 @@ func (f BackupFile) decodeSections(raw []byte) (BackupData, error) {
 		Translation map[string]json.RawMessage `json:"translation"`
 		Hotkeys     map[string]json.RawMessage `json:"hotkeys"`
 		Services    ServiceSettings            `json:"services"`
+		Speech      *SpeechSettings            `json:"speech"`
 		OCR         backupOCR                  `json:"ocr"`
 	}
 	cfg := Default()
@@ -196,6 +208,11 @@ func (f BackupFile) decodeSections(raw []byte) (BackupData, error) {
 			cfg.OCR.Services = nil
 		}
 	}
+	if doc.Speech != nil {
+		data.Sections |= BackupSpeech
+		cfg.Speech = *doc.Speech
+		data.speechErr = cfg.Speech.validate()
+	}
 	if data.Sections == 0 {
 		return BackupData{}, usermessage.New("备份中没有可恢复的设置")
 	}
@@ -204,12 +221,12 @@ func (f BackupFile) decodeSections(raw []byte) (BackupData, error) {
 	if data.Settings.History.RetentionDays != cfg.History.RetentionDays {
 		return BackupData{}, usermessage.New("历史保留期限无效")
 	}
-	if f.Format == undoFormat && (data.Sections != BackupAll || data.noEngine || data.noOCRServices) {
+	if f.Format == undoFormat && (data.Sections|BackupSpeech != BackupAll || data.noEngine || data.noOCRServices) {
 		return BackupData{}, usermessage.New("自动备份不完整")
 	}
 	data.serviceErr = f.validateBackupServices(cfg.Services, data.Settings.Services)
 	data.ocrErr = f.validateBackupOCR(cfg.OCR)
-	for _, group := range []BackupScope{BackupPreferences, BackupServices, BackupOCR} {
+	for _, group := range []BackupScope{BackupPreferences, BackupServices, BackupOCR, BackupSpeech} {
 		if data.Sections.Has(group) && data.Validate(group) == nil {
 			return data, nil
 		}

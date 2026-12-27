@@ -94,7 +94,7 @@ func (cfg *Settings) ChangePlugin(prefix string, p *plugin.Package, network stri
 		}
 		return true
 	}
-	var hasTranslation, hasOCR bool
+	var hasTranslation, hasOCR, hasSpeech bool
 	for i := range cfg.Services {
 		s := &cfg.Services[i]
 		if s.Provider != plugin.Provider || s.Plugin.Prefix() != prefix {
@@ -116,12 +116,26 @@ func (cfg *Settings) ChangePlugin(prefix string, p *plugin.Package, network stri
 			cfg.OCR.Engine = Default().OCR.Engine
 		}
 	}
+	for i := range cfg.Speech.Services {
+		s := &cfg.Speech.Services[i]
+		if s.Provider != plugin.Provider || s.Plugin.Prefix() != prefix {
+			continue
+		}
+		hasSpeech = true
+		if linked := relink(s.ID, "tts", &s.Plugin); cfg.Speech.Engine == s.ID && (!linked || p.Validate(s.Plugin.Data().Values) != nil) {
+			cfg.Speech.Engine = SystemSpeech
+		}
+	}
 	if p == nil {
+		cfg.Speech.Services = slices.DeleteFunc(cfg.Speech.Services, func(s SpeechService) bool { return s.Provider == plugin.Provider && s.Plugin.Prefix() == prefix })
 		cfg.Services = slices.DeleteFunc(cfg.Services, func(s Service) bool { return s.Provider == plugin.Provider && s.Plugin.Prefix() == prefix })
 		cfg.OCR.Services = slices.DeleteFunc(cfg.OCR.Services, func(s OCRService) bool { return s.Provider == plugin.Provider && s.Plugin.Prefix() == prefix })
 	} else {
 		if !hasTranslation && p.Has("translate") {
 			cfg.Services = append(cfg.Services, Service{ID: prefix + rand.Text(), Provider: plugin.Provider, ServiceOptions: ServiceOptions{Plugin: p.Bind("")}})
+		}
+		if !hasSpeech && p.Has("tts") {
+			cfg.Speech.Services = append(cfg.Speech.Services, NewPluginSpeech(p))
 		}
 		if !hasOCR && p.Has("ocr") {
 			cfg.OCR.Services = append(cfg.OCR.Services, NewPluginOCR(p))
@@ -143,5 +157,16 @@ func (cfg *Settings) FallbackMissingOCR(portableSelection bool) {
 	p := s.Plugin.Package("ocr")
 	if p == nil || s.Validate() != nil || (portableSelection && len(p.Permissions.Network) > 0 && !p.NetworkAllowed()) {
 		cfg.OCR.Engine = Default().OCR.Engine
+	}
+}
+
+func (cfg *Settings) FallbackMissingSpeech(portable bool) {
+	s, ok := cfg.Speech.Find(cfg.Speech.Engine)
+	if !ok || s.Provider != plugin.Provider {
+		return
+	}
+	p := s.Plugin.Package("tts")
+	if p == nil || s.Validate() != nil || portable && len(p.Permissions.Network) > 0 && !p.NetworkAllowed() {
+		cfg.Speech.Engine = SystemSpeech
 	}
 }

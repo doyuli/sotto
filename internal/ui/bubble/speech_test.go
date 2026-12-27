@@ -12,7 +12,7 @@ func TestBubbleSpeechTogglesAndUsesCurrentLanguages(t *testing.T) {
 	cfg := testBubbleConfig()
 	var spoken [][2]string
 	var stops int
-	v := newBubbleView(1, cfg, bubbleViewActions{speakText: func(text, lang string, _ func(error)) func() {
+	v := newBubbleView(1, cfg, bubbleViewActions{speakText: func(text, lang string, _ func(bool), _ func(error)) func() {
 		spoken = append(spoken, [2]string{text, lang})
 		return func() { stops++ }
 	}})
@@ -67,7 +67,7 @@ func TestBubbleClearStopsSpeech(t *testing.T) {
 	// Clearing the composer removes the stop button along with the text.
 	cfg := testBubbleConfig()
 	var stops int
-	v := newBubbleView(1, cfg, bubbleViewActions{speakText: func(_, _ string, _ func(error)) func() {
+	v := newBubbleView(1, cfg, bubbleViewActions{speakText: func(_, _ string, _ func(bool), _ func(error)) func() {
 		return func() { stops++ }
 	}})
 	v.applyState(BubbleState{ID: 1, SessionID: "speech", ShowID: 1, Text: "hello", Settings: cfg}, false)
@@ -88,7 +88,7 @@ func TestBubbleSpeechStopsWhenHiddenAndIgnoresLateCompletion(t *testing.T) {
 	cfg := testBubbleConfig()
 	var completed []func(error)
 	var stops int
-	v := newBubbleView(1, cfg, bubbleViewActions{speakText: func(_, _ string, done func(error)) func() {
+	v := newBubbleView(1, cfg, bubbleViewActions{speakText: func(_, _ string, _ func(bool), done func(error)) func() {
 		completed = append(completed, done)
 		return func() { stops++ }
 	}})

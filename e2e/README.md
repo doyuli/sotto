@@ -24,6 +24,15 @@ Run on Windows and macOS with non-sensitive sample content.
 - **Pins** — Pin an annotated crop in place, then pin a different clipboard image. Zoom and opacity must not affect exports. Enable click-through on both and restore both from the tray. Pins hide during capture and return without stealing focus after cancellation.
 - **OCR** — Ordinary screenshots make no OCR requests. Test explicit OCR and translation on the annotated crop, then the direct shortcuts in both translation modes.
 
+## Speech synthesis
+
+1. On macOS, run `SOTTO_MACOS_NATIVE=1 CGO_ENABLED=0 go test ./internal/speech -run '^TestMacVoiceOptions$'` to check installed voice IDs and rate changes silently. On Windows, run `SOTTO_TEST_SAPI=1 CGO_ENABLED=0 go test ./internal/speech -run '^TestSAPIIntegration$'`.
+2. In **语音合成**, preview installed English and Chinese voices, change speed and verify the choices in the toolbar, bubble and history. Start another voice during playback, then stop it. Check that dictionary accent recordings still play.
+3. With a test endpoint, preview an unsaved online voice. Check that the selected service stays local. Select the saved service, cancel during synthesis, then play a long passage. Interrupt the connection after the first segment and verify fallback resumes at the unplayed text. Disable fallback and check the error message.
+4. Open **添加服务**, return from a draft and select another provider. With test accounts, preview Azure (fetch voices by region), Youdao (US and UK English), SiliconFlow and Doubao at normal and reduced speed. Check language overrides and try an invalid credential.
+5. Import the [ElevenLabs example](../examples/plugins/elevenlabs) and a Bob TTS plugin. Check denial and cancellation during a download, preview without activation, uninstall during a long reading and restore without the package.
+6. Edit the selected endpoint and check that system speech is selected again. Restore a settings-only backup on a fresh profile and verify that services requiring credentials remain inactive.
+
 ## Selection toolbar
 
 On each platform, use a disposable rich-text document and a read-only page.

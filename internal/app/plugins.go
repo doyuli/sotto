@@ -36,6 +36,7 @@ func loadPlugins(dir string, cfg *config.Settings) {
 		}
 	}
 	cfg.FallbackMissingOCR(false)
+	cfg.FallbackMissingSpeech(false)
 }
 
 // Editing a grant is not consent to link restored accounts to new code.
@@ -151,6 +152,15 @@ func (a *application) checkLinkedPluginCredentials(cfg *config.Settings, p *plug
 				return err
 			}
 			s.Enabled = ok
+		}
+	}
+	if s, selected := cfg.Speech.Find(cfg.Speech.Engine); selected && s.Plugin.Prefix() == prefix {
+		ok, err := complete(s.ID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			cfg.Speech.Engine = config.SystemSpeech
 		}
 	}
 	if s, selected := cfg.OCR.Find(cfg.OCR.Engine); selected && s.Plugin.Prefix() == prefix {

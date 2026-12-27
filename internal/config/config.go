@@ -359,6 +359,7 @@ type Settings struct {
 	App           AppSettings           `json:"app"`
 	Appearance    AppearanceSettings    `json:"appearance"`
 	Selection     SelectionSettings     `json:"selection"`
+	Speech        SpeechSettings        `json:"speech"`
 	OCR           OCRSettings           `json:"ocr"`
 	Translation   TranslationSettings   `json:"translation"`
 	Services      ServiceSettings       `json:"services"`
@@ -439,6 +440,7 @@ func (s Settings) Clone() Settings {
 	s.Selection = s.Selection.Clone()
 	s.Plugins = slices.Clone(s.Plugins)
 	s.Services = s.Services.Clone()
+	s.Speech = s.Speech.Clone()
 	s.OCR.Services = slices.Clone(s.OCR.Services)
 	s.Translation.CopyFormats = slices.Clone(s.Translation.CopyFormats)
 	return s
@@ -476,6 +478,7 @@ func Default() Settings {
 		Selection:     SelectionSettings{Actions: defaultSelectionActions(), AppFilter: SelectionAppFilter{Mode: FilterExclude}},
 		App:           AppSettings{TrayClickAction: TrayActionPanel},
 		Appearance:    AppearanceSettings{Theme: ThemeSystem, BodyFontSize: DefaultBodyFontSize},
+		Speech:        SpeechSettings{Engine: SystemSpeech, Rate: 1, Fallback: true},
 		OCR:           OCRSettings{Engine: ocrEngineFor(runtime.GOOS, "")},
 		Translation: TranslationSettings{
 			TargetLanguage: DefaultTargetLanguage, DisplayMode: ModeBubble, Input: InputSettings{SplitIdentifiers: true},
@@ -597,6 +600,7 @@ func (s *Settings) addMissingBuiltins() {
 // Portable backups must not invent service rows while normalizing options.
 func (s *Settings) normalizeFields() {
 	s.SchemaVersion = schemaVersion
+	s.Speech.normalize()
 	if item, ok := s.OCR.Find(s.OCR.Engine); !ok || (item.Provider != plugin.Provider && item.Validate() != nil) {
 		s.OCR.Engine = ocrEngineFor(runtime.GOOS, s.OCR.Engine)
 	}

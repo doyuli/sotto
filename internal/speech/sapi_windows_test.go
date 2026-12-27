@@ -14,12 +14,17 @@ func TestSAPIIntegration(t *testing.T) {
 	if os.Getenv("SOTTO_TEST_SAPI") != "1" {
 		t.Skip("set SOTTO_TEST_SAPI=1 to test installed SAPI voices")
 	}
+	voices, err := Voices()
+	if err != nil || len(voices) == 0 {
+		t.Fatalf("installed SAPI voices: %d, %v", len(voices), err)
+	}
 	runThread(func() {
 		e, err := newEngine()
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer e.close()
+		e.speak(&request{options: Options{Voice: voices[0].ID, Rate: 1.5}, onError: func(err error) { t.Errorf("custom voice: %v", err) }})
 		for _, lang := range []string{"zh-HANS", "en", "ja", "auto", "latin"} {
 			e.speak(&request{lang: lang, onError: func(err error) { t.Errorf("language %s: %v", lang, err) }})
 		}

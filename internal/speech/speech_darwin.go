@@ -23,7 +23,7 @@ type macSpeaker struct {
 	started  uint64  // revision dispatched to the synthesizer, main thread only
 	offQuit  func()  // while a native player is owned, main thread only
 	post     func(func())
-	play     func(string, string) error
+	play     func(string, string, Options) error
 	dispose  func()
 }
 
@@ -51,7 +51,7 @@ func (e *macSpeaker) speak(r *request) {
 		if len(r.audio) != 0 {
 			r.reportError(e.playSound(r.audio))
 		} else {
-			r.reportError(e.play(r.text, r.lang))
+			r.reportError(e.play(r.text, r.lang, r.options))
 		}
 	})
 }
@@ -93,7 +93,7 @@ func (e *macSpeaker) releaseSound() {
 	}
 }
 
-func (e *macSpeaker) playNative(text, lang string) error {
+func (e *macSpeaker) playNative(text, lang string, opts Options) error {
 	if e.synth == 0 {
 		e.synth = macnative.Class("AVSpeechSynthesizer").Send(macnative.Sel("alloc")).Send(macnative.Sel("init"))
 	}
@@ -101,6 +101,16 @@ func (e *macSpeaker) playNative(text, lang string) error {
 		return fmt.Errorf("initialize AVSpeechSynthesizer: %w", ErrUnavailable)
 	}
 	e.watchQuit()
+	utterance, err := makeUtterance(text, lang, opts)
+	if err != nil {
+		return err
+	}
+	e.synth.Send(macnative.Sel("stopSpeakingAtBoundary:"), int64(0))
+	e.synth.Send(macnative.Sel("speakUtterance:"), utterance)
+	return nil
+}
+
+func makeUtterance(text, lang string, opts Options) (objc.ID, error) {
 	utterance := macnative.Class("AVSpeechUtterance").Send(macnative.Sel("speechUtteranceWithString:"), macnative.String(text))
 	language := strings.ReplaceAll(lang, "_", "-")
 	switch strings.ToLower(language) {
@@ -109,16 +119,24 @@ func (e *macSpeaker) playNative(text, lang string) error {
 	case "zh-hant":
 		language = "zh-TW"
 	}
-	if language != "" && language != "auto" {
-		voice := macnative.Class("AVSpeechSynthesisVoice").Send(macnative.Sel("voiceWithLanguage:"), macnative.String(language))
+	if opts.Rate > 0 && opts.Rate != 1 {
+		normal := objc.Send[float32](utterance, macnative.Sel("rate"))
+		utterance.Send(macnative.Sel("setRate:"), normal*float32(opts.Rate))
+	}
+	var voice objc.ID
+	if opts.Voice != "" {
+		voice = macnative.Class("AVSpeechSynthesisVoice").Send(macnative.Sel("voiceWithIdentifier:"), macnative.String(opts.Voice))
+	}
+	if voice == 0 && language != "" && language != "auto" {
+		voice = macnative.Class("AVSpeechSynthesisVoice").Send(macnative.Sel("voiceWithLanguage:"), macnative.String(language))
 		if voice == 0 {
-			return fmt.Errorf("select voice for %q: %w", language, ErrUnavailable)
+			return 0, fmt.Errorf("select voice for %q: %w", language, ErrUnavailable)
 		}
+	}
+	if voice != 0 {
 		utterance.Send(macnative.Sel("setVoice:"), voice)
 	}
-	e.synth.Send(macnative.Sel("stopSpeakingAtBoundary:"), int64(0))
-	e.synth.Send(macnative.Sel("speakUtterance:"), utterance)
-	return nil
+	return utterance, nil
 }
 
 func (e *macSpeaker) watchQuit() {
@@ -163,4 +181,21 @@ func (e *macSpeaker) close() {
 		return
 	}
 	e.post(e.dispose)
+}
+
+// Voices runs off the UI thread and returns copied strings only.
+func Voices() ([]Voice, error) {
+	if _, err := macnative.Framework("AVFoundation"); err != nil {
+		return nil, fmt.Errorf("load speech voices: %w", err)
+	}
+	var result []Voice
+	macnative.Pool(func() {
+		voices := macnative.Class("AVSpeechSynthesisVoice").Send(macnative.Sel("speechVoices"))
+		for i := range objc.Send[uint64](voices, macnative.Sel("count")) {
+			v := voices.Send(macnative.Sel("objectAtIndex:"), i)
+			get := func(sel string) string { return macnative.GoString(v.Send(macnative.Sel(sel))) }
+			result = append(result, Voice{ID: get("identifier"), Name: get("name") + " · " + get("language")})
+		}
+	})
+	return result, nil
 }

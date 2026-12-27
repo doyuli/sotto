@@ -134,6 +134,10 @@ func OCR() recognition.Provider {
 3. Use `result.AddLine` for text with geometry and optional confidence. A missing box keeps all lines in provider order. Use `Text` and `PreserveLayout` for formatted vision output. Test with a fake transport as in [Baidu OCR](../internal/providers/baidu/ocr_test.go).
 4. Add `baidu.OCR()` or the new constructor to `providers.OCRProviders`. Fixed services use one `ocr-<provider>` ID. [OpenAI vision](../internal/providers/openai/vision.go) uses generated IDs, an editable model, a prompt, a default URL and `LocalOptional` for a key optional only on loopback. Online OCR has its own destinations, identity checks, selection and credential namespace.
 
+## Speech synthesis
+
+[Speech accounts](../internal/config/speech.go) have independent `tts-` IDs and credential fields. The [dispatcher](../internal/app/speech.go) checks the active account before the first clip and reads its credentials once per utterance. Changing the engine, synthesis settings or credentials cancels the affected request and its prefetch. [Voice defaults](../internal/config/speech_catalog.go) apply after explicit language and default overrides. Azure and Youdao select a voice per language. SiliconFlow uses the OpenAI speech protocol. Doubao decodes the V3 JSON stream through the success event before playback. Speech HTTP requests reject redirects. Plugins use their own authorized request path for both synthesis and audio downloads.
+
 ## Credentials, compatibility and recovery
 
 - [CredentialField](../internal/service/credentials.go) is required by default. For an optional field see [Azure](../internal/providers/azure/provider.go) and its `region` header. Declare the field, read its local name and test both values. No key constant or backup branch is required.
@@ -166,7 +170,7 @@ For built-in translation services with account settings, handle untouched templa
 | Complete | Complete, different | Ask |
 | Incomplete | Incomplete, different | Ask |
 
-If the installed package does not match the saved fingerprint or lacks the required capability, restore reports the account as missing its plugin. This also applies when the package is absent. Treat these accounts as incomplete for the merge table above. Keep the translator's enabled preference but skip execution, and fall back to local OCR. Relinking checks active accounts against the incoming package's configuration and required credentials before publishing it.
+If the installed package does not match the saved fingerprint or lacks the required capability, restore reports the account as missing its plugin. This also applies when the package is absent. Treat these accounts as incomplete for the merge table above. Keep the translator's enabled preference but skip execution, and fall back to local OCR and system speech. Relinking checks active accounts against the incoming package's configuration and required credentials before publishing it.
 
 An imported incomplete translator stays disabled. Supported incomplete accounts remain editable. Even a model change or an optional credential difference can trigger a conflict when both sides have equal completeness.
 

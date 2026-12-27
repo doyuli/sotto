@@ -73,7 +73,7 @@ func newHarnessWithDirectory(t *testing.T, directory func() (string, error)) *ha
 			h.copied = append(h.copied, text)
 			return nil
 		},
-		Speak: func(text, lang string, done func(error)) func() {
+		Speak: func(text, lang string, _ func(bool), done func(error)) func() {
 			h.spoken = append(h.spoken, [2]string{text, lang})
 			h.speechDone = append(h.speechDone, done)
 			return func() { h.speechStops++ }

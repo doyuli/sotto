@@ -142,3 +142,22 @@ func TestBobRepeatedSnapshotTimeout(t *testing.T) {
 		}
 	})
 }
+
+func TestBobSpeech(t *testing.T) {
+	// Bob speech uses lang rather than the translation direction and returns a typed result.
+	b := install(t, map[string]string{
+		"info.json": `{"name":"Demo","identifier":"voice","category":"tts","version":"1"}`,
+		"main.js": `function supportLanguages(){return ["zh-Hans"]}
+ function tts(q,completion){
+ if(q.lang!=="zh-Hans")throw Error()
+ completion({result:{type:"base64",value:$data.fromUTF8("ID3"+q.text).toBase64()}})
+ }`,
+	}, "")
+	r, err := b.Run(t.Context(), "tts", map[string]any{"text": "你好", "lang": "zh-HANS"}, nil, nil)
+	if err != nil || string(r.Audio) != "ID3你好" {
+		t.Fatal(err, string(r.Audio))
+	}
+	if _, err = b.Run(t.Context(), "tts", map[string]any{"lang": "en"}, nil, nil); err == nil {
+		t.Fatal("unsupported language accepted")
+	}
+}

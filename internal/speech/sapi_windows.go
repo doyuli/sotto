@@ -5,6 +5,7 @@ package speech
 import (
 	"fmt"
 	"log"
+	"math"
 	"runtime"
 
 	ole "github.com/go-ole/go-ole"
@@ -73,10 +74,10 @@ func (s *sapi) speak(r *request) {
 		r.reportError(s.clip.play(r.audio))
 		return
 	}
-	r.reportError(s.play(r.text, r.lang))
+	r.reportError(s.play(r.text, r.lang, r.options))
 }
 
-func (s *sapi) play(text, lang string) error {
+func (s *sapi) play(text, lang string, opts Options) error {
 	if s.voice == nil {
 		if err := s.initVoice(); err != nil {
 			return err
@@ -85,7 +86,7 @@ func (s *sapi) play(text, lang string) error {
 	if err := s.call("", speakAsync|purgeBeforeSpeak|speakPlainText); err != nil {
 		return err
 	}
-	token, err := s.selectVoice(lang)
+	token, err := s.selectVoice(lang, opts.Voice)
 	if err != nil {
 		return fmt.Errorf("speech: select voice: %w", err)
 	}
@@ -97,12 +98,24 @@ func (s *sapi) play(text, lang string) error {
 	if err != nil {
 		return fmt.Errorf("speech: set voice: %w", err)
 	}
+	// SAPI exposes a relative integer scale, not a time multiplier.
+	rate := 0
+	if opts.Rate > 0 {
+		rate = int(math.Round(5 * math.Log2(opts.Rate)))
+	}
+	result, err = oleutil.PutProperty(s.voice, "Rate", rate)
+	if result != nil {
+		result.Clear()
+	}
+	if err != nil {
+		return fmt.Errorf("speech: set rate: %w", err)
+	}
 	return s.call(text, speakAsync|purgeBeforeSpeak|speakPlainText)
 }
 
-func (s *sapi) selectVoice(lang string) (*ole.VARIANT, error) {
+func (s *sapi) selectVoice(lang, id string) (*ole.VARIANT, error) {
 	primary := primaryLanguage(lang)
-	if primary != 0 {
+	if primary != 0 || id != "" {
 		voices, err := oleutil.CallMethod(s.voice, "GetVoices", "", "")
 		if err != nil {
 			return nil, err
@@ -119,6 +132,9 @@ func (s *sapi) selectVoice(lang string) (*ole.VARIANT, error) {
 			token, err := oleutil.CallMethod(voices.ToIDispatch(), "Item", i)
 			if err != nil {
 				return nil, err
+			}
+			if id != "" && tokenID(token.ToIDispatch()) == id {
+				return token, nil
 			}
 			attr, err := oleutil.CallMethod(token.ToIDispatch(), "GetAttribute", "Language")
 			if err != nil {
@@ -210,4 +226,50 @@ func (s *sapi) releaseVoice() {
 	s.voice.Release()
 	s.defaultVoice, s.voice = nil, nil
 	ole.CoUninitialize()
+}
+
+func tokenID(token *ole.IDispatch) string {
+	id, err := oleutil.GetProperty(token, "Id")
+	if err != nil {
+		return ""
+	}
+	defer id.Clear()
+	return id.ToString()
+}
+
+func Voices() ([]Voice, error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	var s sapi
+	if err := s.initVoice(); err != nil {
+		return nil, err
+	}
+	defer s.releaseVoice()
+	voices, err := oleutil.CallMethod(s.voice, "GetVoices", "", "")
+	if err != nil {
+		return nil, fmt.Errorf("list SAPI voices: %w", err)
+	}
+	defer voices.Clear()
+	count, err := oleutil.GetProperty(voices.ToIDispatch(), "Count")
+	if err != nil {
+		return nil, fmt.Errorf("count SAPI voices: %w", err)
+	}
+	defer count.Clear()
+	var result []Voice
+	for i := range int(count.Val) {
+		token, err := oleutil.CallMethod(voices.ToIDispatch(), "Item", i)
+		if err != nil {
+			continue
+		}
+		id := tokenID(token.ToIDispatch())
+		name, err := oleutil.CallMethod(token.ToIDispatch(), "GetDescription", 0)
+		if err == nil {
+			if id != "" {
+				result = append(result, Voice{ID: id, Name: name.ToString()})
+			}
+			name.Clear()
+		}
+		token.Clear()
+	}
+	return result, nil
 }

@@ -134,6 +134,17 @@ func ForOCR(s config.OCRService) []string {
 	return names
 }
 
+func ForSpeech(s config.SpeechService) []string {
+	if s.Provider == "plugin" {
+		return s.PluginKeys()
+	}
+	var names []string
+	for _, f := range s.CredentialFields() {
+		names = append(names, s.CredentialName(f.Name))
+	}
+	return names
+}
+
 // BackupKeys maps keyring names to their owning feature. Export, preview,
 // and restore must agree on which credentials belong to each selection.
 type BackupKeys map[string]config.BackupScope
@@ -151,6 +162,13 @@ func BackupKeysFor(cfg config.Settings, scope config.BackupScope) BackupKeys {
 		for _, s := range cfg.OCR.Services {
 			for _, name := range ForOCR(s) {
 				groups[name] = config.BackupOCR
+			}
+		}
+	}
+	if scope.Has(config.BackupSpeech) {
+		for _, s := range cfg.Speech.Services {
+			for _, name := range ForSpeech(s) {
+				groups[name] = config.BackupSpeech
 			}
 		}
 	}
