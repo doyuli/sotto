@@ -62,19 +62,7 @@ func (a *application) speechVoices(ctx context.Context, edit settings.SpeechEdit
 func (a *application) speechIssues() map[string]string {
 	a.configWriteMu.Lock()
 	defer a.configWriteMu.Unlock()
-	issues := make(map[string]string)
-	for _, s := range a.settings().Speech.Services {
-		if s.CredentialFields().Complete(nil) || s.Validate() != nil {
-			continue
-		}
-		stored := a.keys.Snapshot(keys.ForSpeech(s))
-		if stored.Err() != nil {
-			issues[s.ID] = "暂时无法读取系统凭证，请稍后重试"
-		} else if s.AccountStatus(stored.Get) != config.AccountComplete {
-			issues[s.ID] = "待配置，缺少服务凭证"
-		}
-	}
-	return issues
+	return engineCredentialIssues(a.keys, a.settings().Speech.Services)
 }
 
 func (a *application) saveSpeech(edit settings.SpeechEdit, remove bool) error {

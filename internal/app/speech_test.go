@@ -58,6 +58,27 @@ func TestSpeechCredentialIsolation(t *testing.T) {
 	}
 }
 
+func TestSpeechCredentialIssues(t *testing.T) {
+	// After a partial restore, an unreadable account must not hide a missing
+	// second credential or mark a local endpoint as needing a key.
+	a, store := ocrApp(t)
+	cloud := config.NewProviderSpeech(config.SpeechYoudao)
+	local := config.NewSpeechService()
+	local.BaseURL, local.Model, local.Voice = "http://localhost:8787/v1", "model", "voice"
+	other := config.NewProviderSpeech(config.SpeechSiliconFlow)
+	a.cfg.Speech.Services = []config.SpeechService{cloud, local, other}
+	store.values[cloud.CredentialName("appkey")] = "account"
+	store.failRead = other.KeyName()
+	issues := a.speechIssues()
+	if len(issues) != 2 || !strings.Contains(issues[cloud.ID], "待配置") || !strings.Contains(issues[other.ID], "无法读取") {
+		t.Fatalf("unexpected credential status: %v", issues)
+	}
+	store.values[cloud.CredentialName("secret")] = "secret"
+	if issue := a.speechIssues()[cloud.ID]; issue != "" {
+		t.Fatalf("complete account still pending: %s", issue)
+	}
+}
+
 func TestSpeechBackupMissingKey(t *testing.T) {
 	// A settings-only restore must stay local when the selected service needs a key.
 	a, _ := ocrApp(t)

@@ -210,6 +210,37 @@ func (s ConfigSvc) DeleteService(name string) error {
 	return a.commitService(next, true, clearKeys)
 }
 
+type credentialAccount interface {
+	ServiceID() string
+	CredentialFields() service.CredentialFields
+	Validate() error
+}
+
+// Read each account independently so a locked entry doesn't hide other engines.
+// Only the status, never the credential values, reaches the settings view.
+func engineCredentialIssues[T credentialAccount](store credentialStore, accounts []T) map[string]string {
+	issues := make(map[string]string)
+	for _, account := range accounts {
+		fields := account.CredentialFields()
+		if fields.Complete(nil) || account.Validate() != nil {
+			continue
+		}
+		id := account.ServiceID()
+		bound := fields.Bind(id)
+		names := make([]string, len(bound))
+		for i, field := range bound {
+			names[i] = field.Name
+		}
+		stored := store.Snapshot(names)
+		if stored.Err() != nil {
+			issues[id] = "暂时无法读取系统凭证，请稍后重试"
+		} else if !bound.Complete(stored.Get) {
+			issues[id] = "待配置，缺少服务凭证"
+		}
+	}
+	return issues
+}
+
 // Callers validate the service and check account identity under configWriteMu.
 // A draft can override individual fields, but only a matching account can
 // supply omitted values. Ignore undeclared fields even on explicit edits.
