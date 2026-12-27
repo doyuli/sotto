@@ -22,8 +22,8 @@ import (
 	"sotto/internal/ui/settings"
 )
 
-func TestSpeechCredentialIsolation(t *testing.T) {
-	// Editing a selected URL must neither redirect speech nor reuse the old secret.
+func TestSpeechChangeEndpoint(t *testing.T) {
+	// An explicit address edit used to require a new key and reset the selected service.
 	a, k := ocrApp(t)
 	s := config.NewSpeechService()
 	s.BaseURL, s.Model, s.Voice = "https://example.com/v1", "model", "voice"
@@ -43,18 +43,54 @@ func TestSpeechCredentialIsolation(t *testing.T) {
 	}
 	edit.Credentials["key"] = ""
 	edit.Service.BaseURL = "https://changed.example/v1"
-	if err := a.saveSpeech(edit, false); err == nil {
-		t.Fatal("old credential reused")
+	original := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = original })
+	var target, auth string
+	http.DefaultTransport = directionTransport(func(r *http.Request) (*http.Response, error) {
+		target, auth = r.URL.String(), r.Header.Get("Authorization")
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("ID3clip"))}, nil
+	})
+	preview := a.speechSynthesizer(t.Context(), edit, "en", 1, true)
+	if _, err := preview(t.Context(), "sample"); err != nil || target != edit.Service.BaseURL+"/audio/speech" || auth != "Bearer sample-secret" || a.cfg.Speech.Services[0].BaseURL != s.BaseURL {
+		t.Fatal("preview lost the saved key or committed the draft", err)
+	}
+	if err := a.saveSpeech(edit, false); err != nil || a.cfg.Speech.Engine != s.ID || !a.cfg.Speech.Services[0].Equal(edit.Service) || len(k.writes) != 1 {
+		t.Fatal("editing the address changed selection or rewrote the key", err)
 	}
 	edit.Credentials["key"] = "changed-secret"
-	if err := a.saveSpeech(edit, false); err != nil || a.cfg.Speech.Engine != config.SystemSpeech {
-		t.Fatal("changed address did not reset selection", err)
+	edit.Service.BaseURL = "https://other.example/v1"
+	if err := a.saveSpeech(edit, false); err != nil || a.cfg.Speech.Engine != s.ID || k.values[s.KeyName()] != "changed-secret" {
+		t.Fatal("explicit key replacement lost the selection or key", err)
+	}
+	local := a.settings().Clone()
+	local.Speech.Engine = config.SystemSpeech
+	if err := a.updateSettings(local); err != nil {
+		t.Fatal(err)
 	}
 	if err := a.updateSettings(cfg); err == nil {
 		t.Fatal("stale service enabled")
 	}
 	if err := a.saveSpeech(edit, true); err != nil || k.values[s.KeyName()] != "" {
 		t.Fatal("delete left key", err)
+	}
+}
+
+func TestSpeechRegionEdit(t *testing.T) {
+	// A resource region is editable on the same Azure account. A new account
+	// in that region must still provide its own key.
+	a, k := ocrApp(t)
+	s := config.NewProviderSpeech(config.SpeechAzure)
+	s.Region = "eastasia"
+	a.cfg.Speech.Services = []config.SpeechService{s}
+	a.cfg.Speech.Engine = s.ID
+	k.values[s.KeyName()] = "azure-key"
+	s.Region = "westus"
+	if err := a.saveSpeech(settings.SpeechEdit{Service: s}, false); err != nil || a.cfg.Speech.Engine != s.ID || a.cfg.Speech.Services[0].Region != s.Region || len(k.writes) != 0 {
+		t.Fatal("region change reset the account or rewrote its key", err)
+	}
+	s.ID = config.NewProviderSpeech(config.SpeechAzure).ID
+	if err := a.saveSpeech(settings.SpeechEdit{Service: s}, false); err == nil {
+		t.Fatal("new Azure account inherited a key")
 	}
 }
 
@@ -215,6 +251,13 @@ func TestSpeechPluginLifecycle(t *testing.T) {
 	names := keys.ForSpeech(s)
 	if len(names) != 1 || k.values[names[0]] != "tts-secret" {
 		t.Fatal("missing speech secret")
+	}
+	// Editing a plugin option must keep its account and permissions intact.
+	s.Plugin = s.Plugin.WithValues(plugin.Encode(map[string]string{"model": "new"}))
+	must(a.saveSpeech(settings.SpeechEdit{Service: s}, false))
+	cfg = a.settings().Clone()
+	if cfg.Speech.Engine != s.ID || cfg.Speech.Services[0].Plugin != s.Plugin || p.NetworkAllowed() {
+		t.Fatal("plugin option edit changed activation or network permissions")
 	}
 	creds, err := a.speechCredentials(settings.SpeechEdit{Service: s})
 	must(err)

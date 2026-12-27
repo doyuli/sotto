@@ -178,6 +178,13 @@ func renderServiceFieldLabel(c *ui.Context, p settingsPalette, label string, opt
 	return hint
 }
 
+func savedCredentialHint(addressChanged bool) string {
+	if addressChanged {
+		return "留空时会向新地址发送已保存的凭证"
+	}
+	return "已保存凭证时可留空沿用"
+}
+
 func (v *View) renderServiceField(c *ui.Context, p settingsPalette, svc string, field serviceEditorField, locked bool, onChange func(string)) {
 	ui.Column(c).FillWidth().Gap(4).Children(func() {
 		var hint ui.Element

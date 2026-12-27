@@ -180,7 +180,7 @@ Keep the endpoint, model, prompts and credentials together. When adding or repla
 
 ### OCR destination and undo
 
-The sending preview shows destinations. Editing an active OCR endpoint in Settings requires reactivation. A backup can explicitly select a complete online account. If the local account wins for that ID and its provider or address differs, keep the previous engine selection. A service list alone cannot redirect an active online engine. Fall back to the local default if a list-only restore changes its destination or the selected online account is incomplete.
+The sending preview shows destinations. Manual OCR and speech edits retain selection and reuse saved credentials for blank fields on the same account, including draft probes and previews. Backup restores still compare destinations. A backup can explicitly select a complete online account. If the local account wins for that ID and its provider or address differs, keep the previous engine selection. A service list alone cannot redirect an active online engine. Fall back to the local default if a list-only restore changes its destination or the selected online account is incomplete.
 
 Before writing changes, [save an encrypted local snapshot](../internal/app/backup.go). Abort if credentials cannot be read or the snapshot cannot be saved. A no-op leaves the previous snapshot intact. **还原自动备份** restores all backed-up sections and credentials from the latest snapshot without merging. It removes services added since the snapshot and clears their keys, restoring any previously detached credentials recorded there. Open at login and history settings still stay local.
 

@@ -190,15 +190,8 @@ func (s OCRService) DisplayName() string {
 
 func (s OCRService) LocalEndpoint() bool { return openai.LocalEndpoint(s.BaseURL) }
 
-// Explicit edits can reuse this account's credentials across option changes.
-// Backup merges still compare the entire binding with SameEndpoint.
 func (s OCRService) CanReuseCredentials(other OCRService) bool {
-	if s.Provider == plugin.Provider && other.Provider == plugin.Provider {
-		a, b := s.Plugin.Data(), other.Plugin.Data()
-		a.Values, b.Values = "", ""
-		return s.ID == other.ID && a == b
-	}
-	return s.SameEndpoint(other)
+	return s.ID == other.ID && s.Provider == other.Provider && sameCredentialBinding(s.Plugin, other.Plugin)
 }
 
 func (s OCRService) ServiceID() string { return s.ID }

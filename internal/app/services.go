@@ -268,7 +268,7 @@ func (a *application) accountCredentials(id string, fields service.CredentialFie
 	return creds, nil
 }
 
-// Never write a reused snapshot back. A new destination must also clear
+// Never write a reused snapshot back. A new account must also clear
 // omitted optional secrets that could still exist under the same ID.
 func accountWrites(id string, creds service.Credentials, draft map[string]string, reuse bool) map[string]string {
 	writes := make(map[string]string)

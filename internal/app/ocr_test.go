@@ -4,6 +4,8 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -88,7 +90,7 @@ func TestSavePendingOCRRequiresCredentials(t *testing.T) {
 }
 
 func TestOCRBackupEndpoint(t *testing.T) {
-	// A different URL must not inherit the old key, but its own approved key restores activation.
+	// An imported URL must not inherit the local key, even though manual edits can.
 	a, k := ocrApp(t)
 	s := config.NewOCRService(config.OCROpenAI)
 	s.Name, s.Model = "Example", "model"
@@ -102,13 +104,6 @@ func TestOCRBackupEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	next.OCR.Services[0].BaseURL = "https://new.example/v1"
-	edit := settings.OCREdit{Service: next.OCR.Services[0]}
-	if _, err := a.ocrCredentials(t.Context(), edit); err == nil {
-		t.Fatal("draft probe reused secret across endpoints")
-	}
-	if err := a.saveOCR(edit); err == nil {
-		t.Fatal("changed endpoint without reentering key")
-	}
 	if keys.BackupKeysFor(next, config.BackupAll)[key] != config.BackupOCR {
 		t.Fatal("missing backup key")
 	}
@@ -128,7 +123,7 @@ func TestOCRBackupEndpoint(t *testing.T) {
 	if _, err := a.commitSettingsBackup(t.Context(), fullBackup(next, incoming), config.BackupSelection{Sections: config.BackupAll}, &conflicts); err != nil {
 		t.Fatal(err)
 	}
-	if a.cfg.OCR.Engine != s.ID || a.cfg.OCR.Services[0] != edit.Service || k.values[key] != "new-key" {
+	if a.cfg.OCR.Engine != s.ID || a.cfg.OCR.Services[0] != next.OCR.Services[0] || k.values[key] != "new-key" {
 		t.Fatal("approved backup did not restore endpoint with key")
 	}
 	if len(a.cfg.OCR.Services) != 1 {
@@ -190,13 +185,29 @@ func TestOCRChangeEndpoint(t *testing.T) {
 	if err := a.saveOCR(settings.OCREdit{Service: s}); err != nil || a.cfg.OCR.Engine != s.ID || len(k.writes) != 1 {
 		t.Fatalf("unnecessary reactivation or key change: %v", err)
 	}
-	// A keyless local gateway must never receive the previous remote key.
-	s.BaseURL = "http://127.0.0.1:3425/v1"
-	if err := a.saveOCR(settings.OCREdit{Service: s}); err != nil {
-		t.Fatal(err)
+	// Testing an edited address should reuse the account key without committing the draft.
+	original := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = original })
+	var target, auth string
+	http.DefaultTransport = directionTransport(func(r *http.Request) (*http.Response, error) {
+		target, auth = r.URL.String(), r.Header.Get("Authorization")
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"choices":[{"message":{"content":"ok"}}]}`))}, nil
+	})
+	for _, url := range []string{"https://new.example/v2", "http://127.0.0.1:3425/v1"} {
+		before := a.cfg.OCR.Services[0]
+		s.BaseURL = url
+		edit := settings.OCREdit{Service: s}
+		if err := a.testOCR(t.Context(), edit); err != nil || target != url+"/chat/completions" || auth != "Bearer example" || a.cfg.OCR.Services[0] != before {
+			t.Fatal("probe lost the saved key or committed the draft", err)
+		}
+		if err := a.saveOCR(edit); err != nil || a.cfg.OCR.Engine != s.ID || a.cfg.OCR.Services[0] != s || len(k.writes) != 1 {
+			t.Fatal("editing the address changed selection or rewrote the key", err)
+		}
 	}
-	if a.cfg.OCR.Engine == s.ID || k.values[keys.ForOCR(s)[0]] != "" {
-		t.Fatal("local gateway inherited remote activation or credentials")
+	edit := settings.OCREdit{Service: s, Credentials: map[string]string{config.OCRSecret: "replacement"}}
+	edit.Service.BaseURL = "https://other.example/v1"
+	if err := a.saveOCR(edit); err != nil || a.cfg.OCR.Engine != s.ID || k.values[keys.ForOCR(s)[0]] != "replacement" {
+		t.Fatal("explicit key replacement lost the selection or key", err)
 	}
 }
 

@@ -10,6 +10,14 @@ import (
 	"sotto/internal/usermessage"
 )
 
+// An explicit edit can change a plugin's settings while keeping its package
+// and secret fields. Backup merges still compare the entire binding.
+func sameCredentialBinding(a, b plugin.Binding) bool {
+	left, right := a.Data(), b.Data()
+	left.Values, right.Values = "", ""
+	return left == right
+}
+
 func PluginCredentials(p *plugin.Package) CredentialFields {
 	var fields CredentialFields
 	for _, k := range p.SecretFields() {

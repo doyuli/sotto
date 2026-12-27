@@ -567,18 +567,18 @@ func (v *View) renderSpeechFields(c *ui.Context, p settingsPalette, old config.S
 		}
 	}
 	normalized := draft.edit.normalized().Service
-	reuse := old.ID != "" && old.SameEndpoint(normalized)
+	reuse := old.ID != "" && old.CanReuseCredentials(normalized)
 	for _, f := range normalized.CredentialFields() {
 		hint := cmp.Or(f.Placeholder, "请输入 "+f.Label)
 		if reuse {
-			hint = "已保存凭证时可留空沿用"
+			hint = savedCredentialHint(old.BaseURL != normalized.BaseURL || old.Region != normalized.Region)
 		} else if normalized.Local() {
 			hint = "仅在本机服务需要认证时填写"
 		}
 		field(serviceEditorField{label: f.Label, credential: f.Name, help: f.Help, optional: f.Optional, value: draft.edit.Credentials[f.Name], placeholder: hint}, func(e *SpeechEdit, x string) { e.Credentials[f.Name] = x })
 	}
 	if old.ID != "" && !reuse {
-		settingsDescription(c, "服务地址或插件配置已更改，请重新填写凭证，保存后需重新选用", p.warning)
+		settingsDescription(c, "服务已更换，请重新填写凭证，保存后需重新选用", p.warning)
 	}
 	switch s.Provider {
 	case config.SpeechOpenAI, config.SpeechSiliconFlow:

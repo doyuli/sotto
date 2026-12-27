@@ -290,7 +290,7 @@ func (v *View) renderOCRFields(c *ui.Context, p settingsPalette, old config.OCRS
 	def := s.Definition()
 	showConsole := def.Console != "" && (s.Provider != config.OCROpenAI || officialOpenAIEndpoint(s.BaseURL))
 	normalized := draft.edit.normalized().Service
-	endpointChanged := exists && !old.CanReuseCredentials(normalized)
+	reuse := exists && old.CanReuseCredentials(normalized)
 	local := def.Vision && normalized.LocalEndpoint()
 	field := func(f serviceEditorField, set func(*OCREdit, string)) {
 		v.renderServiceField(c.Key(f.label), p, s.ID, f, busy, func(value string) {
@@ -339,8 +339,8 @@ func (v *View) renderOCRFields(c *ui.Context, p settingsPalette, old config.OCRS
 		hasOptional = hasOptional || spec.Optional
 		f := serviceEditorField{label: spec.Label, credential: spec.Name, help: spec.Help, optional: spec.Optional, value: draft.edit.Credentials[spec.Name]}
 		switch {
-		case exists && !endpointChanged:
-			f.placeholder = "已保存凭证时可留空沿用"
+		case reuse:
+			f.placeholder = savedCredentialHint(old.BaseURL != normalized.BaseURL)
 		case local && spec.Optional:
 			f.placeholder = "仅在本机服务需要认证时填写"
 		default:
@@ -364,7 +364,7 @@ func (v *View) renderOCRFields(c *ui.Context, p settingsPalette, old config.OCRS
 			}
 		})
 	}
-	if endpointChanged && s.Provider == plugin.Provider {
+	if exists && !reuse && s.Provider == plugin.Provider {
 		message := "插件配置已更改"
 		if !fields.Complete(nil) {
 			message += "，请重新填写必填凭证"
@@ -373,8 +373,6 @@ func (v *View) renderOCRFields(c *ui.Context, p settingsPalette, old config.OCRS
 			message += "，选填凭证留空保存将清除原值"
 		}
 		settingsDescription(c, message+"，使用中的服务需重新启用", p.warning)
-	} else if endpointChanged {
-		settingsDescription(c, "地址已更改，原凭证不会沿用，使用中的服务需重新启用", p.warning)
 	}
 }
 

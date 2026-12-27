@@ -20,14 +20,14 @@ import (
 	"sotto/internal/usermessage"
 )
 
-// Callers hold configWriteMu so a changed destination can never inherit a key.
+// Callers hold configWriteMu while resolving the account and its saved credentials.
 func (a *application) speechCredentials(edit settings.SpeechEdit) (service.Credentials, error) {
 	s := edit.Service
 	if err := s.Validate(); err != nil {
 		return nil, err
 	}
 	old, exists := a.settings().Speech.Find(s.ID)
-	reuse := exists && old.SameEndpoint(s)
+	reuse := exists && old.CanReuseCredentials(s)
 	fields := s.CredentialFields()
 	creds, err := a.accountCredentials(s.ID, fields, edit.Credentials, reuse)
 	if err != nil {
@@ -95,7 +95,7 @@ func (a *application) saveSpeech(edit settings.SpeechEdit, remove bool) error {
 		if err != nil {
 			return err
 		}
-		reuse := idx >= 0 && s.SameEndpoint(cfg.Services[idx])
+		reuse := idx >= 0 && s.CanReuseCredentials(cfg.Services[idx])
 		writes = accountWrites(s.ID, creds, edit.Credentials, reuse)
 		if idx < 0 {
 			cfg.Services = append(cfg.Services, s)

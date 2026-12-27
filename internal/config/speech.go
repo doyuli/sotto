@@ -160,6 +160,10 @@ func (s SpeechService) Local() bool {
 
 func (s SpeechService) ServiceID() string { return s.ID }
 
+func (s SpeechService) CanReuseCredentials(other SpeechService) bool {
+	return s.ID == other.ID && s.Provider == other.Provider && sameCredentialBinding(s.Plugin, other.Plugin)
+}
+
 func (s SpeechService) SameEndpoint(other SpeechService) bool {
 	return s.ID == other.ID && s.Provider == other.Provider && s.Region == other.Region && s.Plugin == other.Plugin && strings.TrimRight(s.BaseURL, "/") == strings.TrimRight(other.BaseURL, "/")
 }
