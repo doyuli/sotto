@@ -51,6 +51,21 @@ func (v *View) renderBehavior(c *ui.Context, p settingsPalette) {
 			})
 		})
 
+		renderSettingRow(c, p, "截图翻译方式", "在翻译气泡中展示，或在截图文字位置原位覆盖译文", true, func() {
+			modes := []string{config.ScreenshotModeBubble, config.ScreenshotModeOverlay}
+			current := 0
+			if cfg.Translation.IsScreenshotOverlay() {
+				current = 1
+			}
+			if next := renderSegments(c.Key("screenshot-mode"), p, "选择截图翻译方式", current, false, []segmentOption{
+				{label: "气泡模式"},
+				{label: "原位覆盖"},
+			}); next >= 0 {
+				mode := modes[next]
+				v.changeSetting(func(s *config.Settings) { s.Translation.ScreenshotMode = mode })
+			}
+		})
+
 		renderSwitchRow(c, p, "气泡失焦自动隐藏", "未钉住的气泡失去焦点即隐藏", "切换气泡失焦自动隐藏", cfg.Translation.Bubble.AutoHide, true, false, func(on bool) {
 			v.changeSetting(func(next *config.Settings) { next.Translation.Bubble.AutoHide = on })
 		})

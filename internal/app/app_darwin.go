@@ -41,6 +41,7 @@ func (a *application) readyPlatform() {
 		a.selectionButton.dismiss()
 		a.entry.cancelStaleWorkspace()
 		a.cancelStaleMinimalJobs()
+		a.imgOverlays.CloseStale(platform.WorkspaceGeneration())
 		a.snip.HideStale()
 		a.bubbles.HideStale()
 		a.refreshTrayMenu()

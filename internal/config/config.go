@@ -407,6 +407,7 @@ const DefaultTargetLanguage = "auto"
 type TranslationSettings struct {
 	TargetLanguage string         `json:"targetLanguage"`
 	DisplayMode    string         `json:"displayMode"`
+	ScreenshotMode string         `json:"screenshotMode,omitempty"`
 	Instructions   string         `json:"instructions"`
 	Input          InputSettings  `json:"input"`
 	CopyFormats    []string       `json:"copyFormats"`
@@ -424,9 +425,16 @@ type InputSettings struct {
 const (
 	ModeBubble  = "bubble"
 	ModeMinimal = "minimal"
+
+	ScreenshotModeBubble  = "bubble"
+	ScreenshotModeOverlay = "overlay"
 )
 
 func (s TranslationSettings) IsMinimal() bool { return s.DisplayMode == ModeMinimal }
+
+func (s TranslationSettings) IsScreenshotOverlay() bool {
+	return s.ScreenshotMode == ScreenshotModeOverlay
+}
 
 func (s *TranslationSettings) SetMinimal(enabled bool) {
 	s.DisplayMode = ModeBubble
@@ -481,7 +489,7 @@ func Default() Settings {
 		Speech:        SpeechSettings{Engine: SystemSpeech, Rate: 1, Fallback: true},
 		OCR:           OCRSettings{Engine: ocrEngineFor(runtime.GOOS, "")},
 		Translation: TranslationSettings{
-			TargetLanguage: DefaultTargetLanguage, DisplayMode: ModeBubble, Input: InputSettings{SplitIdentifiers: true},
+			TargetLanguage: DefaultTargetLanguage, DisplayMode: ModeBubble, ScreenshotMode: ScreenshotModeBubble, Input: InputSettings{SplitIdentifiers: true},
 			CopyFormats: slices.Clone(naming.Styles), Bubble: BubbleSettings{AutoHide: true},
 		},
 		Services: services,
@@ -629,6 +637,9 @@ func (s *Settings) normalizePreferences() {
 	t.Instructions = strings.TrimSpace(t.Instructions)
 	if t.DisplayMode != ModeMinimal {
 		t.DisplayMode = ModeBubble
+	}
+	if t.ScreenshotMode != ScreenshotModeOverlay {
+		t.ScreenshotMode = ScreenshotModeBubble
 	}
 	if t.TargetLanguage != "auto" && !languages.Valid(t.TargetLanguage) {
 		t.TargetLanguage = DefaultTargetLanguage

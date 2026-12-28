@@ -32,6 +32,7 @@ import (
 	"sotto/internal/speech"
 	"sotto/internal/translate"
 	"sotto/internal/ui/bubble"
+	"sotto/internal/ui/imgoverlay"
 	"sotto/internal/ui/overlay"
 	"sotto/internal/ui/pin"
 	"sotto/internal/ui/settings"
@@ -68,6 +69,7 @@ type application struct {
 	speaker         *speech.Speaker
 	mdict           *mdict.Library
 	overlays        overlay.Manager
+	imgOverlays     imgoverlay.Manager
 	pins            pin.Manager
 	minimalJobs     map[int64]*minimalJob // main thread only
 	snip            *snip.Manager
@@ -164,6 +166,7 @@ func (a *application) ready() {
 		a.entry.cancel()
 		a.selectionButton.dismiss()
 		a.stopMinimalJobs()
+		a.imgOverlays.Close()
 		a.snip.HideStale()
 		if sv != nil && !sv.PrepareQuit(mygo.App.Quit) {
 			e.PreventDefault()
@@ -193,9 +196,14 @@ func (a *application) ready() {
 	a.snip.Failed = a.snipFailed
 	a.pins.Changed = a.refreshTrayMenu
 	a.pins.Export = a.exportPin
+	a.imgOverlays.Actions = imgoverlay.Actions{
+		Translate: a.translateOverlayImage,
+		Export:    a.exportPin,
+	}
+	mygo.Screen.OnDisplaysChanged(a.imgOverlays.RefreshDisplays)
 	a.snip.SuspendResults = func() func() {
-		restore, resume := a.overlays.Suspend(), a.pins.Suspend()
-		return func() { restore(); resume() }
+		restore, resume, resumeImg := a.overlays.Suspend(), a.pins.Suspend(), a.imgOverlays.Suspend()
+		return func() { restore(); resume(); resumeImg() }
 	}
 	a.shortcutBackend = hotkey.NewBackend()
 	a.snip.RegisterEscape = a.shortcutBackend.RegisterEscape
@@ -445,7 +453,7 @@ func (a *application) beginEntry(action string) *entryTask {
 	if cfg.Translation.Minimal.AutoHide {
 		a.stopMinimalJobs()
 	}
-	minimal := cfg.Translation.IsMinimal() && (action == "selection" || action == "ocr")
+	minimal := cfg.Translation.IsMinimal() && (action == "selection" || (action == "ocr" && !cfg.Translation.IsScreenshotOverlay()))
 	task := a.entry.begin(minimal || action == "translateReplace")
 	task.action = action
 	task.capturing.Store(screenshotAction(action))

@@ -75,6 +75,10 @@ func (a *application) snipDone(shot *snip.Capture) {
 		trigger = shot.Action
 		shot.OCR = a.screenshotEngine(entry.ocr)
 	}
+	if trigger == "ocr" && a.settings().Translation.IsScreenshotOverlay() {
+		a.startScreenshotOverlay(entry, shot)
+		return
+	}
 	if entry.minimal {
 		ctx, ok := a.beginMinimalJob(entry)
 		if !ok {
