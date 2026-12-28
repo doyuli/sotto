@@ -130,7 +130,7 @@ func TestBubbleCardWholeHeaderTogglesOnce(t *testing.T) {
 			if !ok {
 				t.Fatal("card header missing")
 			}
-			tt.ClickAt(header.X+header.W*fraction, header.Y+header.H/2)
+			tt.ClickAt(ui.Point{X: header.X + header.W*fraction, Y: header.Y + header.H/2})
 			if v.collapsed["google"] != wantCollapsed || tt.HasText("你好") == wantCollapsed {
 				t.Fatalf("header position %v collapsed=%v bodyVisible=%v, want collapsed=%v", fraction,
 					v.collapsed["google"], tt.HasText("你好"), wantCollapsed)
@@ -165,8 +165,8 @@ func TestBubbleComposerGrowsWithText(t *testing.T) {
 	tt.Key(ui.Shift, ui.KeyEnter)
 	tt.Type("two")
 	two, ok := tt.Find("要翻译的原文")
-	if !ok || two.H <= one.H || v.composerScroll.MaxY > 0 {
-		t.Fatalf("editor did not grow to fit the second line: one=%+v two=%+v maxY=%v", one, two, v.composerScroll.MaxY)
+	if !ok || two.H <= one.H || v.composerMaxY() > 0 {
+		t.Fatalf("editor did not grow to fit the second line: one=%+v two=%+v maxY=%v", one, two, v.composerMaxY())
 	}
 }
 
@@ -242,7 +242,7 @@ func TestBubbleOpeningFitsStatusActions(t *testing.T) {
 			}, false)
 			// Before the first resize, an empty panel still needs to show its status action.
 			height := bubbleOpeningHeight(tc.trigger, "", tc.status)
-			tt := ui.NewTester(v.render, 480, height)
+			tt := ui.NewTester(v.render, 480, float32(height))
 			if err := tt.Click(tc.action); err != nil {
 				t.Fatal(err)
 			}
@@ -263,13 +263,13 @@ func TestBubbleEmptyHeightStaysCompactAcrossMenuOpen(t *testing.T) {
 			h := bubbleLayoutHeight(m.height, bubbleMaxHeight)
 			heights = append(heights, h)
 			if tt != nil {
-				tt.SetSize(480, h)
+				tt.Resize(float32(480), float32(h))
 			}
 		},
 	})
 	v.applyState(BubbleState{ID: 1, Generation: 1, SessionID: "empty-h", ShowID: 1,
 		Trigger: "input", Settings: cfg}, true)
-	tt = ui.NewTester(v.render, 480, bubbleOpeningHeight("input", "", TaskStatus{}))
+	tt = ui.NewTester(v.render, 480, float32(bubbleOpeningHeight("input", "", TaskStatus{})))
 	for range 3 {
 		tt.Frame()
 	}

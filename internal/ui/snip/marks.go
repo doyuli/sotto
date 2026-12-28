@@ -9,6 +9,7 @@ import (
 	"math"
 	"math/rand/v2"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -32,7 +33,7 @@ const (
 type mark struct {
 	kind       tool
 	points     []image.Point
-	ink        ui.Color
+	ink        s.Color
 	width      int
 	mosaicStep int
 	text       string
@@ -164,7 +165,7 @@ func (m mark) paint(p *ui.Painter, v projection, box image.Rectangle, filters ma
 			if filter != nil {
 				p.ImageRegion(filter, ui.Rect{}, r, ui.ImageOptions{})
 			} else {
-				p.Fill(r, ui.Hex("#64748b"), 0)
+				p.Fill(r, s.Hex("#64748b"), 0)
 			}
 		})
 		return
@@ -173,9 +174,9 @@ func (m mark) paint(p *ui.Painter, v projection, box image.Rectangle, filters ma
 	w := float32(m.width) * v.sx
 	switch m.kind {
 	case rectangle:
-		p.Stroke(v.rect(m.bounds()), m.ink, 0, w)
+		p.Border(v.rect(m.bounds()), m.ink, w, 0)
 	case textTool:
-		m.layout.paint(p, x, y, v, m.ink)
+		m.paintText(p, x, y, v)
 	case ellipse:
 		r := v.rect(m.bounds())
 		var path ui.Path
@@ -288,8 +289,8 @@ func (m mark) paintBounds(box image.Rectangle) image.Rectangle {
 	return m.bounds().Inset(-padding).Intersect(box)
 }
 
-// Render only the annotation layer. The underlying pixels are never
-// resampled, and neither handles nor editor chrome can enter the output.
+// Bound scratch images even for full-screen text or widely separated marks.
+// Tiles use the original projection and mosaic grid, including at their seams.
 func renderMarks(ctx context.Context, crop *image.RGBA, src image.Image, box image.Rectangle, marks []mark) (image.Image, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -300,24 +301,73 @@ func renderMarks(ctx context.Context, crop *image.RGBA, src image.Image, box ima
 		return nil, err
 	}
 	var layer image.Rectangle
-	for _, m := range marks {
-		layer = layer.Union(m.paintBounds(box))
+	bounds := make([]image.Rectangle, len(marks))
+	for i, m := range marks {
+		bounds[i] = m.paintBounds(box)
+		layer = layer.Union(bounds[i])
 	}
 	if layer.Empty() {
 		return crop, nil
 	}
-	v := projection{-float32(layer.Min.X), -float32(layer.Min.Y), 1, 1}
-	overlay := ui.Render(func(c *ui.Context) {
-		c.Root().Background(ui.Transparent)
-		ui.Box(c).Fill().Draw(func(p *ui.Painter, _ ui.Rect) {
-			for _, m := range marks {
-				m.paint(p, v, box, filters)
+	// The tight RGBA crop can back one bitmap directly. Each non-overlapping
+	// region is read before the worker writes its final pixels.
+	background := ui.NewBitmap(crop)
+	const tileSize = 1024
+	for y := layer.Min.Y; y < layer.Max.Y; y += tileSize {
+		for x := layer.Min.X; x < layer.Max.X; x += tileSize {
+			if err := ctx.Err(); err != nil {
+				return nil, err
 			}
-		})
-	}, layer.Dx(), layer.Dy(), 1)
+			cell := image.Rect(x, y, x+tileSize, y+tileSize)
+			var tile image.Rectangle
+			for _, area := range bounds {
+				tile = tile.Union(area.Intersect(cell))
+			}
+			if tile.Empty() {
+				continue
+			}
+			dst := crop.SubImage(tile.Sub(box.Min)).(*image.RGBA)
+			v := projection{-float32(tile.Min.X), -float32(tile.Min.Y), 1, 1}
+			paint := func(p *ui.Painter) {
+				for i, m := range marks {
+					if bounds[i].Overlaps(tile) {
+						m.paint(p, v, box, filters)
+					}
+				}
+			}
+			compositeTile(dst, background, paint)
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	draw.Draw(crop, layer.Sub(box.Min), overlay, image.Point{}, draw.Over)
 	return crop, nil
+}
+
+// RenderDraw has an opaque background. Supply the exact source pixels at
+// 1:1 for screenshots, so uncovered pixels never pick up the theme color.
+func compositeTile(dst *image.RGBA, background *ui.Bitmap, paint func(*ui.Painter)) {
+	w, h := dst.Rect.Dx(), dst.Rect.Dy()
+	if dst.Opaque() {
+		out := ui.RenderDraw(w, h, 1, func(p *ui.Painter, r ui.Rect) {
+			src := ui.Rect{X: float32(dst.Rect.Min.X), Y: float32(dst.Rect.Min.Y), W: r.W, H: r.H}
+			p.ImageRegion(background, src, r)
+			paint(p)
+		})
+		draw.Draw(dst, dst.Rect, out, image.Point{}, draw.Src)
+		return
+	}
+	// For a translucent source recover the premultiplied layer. Black
+	// gives the ink, white adds just the uncovered fraction of each pixel.
+	render := func(bg s.Color) *image.RGBA {
+		return ui.RenderDraw(w, h, 1, func(p *ui.Painter, r ui.Rect) {
+			p.Fill(r, bg, 0)
+			paint(p)
+		})
+	}
+	ink, white := render(s.Hex("#000000")), render(s.Hex("#ffffff"))
+	for i := 0; i < len(ink.Pix); i += 4 {
+		ink.Pix[i+3] = 255 - (white.Pix[i] - ink.Pix[i])
+	}
+	draw.Draw(dst, dst.Rect, ink, image.Point{}, draw.Over)
 }

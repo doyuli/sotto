@@ -186,7 +186,6 @@ func (m *Manager) reflow(b *bubble, fitFrame bool, contentHeight int) {
 	m.mu.Unlock()
 	if changed && view != nil {
 		view.setMaxHeight(limit)
-		b.win.Invalidate()
 	}
 	if !fitFrame {
 		return

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/config"
 	"sotto/internal/selection"
@@ -449,5 +450,57 @@ func TestHiddenBubbleExpiryAfterReuse(t *testing.T) {
 	b.pinned = true
 	if m.canExpire(b, b.showID) {
 		t.Fatal("pinned window could expire")
+	}
+}
+
+func TestDismissRejectsQueuedCapture(t *testing.T) {
+	// Recognition may commit before dismissal but reach the mounted view
+	// afterwards. The controller starts at revision -1, the editor at zero.
+	m, b := newDismissTestBubble(t, "ocr", "recognizing")
+	cfg := testBubbleConfig()
+	b.text = ""
+	v := newBubbleView(b.id, cfg, bubbleViewActions{})
+	v.applyState(m.state(b, cfg), false)
+	tt := ui.NewTester(v.render, 480, 420)
+	defer tt.Close()
+	if !m.CompleteCapture(cfg, Shown{Win: b.win, ReqID: b.sessionID}, "queued OCR", TaskStatus{}) {
+		t.Fatal("capture rejected before dismissal")
+	}
+	queued := m.state(b, cfg)
+	m.commitTransientBubbleHide(b, selection.PrimaryPress{}, func(_ *bubbleView, msg RunStoppedMsg) {
+		v.onStopped(msg)
+	})
+	v.applyState(queued, false)
+	v.applyResult(TranslationUpdateMsg{ReqID: queued.ReqID, Service: "google", Text: "late result"})
+	tt.Frame()
+	if v.composerText.Peek() != "" || tt.HasText("late result") || v.reqID != "" {
+		t.Fatal("queued recognition revived a dismissed presentation")
+	}
+}
+
+func TestDismissBeforeRunRegistration(t *testing.T) {
+	// A user can submit before the worker registers the request. Stopping
+	// that presentation must retire the editor's newer local revision too.
+	m, b := newDismissTestBubble(t, "input", "")
+	cfg := testBubbleConfig()
+	var pending RunReq
+	v := newBubbleView(b.id, cfg, bubbleViewActions{run: func(req RunReq) { pending = req }})
+	v.applyState(m.state(b, cfg), true)
+	tt := ui.NewTester(v.render, 480, 420)
+	defer tt.Close()
+	tt.Key(0, ui.KeyEnter)
+	if pending.ReqID == "" {
+		t.Fatal("input did not submit")
+	}
+	m.commitTransientBubbleHide(b, selection.PrimaryPress{}, func(_ *bubbleView, msg RunStoppedMsg) {
+		v.onStopped(msg)
+	})
+	if _, ok := m.StartRun(b.win, pending); ok {
+		t.Fatal("dismissed request started")
+	}
+	v.applyResult(TranslationUpdateMsg{ReqID: pending.ReqID, Service: "google", Text: "late result"})
+	tt.Frame()
+	if tt.HasText("late result") || v.reqID != "" {
+		t.Fatal("dismissed request retained its card")
 	}
 }

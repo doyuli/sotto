@@ -48,29 +48,38 @@ func TestPinControls(t *testing.T) {
 	w := &testPanel{bounds: mygo.Rectangle{X: 200, Y: 100, Width: 200, Height: 100}}
 	img := image.NewRGBA(image.Rect(0, 0, 400, 200))
 	var copied image.Image
+	copies := 0
 	m := &Manager{Changed: func() {}, Export: func(i image.Image, save bool) {
 		if !save {
+			copies++
 			copied = i
 		}
 	}}
 	p := &panel{owner: m, win: w, img: img, bitmap: ui.NewBitmap(img), ready: true, opacity: 1, cursor: func() mygo.Point { return cursor }}
 	m.panels = []*panel{p}
 	tt := ui.NewTester(p.view, 200+2*shadowMargin, 100+2*shadowMargin)
-	tt.Press(40, 20)
+	t.Cleanup(tt.Close)
+	tt.PressButton(ui.Point{X: 40, Y: 20}, 0, 1)
 	cursor.X += 15
 	cursor.Y += 10
-	tt.Move(55, 30)
-	tt.Release(55, 30)
+	tt.MoveTo(ui.Point{X: 55, Y: 30})
+	tt.Release(ui.Point{X: 55, Y: 30})
 	if w.bounds.X != 215 || w.bounds.Y != 110 {
 		t.Fatal(w.bounds)
 	}
-	tt.Scroll(50, 30, 0, -80)
+	tt.Scroll(ui.Point{X: 50, Y: 30}, 0, -80)
 	if w.bounds.Width <= 200 {
 		t.Fatal(w.bounds)
 	}
 	tt.Key(ui.Ctrl, ui.KeyC)
-	if copied != img {
+	if copied != img || copies != 1 {
 		t.Fatal("zoom changed the exported source")
+	}
+	copied = nil
+	copies = 0
+	tt.Command("copy")
+	if copied != img || copies != 1 {
+		t.Fatal("menu Copy lost the original image")
 	}
 	p.passThrough()
 	resume := m.Suspend()
@@ -108,10 +117,11 @@ func TestPinContextMenu(t *testing.T) {
 	var menu *mygo.Menu
 	p.popup = func() { menu = p.contextMenu() }
 	tt := ui.NewTester(p.view, 200+2*shadowMargin, 100+2*shadowMargin)
+	t.Cleanup(tt.Close)
 	open := func() {
 		t.Helper()
 		menu = nil
-		tt.RightClickAt(80, 60)
+		tt.RightClickAt(ui.Point{X: 80, Y: 60})
 		if menu == nil {
 			t.Fatal("right click did not open the pin menu")
 		}
@@ -133,7 +143,7 @@ func TestPinContextMenu(t *testing.T) {
 		t.Fatal("menu zoom moved the center", w.bounds)
 	}
 	tt.HoldModifiers(ui.Ctrl)
-	tt.Scroll(80, 60, 0, 100)
+	tt.Scroll(ui.Point{X: 80, Y: 60}, 0, 100)
 	tt.HoldModifiers(0)
 	open()
 	if !strings.Contains(menu.ItemByID("opacity").Label, "70%") || menu.ItemByID("opacity100").IsChecked() {
@@ -170,28 +180,36 @@ func TestPinZoomReset(t *testing.T) {
 	img := image.NewRGBA(image.Rect(0, 0, 360, 240))
 	p := &panel{win: w, img: img, bitmap: ui.NewBitmap(img), ready: true, opacity: 1}
 	tt := ui.NewTester(p.view, 120+2*shadowMargin, 80+2*shadowMargin)
+	t.Cleanup(tt.Close)
 	for range 6 {
-		tt.Scroll(60, 40, 0, -.5)
+		tt.Scroll(ui.Point{X: 60, Y: 40}, 0, -.5)
 	}
 	if w.bounds.Width <= 120 {
 		t.Fatal(w.bounds)
 	}
-	tt.Scroll(60, 40, 0, 3000)
+	tt.Scroll(ui.Point{X: 60, Y: 40}, 0, 3000)
 	if w.bounds.Width < 72 {
 		t.Fatal("lost pin", w.bounds)
 	}
 	tt.Key(0, ui.Key0)
 	if w.bounds.Width != 120 || w.bounds.Height != 80 || !tt.HasText("100%") {
-		t.Fatal(w.bounds, p.feedback)
+		t.Fatal(w.bounds, tt.Texts())
+	}
+	// A previous deadline must not dismiss a more recent hint.
+	tt.Advance(600 * time.Millisecond)
+	tt.Key(0, ui.KeyEqual)
+	tt.Advance(350 * time.Millisecond)
+	if !tt.HasText("120%") {
+		t.Fatal("new feedback was dismissed early")
 	}
 	tt.Advance(time.Second)
-	if tt.HasText("100%") {
+	if tt.HasText("120%") {
 		t.Fatal("zoom hint still covers the pin")
 	}
 	tt.HoldModifiers(ui.Ctrl)
-	tt.Scroll(60, 40, 0, 100)
+	tt.Scroll(ui.Point{X: 60, Y: 40}, 0, 100)
 	if w.opacity != .7 || !tt.HasText("70%") {
-		t.Fatal(w.opacity, p.feedback)
+		t.Fatal(w.opacity, tt.Texts())
 	}
 }
 
@@ -235,6 +253,7 @@ func TestPinPreservesImageEdges(t *testing.T) {
 		draw.Draw(img, img.Bounds(), fill, image.Point{}, draw.Src)
 		p := &panel{img: img, bitmap: ui.NewBitmap(img)}
 		tt := ui.NewTester(p.view, 224+2*shadowMargin, 136+2*shadowMargin)
+		t.Cleanup(tt.Close)
 		for _, scale := range []float32{1, 1.5, 2} {
 			tt.SetScale(scale)
 			got := tt.Image()
@@ -260,8 +279,9 @@ func TestPinZoomWithShadow(t *testing.T) {
 	img := image.NewRGBA(image.Rect(0, 0, 200, 100))
 	p := &panel{win: w, img: img, bitmap: ui.NewBitmap(img)}
 	frame := shadowBounds(b, shadowMargin)
-	tt := ui.NewTester(p.view, frame.Width, frame.Height)
-	tt.Scroll(shadowMargin, shadowMargin, 0, -100)
+	tt := ui.NewTester(p.view, float32(frame.Width), float32(frame.Height))
+	t.Cleanup(tt.Close)
+	tt.Scroll(ui.Point{X: shadowMargin, Y: shadowMargin}, 0, -100)
 	if w.bounds.Width <= b.Width || w.bounds.X != b.X || w.bounds.Y != b.Y {
 		t.Fatalf("zoom at image origin moved the pin: %v", w.bounds)
 	}
@@ -273,9 +293,15 @@ func TestPortraitPinZoom(t *testing.T) {
 	img := image.NewRGBA(image.Rect(0, 0, 17, 1000))
 	p := &panel{win: w, img: img, bitmap: ui.NewBitmap(img)}
 	tt := ui.NewTester(p.view, 9+2*shadowMargin, 500+2*shadowMargin)
+	t.Cleanup(tt.Close)
 	tt.Key(0, ui.KeyEqual)
-	if w.bounds.Height != 600 || w.bounds.Width != 10 || w.bounds.Y != -15 || p.feedback != "120%" {
-		t.Fatalf("zoom in: %v, %s", w.bounds, p.feedback)
+	// A narrow image cannot fit the label. Reveal the pending hint after widening.
+	if tt.HasText("120%") {
+		t.Fatal("feedback covers the narrow image")
+	}
+	tt.Resize(180, 532)
+	if w.bounds.Height != 600 || w.bounds.Width != 10 || w.bounds.Y != -15 || !tt.HasText("120%") {
+		t.Fatalf("zoom in: %v, %v", w.bounds, tt.Texts())
 	}
 	tt.Key(0, ui.KeyMinus)
 	if w.bounds.Height != 500 || w.bounds.Width != 9 || w.bounds.Y != 35 {

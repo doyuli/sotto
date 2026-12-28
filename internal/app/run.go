@@ -6,7 +6,6 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
-	"github.com/egoist/mygo/plugins/updater/native"
 
 	"sotto/internal/ocr"
 	"sotto/internal/platform"
@@ -46,7 +45,7 @@ func Run() error {
 	}
 	defer a.closeHistory()
 	// Apply Sotto's saved preference before the updater's ready callback schedules checks.
-	mygo.Use(native.New(updater.Options{
+	mygo.Use(updater.New(updater.Options{
 		Language:               "zh-Hans",
 		Icon:                   resources.UpdaterIcon,
 		DisableAutomaticChecks: true,

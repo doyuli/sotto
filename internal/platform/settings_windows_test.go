@@ -52,7 +52,7 @@ func TestSettingsTopmostTracksFocus(t *testing.T) {
 }
 
 func checkSettingsZOrder() error {
-	content := ui.View(func(c *ui.Context) { ui.Text(c, "Window layering test") })
+	content := ui.View(func() { ui.Text("Window layering test") })
 	panel := mygo.NewWindow(mygo.WindowOptions{Title: "Bubble", Content: content, Hidden: true, Panel: true})
 	settings := mygo.NewWindow(SettingsWindow(mygo.WindowOptions{Title: "Settings", Content: content, Hidden: true}))
 	ConfigureSettingsWindowZOrder(settings)

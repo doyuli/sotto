@@ -4,21 +4,20 @@ import (
 	"math"
 	"time"
 
-	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 )
 
 const (
 	bubbleGrowDuration   = 100 * time.Millisecond
 	bubbleShrinkDuration = 150 * time.Millisecond
-	bubbleResizeFrame    = time.Second / 60
-	bubbleGrowTail       = 24
+
+	bubbleGrowTail = 24
 )
 
 type bubbleHeightAnimation struct {
 	from, target int
 	started      time.Time
 	duration     time.Duration
-	timer        *time.Timer
 }
 
 func (a *bubbleHeightAnimation) retarget(current, target int, now time.Time) {
@@ -41,7 +40,9 @@ func (a *bubbleHeightAnimation) heightAt(now time.Time) int {
 
 func (b *bubble) stopHeightAnimation() {
 	if animation := b.heightAnimation; animation != nil {
-		animation.timer.Stop()
+		if b.view != nil && b.view.heightLoop != nil {
+			b.view.heightLoop.Stop()
+		}
 		b.heightAnimation = nil
 	}
 }
@@ -62,7 +63,7 @@ func (m *Manager) resizeToContent(b *bubble, measurement bubbleHeightMeasurement
 	m.mu.Unlock()
 	_, current := b.win.ContentSize()
 	target := measurement.targetHeight(current, limit)
-	if measurement.firstResult || !measurement.animate || b.view.reduceMotion || !b.win.IsVisible() || current > max(bubbleMinHeight, int(limit)) {
+	if b.view.heightLoop == nil || measurement.firstResult || !measurement.animate || b.view.reduceMotion || !b.win.IsVisible() || current > max(bubbleMinHeight, int(limit)) {
 		b.stopHeightAnimation()
 		m.reflow(b, true, target)
 		// Place the first result beside the anchor before fixing the top edge.
@@ -77,40 +78,38 @@ func (m *Manager) resizeToContent(b *bubble, measurement bubbleHeightMeasurement
 		b.stopHeightAnimation()
 		return
 	}
-	start := animation == nil
-	if start {
+	if animation == nil {
 		animation = &bubbleHeightAnimation{}
 		b.heightAnimation = animation
 	}
 	animation.retarget(current, target, time.Now())
-	// Keep the queued tick when the user toggles another card mid-transition.
-	if start {
-		m.scheduleHeightFrame(b, animation)
-	}
+	// A previous final tick may already have stopped the loop before its update runs.
+	b.view.heightLoop.Start()
 	if animation.from != current {
 		m.reflow(b, true, animation.from)
 	}
 }
 
-func (m *Manager) scheduleHeightFrame(b *bubble, animation *bubbleHeightAnimation) {
-	delay := min(bubbleResizeFrame, time.Until(animation.started.Add(animation.duration)))
-	animation.timer = time.AfterFunc(delay, func() {
-		mygo.RunOnMain(func() {
-			// A queued tick may outlive a dismissal or a reused window.
-			if b.heightAnimation != animation {
-				return
-			}
-			height := animation.heightAt(time.Now())
-			if b.view.reduceMotion {
-				height = animation.target
-			}
-			if height == animation.target {
-				b.heightAnimation = nil
-			}
-			m.reflow(b, true, height)
-			if b.heightAnimation == animation {
-				m.scheduleHeightFrame(b, animation)
-			}
-		})
+// Resize after the frame unwinds. AppKit may synchronously paint while
+// applying a new window size, and the window may have been reused meanwhile.
+func (m *Manager) heightFrame(b *bubble, f ui.Frame) bool {
+	animation := b.heightAnimation
+	if animation == nil {
+		return false
+	}
+	height := animation.heightAt(f.Now)
+	if b.view.reduceMotion {
+		height = animation.target
+	}
+	target := animation.target
+	b.win.Update(func() {
+		if b.heightAnimation != animation || animation.target != target {
+			return
+		}
+		if height == target {
+			b.heightAnimation = nil
+		}
+		m.reflow(b, true, height)
 	})
+	return height != target
 }

@@ -25,7 +25,7 @@ func retentionLabel(days int) string {
 	return fmt.Sprintf("%d 天", days)
 }
 
-func (v *View) renderHistorySettings(c *ui.Context, p settingsPalette, cfg config.HistorySettings) {
+func (v *View) renderHistorySettings(p settingsPalette, cfg config.HistorySettings) {
 	if v.actions.SaveHistory == nil {
 		return
 	}
@@ -33,38 +33,39 @@ func (v *View) renderHistorySettings(c *ui.Context, p settingsPalette, cfg confi
 	busy := v.historyBusy
 	v.mu.Unlock()
 
-	renderSettingsSection(c, p, "翻译历史", "", func() {
-		renderSwitchRow(c, p, "记录翻译历史", "原文和译文保存在本机，关闭后仍可查看已有记录", "切换记录翻译历史", cfg.Enabled, true, busy, func(enabled bool) {
+	renderSettingsSection(p, "翻译历史", "", func() {
+		renderSwitchRow(p, "记录翻译历史", "原文和译文保存在本机，关闭后仍可查看已有记录", "切换记录翻译历史", ui.NewSignal(cfg.Enabled), true, busy, func(enabled bool) {
 			next := cfg
 			next.Enabled = enabled
 			v.saveHistory(next, 0)
 		})
-		renderSettingRow(c, p, "保留期限", "从每条原文最近一次翻译起算，过期记录自动删除", true, func() {
-			renderSelect(c, p, cfg.RetentionDays, []int{7, 14, 30, 0}, retentionLabel, selectOptions{label: "选择历史保留期限", popup: "历史保留期限选项", width: 100, disabled: busy}, func(days int) {
+		renderSettingRow(p, "保留期限", "从每条原文最近一次翻译起算，过期记录自动删除", true, func() {
+			renderSelect(p, cfg.RetentionDays, []int{7, 14, 30, 0}, retentionLabel, selectOptions{label: "选择历史保留期限", popup: "历史保留期限选项", width: 100, disabled: busy}, func(days int) {
 				next := cfg
 				next.RetentionDays = days
 				v.saveHistory(next, 0)
 			})
 		})
-		renderSettingRow(c, p, "清空历史", "删除所有已保存的原文和译文", false, func() {
-			p.button(c, "清空历史", busy || v.actions.ClearHistory == nil, func() {
+		renderSettingRow(p, "清空历史", "删除所有已保存的原文和译文", false, func() {
+			p.button("清空历史", busy || v.actions.ClearHistory == nil, func() {
 				v.mu.Lock()
 				v.historyPrompt = &historyConfirmation{clear: true}
 				v.mu.Unlock()
+				v.publish()
 			}).Label("清空翻译历史")
 		})
 	})
 }
 
-func (v *View) renderHistoryConfirmation(c *ui.Context, p settingsPalette) {
+func (v *View) renderHistoryConfirmation(p settingsPalette) {
 	v.mu.Lock()
 	prompt := v.historyPrompt
 	v.mu.Unlock()
 	if prompt == nil {
 		return
 	}
-	open := true
 	cancel := func() {
+		defer v.publish()
 		v.mu.Lock()
 		if v.historyPrompt == prompt {
 			v.historyPrompt = nil
@@ -75,13 +76,12 @@ func (v *View) renderHistoryConfirmation(c *ui.Context, p settingsPalette) {
 	if prompt.clear {
 		title, message, commit = "清空翻译历史？", "所有原文和译文都将删除，且无法恢复", "确认清空"
 	}
-	shared.ConfirmDialog(c.Key("history-confirmation"), &open, shared.ConfirmDialogOptions{
+	shared.ConfirmDialog(ui.NewSignal(true), shared.ConfirmDialogOptions{
 		Title:        title,
 		Message:      message,
 		CancelLabel:  "取消",
 		ConfirmLabel: commit,
 		Colors: shared.ConfirmDialogColors{
-			Dark:   p.dark,
 			Panel:  p.panel,
 			Border: p.border,
 			Text:   p.fg,
@@ -97,6 +97,7 @@ func (v *View) renderHistoryConfirmation(c *ui.Context, p settingsPalette) {
 			}
 		},
 	})
+
 }
 
 func (v *View) saveHistory(next config.HistorySettings, approved int64) {
@@ -105,7 +106,7 @@ func (v *View) saveHistory(next config.HistorySettings, approved int64) {
 
 func (v *View) runHistoryChange(next config.HistorySettings, action func() error, clearHistory bool) {
 	v.mu.Lock()
-	defer v.mu.Unlock()
+	defer v.unlockAndPublish()
 	if v.disposed || v.historyBusy {
 		return
 	}
@@ -144,7 +145,7 @@ func (v *View) runHistoryChange(next config.HistorySettings, action func() error
 		disposed := v.disposed
 		v.mu.Unlock()
 		if !disposed {
-			v.invalidate()
+			v.notify()
 		}
 	})
 }

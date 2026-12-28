@@ -1,117 +1,126 @@
 package settings
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/design"
 )
 
-func settingsTitle(c *ui.Context, p settingsPalette, title string, size float32) ui.Element {
-	return ui.Text(c, title).FontSize(size).FontWeight(600).TextColor(p.fg)
+func settingsTitle(p settingsPalette, title string, size float32) ui.Element {
+	return ui.Text(title).Style(s.FontSize(size), s.FontWeight(600), s.TextColor(p.fg))
 }
 
-func settingsDescription(c *ui.Context, message string, color ui.Color) ui.Element {
-	return ui.Text(c, message).FillWidth().FontSize(12).LineHeight(1.5).TextColor(color)
+func settingsDescription(message string, color s.Color) ui.Element {
+	return ui.Text(message).Style(s.Width(s.Fill), s.FontSize(12), s.LineHeight(1.5), s.TextColor(color))
 }
 
-func tooltipIfTruncated(text ui.Element, full string) {
-	if text.Truncated() {
-		text.Tooltip(full)
-	}
-}
-
-func renderSettingsHeading(c *ui.Context, p settingsPalette, title, description string, size float32) {
+func renderSettingsHeading(p settingsPalette, title, description string, size float32) {
 	if description == "" {
-		settingsTitle(c, p, title, size)
+		settingsTitle(p, title, size)
 		return
 	}
-	ui.Column(c).FillWidth().Gap(settingsHeadingGap).Children(func() {
-		settingsTitle(c, p, title, size)
-		settingsDescription(c, description, p.muted)
+	ui.Column().Style(s.Width(s.Fill), s.Gap(settingsHeadingGap)).Children(func() {
+		settingsTitle(p, title, size)
+		settingsDescription(description, p.muted)
 	})
 }
 
-func renderSettingsSection(c *ui.Context, p settingsPalette, title, description string, rows func()) {
-	ui.Column(c).FillWidth().Gap(settingsSectionGap).Children(func() {
-		renderSettingsHeading(c, p, title, description, settingsSectionTitleSize)
-		renderSettingsCard(c, p, rows)
+func renderSettingsSection(p settingsPalette, title, description string, rows func()) {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(settingsSectionGap)).Children(func() {
+		renderSettingsHeading(p, title, description, settingsSectionTitleSize)
+		renderSettingsCard(p, rows)
 	})
 }
 
-func renderSettingsCard(c *ui.Context, p settingsPalette, rows func()) {
-	ui.Column(c).FillWidth().Radius(design.CardRadius).Background(p.card).Border(1, p.border).Shadow(0, 1, 3, 0, p.cardShadow).Clip().Children(rows)
+func renderSettingsCard(p settingsPalette, rows func()) {
+	ui.Column().Style(s.Width(s.Fill), s.Radius(design.CardRadius), s.Background(p.card), s.BorderWidth(1), s.BorderColor(p.border), s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: p.cardShadow}), s.Overflow(s.Clip)).Children(rows)
 }
 
-func renderSettingRow(c *ui.Context, p settingsPalette, title, sub string, divider bool, control func()) ui.Element {
+func renderSettingRow(p settingsPalette, title, sub string, divider bool, control func()) ui.Element {
 	var row ui.Element
-	ui.Column(c).FillWidth().Children(func() {
-		row = ui.Row(c).FillWidth().Padding(10, 16).AlignItems(ui.Center).Gap(16).Children(func() {
-			ui.Column(c).Grow(1).Gap(3).Children(func() {
-				ui.Text(c, title).FontSize(13).FontWeight(500).TextColor(p.fg)
+	ui.Column().Style(s.Width(s.Fill)).Children(func() {
+		row = ui.Row().Style(s.Width(s.Fill), s.Padding(10, 16), s.Align(s.Center), s.Gap(16)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.Gap(3)).Children(func() {
+				ui.Text(title).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(p.fg))
 				if sub != "" {
-					ui.Text(c, sub).FontSize(12).LineHeight(1.5).TextColor(p.muted)
+					ui.Text(sub).Style(s.FontSize(12), s.LineHeight(1.5), s.TextColor(p.muted))
 				}
 			})
 			control()
 		})
 		if divider {
-			ui.Box(c).FillWidth().Height(1).Background(p.border)
+			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(p.border))
 		}
 	})
 	return row
 }
 
 // The row extends the pointer target. The switch owns keyboard and accessibility input.
-func renderSwitchRow(c *ui.Context, p settingsPalette, title, help, label string, on, divider, disabled bool, change func(bool)) {
-	before := on
-	row := renderSettingRow(c.Key(label), p, title, help, divider, func() {
-		ui.Switch(c, &on).Label(label).Disabled(disabled).OnClick(func() { change(on) })
+func renderSwitchRow(p settingsPalette, title, help, label string, value *ui.Signal[bool], divider, disabled bool, change func(bool)) {
+	row := renderSettingRow(p, title, help, divider, func() {
+		ui.Switch(value, "").Label(label).Disabled(disabled).OnChange(func() { change(value.Peek()) })
 	})
 	if !disabled {
-		row.Cursor(ui.CursorPointer).OnClick(func() { change(!before) })
+		row.Style(s.Cursor(s.CursorPointer)).OnClick(func() { value.Set(!value.Peek()); change(value.Peek()) })
 	}
 }
 
 // Keep secondary actions outside the hit target that enables an online service.
-func renderEngineOption(c *ui.Context, p settingsPalette, selected, id, name, detail string, available bool, selectEngine, extra, edit func()) {
-	active := selected == id
-	choose := func() {
-		if available && !active {
-			selectEngine()
+func renderEngineOption(p settingsPalette, selected *ui.Signal[string], id, name, detail string, available bool, selectEngine, extra, edit func()) {
+	active := func() bool { return selected.Get() == id }
+	row := ui.Row().Key(id).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12), s.Padding(0, 16, 0, 0))
+	row.Style(s.Dynamic(func() s.Attr {
+		if active() {
+			return s.Background(p.selectedRow)
 		}
+		if available {
+			return s.Hover(s.Background(p.rowHover))
+		}
+		return s.Attr{}
+	}))
+	weight := func() s.Weight {
+		if active() {
+			return 600
+		}
+		return 500
 	}
-	row := ui.Row(c.Key(id)).FillWidth().AlignItems(ui.Center).Gap(12).Padding(0, 16, 0, 0)
-	weight, titleColor := 500, p.fg
-	if active {
-		row.Background(p.selectedRow)
-		weight, titleColor = 600, p.accentText
-	} else if available && row.Hovered() {
-		row.Background(p.rowHover)
+	titleColor := func() s.Color {
+		if active() {
+			return p.accentText
+		}
+		return p.fg
 	}
 	row.Children(func() {
 		// The edit action has a separate hit target so inspecting a service never enables it.
-		target := ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Padding(10, 0, 10, 16).Gap(10)
+		target := ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Padding(10, 0, 10, 16), s.Gap(10))
 		if available {
-			target.Cursor(ui.CursorPointer).OnClick(choose)
+			target.Style(s.Cursor(s.CursorPointer)).OnClick(func() {
+				if selected.Peek() != id {
+					selectEngine()
+				}
+			})
 		}
 		target.Children(func() {
 			if available {
-				ui.Radio(c, &selected, id, "").Label("使用 " + name).Cursor(ui.CursorPointer).OnClick(choose)
+				ui.Radio(selected, id, "").Label("使用 " + name).Style(s.Cursor(s.CursorPointer)).OnChange(selectEngine)
 			}
-			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				title := ui.Text(c, name).FontSize(13).FontWeight(weight).TextColor(titleColor).SingleLine().Ellipsis("…")
-				tooltipIfTruncated(title, name)
-				sub := ui.Text(c, detail).FontSize(12).LineHeight(1.5).TextColor(p.muted).SingleLine().Ellipsis("…")
-				tooltipIfTruncated(sub, detail)
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+				title := ui.Text(name).Style(s.FontSize(13), s.FontWeight(weight), s.TextColor(titleColor), s.SingleLine(true), s.Ellipsis("…"))
+				title.TooltipTruncated()
+
+				sub := ui.Text(detail).Style(s.FontSize(12), s.LineHeight(1.5), s.TextColor(p.muted), s.SingleLine(true), s.Ellipsis("…"))
+				sub.TooltipTruncated()
 			})
 		})
 		if extra != nil {
 			extra()
 		}
+
 		if edit != nil {
-			p.button(c.Key("edit"), "编辑", false, edit).Label("编辑 " + name)
+			p.button("编辑", false, edit).Label("编辑 " + name)
 		} else if !available {
-			ui.Text(c, "不可用").FontSize(12).TextColor(p.muted)
+			ui.Text("不可用").Style(s.FontSize(12), s.TextColor(p.muted))
 		}
 	})
 }

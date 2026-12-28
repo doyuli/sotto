@@ -63,7 +63,7 @@ func (a *application) toggleSelectionSpeech(pending *confirmedButtonSelection) {
 			b.stopSpeech = a.speak(text, lang, func(waiting bool) {
 				win.Update(func() {
 					if b.pending == pending && b.stopSpeech != nil {
-						b.speechWaiting = waiting
+						b.toolbar.SetSpeech(true, waiting)
 					}
 				})
 			}, func(err error) {
@@ -74,14 +74,14 @@ func (a *application) toggleSelectionSpeech(pending *confirmedButtonSelection) {
 				win.Update(func() {
 					if b.pending == pending {
 						b.stopSpeech = nil
-						b.speechWaiting = false
+						b.toolbar.SetSpeech(false, false)
 						if err != nil {
 							a.notify("语音合成", usermessage.Explicit(err, "朗读不可用"))
 						}
 					}
 				})
 			})
-			b.win.Invalidate()
+			b.toolbar.SetSpeech(b.stopSpeech != nil, false)
 		})
 	}()
 }

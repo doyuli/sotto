@@ -1,17 +1,17 @@
 package shared
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/design"
 )
 
 type ConfirmDialogColors struct {
-	Dark   bool
-	Panel  ui.Color
-	Border ui.Color
-	Text   ui.Color
-	Muted  ui.Color
+	Panel  s.Color
+	Border s.Color
+	Text   s.Color
+	Muted  s.Color
 }
 
 type ConfirmDialogOptions struct {
@@ -28,52 +28,44 @@ type ConfirmDialogOptions struct {
 
 // ConfirmDialog renders a centered confirmation modal with tuned backdrop
 // contrast, card framing, and content hierarchy using native theme buttons.
-func ConfirmDialog(c *ui.Context, open *bool, opts ConfirmDialogOptions) ui.Element {
-	if open == nil || !*open {
-		return ui.Element{}
-	}
+func ConfirmDialog(open *ui.Signal[bool], opts ConfirmDialogOptions) {
+	size := ui.Current().Size()
 	colors := opts.Colors
-	w, h := c.Size()
-	panelW := min(float32(336), max(float32(240), w-40))
-	backdropAlpha := float32(0.28)
-	shadowAlpha := float32(0.16)
-	if colors.Dark {
-		backdropAlpha = 0.56
-		shadowAlpha = 0.38
-	}
-
-	dialog := ui.DialogBase(c, open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, backdropAlpha))
-		panel.Label(opts.Title).
-			Width(panelW).
-			MaxHeight(max(float32(160), h-40)).
-			Padding(20, 22).
-			Radius(10).
-			Background(colors.Panel).
-			Border(1, colors.Border).
-			Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, shadowAlpha))
-
-		ui.Column(c).FillWidth().Gap(18).Children(func() {
-			ui.Column(c).FillWidth().Gap(6).Children(func() {
-				ui.Text(c, opts.Title).FontSize(16).FontWeight(600).TextColor(colors.Text)
+	// Native backdrop and Escape dismissal both close the same signal.
+	confirmed := false
+	ui.Watch(open.Get, func(show, wasOpen bool) {
+		if show {
+			confirmed = false
+		} else if wasOpen && !confirmed && opts.OnCancel != nil {
+			opts.OnCancel()
+		}
+	})
+	ui.DialogBase(open, func(backdrop, panel ui.Element) {
+		backdrop.Style(s.Background(s.LightDark(s.RGBA(0, 0, 0, .28), s.RGBA(0, 0, 0, .56))))
+		panel.Label(opts.Title).Style(
+			s.Width(func() float32 { return min(336, max(240, size.Get().Width-40)) }),
+			s.MaxHeight(func() float32 { return max(160, size.Get().Height-40) }),
+			s.Padding(20, 22), s.Radius(10), s.Background(colors.Panel), s.BorderWidth(1), s.BorderColor(colors.Border),
+			s.Shadow(s.BoxShadow{Y: 10, Blur: 28, Color: s.LightDark(s.RGBA(0, 0, 0, .16), s.RGBA(0, 0, 0, .38))}))
+		ui.Column().Style(s.Width(s.Fill), s.Gap(18)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+				ui.Text(opts.Title).Style(s.FontSize(16), s.FontWeight(600), s.TextColor(colors.Text))
 				if opts.Message != "" {
-					ui.Text(c, opts.Message).FillWidth().FontSize(13).LineHeight(1.55).TextColor(colors.Muted)
+					ui.Text(opts.Message).Style(s.Width(s.Fill), s.FontSize(13), s.LineHeight(1.55), s.TextColor(colors.Muted))
 				}
 			})
 			if opts.Content != nil {
 				opts.Content()
 			}
 
-			ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Align(s.Center), s.Gap(8)).Children(func() {
 				style := dialogButtonStyle(colors)
-				dialogButton(c.Key("cancel"), opts.CancelLabel, true, false, style, func() {
-					*open = false
-					if opts.OnCancel != nil {
-						opts.OnCancel()
-					}
+				dialogButton(opts.CancelLabel, true, false, style, func() {
+					open.Set(false)
 				})
-				dialogButton(c.Key("confirm"), opts.ConfirmLabel, false, opts.Disabled, style, func() {
-					*open = false
+				dialogButton(opts.ConfirmLabel, false, opts.Disabled, style, func() {
+					confirmed = true
+					open.Set(false)
 					if opts.OnConfirm != nil {
 						opts.OnConfirm()
 					}
@@ -81,17 +73,12 @@ func ConfirmDialog(c *ui.Context, open *bool, opts ConfirmDialogOptions) ui.Elem
 			})
 		})
 	})
-
-	if dialog.Dismissed() && opts.OnCancel != nil {
-		opts.OnCancel()
-	}
-	return dialog
 }
 
 // GrayscaleSurface nudges fully opaque colors 1/255 below full alpha so MyGo
 // uses grayscale text antialiasing instead of ClearType RGB subpixel fringes
 // on 100%-DPI Windows CJK text when ancestor surfaces are also below 255.
-func GrayscaleSurface(c ui.Color) ui.Color {
+func GrayscaleSurface(c s.Color) s.Color {
 	if c.A == 255 {
 		c.A = 254
 	}
@@ -99,26 +86,17 @@ func GrayscaleSurface(c ui.Color) ui.Color {
 }
 
 func dialogButtonStyle(colors ConfirmDialogColors) ButtonStyle {
-	if colors.Dark {
-		return ButtonStyle{
-			Background: GrayscaleSurface(ui.Hex("#2c2d30")),
-			Hover:      GrayscaleSurface(ui.Hex("#35373b")),
-			Pressed:    GrayscaleSurface(ui.Hex("#3e4046")),
-			Border:     ui.Hex("#3a3c42"),
-			Text:       colors.Text,
-		}
-	}
 	return ButtonStyle{
-		Background: GrayscaleSurface(ui.Hex("#f3f4f6")),
-		Hover:      GrayscaleSurface(ui.Hex("#ebedf0")),
-		Pressed:    GrayscaleSurface(ui.Hex("#e2e5ea")),
-		Border:     ui.Hex(design.BorderLight),
+		Background: GrayscaleSurface(s.LightDark(s.Hex("#f3f4f6"), s.Hex("#2c2d30"))),
+		Hover:      GrayscaleSurface(s.LightDark(s.Hex("#ebedf0"), s.Hex("#35373b"))),
+		Pressed:    GrayscaleSurface(s.LightDark(s.Hex("#e2e5ea"), s.Hex("#3e4046"))),
+		Border:     s.LightDark(s.Hex(design.BorderLight), s.Hex("#3a3c42")),
 		Text:       colors.Text,
 	}
 }
 
-func dialogButton(c *ui.Context, label string, autoFocus, disabled bool, style ButtonStyle, onClick func()) {
-	btn := TextButton(c, label, style, disabled, 14, onClick)
+func dialogButton(label string, autoFocus, disabled bool, style ButtonStyle, onClick func()) {
+	btn := TextButton(label, style, disabled, 14, onClick)
 	if autoFocus {
 		btn.AutoFocus()
 	}

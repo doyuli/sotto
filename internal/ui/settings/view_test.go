@@ -15,6 +15,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/config"
@@ -71,7 +72,7 @@ func TestSettingsBodyFontSizeSlider(t *testing.T) {
 		t.Fatal("font size preview missing")
 	}
 	y := slider.Y + slider.H/2
-	tt.ClickAt(slider.X+slider.W-2, y)
+	tt.ClickAt(ui.Point{X: slider.X + slider.W - 2, Y: y})
 	if !tt.HasText("24 DIP") || !tt.Focused("调整正文字号") {
 		close(release)
 		t.Fatal("click did not immediately select and focus 24 DIP")
@@ -89,10 +90,10 @@ func TestSettingsBodyFontSizeSlider(t *testing.T) {
 		close(release)
 		t.Fatal("shortcuts lost the slider edit while its save was pending")
 	}
-	tt.Press(slider.X+slider.W/2, y)
-	tt.Move(slider.X+2, y)
+	tt.Press(ui.Point{X: slider.X + slider.W/2, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: slider.X + 2, Y: y})
 	draggedToMin := tt.HasText("12 DIP")
-	tt.Release(slider.X+2, y)
+	tt.Release(ui.Point{X: slider.X + 2, Y: y})
 	tt.Key(0, ui.KeyRight)
 	tt.Key(0, ui.KeyRight)
 	tt.Key(0, ui.KeyLeft)
@@ -518,7 +519,7 @@ func TestSettingsGlobalTranslationInstructions(t *testing.T) {
 	})
 	defer v.Dispose()
 	const width, height = 660, 600
-	tt := ui.NewTester(v.Render, width, height)
+	tt := ui.NewTester(v.Render, float32(width), float32(height))
 	click := func(label string) { settingsScrollClick(t, tt, label, width, height) }
 	const field = "编辑全局翻译指令"
 	const save = "保存全局翻译指令"
@@ -603,7 +604,7 @@ func TestSettingsOpenAtLoginReflectsSystemState(t *testing.T) {
 	reject := true
 	refreshed := make(chan struct{}, 1)
 	v := NewView(TabGeneral, current, Actions{
-		Invalidate:      func() { refreshed <- struct{}{} },
+		StateChanged:    func() { refreshed <- struct{}{} },
 		GetSettings:     func() config.Settings { return current },
 		ReadOpenAtLogin: func() bool { return systemEnabled },
 		SaveOpenAtLogin: func(enabled bool) error {
@@ -741,9 +742,9 @@ func TestSettingsViewServicesTab(t *testing.T) {
 	}
 	waitForCondition(t, time.Second, func() bool {
 		tt.Frame()
-		_, found := tt.Find("拖动OpenAI")
-		return found
-	}, "expected the keyed service after credential retry")
+		// OpenAI is already enabled while credentials are unavailable.
+		return tt.HasText("DeepL") && !tt.HasText("重试")
+	}, "expected DeepL after credential retry")
 
 	// Drag OpenAI up over Google to reorder in real time.
 	openaiGrip, ok := tt.Find("拖动OpenAI")
@@ -756,10 +757,10 @@ func TestSettingsViewServicesTab(t *testing.T) {
 	}
 	sx, sy := openaiGrip.X+openaiGrip.W/2, openaiGrip.Y+openaiGrip.H/2
 	tx, ty := googleGrip.X+googleGrip.W/2, googleGrip.Y+googleGrip.H/2
-	tt.Press(sx, sy)
-	tt.Move(sx, sy-8)
-	tt.Move(tx, ty)
-	tt.Release(tx, ty)
+	tt.Press(ui.Point{X: sx, Y: sy}, 0)
+	tt.MoveTo(ui.Point{X: sx, Y: sy - 8})
+	tt.MoveTo(ui.Point{X: tx, Y: ty})
+	tt.Release(ui.Point{X: tx, Y: ty})
 	waitForCondition(t, time.Second, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
@@ -836,6 +837,8 @@ func TestSettingsViewServicesTab(t *testing.T) {
 		defer mu.Unlock()
 		return slices.Contains(configured, "baidu") && slices.Contains(stored, keys.BaiduAppID) && slices.Contains(stored, keys.BaiduKey)
 	}, "expected credential saved status")
+	// Saving is followed by a credential read and a UI notification.
+	drainSettingsTasks(v)
 	tt.Frame()
 	if _, ok := tt.Find("启用百度翻译"); !ok {
 		t.Fatal("expected configured Baidu to appear in the left service list")
@@ -857,7 +860,7 @@ func TestSettingsConsolePageDoesNotBlockUIOrSettingsWrites(t *testing.T) {
 		Credentials:  func(string) (CredentialStatus, error) { return CredentialStatus{}, nil },
 		GetSettings:  func() config.Settings { return current },
 		SaveSettings: func(s config.Settings) error { current = s; written <- s; return nil },
-		Invalidate: func() {
+		StateChanged: func() {
 			select {
 			case invalidated <- struct{}{}:
 			default:
@@ -924,7 +927,7 @@ func TestSettingsConsolePageResultsRespectWindowLifetime(t *testing.T) {
 						}
 						return errors.New("打开控制台失败")
 					},
-					Invalidate: func() { invalidations++ },
+					StateChanged: func() { invalidations++ },
 				})
 				defer v.Dispose()
 				v.openKeyPageAsync(v.actions.OpenKeyPage, "openai")
@@ -1074,14 +1077,14 @@ func TestSettingsViewTextTabAndThemeFollow(t *testing.T) {
 
 	// Verify light/dark theme switching updates root panel color dynamically.
 	lightPx := tt.Image().RGBAAt(220, 5)
-	if lightPx.R != lightSettingsPalette.panel.R || lightPx.G != lightSettingsPalette.panel.G || lightPx.B != lightSettingsPalette.panel.B {
-		t.Fatalf("light panel pixel = %+v, want %+v", lightPx, lightSettingsPalette.panel)
+	if lightPx.R != lightSettingsTheme.Background.R || lightPx.G != lightSettingsTheme.Background.G || lightPx.B != lightSettingsTheme.Background.B {
+		t.Fatalf("light panel pixel = %+v, want %+v", lightPx, lightSettingsTheme.Background)
 	}
 	tt.SetDark(true)
 	tt.Frame()
 	darkPx := tt.Image().RGBAAt(220, 5)
-	if darkPx.R != darkSettingsPalette.panel.R || darkPx.G != darkSettingsPalette.panel.G || darkPx.B != darkSettingsPalette.panel.B {
-		t.Fatalf("dark panel pixel = %+v, want %+v", darkPx, darkSettingsPalette.panel)
+	if darkPx.R != darkSettingsTheme.Background.R || darkPx.G != darkSettingsTheme.Background.G || darkPx.B != darkSettingsTheme.Background.B {
+		t.Fatalf("dark panel pixel = %+v, want %+v", darkPx, darkSettingsTheme.Background)
 	}
 
 	// External update reconciles when no write is pending.
@@ -1147,11 +1150,11 @@ func TestProviderSelectValues(t *testing.T) {
 		{Name: "detail", Label: "详细输出", Choices: []service.Choice{{Value: "0", Label: "关闭"}, {Value: "1", Label: "开启"}}},
 	}
 	values := map[string]string{"thinking": "off", "detail": "0"}
-	tt := ui.NewTester(func(c *ui.Context) {
-		p := settingsPaletteForTheme(c.Theme())
-		ui.Column(c).FillWidth().Children(func() {
+	tt := ui.NewTester(func() {
+		p := settingsColors
+		ui.Column().Style(style.Width(style.Fill)).Children(func() {
 			for _, field := range fields {
-				renderOptionSelect(c.Key(field.Name), p, "测试", field, values[field.Name], false, func(value string) {
+				renderOptionSelect(p, "测试", field, values[field.Name], false, func(value string) {
 					values[field.Name] = value
 				})
 			}
@@ -1231,7 +1234,7 @@ func TestSettingsServiceTranslationInstructions(t *testing.T) {
 	defer v.Dispose()
 	waitSettingsIdle(t, v)
 	const width, height = 780, 660
-	tt := ui.NewTester(v.Render, width, height)
+	tt := ui.NewTester(v.Render, float32(width), float32(height))
 	click := func(label string) { settingsScrollClick(t, tt, label, width, height) }
 	click("OpenAI")
 	const field = "编辑自定义翻译指令"
@@ -1423,7 +1426,7 @@ func assertSettingsTooltip(t *testing.T, tt *ui.Tester, label, want string) {
 	if !ok {
 		t.Fatalf("missing hover target %q", label)
 	}
-	tt.Move(r.X+8, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + 8, Y: r.Y + r.H/2})
 	tt.Advance(time.Second)
 	tt.Frame()
 	var got string
@@ -1452,7 +1455,7 @@ func settingsScrollClick(t *testing.T, tt *ui.Tester, label string, width, heigh
 			return
 		}
 		dy := bounds.Y + bounds.H/2 - float32(height)/2
-		tt.Scroll(float32(width)-24, float32(height)/2, 0, dy)
+		tt.Scroll(ui.Point{X: float32(width) - 24, Y: float32(height) / 2}, 0, dy)
 	}
 	t.Fatalf("control %q is still outside the viewport after scrolling", label)
 }
@@ -1875,7 +1878,7 @@ func TestSettingsViewDisposedCredentialsCannotUpdateView(t *testing.T) {
 				<-release
 				return CredentialStatus{Stored: []string{keys.OpenAIKey}}, nil
 			},
-			Invalidate: func() { invalidations++ },
+			StateChanged: func() { invalidations++ },
 		})
 		synctest.Wait()
 		v.Dispose()
@@ -2016,9 +2019,9 @@ func TestSettingsViewDragOnlySavesCompletedDrop(t *testing.T) {
 			}
 			x, y := from.X+from.W/2, from.Y+from.H/2
 			tx, ty := to.X+to.W/2, to.Y+to.H/2
-			tt.Press(x, y)
-			tt.Move(x+10, y)
-			tt.Move(tx, ty)
+			tt.Press(ui.Point{X: x, Y: y}, 0)
+			tt.MoveTo(ui.Point{X: x + 10, Y: y})
+			tt.MoveTo(ui.Point{X: tx, Y: ty})
 			v.mu.Lock()
 			pending := v.pendingWrites
 			v.mu.Unlock()
@@ -2028,7 +2031,7 @@ func TestSettingsViewDragOnlySavesCompletedDrop(t *testing.T) {
 			if cancel {
 				tt.Key(0, ui.KeyEscape)
 			}
-			tt.Release(tx, ty)
+			tt.Release(ui.Point{X: tx, Y: ty})
 			waitSettingsIdle(t, v)
 			tt.Frame()
 			if cancel && len(saved) != 0 {
@@ -2076,9 +2079,9 @@ func TestSettingsViewDragBackToOriginalPosition(t *testing.T) {
 				}
 				x, y := from.X+from.W/2, from.Y+from.H/2
 				tx, ty := to.X+to.W/2, to.Y+to.H/2
-				tt.Press(x, y)
-				tt.Move(x+8, y)
-				tt.Move(tx, ty)
+				tt.Press(ui.Point{X: x, Y: y}, 0)
+				tt.MoveTo(ui.Point{X: x + 8, Y: y})
+				tt.MoveTo(ui.Point{X: tx, Y: ty})
 				for cycle := 0; cycle < 3; cycle++ {
 					tt.Advance(200 * time.Millisecond)
 					tt.Frame()
@@ -2088,7 +2091,7 @@ func TestSettingsViewDragBackToOriginalPosition(t *testing.T) {
 					if !slices.Equal(preview, []string{"openai", "google"}) {
 						t.Fatalf("preview before return = %v", preview)
 					}
-					tt.Move(x, y)
+					tt.MoveTo(ui.Point{X: x, Y: y})
 					tt.Advance(200 * time.Millisecond)
 					tt.Frame()
 					v.mu.Lock()
@@ -2102,10 +2105,10 @@ func TestSettingsViewDragBackToOriginalPosition(t *testing.T) {
 						t.Fatal("preview was saved before release")
 					}
 					if cycle < 2 {
-						tt.Move(tx, ty)
+						tt.MoveTo(ui.Point{X: tx, Y: ty})
 					}
 				}
-				tt.Release(x, y)
+				tt.Release(ui.Point{X: x, Y: y})
 				waitSettingsIdle(t, v)
 				tt.Frame()
 				if saves != 0 || !slices.Equal(current.Services.IDs(), testSettingsConfig().Services.IDs()) {
@@ -2595,7 +2598,7 @@ func TestSettingsTargetLanguageSelectAlignmentAndToggle(t *testing.T) {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			v := NewView(TabBehavior, testSettingsConfig(), Actions{})
 			defer v.Dispose()
-			tt := ui.NewTester(v.Render, width, 600)
+			tt := ui.NewTester(v.Render, float32(width), 600)
 			trigger, ok := tt.Find("选择默认翻译语言")
 			if !ok {
 				t.Fatal("missing language selector")
@@ -2606,7 +2609,7 @@ func TestSettingsTargetLanguageSelectAlignmentAndToggle(t *testing.T) {
 				t.Fatalf("popup=%+v found=%v trigger=%+v", popup, ok, trigger)
 			}
 			// The open popup owns pointer input; click the trigger coordinates through its dismissal layer.
-			tt.ClickAt(trigger.X+trigger.W/2, trigger.Y+trigger.H/2)
+			tt.ClickAt(ui.Point{X: trigger.X + trigger.W/2, Y: trigger.Y + trigger.H/2})
 			if _, ok := tt.Find("默认翻译语言选项"); ok {
 				t.Fatal("second click did not close popup")
 			}
@@ -2644,7 +2647,7 @@ func TestSettingsThemeSwitch(t *testing.T) {
 	defer v.Dispose()
 
 	const width, height = 660, 500
-	tt := ui.NewTester(v.Render, width, height)
+	tt := ui.NewTester(v.Render, float32(width), float32(height))
 	checkSaved := func(want string) {
 		t.Helper()
 		drainSettingsTasks(v)
@@ -2683,7 +2686,7 @@ func TestSettingsTrayClickActionSelect(t *testing.T) {
 	defer v.Dispose()
 
 	const width, height = 780, 500
-	tt := ui.NewTester(v.Render, width, height)
+	tt := ui.NewTester(v.Render, float32(width), float32(height))
 	// The popup should dismiss after choosing a new action.
 	settingsScrollClick(t, tt, "选择点击托盘图标动作", width, height)
 	if _, ok := tt.Find("点击托盘图标选项"); !ok {
@@ -2824,7 +2827,7 @@ func TestSettingsServicesRepeatAddEditReorderAndDeleteOpenAICompatible(t *testin
 	waitSettingsIdle(t, v)
 
 	const width, height = 900, 660
-	tt := ui.NewTester(v.Render, width, height)
+	tt := ui.NewTester(v.Render, float32(width), float32(height))
 	click := func(label string) { settingsScrollClick(t, tt, label, width, height) }
 
 	// Unconfigured built-in services should not clutter the left list before adding.
@@ -3079,7 +3082,7 @@ func TestSettingsResizeKeepsListWidthAndContentInsets(t *testing.T) {
 		t.Helper()
 		before := bounds(label)
 		for _, width := range []int{899, 900, 980, 1180, minWidth} {
-			tt.SetSize(width, height)
+			tt.Resize(float32(width), height)
 			tt.Frame()
 			after := bounds(label)
 			if after.X != before.X || after.W != before.W+float32(width-minWidth) {
@@ -3124,7 +3127,7 @@ func TestSettingsServiceSaveFitsSmallWorkArea(t *testing.T) {
 		t.Fatal("missing Save button at the normal minimum width")
 	}
 
-	tt.SetSize(600, 560)
+	tt.Resize(600, 560)
 	tt.Frame()
 	settingsClick(t, tt, "编辑自定义翻译指令")
 	tt.Type("保留术语")
@@ -3361,15 +3364,18 @@ func TestPromptModeRechecksSelectedModel(t *testing.T) {
 	v := NewView(TabServices, cfg, Actions{})
 	defer v.Dispose()
 	waitSettingsIdle(t, v)
-	var valid bool
-	tt := ui.NewTester(func(c *ui.Context) {
-		p := settingsPaletteForTheme(c.Theme())
+	var valid *ui.Memo[bool]
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		v.mount(c)
+		p := settingsColors
 		v.mu.Lock()
 		draft, _ := v.snapshotServiceDraftLocked(id)
 		v.mu.Unlock()
-		ui.Column(c).FillWidth().Children(func() {
-			v.renderConnectionFields(c, p, id, def, cfg.Services, draft, nil, magpieStatus{}, false)
-			valid = v.renderPrompt(c.Key("prompt"), p, id, def, cfg.Services, draft, false)
+		ui.Column().Style(style.Width(style.Fill)).Children(func() {
+			v.renderConnectionFields(p, id, def, cfg.Services, draft, nil, magpieStatus{}, false)
+
+			valid = v.renderPrompt(p, id, def, cfg.Services, false)
 		})
 	}, 500, 720)
 	tt.Frame()
@@ -3388,11 +3394,11 @@ func TestPromptModeRechecksSelectedModel(t *testing.T) {
 	if err != nil || edited.Model != config.DefaultSiliconFlowModel {
 		t.Fatalf("selected model = %q, err = %v", edited.Model, err)
 	}
-	if valid || item.Model != "chat" {
+	if valid.Peek() || item.Model != "chat" {
 		t.Fatal("a translation-only selection must block summary before saving")
 	}
 	choose("通用对话")
-	if !valid {
+	if !valid.Peek() {
 		t.Fatal("reverting the selection did not restore summary")
 	}
 }
@@ -3596,7 +3602,7 @@ func TestLongServiceNameKeepsExecutionSwitchInPlace(t *testing.T) {
 	tt := ui.NewTester(v.Render, 820, 560)
 	const toggle = "切换自动执行"
 	for _, width := range []int{820, 600} {
-		tt.SetSize(width, 560)
+		tt.Resize(float32(width), 560)
 		tt.Frame()
 		settingsClick(t, tt, "Google")
 		short, ok := tt.Find(toggle)
@@ -3609,7 +3615,7 @@ func TestLongServiceNameKeepsExecutionSwitchInPlace(t *testing.T) {
 		if !ok || long.X != short.X || long.W != short.W || long.H != short.H || math.Abs(float64(long.Y-short.Y)) > 0.5 {
 			t.Fatalf("switch moved at width %d: %+v -> %+v", width, short, long)
 		}
-		tt.ClickAt(short.X+short.W/2, short.Y+short.H/2)
+		tt.ClickAt(ui.Point{X: short.X + short.W/2, Y: short.Y + short.H/2})
 		if sw, ok := tt.AccessByRole(ui.RoleSwitch, toggle); !ok || sw.Checked {
 			t.Fatal("long name prevented switching to manual execution")
 		}
@@ -3630,10 +3636,10 @@ func TestCompactServiceModePreservesDraft(t *testing.T) {
 	settingsClick(t, tt, "润色模式")
 	settingsClick(t, tt, "编辑润色补充指令")
 	tt.Type("简洁")
-	tt.SetSize(820, 800)
+	tt.Resize(820, 800)
 	tt.Frame()
 	settingsClick(t, tt, "总结模式")
-	tt.SetSize(600, 800)
+	tt.Resize(600, 800)
 	tt.Frame()
 	settingsClick(t, tt, "润色模式")
 	if input, ok := tt.AccessByRole(ui.RoleTextField, "编辑润色补充指令"); !ok || input.Value != "简洁" {

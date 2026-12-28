@@ -23,6 +23,7 @@ func (v *View) cancelMagpieLocked() {
 }
 
 func (v *View) refreshMagpieAsync() {
+	defer v.postReadback()
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.refreshMagpieLocked()
@@ -63,7 +64,7 @@ func (v *View) refreshMagpieLocked() {
 		}
 		v.magpie = magpieStatus{requestedPort: port, gateway: gateway, err: service.UserMessage(err)}
 		v.mu.Unlock()
-		v.invalidate()
+		v.notify()
 	}()
 }
 
@@ -96,4 +97,16 @@ func (v *View) needsMagpieSetupLocked() bool {
 	services := v.settings.Services
 	return !dirty && v.selectedService != "magpie" && v.magpie.gateway.Port == 0 &&
 		!services.IsEnabled("magpie") && !hasMagpieSettings(services)
+}
+
+type gatewayState struct {
+	requested, port int
+	reading         bool
+	problem         string
+	models          []string
+}
+
+func (v *View) gatewayLocked() gatewayState {
+	m := v.magpie
+	return gatewayState{m.requestedPort, m.gateway.Port, m.cancel != nil, m.err, m.gateway.Models}
 }

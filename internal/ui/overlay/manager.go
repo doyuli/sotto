@@ -75,40 +75,37 @@ func (m *Manager) show(source Source, text, failure string, onCancel func()) *Re
 	limit := limits(work)
 	r := place(work, source.Bounds, limit, nil)
 	p := &Result{source: source, work: work, onCancel: onCancel}
-	p.view = resultView{
-		text: text, failure: failure, pending: onCancel != nil, measuring: true, limit: limit,
-		dismissAfter: source.DismissAfter,
-		bodyFontSize: m.bodyFontSize, adjustBodyFontSize: m.AdjustBodyFontSize,
-		cursor: mygo.Screen.CursorScreenPoint,
-		position: func() mygo.Point {
-			r := p.visibleBounds(p.window.Bounds())
-			return mygo.Point{X: r.X, Y: r.Y}
-		},
-		move: func(point mygo.Point) {
-			r := p.visibleBounds(p.window.Bounds())
-			r.X, r.Y = point.X, point.Y
-			p.setWorkArea(workArea(r))
-			p.placePanel(r, false, false)
-		},
-		focus: func() {
-			if !p.window.IsFocused() {
-				p.window.Focus()
-			}
-		},
-		dismiss: func() {
-			p.cancelPending()
-			p.window.Update(p.window.Close)
-		},
-		measure: func() {
-			if p.window != nil {
-				p.window.Invalidate()
-			}
-		},
-		boundsChanged: func() {
-			if p.window != nil {
-				p.window.Update(func() { m.update(p) })
-			}
-		},
+	p.view = newResultView(text, onCancel != nil, limit)
+	v := &p.view
+	v.measuring.Set(true)
+	v.failure = failure
+	v.dismissAfter = source.DismissAfter
+	v.font.Set(m.bodyFontSize)
+	v.adjustBodyFontSize = m.AdjustBodyFontSize
+	v.cursor = mygo.Screen.CursorScreenPoint
+	v.position = func() mygo.Point {
+		r := p.visibleBounds(p.window.Bounds())
+		return mygo.Point{X: r.X, Y: r.Y}
+	}
+	v.move = func(point mygo.Point) {
+		r := p.visibleBounds(p.window.Bounds())
+		r.X, r.Y = point.X, point.Y
+		p.setWorkArea(workArea(r))
+		p.placePanel(r, false, false)
+	}
+	v.focus = func() {
+		if !p.window.IsFocused() {
+			p.window.Focus()
+		}
+	}
+	v.dismiss = func() {
+		p.cancelPending()
+		p.window.Update(p.window.Close)
+	}
+	v.boundsChanged = func() {
+		if p.window != nil {
+			p.window.Update(func() { m.update(p) })
+		}
 	}
 	p.window = mygo.NewWindow(mygo.WindowOptions{
 		Title: "Sotto 译文", Content: ui.View(p.view.render),
@@ -141,7 +138,6 @@ func (p *Result) Progress(text string) {
 		return
 	}
 	p.view.setText(text, true)
-	p.window.Invalidate()
 }
 
 func (p *Result) Complete(text, message string) {
@@ -150,9 +146,7 @@ func (p *Result) Complete(text, message string) {
 	}
 	p.onCancel = nil
 	p.view.complete(text, message)
-	// Retain a size for restoring a window during screenshot capture. A
-	// concealed native window may not lay out the new text until it is shown.
-	p.window.Invalidate()
+
 }
 
 func (p *Result) Close() {
@@ -201,15 +195,15 @@ func (m *Manager) update(p *Result) {
 		p.Close()
 		return
 	}
-	if p.view.measuring {
+	if p.view.measuring.Peek() {
 		if p.view.bounds.Width <= 0 || p.view.bounds.Height <= 0 {
 			return
 		}
 		var occupied []mygo.Rectangle
 		for _, other := range m.windows {
-			if other != p && !m.autoHide && !other.view.measuring {
+			if other != p && !m.autoHide && !other.view.measuring.Peek() {
 				bounds := other.window.Bounds()
-				if !other.view.pending && other.view.bounds.Width > 0 {
+				if !other.view.content.Peek().pending && other.view.bounds.Width > 0 {
 					bounds = other.visibleBounds(bounds)
 				}
 				if overlap(p.work, bounds) > 0 {
@@ -221,13 +215,12 @@ func (m *Manager) update(p *Result) {
 		if panelSize == (size{}) {
 			panelSize = size{p.view.bounds.Width, p.view.bounds.Height}
 		}
-		panel := initialPanel(p.work, p.source.Bounds, panelSize, p.view.limit, occupied)
+		panel := initialPanel(p.work, p.source.Bounds, panelSize, p.view.limit.Peek(), occupied)
 		p.placePanel(panel, panel.X+panel.Width <= p.source.Bounds.X, panel.Y+panel.Height <= p.source.Bounds.Y)
 		// The first frame only measures the card. Show now so Windows can
 		// draw the placed card, then use that frame's bounds for its input.
-		p.view.measuring = false
+		p.view.measuring.Set(false)
 		p.view.bounds = mygo.Rectangle{}
-		p.window.Invalidate()
 	}
 	if bounds := p.view.bounds; bounds != p.input {
 		// The transparent space around the animated panel lets clicks and wheel events through.
@@ -243,7 +236,6 @@ func (m *Manager) update(p *Result) {
 			p.watchLeave()
 		}
 	}
-	p.animateLoading(p.window.IsVisible())
 }
 
 // SetBodyFontSize reflows each live result in its reserved window frame.
@@ -255,7 +247,6 @@ func (m *Manager) SetBodyFontSize(size int) {
 	m.bodyFontSize = size
 	for _, p := range m.windows {
 		p.view.setBodyFontSize(size)
-		p.window.Invalidate()
 	}
 }
 
@@ -274,7 +265,7 @@ func (m *Manager) SetAutoHide(on bool) {
 	}
 	var latest *Result
 	for _, p := range m.windows {
-		if !p.view.measuring && (latest == nil || p.source.EntryID > latest.source.EntryID) {
+		if !p.view.measuring.Peek() && (latest == nil || p.source.EntryID > latest.source.EntryID) {
 			latest = p
 		}
 	}
@@ -344,7 +335,6 @@ func (m *Manager) Suspend() func() {
 	}
 	for _, p := range m.windows {
 		p.unwatchLeave()
-		p.animateLoading(false)
 		p.window.Hide()
 	}
 	return func() {
@@ -381,41 +371,26 @@ func (m *Manager) CloseStale(workspace uint64) {
 
 func (m *Manager) RefreshDisplays() {
 	for _, p := range m.windows {
-		if p.view.measuring {
+		if p.view.measuring.Peek() {
 			p.setWorkArea(workArea(p.source.Bounds))
 			continue
 		}
 		r := p.window.Bounds()
 		visible := p.visibleBounds(r)
 		p.setWorkArea(workArea(visible))
-		p.placePanel(visible, p.view.alignRight, p.view.alignBottom)
+		p.placePanel(visible, p.view.placement.Peek().right, p.view.placement.Peek().bottom)
 	}
 }
 
 func (p *Result) placePanel(visible mygo.Rectangle, right, bottom bool) {
-	frame, inset, right, bottom := reservePanel(p.work, visible, p.view.limit, right, bottom)
-	changed := p.view.inset != inset || p.view.alignRight != right || p.view.alignBottom != bottom
-	p.view.inset, p.view.alignRight, p.view.alignBottom = inset, right, bottom
+	frame, inset, right, bottom := reservePanel(p.work, visible, p.view.limit.Peek(), right, bottom)
+	p.view.placement.Set(anchor{inset, right, bottom})
 	if frame != p.window.Bounds() {
 		p.window.SetBounds(frame)
-	}
-	if changed {
-		p.window.Invalidate()
 	}
 }
 
 func (p *Result) setWorkArea(work mygo.Rectangle) {
 	p.work = work
-	if limit := limits(work); limit != p.view.limit {
-		p.view.limit = limit
-		p.window.Invalidate()
-	}
-}
-
-func (p *Result) animateLoading(visible bool) {
-	animate := p.view.pending && p.view.text == "" && visible
-	if p.view.animate != animate {
-		p.view.animate = animate
-		p.window.Invalidate()
-	}
+	p.view.limit.Set(limits(work))
 }

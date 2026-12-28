@@ -64,6 +64,7 @@ func TestMacReopenAfterPopClip(t *testing.T) {
 // Give the probe its own AppKit main thread and identity. Don't register
 // shortcuts, load user settings, or send the test selection to a provider.
 func TestMain(m *testing.M) {
+	runDesktopProbe()
 	app := os.Getenv(reopenHelper)
 	if app == "" || os.Getenv("SOTTO_DESKTOP") != "1" {
 		os.Exit(m.Run())
@@ -78,7 +79,7 @@ func TestMain(m *testing.M) {
 	a.cfg = config.Default()
 	a.cfg.Services = nil
 	a.cfg.Translation.Bubble.AutoHide = false
-	a.bubbles = bubble.NewManager(func() bool { return true }, bubble.Actions{})
+	a.bubbles = bubble.NewManager(nil, bubble.Actions{})
 	mygo.App.OnWindowAllClosed(func() {})
 	// Exercise Launch Services alone. Taking a single-instance lock here
 	// would leave a lock file for every disposable bundle.

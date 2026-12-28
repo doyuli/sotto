@@ -33,10 +33,10 @@ func TestMDictSettingsScrollsToLastBook(t *testing.T) {
 	})
 	t.Cleanup(v.Dispose)
 	const width, height = 820, 560
-	tt := ui.NewTester(v.Render, width, height)
+	tt := ui.NewTester(v.Render, float32(width), float32(height))
 	drainSettingsTasks(v)
 	tt.Frame()
-	tt.Scroll(width-48, height/2, 0, 1000)
+	tt.Scroll(ui.Point{X: width - 48, Y: height / 2}, 0, 1000)
 	settingsClick(t, tt, "移除"+last.Title)
 	drainSettingsTasks(v)
 	if removed != last.ID {
@@ -91,7 +91,7 @@ func TestMDictSettingsImportsAndRemovesABook(t *testing.T) {
 	if !ok {
 		t.Fatal("imported dictionary name is missing")
 	}
-	tt.Move(name.X+3, name.Y+name.H/2)
+	tt.MoveTo(ui.Point{X: name.X + 3, Y: name.Y + name.H/2})
 	tt.Advance(time.Second)
 	if !tt.HasText(source) {
 		t.Fatalf("hover did not show the original path: %v", tt.Texts())

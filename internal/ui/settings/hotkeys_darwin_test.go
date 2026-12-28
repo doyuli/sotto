@@ -152,7 +152,7 @@ func TestRecorderUsesMacPhysicalPosition(t *testing.T) {
 	}
 	// The layout reports a different logical key; registration must use the
 	// physical key Carbon will bind, just as for Option symbols and IMEs.
-	v.captureHotkey("panel", ui.InputEvent{Kind: ui.InputKeyDown, Mods: ui.Alt, Key: ui.KeyZ, PhysicalKey: ui.KeyK})
+	v.captureHotkey("panel", ui.KeyEvent{Mods: ui.Alt, Key: ui.KeyZ, Physical: ui.KeyK})
 	v.Dispose()
 	<-v.taskDone
 	v.mu.Lock()

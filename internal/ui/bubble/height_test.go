@@ -41,7 +41,7 @@ func TestBubbleHeightAnimationMakesRoomForLargeResults(t *testing.T) {
 	if initial < measured-24 || initial >= measured {
 		t.Fatalf("initial height = %d, want at most one line left to animate", initial)
 	}
-	for tick := bubbleResizeFrame; tick < bubbleGrowDuration; tick += bubbleResizeFrame {
+	for tick := time.Second / 60; tick < bubbleGrowDuration; tick += time.Second / 60 {
 		height := animation.heightAt(now.Add(tick))
 		if height < initial || height > measured {
 			t.Fatalf("height at %v = %d, want between %d and %d", tick, height, initial, measured)

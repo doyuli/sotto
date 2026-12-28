@@ -4,6 +4,7 @@ import (
 	"image"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -32,10 +33,10 @@ func TestPendingDragBeforeSnapshot(t *testing.T) {
 			if tt.Image().RGBAAt(15, 30).A == 0 {
 				t.Fatal("no mask while capture is blocked")
 			}
-			tt.Press(50, 80)
-			tt.Move(150, 200)
+			tt.Press(ui.Point{X: 50, Y: 80}, 0)
+			tt.MoveTo(ui.Point{X: 150, Y: 200})
 			if tc.release {
-				tt.Release(190, 240)
+				tt.Release(ui.Point{X: 190, Y: 240})
 			}
 			if len(*out) != 0 {
 				t.Fatal("submitted before pixels arrived")
@@ -43,7 +44,7 @@ func TestPendingDragBeforeSnapshot(t *testing.T) {
 			s.attachFrame(frame)
 			tt.Frame()
 			if !tc.release {
-				tt.Release(190, 240)
+				tt.Release(ui.Point{X: 190, Y: 240})
 			}
 			if tc.edit {
 				if s.round.editor.box != image.Rect(75, 120, 285, 360) {
@@ -60,14 +61,14 @@ func TestPendingDragBeforeSnapshot(t *testing.T) {
 
 func TestPendingCancel(t *testing.T) {
 	s, tt, _, out := waitingScreen(t, true)
-	tt.Press(50, 80)
-	tt.Move(150, 200)
+	tt.Press(ui.Point{X: 50, Y: 80}, 0)
+	tt.MoveTo(ui.Point{X: 150, Y: 200})
 	tt.Key(0, ui.KeyEscape)
 	if len(*out) != 1 || (*out)[0] != nil {
 		t.Fatal("pending Escape did not cancel")
 	}
 	s.clearRound()
-	tt.Release(190, 240)
+	tt.Release(ui.Point{X: 190, Y: 240})
 	if len(*out) != 1 {
 		t.Fatal("stale release submitted a second time")
 	}
@@ -76,19 +77,19 @@ func TestPendingCancel(t *testing.T) {
 func TestToolbarStyleSelection(t *testing.T) {
 	// Choosing an explicit swatch and weight must affect the next annotation.
 	s, tt, _ := editScreen(t)
-	tt.Press(60, 50)
-	tt.Move(700, 360)
-	tt.Release(700, 360)
+	tt.Press(ui.Point{X: 60, Y: 50}, 0)
+	tt.MoveTo(ui.Point{X: 700, Y: 360})
+	tt.Release(ui.Point{X: 700, Y: 360})
 	for _, label := range []string{"矩形", "绿色", "粗"} {
 		if err := tt.Click(label); err != nil {
 			t.Fatal(err)
 		}
 	}
-	tt.Press(120, 120)
-	tt.Move(230, 230)
-	tt.Release(230, 230)
+	tt.Press(ui.Point{X: 120, Y: 120}, 0)
+	tt.MoveTo(ui.Point{X: 230, Y: 230})
+	tt.Release(ui.Point{X: 230, Y: 230})
 	e := s.round.editor
-	if len(e.marks) != 1 || e.marks[0].ink != ui.Hex(inks[2]) || e.marks[0].width != e.scale(widths[2]) {
+	if len(e.marks) != 1 || e.marks[0].ink != style.Hex(inks[2]) || e.marks[0].width != e.scale(widths[2]) {
 		t.Fatal(e.marks)
 	}
 }
@@ -123,8 +124,8 @@ func TestPendingOCRIgnoresEditorCommands(t *testing.T) {
 	s, tt, frame, out := waitingScreen(t, false)
 	tt.Command("selectAll")
 	tt.Command("copy")
-	tt.Press(70, 80)
-	tt.Release(270, 200)
+	tt.Press(ui.Point{X: 70, Y: 80}, 0)
+	tt.Release(ui.Point{X: 270, Y: 200})
 	s.attachFrame(frame)
 	if len(*out) != 1 || (*out)[0] == nil || *(*out)[0] != (Rect{70, 80, 200, 120}) {
 		t.Fatalf("lost direct OCR crop: %v", *out)

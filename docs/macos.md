@@ -64,6 +64,7 @@ This document records the architectural structure, subsystem bridges, threading 
 
 - Sotto runs strictly with `NSApplicationActivationPolicyAccessory`. It does not show an icon in the macOS Dock or the Cmd+Tab application switcher; it resides solely in the system menu bar (status item).
 - Passive presentation: Translation bubbles triggered by selection or OCR appear via inactive window presentation (`ShowInactive`). They never steal keyboard focus or activate the application, ensuring the user's active editor or browser remains undisturbed.
+- Selection toolbar. The MyGo panel uses `DisableFocus` with `ShowInactive` to leave the source editor active during button clicks. Verify source focus, selection ownership and full-screen Spaces on hardware. [Panel setup](../internal/app/selection_button.go) · [Actions](../internal/ui/toolbar/view.go)
 - Active presentation: Explicit user-initiated actions (clicking the bubble, pressing the typed input hotkey `⌥A`, opening Settings, or entering screenshot selection) explicitly request keyboard focus.
 
 ### Multi-Space and Outside-Click Dismissal

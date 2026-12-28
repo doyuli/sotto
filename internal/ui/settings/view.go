@@ -3,6 +3,7 @@ package settings
 import (
 	"runtime"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -43,7 +44,6 @@ var settingsNavItems = []settingsNavItem{
 }
 
 const (
-	settingsFieldHeight      = 30
 	settingsContentPadding   = 24
 	settingsPageGap          = 16
 	settingsSectionGap       = 8
@@ -52,107 +52,105 @@ const (
 	settingsSectionTitleSize = 16
 )
 
-func (v *View) Render(c *ui.Context) {
-	v.render(c, runtime.GOOS)
+func (v *View) Render() {
+	v.render(runtime.GOOS)
 }
 
-func (v *View) render(c *ui.Context, goos string) {
-	p := settingsPaletteForTheme(c.Theme())
-	c.SetTheme(p.theme)
-
-	v.mu.Lock()
-	toastMsg := v.pendingToast
-	v.pendingToast = ""
-	active := v.activeTab
-	backupBusy := v.backupCancel != nil
-	v.mu.Unlock()
-
-	if toastMsg != "" {
-		c.Toast(toastMsg)
+func (v *View) render(goos string) {
+	c := ui.Current()
+	v.mount(c)
+	active := setting(v, func() Tab { return v.activeTab })
+	backupBusy := setting(v, func() bool { return v.backupCancel != nil })
+	dirty := setting(v, func() [2]bool { a, b := v.unsavedPagesLocked(); return [2]bool{a, b} })
+	history := setting(v, func() *historyConfirmation { return v.historyPrompt })
+	scrolls := make(map[Tab]*ui.ScrollState)
+	for _, item := range settingsNavItems {
+		scrolls[item.id] = ui.NewScrollState()
 	}
-
-	c.Root().Background(p.panel).Padding(0).Children(func() {
-		ui.Row(c).Fill().Disabled(backupBusy).Children(func() {
-			v.renderSidebar(c, p, active)
-			ui.Box(c).Width(1).FillHeight().Background(p.border)
-			if active == TabServices {
-				v.renderServices(c, p)
-			} else {
-				// Keep the position on the window, even while another page replaces its scroll container.
-				scroll := ui.Local(c.Root(), active, func() ui.ScrollState { return ui.ScrollState{} })
-				ui.Scroll(c.Key(active)).TrackScroll(scroll).Grow(1).FillHeight().Children(func() {
-					ui.Column(c).FillWidth().Padding(settingsContentPadding).Gap(settingsPageGap).Children(func() {
-						switch active {
-						case TabGeneral:
-							v.renderGeneral(c, p)
-						case TabSelection:
-							v.renderSelection(c, p)
-						case TabBehavior:
-							v.renderBehavior(c, p)
-						case TabPlugins:
-							v.renderPlugins(c, p)
-						case TabSpeech:
-							v.renderSpeech(c, p, goos)
-						case TabOCR:
-							v.renderOCR(c, p, goos)
-						case TabHotkeys:
-							v.renderHotkeys(c, p)
-						case TabText:
-							v.renderTextProcessing(c, p)
-						}
+	p := settingsColors
+	c.Root().Style(s.Background(p.panel), s.Padding(0)).Children(func() {
+		ui.Themed(currentSettingsTheme).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Disabled(backupBusy).Children(func() {
+				ui.Dynamic(func() { d := dirty.Get(); v.renderSidebar(p, active.Get(), d[0], d[1]) })
+				ui.Box().Style(s.Width(1), s.Height(s.Fill), s.Background(p.border))
+				ui.DynamicOn(active.Get, func(tab Tab) {
+					if tab == TabServices {
+						v.renderServices(p)
+						return
+					}
+					ui.ScrollView().TrackScroll(scrolls[tab]).Style(s.Grow(1), s.Height(s.Fill)).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.Padding(settingsContentPadding), s.Gap(settingsPageGap)).Children(func() {
+							switch tab {
+							case TabGeneral:
+								v.renderGeneral(p)
+							case TabSelection:
+								v.renderSelection(p)
+							case TabBehavior:
+								v.renderBehavior(p)
+							case TabPlugins:
+								v.renderPlugins(p)
+							case TabSpeech:
+								v.renderSpeech(p, goos)
+							case TabOCR:
+								v.renderOCR(p, goos)
+							case TabHotkeys:
+								v.renderHotkeys(p)
+							case TabText:
+								v.renderTextProcessing(p)
+							}
+						})
 					})
 				})
-			}
+			})
+			ui.Dynamic(func() {
+				switch active.Get() {
+				case TabPlugins:
+					v.renderPluginDialog(p)
+				case TabSpeech:
+					v.renderSpeechDialog(p)
+				case TabOCR:
+					v.renderOCRDialog(p)
+				case TabSelection:
+					v.renderAppPicker(p)
+				}
+			})
+			ui.Dynamic(func() {
+				if history.Get() != nil {
+					v.renderHistoryConfirmation(p)
+				}
+			})
+			v.renderAddServiceDialog(p)
+			v.renderDeleteServiceConfirmation(p)
+			v.renderBackupForm(p)
 		})
-		if active == TabPlugins {
-			v.renderPluginDialog(c, p)
-		}
-		if active == TabSpeech {
-			v.renderSpeechDialog(c, p)
-		}
-		if active == TabOCR {
-			v.renderOCRDialog(c, p)
-		}
-		if active == TabSelection {
-			v.renderAppPicker(c, p)
-		}
-		v.renderHistoryConfirmation(c, p)
-		v.renderAddServiceDialog(c, p)
-		v.renderDeleteServiceConfirmation(c, p)
-		v.renderBackupForm(c, p)
 	})
 }
 
-func (v *View) renderSidebar(c *ui.Context, p settingsPalette, active Tab) {
-	v.mu.Lock()
-	globalDirty, servicesDirty := v.unsavedPagesLocked()
-	v.mu.Unlock()
-	ui.Column(c).Width(164).FillHeight().Background(p.sidebar).Padding(16, 12).Gap(3).Children(func() {
+func (v *View) renderSidebar(p settingsPalette, active Tab, globalDirty, servicesDirty bool) {
+	ui.Column().Style(s.Width(164), s.Height(s.Fill), s.Background(p.sidebar), s.Padding(16, 12), s.Gap(3)).Children(func() {
 		for i, item := range settingsNavItems {
 			if item.groupHeading != "" {
 				if i > 0 {
-					ui.Box(c).Height(8)
+					ui.Box().Style(s.Height(8))
 				}
-				ui.Row(c).Padding(4, 10).Children(func() {
-					ui.Text(c, item.groupHeading).FontSize(12).FontWeight(500).TextColor(p.muted)
+				ui.Row().Style(s.Padding(4, 10)).Children(func() {
+					ui.Text(item.groupHeading).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(p.muted))
 				})
 			}
 			isActive := item.id == active
 			dirty := (item.id == TabBehavior && globalDirty) || (item.id == TabServices && servicesDirty)
-			btn := ui.ButtonBase(c).
+			btn := ui.ButtonBase().
 				Label(item.label).
-				Cursor(ui.CursorPointer).
-				FillWidth().
-				Radius(7).
-				Padding(9, 9)
+				Style(s.Cursor(s.CursorPointer), s.Width(s.Fill), s.Radius(7), s.Padding(9, 9))
+
 			if isActive {
-				btn.Background(p.selectedRow)
-			} else if btn.Hovered() {
-				btn.Background(p.rowHover)
+				btn.Style(s.Background(p.selectedRow))
+			} else {
+				btn.Style(s.Hover(s.Background(p.rowHover)))
 			}
-			if btn.Clicked() {
+			btn.OnClick(func() {
 				v.SetActiveTab(item.id)
-			}
+			})
 			btn.Children(func() {
 				color := p.fg
 				weight := 400
@@ -160,16 +158,18 @@ func (v *View) renderSidebar(c *ui.Context, p settingsPalette, active Tab) {
 					color = p.accentText
 					weight = 600
 				}
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(7).Children(func() {
-					barColor := ui.Transparent
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(7)).Children(func() {
+					barColor := s.Transparent
 					if isActive {
 						barColor = p.accent
 					}
-					ui.Box(c).Size(3, 14).Radius(999).Background(barColor)
-					ui.Text(c, item.label).FontSize(13).FontWeight(weight).TextColor(color).SingleLine()
+					ui.Box().Style(s.Width(3), s.Height(14), s.Radius(999), s.Background(barColor))
+
+					ui.Text(item.label).Style(s.FontSize(13), s.FontWeight(s.Weight(weight)), s.TextColor(color), s.SingleLine(true))
 					if !isActive && dirty {
-						ui.Spacer(c)
-						ui.Text(c, "未保存").FontSize(11).TextColor(p.accentText).SingleLine()
+						ui.Spacer()
+
+						ui.Text("未保存").Style(s.FontSize(11), s.TextColor(p.accentText), s.SingleLine(true))
 					}
 				})
 			})

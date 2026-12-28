@@ -62,7 +62,8 @@ func (v *bubbleView) navigateMDict(back bool) {
 		p.cancelLayout = nil
 	}
 	if p.navigation != 0 {
-		offset := v.scroll.Y - p.top
+		// Both bounds describe the same committed frame, even just after a wheel event.
+		offset := v.viewport.Bounds().Y - v.mdictHost.Bounds().Y
 		position := min(offset, 0)
 		if last := len(p.positions) - 1; back && last >= 0 {
 			position = p.positions[last]
@@ -73,7 +74,7 @@ func (v *bubbleView) navigateMDict(back bool) {
 		p.afterLoad = &mdictScrollTarget{offset: position}
 	}
 	p.navigation++
-	p.pendingCopy = nil
+
 	p.scrollTo = nil
 }
 
@@ -121,7 +122,7 @@ func (v *bubbleView) watchMDictLayout(view *mygo.WebView, followFragment bool) {
 	}()
 }
 
-func (v *bubbleView) applyMDictLayout(view *mygo.WebView, navigation uint64, height, anchor float64, linkedEntry bool) {
+func (v *bubbleView) applyMDictLayout(view ui.NativeWebView, navigation uint64, height, anchor float64, linkedEntry bool) {
 	p := &v.mdict
 	if p.view != view || p.navigation != navigation {
 		return
@@ -130,13 +131,14 @@ func (v *bubbleView) applyMDictLayout(view *mygo.WebView, navigation uint64, hei
 		// An entry with no safe layout cannot be read in the outer scroll.
 		v.releaseMDict()
 		v.mdict.failed = true
-		v.bumpContent()
+		v.publishPreview()
 		return
 	}
 	if p.loading || p.height != height {
 		p.height = height
 		p.loading = false
-		v.bumpContent()
+		v.bodyHandle.Repaint()
+		v.publishPreview()
 	}
 	if p.afterLoad != nil {
 		p.scrollTo, p.afterLoad = p.afterLoad, nil
@@ -144,33 +146,36 @@ func (v *bubbleView) applyMDictLayout(view *mygo.WebView, navigation uint64, hei
 	if anchor >= 0 && anchor <= height {
 		p.scrollTo = &mdictScrollTarget{offset: float32(anchor * v.mdictZoom()), keepVisible: linkedEntry}
 	}
+	if p.scrollTo != nil {
+		v.mdictHost.Repaint()
+	}
 }
 
 // Use the committed box so a linked entry or fragment can scroll the same
 // native container even when the new page reflows the rest of the bubble.
-func (v *bubbleView) applyMDictScroll(c *ui.Context) bool {
+func (v *bubbleView) applyMDictScroll() bool {
 	p := &v.mdict
 	if p.view == nil {
 		return false
 	}
-	host, viewport := v.mdictHost.Bounds(c), v.scroll.Handle.Bounds(c)
+	host, viewport := v.mdictHost.Bounds(), v.viewport.Bounds()
 	if host.H <= 0 || viewport.H <= 0 {
 		return false
 	}
-	p.top = v.scroll.Y + host.Y - viewport.Y
+	top := v.scroll.Y() + host.Y - viewport.Y
 	target := p.scrollTo
 	if target == nil {
 		return false
 	}
 	p.scrollTo = nil
-	y := p.top + target.offset
-	if target.keepVisible && y >= v.scroll.Y && y < v.scroll.Y+viewport.H {
+	y := top + target.offset
+	if target.keepVisible && y >= v.scroll.Y() && y < v.scroll.Y()+viewport.H {
 		return false
 	}
-	y = min(max(0, y), v.scroll.MaxY)
-	if y == v.scroll.Y {
+	y = min(max(0, y), v.scroll.MaxY())
+	if y == v.scroll.Y() {
 		return false
 	}
-	v.scroll.Y = y
+	v.scroll.ScrollTo(0, y)
 	return true
 }

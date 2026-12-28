@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"runtime"
 	"slices"
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/platform"
@@ -62,19 +64,18 @@ func (w pinWindow) SetBounds(b mygo.Rectangle) {
 }
 
 type panel struct {
-	cursor            func() mygo.Point
-	popup             func()
-	owner             *Manager
-	win               panelWindow
-	img               image.Image
-	bitmap            *ui.Bitmap
-	ready, pass, drag bool
-	origin, down      mygo.Point
-	opacity           float64
-	initial           image.Point
-	scaleRemainder    float64
-	feedback          string
-	until             time.Time
+	cursor         func() mygo.Point
+	popup          func()
+	owner          *Manager
+	win            panelWindow
+	img            image.Image
+	bitmap         *ui.Bitmap
+	ready, pass    bool
+	origin, down   mygo.Point
+	opacity        float64
+	initial        image.Point
+	scaleRemainder float64
+	feedback       func(string)
 }
 
 func (m *Manager) Show(img image.Image, bitmap *ui.Bitmap, b mygo.Rectangle) {
@@ -156,31 +157,97 @@ func (m *Manager) Suspend() func() {
 	}
 }
 
-func (p *panel) view(c *ui.Context) {
-	c.Root().Background(ui.Transparent)
-	cursor := ui.CursorGrab
-	if p.drag {
-		cursor = ui.CursorGrabbing
+func (p *panel) view() {
+	c := ui.Current()
+	c.Root().Style(s.Background(s.Transparent))
+	drag := ui.NewSignal(false)
+	hint := ui.NewSignal("")
+	var cancel func()
+	p.feedback = func(text string) {
+		if cancel != nil {
+			cancel()
+		}
+		hint.Set(text)
+		cancel = c.After(850*time.Millisecond, func() { hint.Set("") })
 	}
-	ui.Box(c).Fill().Focusable().AutoFocus().Cursor(cursor).Label("贴图").HandleInput(p.input).
+	ui.OnCleanup(func() {
+		p.feedback = nil
+		if cancel != nil {
+			cancel()
+		}
+	})
+	surface := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Cursor(func() s.CursorShape {
+		if drag.Get() {
+			return s.CursorGrabbing
+		}
+		return s.CursorGrab
+	})).Focusable().AutoFocus().Label("贴图")
+	surface.OnPointer(func(ev ui.PointerEvent) {
+		if p.img == nil {
+			return
+		}
+		switch ev.Kind {
+		case ui.PointerPress:
+			if ev.Button != 0 {
+				return
+			}
+			if ev.Clicks == 2 {
+				p.adjustZoom(ev.X-shadowMargin, ev.Y-shadowMargin, 0)
+				return
+			}
+			b := p.win.Bounds()
+			p.origin = mygo.Point{X: b.X, Y: b.Y}
+			p.down = p.cursor()
+			drag.Set(true)
+		case ui.PointerMove:
+			if drag.Peek() {
+				q := p.cursor()
+				p.win.SetPosition(p.origin.X+q.X-p.down.X, p.origin.Y+q.Y-p.down.Y)
+			}
+		case ui.PointerRelease, ui.PointerCancel:
+			drag.Set(false)
+			if ev.Kind == ui.PointerRelease && ev.Button == 1 {
+				p.win.Update(p.popup)
+			}
+		}
+	}).OnScroll(func(ev ui.ScrollEvent) bool {
+		if p.img == nil {
+			return false
+		}
+		if ev.Mods&(ui.Ctrl|ui.Super) != 0 {
+			p.setOpacity(p.opacity - float64(ev.DY)*.003)
+		} else {
+			p.adjustZoom(ev.X-shadowMargin, ev.Y-shadowMargin, math.Exp(-float64(ev.DY)*.004))
+		}
+		return true
+	}).OnPinch(func(ev ui.Pinch) {
+		if p.img != nil && ev.Scale > 0 {
+			p.adjustZoom(ev.X-shadowMargin, ev.Y-shadowMargin, float64(ev.Scale))
+		}
+	}).OnKey(p.key).ObserveInput(func(ev ui.InputEvent) {
+		// macOS already delivers the menu command as Cmd+C to OnKey.
+		if runtime.GOOS != "darwin" && ev.Kind == ui.InputCommand && ev.Text == "copy" && p.img != nil {
+			p.owner.Export(p.img, false)
+		}
+	}).
 		Draw(func(painter *ui.Painter, r ui.Rect) {
 			r.X += shadowMargin
 			r.Y += shadowMargin
 			r.W -= 2 * shadowMargin
 			r.H -= 2 * shadowMargin
-			painter.Shadow(r, 0, 0, 2, 9, 0, ui.Hex("#10182832"))
-			painter.Shadow(r, 0, 0, 1, 3, 0, ui.Hex("#1018281f"))
+			painter.Shadow(r, 0, 0, 2, 9, 0, s.Hex("#10182832"))
+			painter.Shadow(r, 0, 0, 1, 3, 0, s.Hex("#1018281f"))
 			painter.ImageRegion(p.bitmap, ui.Rect{}, r, ui.ImageOptions{})
 		})
-	if remaining := p.until.Sub(c.Now()); remaining > 0 {
-		c.After(remaining)
-		w, h := c.Size()
-		if w >= 58+2*shadowMargin && h >= 26+2*shadowMargin {
-			ui.Column(c.Key("feedback")).Absolute().Left(0).Top(0).Size(w, h).Center().IgnoreInput(true).Children(func() {
-				ui.Text(c, p.feedback).SingleLine().FontSize(12).TextColor(ui.Hex("#ffffff")).Background(ui.Hex("#142134df")).Padding(4, 7).Radius(6)
-			})
-		}
-	}
+	size := c.Size()
+	ui.Show(func() bool {
+		box := size.Get()
+		return hint.Get() != "" && box.Width >= 58+2*shadowMargin && box.Height >= 26+2*shadowMargin
+	}, func() {
+		ui.Column().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).IgnoreInput(true).Children(func() {
+			ui.Text(hint).Style(s.SingleLine(true), s.FontSize(12), s.TextColor(s.Hex("#ffffff")), s.Background(s.Hex("#142134df")), s.Padding(4, 7), s.Radius(6))
+		})
+	})
 }
 
 // Anchor the zoom at the pointer and preserve the source aspect ratio even
@@ -202,12 +269,13 @@ func anchoredSize(b mygo.Rectangle, x, y float32, w, h int) mygo.Rectangle {
 	return b
 }
 
-func (p *panel) showValue(n float64, at time.Time) {
-	p.feedback = fmt.Sprintf("%.0f%%", n*100)
-	p.until = at.Add(850 * time.Millisecond)
+func (p *panel) showValue(n float64) {
+	if p.feedback != nil {
+		p.feedback(fmt.Sprintf("%.0f%%", n*100))
+	}
 }
 
-func (p *panel) adjustZoom(x, y float32, factor float64, at time.Time) {
+func (p *panel) adjustZoom(x, y float32, factor float64) {
 	b := p.win.Bounds()
 	if b.Width < 1 || b.Height < 1 {
 		return
@@ -232,92 +300,41 @@ func (p *panel) adjustZoom(x, y float32, factor float64, at time.Time) {
 	if b != next {
 		p.win.SetBounds(next)
 	}
-	p.showValue(float64(max(next.Width, next.Height))/float64(max(p.initial.X, p.initial.Y)), at)
+	p.showValue(float64(max(next.Width, next.Height)) / float64(max(p.initial.X, p.initial.Y)))
 }
 
-func (p *panel) zoomCentered(factor float64, at time.Time) {
+func (p *panel) zoomCentered(factor float64) {
 	b := p.win.Bounds()
-	p.adjustZoom(float32(b.Width)/2, float32(b.Height)/2, factor, at)
+	p.adjustZoom(float32(b.Width)/2, float32(b.Height)/2, factor)
 }
 
-func (p *panel) setOpacity(value float64, at time.Time) {
+func (p *panel) setOpacity(value float64) {
 	p.opacity = max(.15, min(1, value))
 	p.win.SetOpacity(p.opacity)
-	p.showValue(p.opacity, at)
+	p.showValue(p.opacity)
 }
 
-func (p *panel) input(ev ui.InputEvent) bool {
+func (p *panel) key(ev ui.KeyEvent) bool {
 	if p.img == nil {
 		return false
 	}
-	w := p.win
-	switch ev.Kind {
-	case ui.InputPointerDown:
-		if ev.Button == 1 {
-			return true
+	if ev.Key == ui.Key0 || ev.Key == ui.KeyMinus || ev.Key == ui.KeyEqual {
+		factor := 0.
+		if ev.Key == ui.KeyMinus {
+			factor = 1 / zoomStep
+		} else if ev.Key == ui.KeyEqual {
+			factor = zoomStep
 		}
-		if ev.Button != 0 {
-			return false
-		}
-		if ev.Clicks == 2 {
-			p.adjustZoom(ev.X-shadowMargin, ev.Y-shadowMargin, 0, ev.Time)
-			return true
-		}
-		b := w.Bounds()
-		p.drag = true
-		p.origin = mygo.Point{X: b.X, Y: b.Y}
-		p.down = p.cursor()
+		p.zoomCentered(factor)
 		return true
-	case ui.InputPointerMove:
-		if !p.drag {
-			return false
-		}
-		q := p.cursor()
-		w.SetPosition(p.origin.X+q.X-p.down.X, p.origin.Y+q.Y-p.down.Y)
+	}
+	if ev.Key == ui.KeyEscape {
+		p.win.Update(p.win.Close)
 		return true
-	case ui.InputPointerUp:
-		p.drag = false
-		if ev.Button == 1 && !ev.Canceled {
-			w.Update(p.popup)
-		}
+	}
+	if ev.Mods&(ui.Super|ui.Ctrl) != 0 && (ev.Key == ui.KeyC || ev.Key == ui.KeyS) {
+		p.owner.Export(p.img, ev.Key == ui.KeyS)
 		return true
-	case ui.InputScroll, ui.InputZoom:
-		if ev.Kind == ui.InputScroll && ev.Mods&(ui.Ctrl|ui.Super) != 0 {
-			p.setOpacity(p.opacity-float64(ev.DY)*.003, ev.Time)
-		} else {
-			factor := math.Exp(-float64(ev.DY) * .004)
-			if ev.Kind == ui.InputZoom {
-				factor = float64(ev.Scale)
-			}
-			if factor > 0 {
-				p.adjustZoom(ev.X-shadowMargin, ev.Y-shadowMargin, factor, ev.Time)
-			}
-		}
-		return true
-	case ui.InputCommand:
-		if ev.Text == "copy" {
-			p.owner.Export(p.img, false)
-			return true
-		}
-	case ui.InputKeyDown:
-		if ev.Key == ui.Key0 || ev.Key == ui.KeyMinus || ev.Key == ui.KeyEqual {
-			factor := 0.
-			if ev.Key == ui.KeyMinus {
-				factor = 1 / zoomStep
-			} else if ev.Key == ui.KeyEqual {
-				factor = zoomStep
-			}
-			p.zoomCentered(factor, ev.Time)
-			return true
-		}
-		if ev.Key == ui.KeyEscape {
-			w.Update(w.Close)
-			return true
-		}
-		if ev.Mods&(ui.Super|ui.Ctrl) != 0 && (ev.Key == ui.KeyC || ev.Key == ui.KeyS) {
-			p.owner.Export(p.img, ev.Key == ui.KeyS)
-			return true
-		}
 	}
 	return false
 }
@@ -334,18 +351,18 @@ func (p *panel) contextMenu() *mygo.Menu {
 
 	b := p.win.Bounds()
 	side := max(b.Width, b.Height)
-	larger := item("zoomIn", "放大", "Plus", func() { p.zoomCentered(zoomStep, time.Now()) })
+	larger := item("zoomIn", "放大", "Plus", func() { p.zoomCentered(zoomStep) })
 	larger.Disabled = side >= maxZoomSide
-	smaller := item("zoomOut", "缩小", "-", func() { p.zoomCentered(1/zoomStep, time.Now()) })
+	smaller := item("zoomOut", "缩小", "-", func() { p.zoomCentered(1 / zoomStep) })
 	smaller.Disabled = side <= minZoomSide
-	reset := item("resetZoom", "恢复初始大小", "0", func() { p.zoomCentered(0, time.Now()) })
+	reset := item("resetZoom", "恢复初始大小", "0", func() { p.zoomCentered(0) })
 	reset.Disabled = image.Pt(b.Width, b.Height) == p.initial
 
 	percent := int(math.RoundToEven(p.opacity * 100))
 	opacity := &mygo.MenuItem{ID: "opacity", Label: fmt.Sprintf("不透明度（%d%%）", percent)}
 	for _, n := range []int{100, 75, 50, 25, 15} {
 		option := item(fmt.Sprintf("opacity%d", n), fmt.Sprintf("%d%%", n), "", func() {
-			p.setOpacity(float64(n)/100, time.Now())
+			p.setOpacity(float64(n) / 100)
 		})
 		option.Type, option.Checked = mygo.MenuItemRadio, n == percent
 		opacity.Submenu = append(opacity.Submenu, option)

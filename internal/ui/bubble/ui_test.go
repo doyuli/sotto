@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/config"
@@ -70,8 +71,8 @@ func TestBubbleBodyFontZoomScalesComposerTranslationAndDictionary(t *testing.T) 
 	}
 	tt.CodeDown(ui.Cmd, ui.CodeNumpadAdd)
 	tt.CodeUp(ui.Cmd, ui.CodeNumpadAdd)
-	if cfg.Appearance.BodyFontSize != 21 || !tt.Focused("要翻译的原文") || v.composerText != st.Text {
-		t.Fatalf("size=%d, original text=%q, focused=%t", cfg.Appearance.BodyFontSize, v.composerText, tt.Focused("要翻译的原文"))
+	if cfg.Appearance.BodyFontSize != 21 || !tt.Focused("要翻译的原文") || v.composerText.Peek() != st.Text {
+		t.Fatalf("size=%d, original text=%q, focused=%t", cfg.Appearance.BodyFontSize, v.composerText.Peek(), tt.Focused("要翻译的原文"))
 	}
 	for _, label := range labels {
 		if bounds, ok := tt.Find(label); !ok || bounds.H <= heights[label] {
@@ -117,9 +118,9 @@ func TestBubbleComposerMatchesBodyFontSize(t *testing.T) {
 		cfg.Appearance.BodyFontSize = size
 		v.ApplySettings(cfg)
 		tt.Frame()
-		reference := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).Fill().Background(ui.Hex("#ffffff")).Children(func() {
-				ui.Text(c, prompt).FontSize(float32(size)).TextColor(ui.Hex("#202020")).LineHeight(1.5)
+		reference := ui.NewTester(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Hex("#ffffff"))).Children(func() {
+				ui.Text(prompt).Style(s.FontSize(float32(size)), s.TextColor(s.Hex("#202020")), s.LineHeight(1.5))
 			})
 		}, 480, 60)
 		reference.SetDark(false)
@@ -161,7 +162,7 @@ func TestComposerActionsStayVisible(t *testing.T) {
 	if !ok {
 		t.Fatal("missing result copy action")
 	}
-	tt.Move(result.X+result.W/2, result.Y+result.H/2)
+	tt.MoveTo(ui.Point{X: result.X + result.W/2, Y: result.Y + result.H/2})
 	tt.Advance(design.StateTransition)
 	if _, ok := tt.Find("复制原文"); !ok {
 		t.Fatal("source copy disappeared after leaving composer")
@@ -183,8 +184,8 @@ func TestComposerClearWhitespace(t *testing.T) {
 	if _, ok := tt.Find("翻译"); ok {
 		t.Fatal("whitespace offered translation")
 	}
-	if err := tt.Click("清空"); err != nil || !tt.Focused("要翻译的原文") || v.composerText != "" {
-		t.Fatalf("clear whitespace: %v, text=%q", err, v.composerText)
+	if err := tt.Click("清空"); err != nil || !tt.Focused("要翻译的原文") || v.composerText.Peek() != "" {
+		t.Fatalf("clear whitespace: %v, text=%q", err, v.composerText.Peek())
 	}
 	if _, ok := tt.Find("清空"); ok {
 		t.Fatal("clear still visible after clearing input")
@@ -204,7 +205,7 @@ func TestComposerActionsAfterLanguageChange(t *testing.T) {
 	if err := tt.ChooseMenuItem("英语"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Move(0, 0)
+	tt.MoveTo(ui.Point{X: 0, Y: 0})
 	tt.Advance(design.StateTransition)
 	if err := tt.Click("重新翻译"); err != nil || len(runs) != 2 || runs[1].TargetLang != "en" {
 		t.Fatalf("resubmit after language change: %v, runs=%v", err, runs)
@@ -306,8 +307,8 @@ func TestBubbleViewComposerSubmitAndClear(t *testing.T) {
 	if err := tt.Click("清空"); err != nil {
 		t.Fatalf("Click 清空: %v", err)
 	}
-	if len(canceled) != 1 || v.composerText != "" {
-		t.Fatalf("clear failed: canceled=%v text=%q", canceled, v.composerText)
+	if len(canceled) != 1 || v.composerText.Peek() != "" {
+		t.Fatalf("clear failed: canceled=%v text=%q", canceled, v.composerText.Peek())
 	}
 
 	tt.Key(0, ui.KeyEscape)
@@ -353,7 +354,7 @@ func TestBubbleViewInputErrorKeepsSourceAndAllowsResubmit(t *testing.T) {
 	message := translate.UserMessage(translate.ErrEmptySource)
 	v.applyMeta(RunMetaMsg{ReqID: "invalid-source", InputError: message})
 	tt.Frame()
-	if !tt.HasText(message) || v.composerText != "---" || len(v.showingServices()) != 0 ||
+	if !tt.HasText(message) || v.composerText.Peek() != "---" || len(v.showingServices()) != 0 ||
 		tt.HasText("没有可用的翻译服务") {
 		t.Fatalf("validation should show a single input error and keep the source: %v", tt.Texts())
 	}
@@ -572,7 +573,7 @@ func TestBubbleViewLanguageMenuAndSwap(t *testing.T) {
 	if !ok || swap.H <= 0 {
 		t.Fatal("swap button should be visible between source and target")
 	}
-	tt.ClickAt(swap.X+swap.W/2, swap.Y+swap.H/2)
+	tt.ClickAt(ui.Point{X: swap.X + swap.W/2, Y: swap.Y + swap.H/2})
 	if len(runs) != 0 {
 		t.Fatalf("swap ran while source was auto with no detection: %+v", runs)
 	}
@@ -999,8 +1000,8 @@ func TestBubbleViewComposerStaysPutWhileEditingAndSubmitting(t *testing.T) {
 		t.Errorf("edit moved the composer from %+v to %+v", before, edited)
 	}
 	tt.Type("Y")
-	if v.composerText != "hXYello" || !tt.Focused("要翻译的原文") {
-		t.Errorf("editing across banner: text=%q focused=%v, want hXYello and true", v.composerText, tt.Focused("要翻译的原文"))
+	if v.composerText.Peek() != "hXYello" || !tt.Focused("要翻译的原文") {
+		t.Errorf("editing across banner: text=%q focused=%v, want hXYello and true", v.composerText.Peek(), tt.Focused("要翻译的原文"))
 	}
 	tt.Key(0, ui.KeyEnter)
 	for range 3 {
@@ -1095,11 +1096,11 @@ func TestBubbleViewResubmitKeepsHeightUntilRunFinishes(t *testing.T) {
 				old.Dictionary = entry
 			}
 			v.applyResult(old)
-			tt := ui.NewTester(v.render, 480, height)
+			tt := ui.NewTester(v.render, 480, float32(height))
 			settle := func() {
 				for range 4 {
 					tt.Frame()
-					tt.SetSize(480, height)
+					tt.Resize(float32(480), float32(height))
 				}
 			}
 			settle()
@@ -1237,8 +1238,8 @@ func TestBubbleViewKeyboardEmptyCancelsAndRejectsLateResult(t *testing.T) {
 	}
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Key(0, ui.KeyBackspace)
-	if v.composerText != "" {
-		t.Fatalf("keyboard clear left composer=%q", v.composerText)
+	if v.composerText.Peek() != "" {
+		t.Fatalf("keyboard clear left composer=%q", v.composerText.Peek())
 	}
 	if len(canceled) != 1 || canceled[0].session != "sess-empty" || canceled[0].rev <= 0 {
 		t.Errorf("keyboard clear cancellations = %+v, want one current-session cancellation with a new revision", canceled)
@@ -1281,15 +1282,17 @@ func TestBubbleViewCollapseAnimatesWithConcurrentStream(t *testing.T) {
 	other := TranslationUpdateMsg{ReqID: "req-collapse", Service: "baidu", Text: "Still", Streaming: true}
 	v.applyResult(other)
 	delivered := false
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
 		// An unrelated same-line chunk used to cancel the click animation
 		// when it arrived before the collapsed layout was measured.
-		if v.collapsed["google"] && !delivered {
-			delivered = true
-			other.Text += " streaming"
-			v.applyResult(other)
-		}
-		v.render(c)
+		ui.Watch(v.ui.service["google"].layout.Get, func(l, _ cardLayout) {
+			if l.collapsed && !delivered {
+				delivered = true
+				other.Text += " streaming"
+				v.applyResult(other)
+			}
+		})
+		v.render()
 	}, 480, 760)
 	for range 5 {
 		tt.Frame()
@@ -1449,7 +1452,7 @@ func TestBubbleViewStreamKeepsReadingPosition(t *testing.T) {
 	if frame.Y+frame.Height != p.point.Y-bubbleGap {
 		t.Fatalf("first result did not open above the anchor: %+v", frame)
 	}
-	tt.SetSize(frame.Width, frame.Height)
+	tt.Resize(float32(frame.Width), float32(frame.Height))
 
 	result.Text += " is streaming."
 	v.applyResult(result)
@@ -1480,7 +1483,7 @@ func TestBubbleViewStreamKeepsReadingPosition(t *testing.T) {
 		}
 		frame.Height = bubbleLayoutHeight(heights[len(heights)-1], bubbleMaxHeight)
 		frame = fitBubbleFrame(frame, work, &p, true)
-		tt.SetSize(frame.Width, frame.Height)
+		tt.Resize(float32(frame.Width), float32(frame.Height))
 		lines, ok := tt.Find(result.Text)
 		if !ok || float32(frame.X)+lines.X != readX || float32(frame.Y)+lines.Y != readY {
 			t.Fatalf("the first line changed screen position: before=(%v, %v), frame=%+v, text=%+v", readX, readY, frame, lines)
@@ -1489,8 +1492,8 @@ func TestBubbleViewStreamKeepsReadingPosition(t *testing.T) {
 	if frame.Y+frame.Height != work.Y+work.Height-bubbleMargin {
 		t.Fatalf("long result did not use the remaining work area: %+v", frame)
 	}
-	tt.Scroll(470, float32(frame.Height-10), 0, 120)
-	if v.scroll.Y <= 0 {
+	tt.Scroll(ui.Point{X: 470, Y: float32(frame.Height - 10)}, 0, 120)
+	if v.scroll.Y() <= 0 {
 		t.Fatal("translation overflow could not scroll")
 	}
 
@@ -1617,5 +1620,74 @@ func TestBubblePluginPermission(t *testing.T) {
 	tt.Key(0, ui.KeyEnter)
 	if req.Service != "" || req.RetryOrigin != "" || req.Text != "another" {
 		t.Fatalf("new submission inherited the refusal: %+v", req)
+	}
+}
+
+// A stream chunk must not remount the composer or discard an editing selection.
+func TestBubbleStreamPreservesComposerSelection(t *testing.T) {
+	cfg := testBubbleConfig()
+	v := newBubbleView(1, cfg, bubbleViewActions{})
+	v.applyState(BubbleState{ID: 1, Generation: 1, SessionID: "edit", ReqID: "r", Text: "original", Settings: cfg}, true)
+	msg := TranslationUpdateMsg{ReqID: "r", Service: "google", Text: "first", Streaming: true}
+	v.applyResult(msg)
+	tt := ui.NewTester(v.render, 480, 600)
+	defer tt.Close()
+	tt.Key(ui.Cmd, ui.KeyA)
+	msg.Text = "first and second"
+	v.applyResult(msg)
+	tt.Frame()
+	if !tt.HasText(msg.Text) || !tt.Focused("要翻译的原文") {
+		t.Fatal("chunk failed to render with editor focused")
+	}
+	tt.Type("draft")
+	if got := v.composerText.Peek(); got != "draft" {
+		t.Fatalf("selection lost across streaming update: %q", got)
+	}
+	msg.Streaming = false
+	v.applyResult(msg)
+	tt.Frame()
+	if err := tt.Click("复制 Google"); err != nil {
+		t.Fatal(err)
+	}
+	if got := tt.Clipboard(); got != msg.Text {
+		t.Fatalf("copied stale stream: %q", got)
+	}
+}
+
+func TestBubbleStreamPreservesResultSelection(t *testing.T) {
+	// Publishing the final card used to replace the selectable text just
+	// as its copy and speech controls became available.
+	cfg := testBubbleConfig()
+	v := newBubbleView(1, cfg, bubbleViewActions{})
+	v.applyState(BubbleState{SessionID: "stream", ReqID: "r", Trigger: "selection", Text: "原文", Settings: cfg}, false)
+	msg := TranslationUpdateMsg{ReqID: "r", Service: "google", Text: "first", Streaming: true}
+	v.applyResult(msg)
+	tt := ui.NewTester(v.render, 480, 600)
+	defer tt.Close()
+	if err := tt.Click("first"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	check := func(stage string) {
+		t.Helper()
+		tt.Frame()
+		tt.SetClipboard("")
+		tt.Key(ui.Cmd, ui.KeyC)
+		if got := tt.Clipboard(); got != "first" {
+			t.Fatalf("selection after %s = %q", stage, got)
+		}
+	}
+	check("select all")
+	msg.Text += " second"
+	v.applyResult(msg)
+	check("append")
+	msg.Streaming = false
+	msg.Text += " third"
+	v.applyResult(msg)
+	check("completion")
+	tt.SetDark(true)
+	check("theme change")
+	if err := tt.Click("复制 Google"); err != nil || tt.Clipboard() != msg.Text {
+		t.Fatalf("full result = %q, err = %v", tt.Clipboard(), err)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/config"
@@ -37,6 +38,7 @@ func (d serviceDraft) canUseMagpie(svc string) bool {
 }
 
 func (v *View) fillMagpieService(svc string, gateway magpie.Gateway) {
+	defer v.publish()
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	d := v.serviceDrafts[svc]
@@ -132,60 +134,51 @@ func (v *View) magpieLink(field *serviceEditorField, status magpieStatus, active
 	}
 }
 
-func renderModelInput(c *ui.Context, p settingsPalette, field serviceEditorField, locked bool, change func(string)) {
-	box := ui.ComboboxBase(c, &field.value)
-	input := box.Input.Label("编辑"+field.label).AutoComplete(ui.AutoCompleteList).
-		Placeholder("搜索或输入模型 ID").PlaceholderColor(p.placeholder).
-		Height(settingsFieldHeight).FillWidth().Padding(6, 32, 6, 9).Radius(6).FontSize(13).
-		Background(p.inputBg).Border(1, p.inputBorder).Disabled(locked)
-	if input.Focused() {
-		input.Border(1, p.accent)
-	}
-	first := ui.Local(input, "first", func() bool { return true })
-	if *first && len(field.models) > 1 && field.value == "" && !locked {
-		input.Focus()
+func renderModelInput(p settingsPalette, field serviceEditorField, locked bool, change func(string)) {
+	value := ui.NewSignal(field.value)
+	box := ui.ComboboxBase(value)
+	input := box.Input.AutoComplete(ui.AutoCompleteList).Placeholder("搜索或输入模型 ID")
+	input.Label("编辑"+field.label).Style(style.PlaceholderColor(p.placeholder), style.Height(settingsFieldHeight), style.Width(style.Fill), style.Padding(6, 32, 6, 9), style.Radius(6), style.FontSize(13), style.Background(p.inputBg), style.BorderWidth(1), style.BorderColor(p.inputBorder), style.Focused(style.BorderColor(p.accent))).Disabled(locked)
+	input.OnChange(func() { change(value.Peek()) })
+	if len(field.models) > 1 && field.value == "" && !locked {
+		input.AutoFocus()
 		box.SetOpen(true)
 	}
-	*first = false
-	arrow := ui.ButtonBase(c.Key("arrow")).Label("展开模型列表").Disabled(locked).
-		Absolute().Right(1).Top(1).Size(28, settingsFieldHeight-2).Center().KeepFocus().Cursor(ui.CursorPointer)
+	arrow := ui.ButtonBase().Key("arrow").Label("展开模型列表").Disabled(locked).
+		Style(style.Position(style.Absolute), style.Right(1), style.Top(1), style.Width(28), style.Height(settingsFieldHeight-2), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).KeepFocus()
 	arrow.Children(func() {
-		ui.Icon(c, shared.ChevronDown).Size(12, 12).TextColor(p.muted)
+		ui.Icon(shared.ChevronDown).Style(style.Width(12), style.Height(12), style.TextColor(p.muted))
 	})
-	if arrow.Clicked() {
+	arrow.OnClick(func() {
 		input.Focus()
 		box.SetOpen(!box.Open())
-	}
+	})
+	size := input.Size()
 	box.Popup(func(panel ui.Element) {
-		shared.StylePopup(panel.Width(input.Bounds().W), p.panel, p.border)
-		query := ""
-		if box.Filtering() {
-			query = strings.ToLower(strings.TrimSpace(field.value))
-		}
-		matched := false
-		ui.Scroll(c).MaxHeight(180).FillWidth().Children(func() {
-			for _, model := range field.models {
-				if query != "" && !strings.Contains(strings.ToLower(model), query) {
-					continue
+		shared.StylePopup(panel.Style(style.Width(func() float32 { return size.Get().Width })), p.panel, p.border)
+		ui.Dynamic(func() {
+			query := ""
+			if box.Filtering() {
+				query = strings.ToLower(strings.TrimSpace(value.Get()))
+			}
+			matched := false
+			ui.ScrollView().Style(style.MaxHeight(180), style.Width(style.Fill)).Children(func() {
+				for _, model := range field.models {
+					if query != "" && !strings.Contains(strings.ToLower(model), query) {
+						continue
+					}
+					matched = true
+
+					item := box.Item(model).Label(model).Style(style.Height(settingsFieldHeight), style.Width(style.Fill), style.Padding(0, 8), style.Radius(6), style.Cursor(style.CursorPointer), style.Checked(style.Background(p.hover))).OnClick(func() { change(model) })
+					item.Children(func() {
+						modelText := ui.Text(model).Style(style.FontSize(13), style.TextColor(p.fg), style.SingleLine(true), style.Ellipsis("…"))
+						modelText.TooltipTruncated()
+					})
 				}
-				matched = true
-				item := box.Item(model).Height(settingsFieldHeight).FillWidth().Padding(0, 8).Radius(6).Cursor(ui.CursorPointer)
-				if item.Highlighted() {
-					item.Background(p.hover)
-				}
-				item.Children(func() {
-					modelText := ui.Text(c, model).FontSize(13).TextColor(p.fg).SingleLine().Ellipsis("…")
-					tooltipIfTruncated(modelText, model)
-				})
+			})
+			if !matched {
+				ui.Text("没有匹配的模型，可直接使用输入的 ID").Style(style.Padding(6, 8), style.FontSize(12), style.TextColor(p.muted))
 			}
 		})
-		if !matched {
-			ui.Text(c, "没有匹配的模型，可直接使用输入的 ID").Padding(6, 8).FontSize(12).TextColor(p.muted)
-		}
 	})
-	if selected, ok := box.Chosen(); ok && !locked {
-		change(selected)
-	} else if input.Changed() && !locked {
-		change(field.value)
-	}
 }

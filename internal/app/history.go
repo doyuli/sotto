@@ -265,13 +265,9 @@ func (a *application) showHistory() {
 		}
 		fitWindowToWorkArea(w, work, historyMinWidth, historyMinHeight)
 		view.Open()
-		w.Invalidate()
 		w.Show()
 	}
-	a.refreshHistory = func() {
-		view.Refresh()
-		w.Invalidate()
-	}
+	a.refreshHistory = view.Refresh
 	a.dismissHistory = view.Dismiss
 	dismissOnLeave := func(outsideNonactivatingPanel bool, press selection.PrimaryPress) {
 		// Blur can arrive during a native focus transition. Check the current

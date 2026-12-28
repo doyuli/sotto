@@ -30,13 +30,13 @@ func TestMain(m *testing.M) {
 		onBounds := p.view.boundsChanged
 		p.view.boundsChanged = func() {
 			onBounds()
-			if !p.view.measuring {
+			if !p.view.measuring.Peek() {
 				p.window.Update(func() {
 					bounds := p.view.bounds
 					switch {
 					case !p.window.IsVisible() || p.window.IsFocused():
 						resultErr = errors.New("expected a visible, unfocused translation")
-					case !p.view.alignBottom || bounds.Width <= 0 || bounds.Y <= 0 || p.input != bounds:
+					case !p.view.placement.Peek().bottom || bounds.Width <= 0 || bounds.Y <= 0 || p.input != bounds:
 						resultErr = fmt.Errorf("expected bottom-aligned input at the drawn card: bounds=%+v input=%+v", bounds, p.input)
 					default:
 						resultErr = nil

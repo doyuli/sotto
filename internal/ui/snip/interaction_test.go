@@ -5,15 +5,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestEditExistingMark(t *testing.T) {
 	s, tt, _ := editScreen(t)
 	e := s.round.editor
-	tt.Press(100, 90)
-	tt.Move(650, 380)
-	tt.Release(650, 380)
+	tt.Press(ui.Point{X: 100, Y: 90}, 0)
+	tt.MoveTo(ui.Point{X: 650, Y: 380})
+	tt.Release(ui.Point{X: 650, Y: 380})
 	click := func(label string) {
 		t.Helper()
 		if err := tt.Click(label); err != nil {
@@ -22,18 +23,18 @@ func TestEditExistingMark(t *testing.T) {
 	}
 	click("箭头")
 	tt.HoldModifiers(ui.Shift)
-	tt.Press(140, 130)
-	tt.Move(245, 144)
-	tt.Release(245, 144)
+	tt.Press(ui.Point{X: 140, Y: 130}, ui.Shift)
+	tt.MoveTo(ui.Point{X: 245, Y: 144})
+	tt.Release(ui.Point{X: 245, Y: 144})
 	tt.HoldModifiers(0)
 	if len(e.marks) != 1 || e.marks[0].points[1].Y != 195 {
 		t.Fatal(e.marks)
 	}
 	first := e.marks[0]
-	tt.ClickAt(190, 130)
+	tt.ClickAt(ui.Point{X: 190, Y: 130})
 	click("蓝色")
 	click("粗")
-	if e.marks[0].ink != ui.Hex(inks[3]) || e.marks[0].width != e.scale(7) {
+	if e.marks[0].ink != style.Hex(inks[3]) || e.marks[0].width != e.scale(7) {
 		t.Fatal(e.marks)
 	}
 	tt.Command("undo")
@@ -43,9 +44,9 @@ func TestEditExistingMark(t *testing.T) {
 	}
 	click("椭圆")
 	tt.HoldModifiers(ui.Shift)
-	tt.Press(200, 200)
-	tt.Move(380, 320)
-	tt.Release(380, 320)
+	tt.Press(ui.Point{X: 200, Y: 200}, ui.Shift)
+	tt.MoveTo(ui.Point{X: 380, Y: 320})
+	tt.Release(ui.Point{X: 380, Y: 320})
 	tt.HoldModifiers(0)
 	if len(e.marks) != 2 {
 		t.Fatal(e.marks)
@@ -59,20 +60,21 @@ func TestEditExistingMark(t *testing.T) {
 func TestReopenText(t *testing.T) {
 	// Double clicking a label used to submit the whole capture.
 	s, tt, out := editScreen(t)
-	tt.Press(100, 90)
-	tt.Move(650, 380)
-	tt.Release(650, 380)
+	tt.Press(ui.Point{X: 100, Y: 90}, 0)
+	tt.MoveTo(ui.Point{X: 650, Y: 380})
+	tt.Release(ui.Point{X: 650, Y: 380})
 	if err := tt.Click("文字"); err != nil {
 		t.Fatal(err)
 	}
-	tt.ClickAt(140, 130)
+	tt.ClickAt(ui.Point{X: 140, Y: 130})
 	tt.Type("原文")
 	tt.Key(0, ui.KeyEnter)
 	e := s.round.editor
 	for _, accept := range []bool{false, true} {
 		tt.Advance(time.Second)
-		tt.ClickAt(150, 137)
-		tt.ClickAt(150, 137)
+		tt.ClickAt(ui.Point{X: 150, Y: 137})
+		tt.PressButton(ui.Point{X: 150, Y: 137}, 0, 2)
+		tt.Release(ui.Point{X: 150, Y: 137})
 		if e.draft == nil || len(*out) > 0 {
 			t.Fatal("did not edit in place", e.draft, *out)
 		}
@@ -97,22 +99,22 @@ func TestReopenText(t *testing.T) {
 }
 func TestSelectionFeedback(t *testing.T) {
 	s, tt, _ := editScreen(t)
-	tt.Press(100, 90)
-	tt.Move(650, 380)
-	tt.Release(650, 380)
+	tt.Press(ui.Point{X: 100, Y: 90}, 0)
+	tt.MoveTo(ui.Point{X: 650, Y: 380})
+	tt.Release(ui.Point{X: 650, Y: 380})
 	for _, p := range []struct {
 		x, y float32
-		want ui.Cursor
-	}{{100, 90, ui.CursorResizeNWSE}, {100, 200, ui.CursorResizeEW}, {370, 380, ui.CursorResizeNS}, {300, 300, ui.CursorDefault}, {55, 55, ui.CursorCrosshair}} {
-		tt.Move(p.x, p.y)
+		want style.CursorShape
+	}{{100, 90, style.CursorResizeNWSE}, {100, 200, style.CursorResizeEW}, {370, 380, style.CursorResizeNS}, {300, 300, style.CursorDefault}, {55, 55, style.CursorCrosshair}} {
+		tt.MoveTo(ui.Point{X: p.x, Y: p.y})
 		if tt.Cursor() != p.want {
 			t.Fatalf("cursor at %v: %v", p, tt.Cursor())
 		}
 	}
-	tt.Press(300, 300)
-	tt.Move(340, 310)
+	tt.Press(ui.Point{X: 300, Y: 300}, 0)
+	tt.MoveTo(ui.Point{X: 340, Y: 310})
 	tt.Key(0, ui.KeyEscape)
-	tt.Release(340, 310)
+	tt.Release(ui.Point{X: 340, Y: 310})
 	if s.round.editor.box != image.Rect(150, 135, 975, 570) {
 		t.Fatal(s.round.editor.box)
 	}
@@ -120,11 +122,11 @@ func TestSelectionFeedback(t *testing.T) {
 	if s.round.editor.box != s.round.frame.image.Bounds() {
 		t.Fatal(s.round.editor.box)
 	}
-	tt.KeyDown(ui.KeySpace)
+	tt.KeyPress(0, ui.KeySpace)
 	if _, ok := tt.Find("复制"); ok {
 		t.Fatal("tools obscure preview")
 	}
-	tt.KeyUp(ui.KeySpace)
+	tt.KeyRelease(0, ui.KeySpace)
 	if _, ok := tt.Find("复制"); !ok {
 		t.Fatal("tools missing")
 	}
@@ -133,22 +135,22 @@ func TestSelectionFeedback(t *testing.T) {
 func TestClippedMarkStaysPut(t *testing.T) {
 	// Clicking a mark after recropping used to move it to fit the new crop.
 	s, tt, _ := editScreen(t)
-	tt.Press(100, 90)
-	tt.Move(650, 380)
-	tt.Release(650, 380)
+	tt.Press(ui.Point{X: 100, Y: 90}, 0)
+	tt.MoveTo(ui.Point{X: 650, Y: 380})
+	tt.Release(ui.Point{X: 650, Y: 380})
 	if err := tt.Click("直线"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Press(140, 130)
-	tt.Move(350, 130)
-	tt.Release(350, 130)
+	tt.Press(ui.Point{X: 140, Y: 130}, 0)
+	tt.MoveTo(ui.Point{X: 350, Y: 130})
+	tt.Release(ui.Point{X: 350, Y: 130})
 	if err := tt.Click("选择"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Press(100, 170)
-	tt.Move(220, 170)
-	tt.Release(220, 170)
-	tt.ClickAt(270, 130)
+	tt.Press(ui.Point{X: 100, Y: 170}, 0)
+	tt.MoveTo(ui.Point{X: 220, Y: 170})
+	tt.Release(ui.Point{X: 220, Y: 170})
+	tt.ClickAt(ui.Point{X: 270, Y: 130})
 	e := s.round.editor
 	if e.selected != 0 || e.marks[0].points[0] != image.Pt(210, 195) {
 		t.Fatal(e.selected, e.marks)
@@ -160,9 +162,9 @@ func TestClippedMarkStaysPut(t *testing.T) {
 func TestToolbarFitsBelowSelection(t *testing.T) {
 	_, tt, _ := editScreen(t)
 	tt.SetScale(1.75)
-	tt.Press(80, 90)
-	tt.Move(770, 500)
-	tt.Release(770, 500)
+	tt.Press(ui.Point{X: 80, Y: 90}, 0)
+	tt.MoveTo(ui.Point{X: 770, Y: 500})
+	tt.Release(ui.Point{X: 770, Y: 500})
 	if err := tt.Click("画笔"); err != nil {
 		t.Fatal(err)
 	}
@@ -180,9 +182,9 @@ func TestToolbarFitsBelowSelection(t *testing.T) {
 func TestToolbarAtDisplayEdge(t *testing.T) {
 	// An object near the bottom of the screen must still be editable.
 	_, tt, _ := editScreen(t)
-	tt.Press(80, 270)
-	tt.Move(730, 595)
-	tt.Release(730, 595)
+	tt.Press(ui.Point{X: 80, Y: 270}, 0)
+	tt.MoveTo(ui.Point{X: 730, Y: 595})
+	tt.Release(ui.Point{X: 730, Y: 595})
 	if err := tt.Click("画笔"); err != nil {
 		t.Fatal(err)
 	}
@@ -193,9 +195,9 @@ func TestToolbarAtDisplayEdge(t *testing.T) {
 	if err := tt.Click("粗"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Press(150, 410)
-	tt.Move(350, 380)
-	tt.Release(350, 380)
+	tt.Press(ui.Point{X: 150, Y: 410}, 0)
+	tt.MoveTo(ui.Point{X: 350, Y: 380})
+	tt.Release(ui.Point{X: 350, Y: 380})
 	if err := tt.Click("撤销"); err != nil {
 		t.Fatal(err)
 	}
@@ -204,12 +206,12 @@ func TestToolbarAtDisplayEdge(t *testing.T) {
 // Drawing and dragging used to dismiss and rebuild the toolbar on every stroke.
 func TestToolbarStaysVisibleDuringGestures(t *testing.T) {
 	s, tt, out := editScreen(t)
-	tt.Press(100, 90)
-	tt.Move(650, 380)
+	tt.Press(ui.Point{X: 100, Y: 90}, 0)
+	tt.MoveTo(ui.Point{X: 650, Y: 380})
 	if _, ok := tt.Find("复制"); ok {
 		t.Fatal("tools appeared before the first crop was complete")
 	}
-	tt.Release(650, 380)
+	tt.Release(ui.Point{X: 650, Y: 380})
 	if err := tt.Click("画笔"); err != nil {
 		t.Fatal(err)
 	}
@@ -223,33 +225,33 @@ func TestToolbarStaysVisibleDuringGestures(t *testing.T) {
 			t.Fatal("toolbar disappeared or moved during drag", b)
 		}
 	}
-	tt.Press(200, 200)
+	tt.Press(ui.Point{X: 200, Y: 200}, 0)
 	check()
 	x, y := copyButton.X+copyButton.W/2, copyButton.Y+copyButton.H/2
-	tt.Move(x, y)
+	tt.MoveTo(ui.Point{X: x, Y: y})
 	check()
 	if _, ok := tt.Find("粗"); !ok {
 		t.Fatal("brush palette disappeared")
 	}
-	tt.Release(x, y)
+	tt.Release(ui.Point{X: x, Y: y})
 	if len(*out) != 0 || len(s.round.editor.marks) != 1 {
 		t.Fatal("release over the toolbar triggered a command or lost the stroke")
 	}
 	if err := tt.Click("选择"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Press(200, 200)
-	tt.Move(190, 200)
+	tt.Press(ui.Point{X: 200, Y: 200}, 0)
+	tt.MoveTo(ui.Point{X: 190, Y: 200})
 	check()
-	tt.Release(190, 200)
-	tt.Press(100, 90)
-	tt.Move(60, 50)
+	tt.Release(ui.Point{X: 190, Y: 200})
+	tt.Press(ui.Point{X: 100, Y: 90}, 0)
+	tt.MoveTo(ui.Point{X: 60, Y: 50})
 	check()
-	tt.Release(60, 50)
-	tt.Press(150, 300)
-	tt.Move(180, 400)
+	tt.Release(ui.Point{X: 60, Y: 50})
+	tt.Press(ui.Point{X: 150, Y: 300}, 0)
+	tt.MoveTo(ui.Point{X: 180, Y: 400})
 	check()
-	tt.Release(180, 400)
+	tt.Release(ui.Point{X: 180, Y: 400})
 	if b, ok := tt.Find("复制"); !ok || b == copyButton {
 		t.Fatal("toolbar did not follow the finished crop")
 	}
@@ -267,17 +269,17 @@ func TestToolbarWhileEditingText(t *testing.T) {
 		}
 	}
 	click("文字")
-	tt.ClickAt(140, 160)
+	tt.ClickAt(ui.Point{X: 140, Y: 160})
 	tt.Type("第一")
 	click("蓝色")
 	tt.Type("行")
 	click("画笔")
 	e := s.round.editor
-	if len(e.marks) != 1 || e.marks[0].text != "第一行" || e.marks[0].ink != ui.Hex(inks[3]) || e.draft != nil || e.tool != pen {
+	if len(e.marks) != 1 || e.marks[0].text != "第一行" || e.marks[0].ink != style.Hex(inks[3]) || e.draft != nil || e.tool != pen {
 		t.Fatal("lost draft or focus on tool change", e.marks)
 	}
 	click("文字")
-	tt.ClickAt(620, 530)
+	tt.ClickAt(ui.Point{X: 620, Y: 530})
 	tt.Type("第二行")
 	field, found := tt.Find("标注文字")
 	copyButton, visible := tt.Find("复制")
@@ -297,7 +299,7 @@ func TestToolbarUndoPendingText(t *testing.T) {
 	if err := tt.Click("文字"); err != nil {
 		t.Fatal(err)
 	}
-	tt.ClickAt(120, 100)
+	tt.ClickAt(ui.Point{X: 120, Y: 100})
 	tt.Type("待确认")
 	if err := tt.Click("撤销"); err != nil {
 		t.Fatal(err)
@@ -320,37 +322,38 @@ func TestSelectAcrossAnnotations(t *testing.T) {
 	for _, name := range []string{"矩形", "椭圆"} {
 		t.Run(name, func(t *testing.T) {
 			s, tt, out := editScreen(t)
-			tt.Press(100, 90)
-			tt.Release(650, 380)
+			tt.Press(ui.Point{X: 100, Y: 90}, 0)
+			tt.Release(ui.Point{X: 650, Y: 380})
 			e := s.round.editor
 			crop := e.box
 			if err := tt.Click("文字"); err != nil {
 				t.Fatal(err)
 			}
-			tt.ClickAt(240, 190)
+			tt.ClickAt(ui.Point{X: 240, Y: 190})
 			tt.Type("原文")
 			tt.Key(0, ui.KeyEnter)
-			tt.Move(520, 300)
-			if tt.Cursor() != ui.CursorDefault || e.selected != 0 {
+			tt.MoveTo(ui.Point{X: 520, Y: 300})
+			if tt.Cursor() != style.CursorDefault || e.selected != 0 {
 				t.Fatal("text did not finish in selection mode")
 			}
 			if err := tt.Click(name); err != nil {
 				t.Fatal(err)
 			}
-			tt.Press(160, 120)
-			tt.Release(360, 280)
+			tt.Press(ui.Point{X: 160, Y: 120}, 0)
+			tt.Release(ui.Point{X: 360, Y: 280})
 			frame := e.marks[1].bounds()
-			tt.ClickAt(248, 198)
-			tt.ClickAt(248, 198)
+			tt.ClickAt(ui.Point{X: 248, Y: 198})
+			tt.PressButton(ui.Point{X: 248, Y: 198}, 0, 2)
+			tt.Release(ui.Point{X: 248, Y: 198})
 			if e.draft == nil || e.selected != 0 {
 				t.Fatal("could not edit the enclosed text directly")
 			}
 			tt.Command("selectAll")
 			tt.Type("新文字")
 			// One gesture should finish typing and move the surrounding shape.
-			tt.Press(260, 120)
-			tt.Move(320, 140)
-			tt.Release(320, 140)
+			tt.Press(ui.Point{X: 260, Y: 120}, 0)
+			tt.MoveTo(ui.Point{X: 320, Y: 140})
+			tt.Release(ui.Point{X: 320, Y: 140})
 			moved := frame.Add(image.Pt(90, 30))
 			if len(*out) != 0 || e.box != crop || len(e.marks) != 2 || e.marks[0].text != "新文字" ||
 				e.marks[1].bounds() != moved || e.selected != 1 {
@@ -361,8 +364,8 @@ func TestSelectAcrossAnnotations(t *testing.T) {
 				t.Fatal("moving the shape and editing text were not separate edits")
 			}
 			text := e.marks[0].bounds()
-			tt.Press(248, 198)
-			tt.Release(490, 200)
+			tt.Press(ui.Point{X: 248, Y: 198}, 0)
+			tt.Release(ui.Point{X: 490, Y: 200})
 			if e.marks[0].bounds() != text.Add(image.Pt(363, 3)) || e.marks[1].bounds() != frame {
 				t.Fatal("dragging enclosed text moved the surrounding shape", e.marks)
 			}
@@ -374,43 +377,43 @@ func TestSelectAcrossAnnotations(t *testing.T) {
 // Select. Changing the highlight must not arm a drawing tool on the canvas.
 func TestToolbarFollowsSelectedMark(t *testing.T) {
 	s, tt, _ := editScreen(t)
-	tt.Press(100, 90)
-	tt.Release(650, 380)
+	tt.Press(ui.Point{X: 100, Y: 90}, 0)
+	tt.Release(ui.Point{X: 650, Y: 380})
 	if err := tt.Click("矩形"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Press(140, 120)
-	tt.Release(280, 200)
+	tt.Press(ui.Point{X: 140, Y: 120}, 0)
+	tt.Release(ui.Point{X: 280, Y: 200})
 	if err := tt.Click("文字"); err != nil {
 		t.Fatal(err)
 	}
-	tt.ClickAt(350, 170)
+	tt.ClickAt(ui.Point{X: 350, Y: 170})
 	tt.Type("标注")
 	tt.Key(0, ui.KeyEnter)
 	check := func(want string) {
 		t.Helper()
 		for _, label := range []string{"选择", "矩形", "文字"} {
-			button, ok := tt.Access(label)
+			button, ok := tt.AccessNamed(label)
 			if !ok || button.Checked != (label == want) {
 				t.Fatalf("expected %s active, got %s checked=%v, found=%v", want, label, button.Checked, ok)
 			}
 		}
 	}
 	check("文字")
-	tt.ClickAt(180, 120)
+	tt.ClickAt(ui.Point{X: 180, Y: 120})
 	check("矩形")
 	if err := tt.Click("蓝色"); err != nil {
 		t.Fatal(err)
 	}
-	tt.ClickAt(356, 176)
+	tt.ClickAt(ui.Point{X: 356, Y: 176})
 	check("文字")
 	if err := tt.Click("20"); err != nil {
 		t.Fatal(err)
 	}
-	tt.ClickAt(540, 310)
+	tt.ClickAt(ui.Point{X: 540, Y: 310})
 	check("选择")
 	e := s.round.editor
-	if len(e.marks) != 2 || e.marks[0].ink != ui.Hex(inks[3]) || e.marks[1].width != e.scale(20) || e.draft != nil {
+	if len(e.marks) != 2 || e.marks[0].ink != style.Hex(inks[3]) || e.marks[1].width != e.scale(20) || e.draft != nil {
 		t.Fatal("selection switched drawing mode or restyled the wrong mark", e.marks)
 	}
 }

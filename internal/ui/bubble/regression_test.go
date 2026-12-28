@@ -59,18 +59,18 @@ func TestBubbleFullRunResetsScrollButRetryPreservesIt(t *testing.T) {
 			v.applyResult(TranslationUpdateMsg{ReqID: "old", Service: "google", Text: strings.Repeat("result\n", 40)})
 			v.applyResult(TranslationUpdateMsg{ReqID: "old", Service: "baidu", Err: "网络连接失败"})
 			tt := ui.NewTester(v.render, 480, 240)
-			tt.Scroll(470, 210, 0, 120)
-			before := v.scroll.Y
+			tt.Scroll(ui.Point{X: 470, Y: 210}, 0, 120)
+			before := v.scroll.Y()
 			if before <= 0 {
 				t.Fatal("fixture did not scroll")
 			}
 			v.StartRun("hello", service)
 			tt.Frame()
-			if service == "" && v.scroll.Y != 0 {
-				t.Errorf("full run retained scroll=%v", v.scroll.Y)
+			if service == "" && v.scroll.Y() != 0 {
+				t.Errorf("full run retained scroll=%v", v.scroll.Y())
 			}
-			if service != "" && v.scroll.Y != before {
-				t.Errorf("retry moved scroll from %v to %v", before, v.scroll.Y)
+			if service != "" && v.scroll.Y() != before {
+				t.Errorf("retry moved scroll from %v to %v", before, v.scroll.Y())
 			}
 		})
 	}
@@ -83,11 +83,11 @@ func TestBubbleComposerRespectsWorkAreaBudget(t *testing.T) {
 			v := newBubbleView(1, cfg, bubbleViewActions{})
 			v.applyState(BubbleState{ID: 1, Generation: 1, SessionID: "short", ShowID: 1,
 				MaxHeight: float64(limit), Text: strings.Repeat("line\n", 20), Settings: cfg}, false)
-			tt := ui.NewTester(v.render, 480, limit)
+			tt := ui.NewTester(v.render, 480, float32(limit))
 			r := bubbleScrollInputRect(t, tt)
 			budget := float32(min(112, float64(limit)*0.18))
-			if r.H > budget+0.1 || r.H <= 0 || v.composerScroll.MaxY <= 0 {
-				t.Fatalf("composer=%+v budget=%v scroll=%+v", r, budget, v.composerScroll)
+			if r.H > budget+0.1 || r.H <= 0 || v.composerMaxY() <= 0 {
+				t.Fatalf("composer=%+v budget=%v scroll=%+v", r, budget, v.composerMaxY())
 			}
 			v.setMaxHeight(300)
 			tt.Frame()

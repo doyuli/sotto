@@ -232,7 +232,7 @@ func TestSettingsMagpieSelectsAndEnablesModel(t *testing.T) {
 			}
 			return ServiceSaveResult{}, nil
 		},
-		Invalidate: func() {
+		StateChanged: func() {
 			select {
 			case invalidated <- struct{}{}:
 			default:

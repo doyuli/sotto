@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/egoist/mygo"
+	style "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -24,13 +25,13 @@ const (
 	reshaping
 )
 
-type style struct{ color, size int }
+type markStyle struct{ color, size int }
 
 var inks = []string{"#ff4b50", "#ffbc33", "#29c77e", "#388bfd", "#ffffff", "#121822"}
 var widths = []int{2, 4, 7}
 
 type editor struct {
-	style
+	markStyle
 	view                         projection
 	limits, box, hover, original image.Rectangle
 	cursor, anchor, edge         image.Point
@@ -43,7 +44,6 @@ type editor struct {
 	marks, before                []mark
 	undo, redo                   [][]mark
 	draft                        *textDraft
-	canvas                       ui.Handle
 	action                       string
 	filters                      map[effectKey]*ui.Bitmap
 	cancelFilter                 context.CancelFunc
@@ -145,7 +145,7 @@ func (e *editor) start(q image.Point) {
 				return
 			}
 			e.drag = drawing
-			m := mark{kind: e.tool, points: []image.Point{q, q}, width: e.strokeWidth(e.tool, e.size), ink: ui.Hex(inks[e.color])}
+			m := mark{kind: e.tool, points: []image.Point{q, q}, width: e.strokeWidth(e.tool, e.size), ink: style.Hex(inks[e.color])}
 			if m.kind == mosaic {
 				m.mosaicStep = e.scale(mosaicStepDIP)
 			}
@@ -295,10 +295,7 @@ func (s *snipScreen) complete(r *snipRound, action string) {
 
 // Native edit commands and physical shortcuts must agree, including while
 // the snapshot is still pending.
-func editorCommand(ev ui.InputEvent) string {
-	if ev.Kind == ui.InputCommand {
-		return ev.Text
-	}
+func editorCommand(ev ui.KeyEvent) string {
 	switch ev.Key {
 	case ui.KeyEnter:
 		return "copy"
@@ -328,142 +325,143 @@ func editorCommand(ev ui.InputEvent) string {
 	return ""
 }
 
-func (s *snipScreen) editInput(r *snipRound, ev ui.InputEvent) bool {
-	if s.round != r || !r.task.Valid() || r.selection.submitted {
+func (s *snipScreen) editPointer(r *snipRound, ev ui.PointerEvent) {
+	e := r.editor
+	if ev.Kind == ui.PointerCancel {
+		if e.drag != idle {
+			e.release(true)
+			s.refreshEffects(r)
+		}
+		return
+	}
+	q := e.pixel(ev.X, ev.Y)
+	e.cursor, e.hasCursor = q, true
+	if ev.Kind == ui.PointerPress {
+		if ev.Button != 0 || e.drag != idle {
+			return
+		}
+		if e.draft != nil {
+			e.commitText()
+			e.selected = -1
+			// A press on another mark should also start moving it, but a
+			// click to finish typing must never move or submit the crop.
+			if q.In(e.box) && e.resizeEdge(q) == (image.Point{}) && e.markAt(q) >= 0 {
+				e.start(q)
+			}
+			return
+		}
+		if ev.Clicks == 2 && q.In(e.box) && (e.tool == selectTool || e.tool == textTool) {
+			if _, ok := e.gripAt(q); ok {
+				e.start(q)
+				return
+			}
+			i := e.markAt(q)
+			if i >= 0 && e.marks[i].kind == textTool {
+				e.beginText(e.marks[i].points[0], i)
+				return
+			}
+			if e.tool == selectTool && i < 0 && e.resizeEdge(q) == (image.Point{}) {
+				s.complete(r, "copy")
+				return
+			}
+		}
+		e.snap(r)
+		e.start(q)
+	} else if e.drag != idle {
+		if ev.X >= e.view.x+e.view.sx*float32(e.limits.Max.X-1) {
+			q.X = e.limits.Max.X
+		}
+		if ev.Y >= e.view.y+e.view.sy*float32(e.limits.Max.Y-1) {
+			q.Y = e.limits.Max.Y
+		}
+		e.move(q, ev.Mods&ui.Shift != 0)
+		if ev.Kind == ui.PointerRelease && ev.Button == 0 {
+			e.release(false)
+			s.refreshEffects(r)
+		}
+	} else if e.box.Empty() {
+		e.snap(r)
+	}
+
+}
+
+func (s *snipScreen) editKey(r *snipRound, ev ui.KeyEvent) bool {
+	e := r.editor
+	if ev.Key == ui.KeySpace && ev.Mods == 0 && !e.box.Empty() {
+		e.hideTools = true
+		return true
+	}
+	if ev.Key == ui.KeyEscape {
+		if e.drag != idle {
+			e.release(true)
+			return true
+		}
+		s.complete(r, "")
+		return true
+	}
+	if e.drag != idle {
 		return false
 	}
-	if s.blockedInput(ev) {
+	if direction, ok := map[ui.Key]image.Point{ui.KeyLeft: {X: -1}, ui.KeyRight: {X: 1}, ui.KeyUp: {Y: -1}, ui.KeyDown: {Y: 1}}[ev.Key]; ok {
+		if e.box.Empty() || ev.Mods&ui.Alt != 0 {
+			e.cursor = e.clamp(e.cursor.Add(direction))
+			e.hasCursor = true
+			e.snap(r)
+		} else if ev.Mods&ui.Shift != 0 {
+			b := e.box
+			b.Max = b.Max.Add(direction)
+			if b.In(e.limits) && b.Dx() >= e.scale(minSnipSide) && b.Dy() >= e.scale(minSnipSide) {
+				e.box = b
+			}
+		} else if e.selected >= 0 {
+			m := e.marks[e.selected]
+			delta := boundedDelta(m.bounds(), e.box, direction)
+			if delta == (image.Point{}) {
+				return true
+			}
+			e.record(e.marks)
+			e.marks[e.selected] = m.moved(delta)
+		} else {
+			e.box = e.box.Add(boundedDelta(e.box, e.limits, direction))
+		}
+		s.refreshEffects(r)
 		return true
 	}
-	defer s.syncSelection(r)
+	return s.command(r, editorCommand(ev))
+}
+
+func (s *snipScreen) command(r *snipRound, action string) bool {
+	if r.pending != nil {
+		return r.pending.command(action)
+	}
 	e := r.editor
-	switch ev.Kind {
-	case ui.InputPointerDown, ui.InputPointerMove, ui.InputPointerUp:
-		q := e.pixel(ev.X, ev.Y)
-		e.cursor, e.hasCursor = q, true
-		if ev.Kind == ui.InputPointerDown {
-			if ev.Button == 1 {
-				s.complete(r, "")
-				return true
-			}
-			if ev.Button != 0 || e.drag != idle {
-				return false
-			}
-			if e.draft != nil {
-				e.commitText()
-				e.selected = -1
-				// A press on another mark should also start moving it, but a
-				// click to finish typing must never move or submit the crop.
-				if q.In(e.box) && e.resizeEdge(q) == (image.Point{}) && e.markAt(q) >= 0 {
-					e.start(q)
-				}
-				return true
-			}
-			if ev.Clicks == 2 && q.In(e.box) && (e.tool == selectTool || e.tool == textTool) {
-				if _, ok := e.gripAt(q); ok {
-					e.start(q)
-					return true
-				}
-				i := e.markAt(q)
-				if i >= 0 && e.marks[i].kind == textTool {
-					e.beginText(e.marks[i].points[0], i)
-					return true
-				}
-				if e.tool == selectTool && i < 0 && e.resizeEdge(q) == (image.Point{}) {
-					s.complete(r, "copy")
-					return true
-				}
-			}
-			e.snap(r)
-			e.start(q)
-		} else if e.drag != idle {
-			if ev.X >= e.view.x+e.view.sx*float32(e.limits.Max.X-1) {
-				q.X = e.limits.Max.X
-			}
-			if ev.Y >= e.view.y+e.view.sy*float32(e.limits.Max.Y-1) {
-				q.Y = e.limits.Max.Y
-			}
-			e.move(q, ev.Mods&ui.Shift != 0)
-			if ev.Kind == ui.InputPointerUp && ev.Button == 0 {
-				e.release(ev.Canceled)
-				s.refreshEffects(r)
-			}
-		} else if e.box.Empty() {
-			e.snap(r)
-		}
-		return true
-	case ui.InputKeyUp:
-		if ev.Key == ui.KeySpace && e.hideTools {
-			e.hideTools = false
-			return true
-		}
-	case ui.InputKeyDown, ui.InputCommand:
-		if ev.Key == ui.KeySpace && ev.Mods == 0 && !e.box.Empty() {
-			e.hideTools = true
-			return true
-		}
-		if ev.Key == ui.KeyEscape {
-			if e.drag != idle {
-				e.release(true)
-				return true
-			}
-			s.complete(r, "")
-			return true
-		}
-		if e.drag != idle {
-			return false
-		}
-		if direction, ok := map[ui.Key]image.Point{ui.KeyLeft: {X: -1}, ui.KeyRight: {X: 1}, ui.KeyUp: {Y: -1}, ui.KeyDown: {Y: 1}}[ev.Key]; ok {
-			if e.box.Empty() || ev.Mods&ui.Alt != 0 {
-				e.cursor = e.clamp(e.cursor.Add(direction))
-				e.hasCursor = true
-				e.snap(r)
-			} else if ev.Mods&ui.Shift != 0 {
-				b := e.box
-				b.Max = b.Max.Add(direction)
-				if b.In(e.limits) && b.Dx() >= e.scale(minSnipSide) && b.Dy() >= e.scale(minSnipSide) {
-					e.box = b
-				}
-			} else if e.selected >= 0 {
-				m := e.marks[e.selected]
-				delta := boundedDelta(m.bounds(), e.box, direction)
-				if delta == (image.Point{}) {
-					return true
-				}
-				e.record(e.marks)
-				e.marks[e.selected] = m.moved(delta)
-			} else {
-				e.box = e.box.Add(boundedDelta(e.box, e.limits, direction))
-			}
-			s.refreshEffects(r)
-			return true
-		}
-		switch action := editorCommand(ev); action {
-		case "selectAll":
-			e.selectDisplay()
-			s.refreshEffects(r)
-		case "color":
-			if e.hasCursor {
-				s.complete(r, action)
-			}
-		case "copy", "save":
-			s.complete(r, action)
-		case "undo", "redo":
-			e.history(action == "redo")
-			s.refreshEffects(r)
-		case "delete":
-			if e.selected >= 0 {
-				e.record(e.marks)
-				e.marks = slices.Delete(e.marks, e.selected, e.selected+1)
-				e.selected = -1
-				s.refreshEffects(r)
-			}
-		default:
-			return false
-		}
-		return true
+	if e.drag != idle {
+		return false
 	}
-	return false
+	switch action {
+	case "selectAll":
+		e.selectDisplay()
+		s.refreshEffects(r)
+	case "color":
+		if e.hasCursor {
+			s.complete(r, action)
+		}
+	case "copy", "save":
+		s.complete(r, action)
+	case "undo", "redo":
+		e.history(action == "redo")
+		s.refreshEffects(r)
+	case "delete":
+		if e.selected >= 0 {
+			e.record(e.marks)
+			e.marks = slices.Delete(e.marks, e.selected, e.selected+1)
+			e.selected = -1
+			s.refreshEffects(r)
+		}
+	default:
+		return false
+	}
+	return true
 }
 
 const mosaicStepDIP = 12
@@ -504,6 +502,7 @@ func (s *snipScreen) refreshEffects(r *snipRound) {
 		s.update(func() {
 			if s.round == r && revision == e.revision {
 				maps.Copy(e.filters, result)
+				r.canvas.Repaint()
 			}
 		})
 	}()

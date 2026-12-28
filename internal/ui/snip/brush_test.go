@@ -100,8 +100,8 @@ func TestEffectBrushStroke(t *testing.T) {
 	img := stripedImage(1200, 900)
 	s.round.frame.image, s.round.frame.bitmap = img, ui.NewBitmap(img)
 	tt.SetScale(1.5)
-	tt.Press(60, 60)
-	tt.Release(700, 460)
+	tt.Press(ui.Point{X: 60, Y: 60}, 0)
+	tt.Release(ui.Point{X: 700, Y: 460})
 	click := func(label string) {
 		t.Helper()
 		if err := tt.Click(label); err != nil {
@@ -110,10 +110,10 @@ func TestEffectBrushStroke(t *testing.T) {
 	}
 	click("马赛克")
 	next()()
-	tt.Move(120, 140)
-	tt.Press(120, 140)
-	tt.Move(520, 140)
-	tt.Move(520, 340)
+	tt.MoveTo(ui.Point{X: 120, Y: 140})
+	tt.Press(ui.Point{X: 120, Y: 140}, 0)
+	tt.MoveTo(ui.Point{X: 520, Y: 140})
+	tt.MoveTo(ui.Point{X: 520, Y: 340})
 	check := func(out image.Image, offset image.Point) {
 		t.Helper()
 		for _, q := range []image.Point{{180, 210}, {300, 210}, {780, 210}, {780, 360}, {780, 510}} {
@@ -132,7 +132,7 @@ func TestEffectBrushStroke(t *testing.T) {
 	}
 	preview := tt.Image()
 	check(preview, image.Point{})
-	tt.Release(520, 340)
+	tt.Release(ui.Point{X: 520, Y: 340})
 	e := s.round.editor
 	shot := Capture{Action: "copy", image: img, pixels: e.box, marks: e.marks}
 	out, err := shot.Crop(t.Context())
@@ -147,12 +147,12 @@ func TestEffectBrushStroke(t *testing.T) {
 	}
 
 	// A tap is one round stamp. Esc cancels only the stroke in progress.
-	tt.ClickAt(280, 300)
-	tt.Press(260, 200)
-	tt.Move(400, 240)
+	tt.ClickAt(ui.Point{X: 280, Y: 300})
+	tt.Press(ui.Point{X: 260, Y: 200}, 0)
+	tt.MoveTo(ui.Point{X: 400, Y: 240})
 	tt.Key(0, ui.KeyEscape)
-	tt.Release(400, 240)
-	tt.Move(40, 50)
+	tt.Release(ui.Point{X: 400, Y: 240})
+	tt.MoveTo(ui.Point{X: 40, Y: 50})
 	if len(e.marks) != 2 || tt.Image().RGBAAt(420, 450) == img.RGBAAt(420, 450) {
 		t.Fatal("lost tap or kept canceled stroke")
 	}
@@ -162,18 +162,18 @@ func TestEffectBrushStroke(t *testing.T) {
 	}
 	tt.Command("redo")
 	click("选择")
-	tt.ClickAt(280, 300)
+	tt.ClickAt(ui.Point{X: 280, Y: 300})
 	tt.Key(0, ui.KeyDelete)
 	if len(e.marks) != 1 {
 		t.Fatal("could not select and delete the stamp")
 	}
-	tt.ClickAt(300, 240)
+	tt.ClickAt(ui.Point{X: 300, Y: 240})
 	if e.selected >= 0 {
 		t.Fatal("hit the empty center of the stroke")
 	}
-	tt.Press(200, 140)
-	tt.Move(200, 180)
-	tt.Release(200, 180)
+	tt.Press(ui.Point{X: 200, Y: 140}, 0)
+	tt.MoveTo(ui.Point{X: 200, Y: 180})
+	tt.Release(ui.Point{X: 200, Y: 180})
 	if tt.Image().RGBAAt(300, 210) != img.RGBAAt(300, 210) || tt.Image().RGBAAt(300, 270) == img.RGBAAt(300, 270) {
 		t.Fatal("moving the stroke did not move its effect")
 	}

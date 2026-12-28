@@ -79,6 +79,13 @@ func TestPluginManagement(t *testing.T) {
 	click("Example AI")
 	preview("fields")
 	click("编辑模型名称")
+	tt.Type("discard")
+	click("切换流式输出")
+	click("放弃更改")
+	if field, ok := tt.AccessByRole(ui.RoleTextField, "编辑模型名称"); !ok || field.Value != "" || tt.Checked("切换流式输出") {
+		t.Fatal("discard left stale plugin fields")
+	}
+	click("编辑模型名称")
 	tt.Type("sample")
 	click("切换流式输出")
 	click("编辑API Key")
@@ -97,7 +104,13 @@ func TestPluginManagement(t *testing.T) {
 	click("管理Example AI")
 	// Canceling uninstall must return to the draft without dropping the address edit.
 	click("编辑允许访问的地址")
-	tt.Type("new")
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("*")
+	if !tt.Focused("编辑允许访问的地址") || !tt.HasText("插件可向任意地址发送原文、截图和服务凭证，包括本机和内网地址") {
+		t.Fatal("wildcard grant did not update the warning in place")
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("new.example.com")
 	click("卸载Example AI")
 	preview("uninstall")
 	click("取消")
@@ -354,6 +367,10 @@ func TestPluginWildcardEditor(t *testing.T) {
 	tt.Type("api.example, *.example.com")
 	tt.Frame()
 	previewPlugins(t, tt, "subdomain")
+	// A system theme change or resize must not interrupt the current grant edit.
+	tt.SetDark(true)
+	tt.Resize(780, 550)
+	tt.Frame()
 	tt.Type(", *")
 	tt.Frame()
 	if pack.NetworkAllowed() {
@@ -488,13 +505,13 @@ func TestPluginCatalogTiles(t *testing.T) {
 				t.Fatalf("expected adjacent custom services, got %v and %v", tile, other)
 			}
 			// Keeping three columns on small displays cut off even the standard provider names.
-			tt.SetSize(510, 560)
+			tt.Resize(510, 560)
 			tt.Frame()
 			narrow, ok := tt.Find(tc.tile)
 			if !ok || narrow.W < tile.W {
 				t.Fatalf("expected the tile to reflow on a small display, got %v", narrow)
 			}
-			tt.ClickAt(narrow.X+narrow.W-10, narrow.Y+narrow.H/2)
+			tt.ClickAt(ui.Point{X: narrow.X + narrow.W - 10, Y: narrow.Y + narrow.H/2})
 			if _, ok := tt.Find("编辑服务区域"); !ok {
 				t.Fatal("clicking the tile padding did not open the plugin form")
 			}

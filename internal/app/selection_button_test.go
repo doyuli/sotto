@@ -13,6 +13,7 @@ import (
 
 	"sotto/internal/config"
 	"sotto/internal/selection"
+	"sotto/internal/ui/toolbar"
 )
 
 func TestSelectionButtonShowsOnlyAfterReadingText(t *testing.T) {
@@ -211,28 +212,6 @@ func TestSelectionButtonDragCanFocusItsSource(t *testing.T) {
 	}
 }
 
-func TestSelectionButtonClick(t *testing.T) {
-	clicks := 0
-	tester := ui.NewTester(func(c *ui.Context) {
-		renderSelectionButton(c, []string{"translate"}, false, false, func(int) { clicks++ })
-	}, selectionButtonSize, selectionButtonSize)
-	tester.Frame()
-	// A native theme background would bring back the square around the mark.
-	frame := tester.Image()
-	if frame.RGBAAt(1, 1).A != 0 || frame.RGBAAt(selectionButtonSize/2, selectionButtonSize/2).A == 0 {
-		t.Fatal("the mark should be visible on a transparent background")
-	}
-	if clicks != 0 {
-		t.Fatal("showing the button started translation")
-	}
-	if err := tester.Click("翻译"); err != nil {
-		t.Fatal(err)
-	}
-	if clicks != 1 {
-		t.Fatalf("click triggered translation %d times", clicks)
-	}
-}
-
 func TestSelectionButtonPositionFitsDisplay(t *testing.T) {
 	work := mygo.Rectangle{X: -500, Y: 30, Width: 500, Height: 400}
 	point := mygo.Point{X: -2, Y: 428}
@@ -293,13 +272,13 @@ func TestSelectionToolbarClick(t *testing.T) {
 		t.Fatal(ids)
 	}
 	var got []string
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderSelectionButton(c, ids, false, false, func(i int) { got = append(got, ids[i]) })
-	}, len(ids)*selectionButtonSize, selectionButtonSize)
-	tt.Frame()
-	tt.Press(15, 15)
-	tt.Move(45, 15)
-	tt.Release(45, 15)
+	view := toolbar.New()
+	view.Show(ids, func(id string) { got = append(got, id) })
+	tt := ui.NewTester(view.Render, float32(len(ids)*selectionButtonSize), selectionButtonSize)
+	defer tt.Close()
+	tt.PressButton(ui.Point{X: 15, Y: 15}, 0, 1)
+	tt.MoveTo(ui.Point{X: 45, Y: 15})
+	tt.Release(ui.Point{X: 45, Y: 15})
 	for _, label := range []string{"翻译", "复制"} {
 		if err := tt.Click(label); err != nil {
 			t.Fatal(err)
@@ -320,36 +299,6 @@ func TestSelectionToolbarClick(t *testing.T) {
 	sel.ClipboardRestore = selection.ClipboardRestoreFailed
 	if slices.Contains(visibleSelectionActions(cfg, sel), "paste") {
 		t.Fatal("paste offered with a failed clipboard restore")
-	}
-}
-
-func TestSelectionToolbarPlayback(t *testing.T) {
-	// Stopping speech should remain possible after other actions change its position.
-	actions := []string{"translate", "translateReplace", "speak", "copy", "paste"}
-	var speaking, waiting bool
-	tt := ui.NewTester(func(c *ui.Context) {
-		renderSelectionButton(c, actions, speaking, waiting, func(index int) {
-			if actions[index] == "speak" {
-				speaking = !speaking
-			}
-		})
-	}, selectionButtonSize*len(actions), selectionButtonSize)
-	tt.Frame()
-	if err := tt.Click("朗读"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.Click("停止朗读"); err != nil {
-		t.Fatal(err)
-	}
-	if speaking {
-		t.Fatal("playback did not stop")
-	}
-	waiting = true
-	if err := tt.Click("朗读"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.Click("取消合成"); err != nil || speaking {
-		t.Fatalf("cancel while waiting: %v", err)
 	}
 }
 

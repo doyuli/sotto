@@ -33,13 +33,12 @@ type Manager struct {
 	task           Task
 	releaseEscape  func()
 	shownAt        time.Time
-	IsQuitting     func() bool
 	Done           func(*Capture)
 	Failed         func(Task, error)
 	RegisterEscape func(func()) (func(), error)
 	SuspendResults func() func()
 	resumeResults  func()
-	style          style
+	style          markStyle
 	ocr            *ocr.Screenshot
 }
 
@@ -79,8 +78,8 @@ func (s *Manager) setOwner(owner *snipScreen) {
 	}
 	s.owner = owner
 	for _, screen := range s.screens {
-		if screen != owner && screen.win != nil {
-			screen.win.Invalidate()
+		if screen.round != nil {
+			screen.publish(screen.round)
 		}
 	}
 }
@@ -161,7 +160,7 @@ func (s *Manager) preparePanels(task Task, displays []mygo.Display, preferred in
 		id := d.ID
 		round := &snipRound{task: task, content: d.Bounds, pending: &pendingGesture{}}
 		if edit {
-			round.editor = &editor{style: s.style, selected: -1}
+			round.editor = &editor{markStyle: s.style, selected: -1}
 		}
 		screen, err := s.newScreen(d, round)
 		if err != nil {
@@ -287,7 +286,6 @@ func (s *Manager) showFrames(displays []mygo.Display, frames map[int64]*snapshot
 		if s.task == nil {
 			return
 		}
-		screen.win.Invalidate()
 		if runtime.GOOS != "darwin" {
 			screen.win.ShowInactive()
 		}
@@ -326,7 +324,10 @@ func (s *Manager) newScreen(display mygo.Display, round *snipRound) (*snipScreen
 		}
 		if content := w.ContentBounds(); content != round.content {
 			round.content = content
-			w.Invalidate()
+			if round.editor != nil && round.frame != nil {
+				round.editor.project(round)
+			}
+			screen.publish(round)
 		}
 	}
 	updateContent()
@@ -335,13 +336,13 @@ func (s *Manager) newScreen(display mygo.Display, round *snipRound) (*snipScreen
 	screen.submit = func(round *snipRound, rect *Rect) {
 		if s.task == round.task {
 			if round.editor != nil {
-				s.style = round.editor.style
+				s.style = round.editor.markStyle
 			}
 			s.finish(w, round.task.ID(), rect)
 		}
 	}
 	w.OnClose(func(e *mygo.CloseEvent) {
-		if s.IsQuitting != nil && s.IsQuitting() {
+		if e.Quitting {
 			return
 		}
 		e.PreventDefault()

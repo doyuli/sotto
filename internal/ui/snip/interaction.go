@@ -4,18 +4,19 @@ import (
 	"image"
 	"math"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func (e *editor) pointer() ui.Cursor {
+func (e *editor) pointer() style.CursorShape {
 	if !e.hasCursor || e.box.Empty() {
-		return ui.CursorCrosshair
+		return style.CursorCrosshair
 	}
 	switch e.drag {
 	case moving, movingMark:
-		return ui.CursorGrabbing
+		return style.CursorGrabbing
 	case drawing, framing:
-		return ui.CursorCrosshair
+		return style.CursorCrosshair
 	case reshaping:
 		return resizeCursor(e.grip.edge)
 	case resizing:
@@ -29,30 +30,30 @@ func (e *editor) pointer() ui.Cursor {
 	}
 	if e.cursor.In(e.box) {
 		if e.draggableMarkAt(e.cursor) >= 0 {
-			return ui.CursorGrab
+			return style.CursorGrab
 		}
 		switch e.tool {
 		case selectTool:
-			return ui.CursorDefault
+			return style.CursorDefault
 		case textTool:
-			return ui.CursorText
+			return style.CursorText
 		}
 	}
-	return ui.CursorCrosshair
+	return style.CursorCrosshair
 }
 
-func resizeCursor(edge image.Point) ui.Cursor {
+func resizeCursor(edge image.Point) style.CursorShape {
 	switch {
 	case edge.X*edge.Y > 0:
-		return ui.CursorResizeNWSE
+		return style.CursorResizeNWSE
 	case edge.X*edge.Y < 0:
-		return ui.CursorResizeNESW
+		return style.CursorResizeNESW
 	case edge.X != 0:
-		return ui.CursorResizeEW
+		return style.CursorResizeEW
 	case edge.Y != 0:
-		return ui.CursorResizeNS
+		return style.CursorResizeNS
 	}
-	return ui.CursorCrosshair
+	return style.CursorCrosshair
 }
 
 // Keep the inside of the crop drawable right up to its edge. With a
@@ -151,7 +152,7 @@ func (s *snipScreen) restyle(r *snipRound, inkIndex, sizeIndex int) {
 	e := r.editor
 	if d := e.draft; d != nil {
 		if inkIndex >= 0 {
-			d.ink = ui.Hex(inks[inkIndex])
+			d.ink = style.Hex(inks[inkIndex])
 		}
 		if sizeIndex >= 0 {
 			d.width = e.strokeWidth(textTool, sizeIndex)
@@ -171,7 +172,7 @@ func (s *snipScreen) restyle(r *snipRound, inkIndex, sizeIndex int) {
 	}
 	m := e.marks[e.selected]
 	if inkIndex >= 0 {
-		m.ink = ui.Hex(inks[inkIndex])
+		m.ink = style.Hex(inks[inkIndex])
 	}
 	if sizeIndex >= 0 {
 		m.width = e.strokeWidth(m.kind, sizeIndex)

@@ -10,6 +10,7 @@ import (
 
 	"github.com/ebitengine/purego/objc"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/macnative"
@@ -56,7 +57,7 @@ func HandleNativeCommand() bool {
 			report.MainQueueDispatched = true
 			finish()
 		})
-		w := mygo.NewWindow(SettingsWindow(mygo.WindowOptions{Title: "Sotto 原生验证", Width: 360, Height: 180, Content: ui.View(func(c *ui.Context) { ui.Text(c, "Sotto macOS 面板验证") })}))
+		w := mygo.NewWindow(SettingsWindow(mygo.WindowOptions{Title: "Sotto 原生验证", Width: 360, Height: 180, Content: ui.View(func() { ui.Text("Sotto macOS 面板验证") })}))
 		ConfigureSettingsWindowZOrder(w)
 		settingsStartedNormal := !w.IsAlwaysOnTop()
 		w.OnReadyToShow(func() {
@@ -129,7 +130,7 @@ func probeScreenshotWindow(frontmost int32, done func(error)) {
 		Title: "Sotto 截图遮罩验证", Hidden: true, Frameless: true, Panel: true,
 		SkipTaskbar: true, AlwaysOnTop: true, DisableResize: true, Transparent: true,
 		X: bounds.X, Y: bounds.Y, Width: bounds.Width, Height: bounds.Height,
-		Content: ui.View(func(c *ui.Context) { ui.Box(c).Fill() }),
+		Content: ui.View(func() { ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)) }),
 	})
 	native := objc.ID(w.NativeHandle())
 	content := native.Send(macnative.Sel("contentView"))

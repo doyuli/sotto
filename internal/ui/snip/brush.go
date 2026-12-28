@@ -3,6 +3,7 @@ package snip
 import (
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -50,6 +51,6 @@ func (e *editor) brushCursor(p *ui.Painter) {
 	radius := float32(e.strokeWidth(e.tool, e.size)) * e.view.sx / 2
 	var path ui.Path
 	path.Circle(x, y, radius)
-	p.StrokePath(&path, 2.5, ui.Hex("#101828b3"))
-	p.StrokePath(&path, 1, ui.Hex("#ffffff"))
+	p.StrokePath(&path, 2.5, s.Hex("#101828b3"))
+	p.StrokePath(&path, 1, s.Hex("#ffffff"))
 }

@@ -35,7 +35,9 @@ Run on Windows and macOS with non-sensitive sample content.
 
 ## Selection toolbar
 
-On each platform, use a disposable rich-text document and a read-only page.
+With desktop tests enabled, run `CGO_ENABLED=0 SOTTO_DESKTOP=1 go test ./internal/app -run '^TestSelectionButtonAppearsAtThePointer$' -count=5` on each platform. The helper presents the same native toolbar at two positions and checks that an explicit focus request leaves it unfocused. It does not click or send shortcuts.
+
+For the interaction checks, use a disposable rich-text document and a read-only page.
 
 1. Enable **划词后显示工具栏** in **划词辅助**. Check that **翻译** follows the selected display mode and **翻译并替换** matches its shortcut in the editor. Verify the toolbar does not steal focus or offer edits on known read-only text. Right-click the toolbar to disable it for this app, then verify that the shortcut still works. Test both filter modes, adding running apps and files, and verify that each list survives a restart.
 2. Enable the other actions and drag **复制** to the front. Check the order after restarting, restoring preferences and undoing the restore. Repeat with a single action enabled.
@@ -165,11 +167,20 @@ On Windows and macOS, assign an available combination to a shortcut. Verify anot
 
 Clear the selection shortcut and verify the tray or menu-bar hint shows **快捷键未绑定**. With **划词后显示工具栏** enabled, select text with the mouse and use the button to translate.
 
+## Quit with pending settings
+
+On each platform, enable desktop tests and run `CGO_ENABLED=0 SOTTO_DESKTOP=1 go test ./internal/app -run '^TestQuitWithPendingSettings$' -count=5`. The helper opens a passive toolbar and translation bubble, holds a font preference write until the first quit is canceled, then checks that the write reaches a temporary file and both windows close on retry. It uses local sample text and no translation provider.
+
+Run `CGO_ENABLED=0 SOTTO_DESKTOP=1 go test ./internal/ui/snip -run '^TestSnipCloseAndQuit$' -count=5` on both platforms. The helper creates two hidden screenshot panels without capturing the desktop. Closing the first panel must cancel its selection. The second panel must allow app quit.
+
+Separately, use a disposable installation to verify updates. Check that **立即重新启动** starts the installed version with an idle settings queue. If a pending settings task delays the quit, confirm the saved preference and installed version on the next launch.
+
 ## Settings Navigation and Drafts
 
 - Open Settings from the tray and verify **翻译偏好** is selected. Switch to **通用**, then use the bubble gear to bring the same window forward. It should stay on **通用**. Close the window and reopen it from the gear to verify it starts on **翻译偏好**. Check that **配置翻译服务** and **划词辅助设置…** still open **翻译服务** and **划词辅助** respectively.
 - At the minimum window size, scroll **翻译偏好**, switch to **文本与复制**, and return. Check that each page keeps its position. Use Tab and Space on a switch, then click its label and verify each interaction toggles it once.
 - Edit global instructions and a service without saving, then close Settings. Verify the window closes without a prompt and reopens with only saved values. Repeat after submitting a save and check that the write completes.
+- Select a service, then reorder enabled services. Verify the active row keeps keyboard focus and Tab reaches its enable switch. Check that a canceled drag leaves the saved order unchanged.
 - Edit two services, start adding another, press Esc and verify the new form closes immediately. Verify the other drafts survive. Switch tabs without a dialog, check the “未保存” hint and return to the same service. Verify the edits survive, then quit from the tray with the drafts still open and verify the process exits.
 - Enter more than five lines in both instruction editors. Check that the text scrolls inside each field and the variable buttons stay in place. Switch between **翻译偏好** and **翻译服务** and verify each editor retains its own draft.
 

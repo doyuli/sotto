@@ -43,9 +43,7 @@ func TestRecorderCommitsKeyDownWithoutNextFrame(t *testing.T) {
 		if !tt.Focused("翻译面板快捷键") {
 			t.Fatal("recorder has no focus")
 		}
-		for _, kind := range []ui.InputKind{ui.InputKeyDown, ui.InputKeyUp} {
-			v.captureHotkey("panel", ui.InputEvent{Kind: kind, Mods: ui.Ctrl | ui.Shift, Key: ui.KeyK})
-		}
+		tt.Key(ui.Ctrl|ui.Shift, ui.KeyK)
 		drainSettingsTasks(v)
 		if v.settings.Hotkeys.Panel != "Ctrl+Shift+K" || v.hotkeyListening != "" {
 			t.Fatalf("saved=%s recording=%s", v.settings.Hotkeys.Panel, v.hotkeyListening)
@@ -167,7 +165,7 @@ func TestRecorderFailureKeepsOldValueAndAllowsRetry(t *testing.T) {
 		// and recording hints can move the next row without changing its colors.
 		buttonFill := func(label string, disabled bool) color.RGBA {
 			t.Helper()
-			button, ok := tt.Access(label)
+			button, ok := tt.AccessNamed(label)
 			if !ok || button.Disabled != disabled {
 				t.Fatalf("%q: found=%v, disabled=%v, want %v", label, ok, button.Disabled, disabled)
 			}
@@ -242,7 +240,7 @@ func TestClearShortcutKeepsBindingOnFailureAndCanBeRecordedAgain(t *testing.T) {
 	}
 	drainSettingsTasks(v)
 	tt.Frame()
-	if clear, ok := tt.Access(clearButton); !ok || !clear.Disabled {
+	if clear, ok := tt.AccessNamed(clearButton); !ok || !clear.Disabled {
 		t.Fatal("clear should be disabled for an unbound shortcut")
 	}
 	const hint = "可在「划词辅助」中开启「划词后显示工具栏」"
@@ -307,7 +305,7 @@ func TestManualPickerRequiresACompleteShortcut(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if save, ok := tt.Access("翻译面板保存快捷键"); !ok || !save.Disabled {
+			if save, ok := tt.AccessNamed("翻译面板保存快捷键"); !ok || !save.Disabled {
 				t.Fatal("manual picker allowed saving without a main key")
 			}
 			tt.Key(0, ui.KeyDown)
@@ -515,7 +513,7 @@ func TestRecorderPreservesKeypadAndExtendedFunctionKeys(t *testing.T) {
 			if err := tt.Click("翻译面板快捷键"); err != nil {
 				t.Fatal(err)
 			}
-			v.captureHotkey("panel", ui.InputEvent{Kind: ui.InputKeyDown, Key: tc.key, Code: tc.code, Mods: ui.Ctrl})
+			v.captureHotkey("panel", ui.KeyEvent{Key: tc.key, Code: tc.code, Mods: ui.Ctrl})
 			drainSettingsTasks(v)
 			if v.settings.Hotkeys.Panel != "Ctrl+"+tc.want {
 				t.Fatal(v.settings.Hotkeys.Panel)
@@ -547,7 +545,7 @@ func TestRecorderRejectsUnsupportedKeypadPositions(t *testing.T) {
 			t.Fatal(err)
 		}
 		// A keypad Enter used to silently register the main Return key on Mac.
-		v.captureHotkey("panel", ui.InputEvent{Kind: ui.InputKeyDown, Key: tc.key, Code: tc.code, Mods: ui.Ctrl})
+		v.captureHotkey("panel", ui.KeyEvent{Key: tc.key, Code: tc.code, Mods: ui.Ctrl})
 		drainSettingsTasks(v)
 		tt.Frame()
 		if !tt.HasText("暂不支持这个小键盘按键，请使用主键盘上的对应按键") || v.settings.Hotkeys.Panel != old || v.hotkeyListening != "panel" {
@@ -641,8 +639,9 @@ func TestScreenshotFunctionKeys(t *testing.T) {
 		}
 		tt.Key(0, tc.key)
 		drainSettingsTasks(v)
+		tt.Frame() // Apply the posted save result before clicking the next recorder.
 		if got := v.settings.Hotkeys.Get(tc.id); got != tc.want {
-			t.Fatalf("got %s", got)
+			t.Fatalf("%s got %q, want %q", tc.id, got, tc.want)
 		}
 	}
 }

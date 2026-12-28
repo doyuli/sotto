@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/config"
@@ -37,37 +38,37 @@ var (
 // bubblePalette mirrors the Sotto bubble tokens in DESIGN.md so the
 // native bubble preserves the neutral surface ladder and blue accent across themes.
 type bubblePalette struct {
-	panel      ui.Color
-	control    ui.Color
-	pill       ui.Color
-	hover      ui.Color
-	cardBody   ui.Color
-	fg         ui.Color
-	muted      ui.Color
-	icon       ui.Color
-	iconStrong ui.Color
-	accent     ui.Color
-	accentText ui.Color
-	error      ui.Color
-	selection  ui.Color
+	panel      s.Color
+	control    s.Color
+	pill       s.Color
+	hover      s.Color
+	cardBody   s.Color
+	fg         s.Color
+	muted      s.Color
+	icon       s.Color
+	iconStrong s.Color
+	accent     s.Color
+	accentText s.Color
+	error      s.Color
+	selection  s.Color
 	theme      *ui.Theme
 }
 
 var lightBubblePalette = func() bubblePalette {
 	p := bubblePalette{
-		panel:      ui.Hex(design.BubblePanelLight),
-		control:    ui.Hex("#f3f4f6"),
-		pill:       ui.Hex("#e8eaed"),
-		hover:      ui.Hex("#eef0f3"),
-		cardBody:   ui.Hex(design.BubbleCardLight),
-		fg:         ui.Hex("#18191b"),
-		muted:      ui.Hex("#6b7280"),
-		icon:       ui.Hex("#5b616e"),
-		iconStrong: ui.Hex("#18191b"),
-		accent:     ui.Hex(design.AccentLight),
-		accentText: ui.Hex(design.AccentTextLight),
-		error:      ui.Hex(design.ErrorLight),
-		selection:  ui.Hex(design.SelectionLight).Alpha(0.16),
+		panel:      s.Hex(design.BubblePanelLight),
+		control:    s.Hex("#f3f4f6"),
+		pill:       s.Hex("#e8eaed"),
+		hover:      s.Hex("#eef0f3"),
+		cardBody:   s.Hex(design.BubbleCardLight),
+		fg:         s.Hex("#18191b"),
+		muted:      s.Hex("#6b7280"),
+		icon:       s.Hex("#5b616e"),
+		iconStrong: s.Hex("#18191b"),
+		accent:     s.Hex(design.AccentLight),
+		accentText: s.Hex(design.AccentTextLight),
+		error:      s.Hex(design.ErrorLight),
+		selection:  s.Hex(design.SelectionLight).Alpha(0.16),
 	}
 	t := ui.LightTheme()
 	t.Background = p.panel
@@ -78,8 +79,8 @@ var lightBubblePalette = func() bubblePalette {
 	t.Text = p.fg
 	t.TextMuted = p.muted
 	t.Accent = p.accent
-	t.AccentText = ui.Hex(design.OnAccentLight)
-	t.Scrollbar = ui.Hex(design.ScrollbarLight)
+	t.AccentText = s.Hex(design.OnAccentLight)
+	t.Scrollbar = s.Hex(design.ScrollbarLight)
 	t.ScrollbarWidth = design.ScrollbarWidth
 	t.Danger = p.error
 	p.theme = t
@@ -88,19 +89,19 @@ var lightBubblePalette = func() bubblePalette {
 
 var darkBubblePalette = func() bubblePalette {
 	p := bubblePalette{
-		panel:      ui.Hex(design.BubblePanelDark),
-		control:    ui.Hex("#2b2d31"),
-		pill:       ui.Hex("#35373c"),
-		hover:      ui.Hex("#323439"),
-		cardBody:   ui.Hex(design.BubbleCardDark),
-		fg:         ui.Hex("#f1f3f5"),
-		muted:      ui.Hex("#9aa0a6"),
-		icon:       ui.Hex("#aeb4bc"),
-		iconStrong: ui.Hex("#f1f3f5"),
-		accent:     ui.Hex(design.AccentDark),
-		accentText: ui.Hex(design.AccentTextDark),
-		error:      ui.Hex(design.ErrorDark),
-		selection:  ui.Hex(design.SelectionDark).Alpha(0.26),
+		panel:      s.Hex(design.BubblePanelDark),
+		control:    s.Hex("#2b2d31"),
+		pill:       s.Hex("#35373c"),
+		hover:      s.Hex("#323439"),
+		cardBody:   s.Hex(design.BubbleCardDark),
+		fg:         s.Hex("#f1f3f5"),
+		muted:      s.Hex("#9aa0a6"),
+		icon:       s.Hex("#aeb4bc"),
+		iconStrong: s.Hex("#f1f3f5"),
+		accent:     s.Hex(design.AccentDark),
+		accentText: s.Hex(design.AccentTextDark),
+		error:      s.Hex(design.ErrorDark),
+		selection:  s.Hex(design.SelectionDark).Alpha(0.26),
 	}
 	t := ui.DarkTheme()
 	t.Background = p.panel
@@ -111,8 +112,8 @@ var darkBubblePalette = func() bubblePalette {
 	t.Text = p.fg
 	t.TextMuted = p.muted
 	t.Accent = p.accent
-	t.AccentText = ui.Hex(design.OnAccentDark)
-	t.Scrollbar = ui.Hex(design.ScrollbarDark)
+	t.AccentText = s.Hex(design.OnAccentDark)
+	t.Scrollbar = s.Hex(design.ScrollbarDark)
 	t.ScrollbarWidth = design.ScrollbarWidth
 	t.Danger = p.error
 	p.theme = t
@@ -156,6 +157,7 @@ type bubbleViewActions struct {
 	playAudio          func(url string, onDone func(error)) func()
 	speakText          func(text, lang string, waiting func(bool), onDone func(error)) func()
 	onHeightMeasured   func(bubbleHeightMeasurement)
+	heightFrame        func(ui.Frame) bool
 }
 
 type bubbleHeightMeasurement struct {
@@ -203,8 +205,10 @@ type bubbleView struct {
 	autoTargetLang string // resolved target of the current automatic translation
 	detected       string
 	submittedText  string
-	composerText   string
-	lastComposer   string
+	composerText   *ui.Signal[string]
+	ui             bubbleSignals
+	mounted        bool
+	heightLoop     *ui.FrameLoop
 	retryService   string
 	refreshRuns    map[string]string // service (empty for a full run) to request ID
 	runServices    map[string]bool
@@ -212,32 +216,29 @@ type bubbleView struct {
 	cards          map[string]*bubbleCard
 	collapsed      map[string]bool
 
-	headerHandle   ui.Handle
-	bodyHandle     ui.Handle
-	composerHandle ui.Handle
-	mdictHost      ui.Handle
-	scroll         ui.ScrollState
-	composerScroll ui.ScrollState
+	viewport       ui.Element
+	headerHandle   ui.Element
+	bodyHandle     ui.Element
+	composerHandle ui.Element
+	mdictHost      ui.Element
+	scroll         *ui.ScrollState
+	composerLines  ui.Reader[ui.TextLines]
 	readingScroll  shared.ScrollProgress
 	bodyScrollbar  bubbleScrollbar
 	inputScrollbar bubbleScrollbar
 
-	pendingCopy       bool
-	pendingFocus      bool
-	pendingScrollTop  bool
-	resetScrollbars   bool
-	contentVersion    uint64
-	animateHeight     bool
-	measuredResult    bool
-	paintedVersion    uint64
-	measuredVersion   uint64
+	pendingFocus     bool
+	pendingScrollTop bool
+
+	animateHeight  bool
+	measuredResult bool
+
 	lastMeasuredH     float64
 	lastMeasuredLimit float64
 	lastMeasuredHold  bool
 	reduceMotion      bool
 
-	playback    shared.Playback
-	speechError error
+	playback shared.Playback
 
 	replacementSource string
 
@@ -245,7 +246,8 @@ type bubbleView struct {
 }
 
 func newBubbleView(id int64, cfg config.Settings, actions bubbleViewActions) *bubbleView {
-	return &bubbleView{
+	v := &bubbleView{
+		ui: newBubbleSignals(cfg), composerText: ui.NewSignal(""), scroll: ui.NewScrollState(),
 		id:            id,
 		maxHeight:     bubbleMaxHeight,
 		settings:      cfg,
@@ -256,6 +258,8 @@ func newBubbleView(id int64, cfg config.Settings, actions bubbleViewActions) *bu
 		collapsed:     make(map[string]bool),
 		actions:       actions,
 	}
+	v.playback.Changed = func(key string, waiting bool) { v.ui.playing.Set(playbackState{key, waiting}) }
+	return v
 }
 
 func (v *bubbleView) applyState(st BubbleState, focus bool) {
@@ -276,7 +280,7 @@ func (v *bubbleView) applyState(st BubbleState, focus bool) {
 	if st.MaxHeight > 0 {
 		v.maxHeight = st.MaxHeight
 	}
-	v.pendingCopy = false
+
 	v.trigger = st.Trigger
 	v.phase = st.Phase
 	v.message = st.Message
@@ -293,8 +297,7 @@ func (v *bubbleView) applyState(st BubbleState, focus bool) {
 	if st.Trigger == TriggerOCRText {
 		v.submittedText = ""
 	}
-	v.composerText = st.Text
-	v.lastComposer = st.Text
+	v.composerText.Set(st.Text)
 	v.replacementSource = ""
 	if st.CanReplace {
 		v.replacementSource = st.Text
@@ -315,13 +318,13 @@ func (v *bubbleView) applyState(st BubbleState, focus bool) {
 	// OCR can finish before the first frame consumes the initial focus request.
 	v.pendingFocus = focus || st.Trigger == "input" || (samePresentation && v.pendingFocus)
 	v.pendingScrollTop = true
-	v.resetScrollbars = true
-	v.composerScroll.X, v.composerScroll.Y = 0, 0
-	v.inputScrollbar.reset(&v.composerScroll)
+
+	v.composerHandle.ScrollTo(0, 0)
+	v.inputScrollbar.reset()
 	v.lastMeasuredH = 0
 	v.animateHeight = false
 	v.measuredResult = false
-	v.bumpContent()
+	v.publish()
 }
 
 func (v *bubbleView) onPresented(msg BubblePresentedMsg) {
@@ -339,7 +342,7 @@ func (v *bubbleView) onPresented(msg BubblePresentedMsg) {
 	if msg.Focus {
 		v.pendingFocus = true
 	}
-	v.bumpContent()
+	v.publish()
 }
 
 func (v *bubbleView) onStopped(msg RunStoppedMsg) {
@@ -351,16 +354,15 @@ func (v *bubbleView) onStopped(msg RunStoppedMsg) {
 		v.showID = msg.ShowID
 	}
 	v.replacementSource = ""
-	if msg.Revision >= v.revision {
-		v.selectMDict("")
-		if card := v.cards["dictionary"]; card != nil && len(card.MDict) > 0 {
-			delete(v.cards, "dictionary")
-		}
+	v.selectMDict("")
+	if card := v.cards["dictionary"]; card != nil && len(card.MDict) > 0 {
+		delete(v.cards, "dictionary")
 	}
-	if msg.Revision > v.revision {
-		v.stopRenderedRun(msg.Revision)
-		v.bumpContent()
-	}
+	// Dismissal ends this entire presentation. A submission can still be
+	// waiting for its worker to register the editor's revision, and a
+	// queued capture can still carry the initial revision of -1.
+	v.stopRenderedRun(max(v.revision, msg.Revision))
+	v.publish()
 }
 
 func (v *bubbleView) stopRenderedRun(nextRevision int64) {
@@ -370,13 +372,15 @@ func (v *bubbleView) stopRenderedRun(nextRevision int64) {
 	v.retryService = ""
 	v.refreshRuns = nil
 	v.serviceReqIDs = make(map[string]string)
-	for _, card := range v.cards {
-		if card.Loading || card.Streaming {
+	for service, old := range v.cards {
+		if old.Loading || old.Streaming {
+			card := *old
 			card.Loading = false
 			card.Streaming = false
 			if card.Err == "" {
 				card.Err = "已取消，请重试"
 			}
+			v.cards[service] = &card
 		}
 	}
 }
@@ -393,7 +397,7 @@ func (v *bubbleView) applyMeta(meta RunMetaMsg) {
 				v.cards[svc] = &bubbleCard{Err: "该服务当前不可用，请检查设置"}
 			}
 		}
-		v.bumpContent()
+		v.publish()
 		return
 	}
 	if meta.SourceLang != "" {
@@ -434,7 +438,7 @@ func (v *bubbleView) applyMeta(meta RunMetaMsg) {
 	} else if !slices.Contains(meta.Services, v.retryService) {
 		v.cards[v.retryService] = &bubbleCard{Err: "该服务当前不可用，请检查设置"}
 	}
-	v.bumpContent()
+	v.publish()
 }
 
 func (v *bubbleView) applyResult(msg TranslationUpdateMsg) {
@@ -445,7 +449,7 @@ func (v *bubbleView) applyResult(msg TranslationUpdateMsg) {
 	if msg.ReqID != expected {
 		return
 	}
-	v.bumpContent()
+	detected := v.detected
 	if v.sourceLang == "auto" && msg.DetectedLang != "" &&
 		msg.DetectedLang != "latin" && msg.DetectedLang != "unknown" {
 		if v.detected == "" {
@@ -454,6 +458,7 @@ func (v *bubbleView) applyResult(msg TranslationUpdateMsg) {
 	}
 	if msg.SkippedDirection {
 		v.cards[msg.Service] = &bubbleCard{skippedDirection: true}
+		v.publish()
 		return
 	}
 	prev := v.cards[msg.Service]
@@ -474,6 +479,14 @@ func (v *bubbleView) applyResult(msg TranslationUpdateMsg) {
 		card.speechLang = shared.ResultLanguage(card.Mode, v.sourceLang, v.resultTargetLang(), card.Text)
 	}
 	v.cards[msg.Service] = card
+	// Most chunks change only the text of one mounted service.
+	if row := v.ui.service[msg.Service]; row != nil && detected == v.detected && card.Streaming && card.Dictionary == nil && msg.MDict == nil && card.Text != "" {
+		if layout := row.layout.Peek(); layout.streaming && layout.mode == card.Mode {
+			row.text.Set(card.Text)
+			return
+		}
+	}
+	defer v.publish()
 	if msg.MDict != nil && len(card.MDict) > 0 && slices.Contains(v.enabledServices(), "dictionary") {
 		v.selectMDict(card.MDict[0].ID)
 		v.mdict.opening = msg.MDict.Opening
@@ -485,26 +498,22 @@ func (v *bubbleView) applyResult(msg TranslationUpdateMsg) {
 func (v *bubbleView) ApplySettings(s config.Settings) {
 	fontChanged := v.settings.Appearance.BodyFontSize != s.Appearance.BodyFontSize
 	if fontChanged {
-		v.readingScroll.Capture(&v.scroll)
+		v.readingScroll.Capture(v.scroll)
 	}
 	v.settings = s
 	if !s.Services.IsEnabled("dictionary") {
 		v.selectMDict("")
-	} else if fontChanged && v.mdict.view != nil {
-		v.mdict.view.Page().SetZoomFactor(v.mdictZoom())
+	} else if fontChanged && v.mdict.page != nil {
+		v.mdict.page.SetZoomFactor(v.mdictZoom())
 	}
-	v.bumpContent()
+	v.publish()
 }
 
 func (v *bubbleView) setMaxHeight(limit float64) {
 	if limit > 0 {
 		v.maxHeight = limit
-		v.bumpContent()
+		v.publish()
 	}
-}
-
-func (v *bubbleView) bumpContent() {
-	v.contentVersion++
 }
 
 func (v *bubbleView) isRecognizing() bool {
@@ -512,7 +521,7 @@ func (v *bubbleView) isRecognizing() bool {
 }
 
 func (v *bubbleView) isDirty() bool {
-	return v.submittedText != "" && v.composerText != v.submittedText
+	return v.submittedText != "" && v.composerText.Peek() != v.submittedText
 }
 
 func (v *bubbleView) isScreenshot() bool {
@@ -538,7 +547,7 @@ func (v *bubbleView) statusMessage() string {
 		return v.message
 	}
 	if v.isOCRDraft() {
-		if strings.TrimSpace(v.composerText) == "" {
+		if strings.TrimSpace(v.composerText.Peek()) == "" {
 			return "可重新框选或输入文字"
 		}
 		if runtime.GOOS == "darwin" {
@@ -654,6 +663,7 @@ func (v *bubbleView) startRun(text, service, retryOrigin string) {
 	if err := translate.ValidateInput(text); err != nil {
 		v.clearRun()
 		v.phase, v.message = "error", translate.UserMessage(err)
+		v.publish()
 		return
 	}
 	// A retry after editing is a new full run; every card must match the draft.
@@ -696,7 +706,7 @@ func (v *bubbleView) startRun(text, service, retryOrigin string) {
 		v.setPendingCard(service)
 		v.serviceReqIDs[service] = nextReqID
 	}
-	v.bumpContent()
+	v.publish()
 
 	if v.actions.run != nil {
 		v.actions.run(RunReq{
@@ -716,7 +726,7 @@ func (v *bubbleView) finishRun(reqID string) {
 	for service, active := range v.refreshRuns {
 		if active == reqID {
 			delete(v.refreshRuns, service)
-			v.bumpContent()
+			v.bodyHandle.Repaint()
 			return
 		}
 	}
@@ -727,17 +737,15 @@ func (v *bubbleView) submitComposer(text string) {
 	if v.isScreenshot() && v.submittedText == "" && strings.TrimSpace(text) == "" {
 		return
 	}
-	v.composerText = text
-	v.lastComposer = text
+	v.composerText.Set(text)
 	v.StartRun(text, "")
 }
 
-func (v *bubbleView) clearComposer(c *ui.Context) {
-	v.composerText = ""
-	v.lastComposer = ""
+func (v *bubbleView) clearComposer() {
+	v.composerText.Set("")
 	v.revokeEditedSelection("")
 	v.clearRun()
-	v.composerHandle.Focus(c)
+	v.composerHandle.Focus()
 }
 
 func (v *bubbleView) clearRun() {
@@ -762,7 +770,7 @@ func (v *bubbleView) clearRun() {
 	v.phase = ""
 	v.message = ""
 	v.pendingScrollTop = true
-	v.bumpContent()
+	v.publish()
 }
 
 func (v *bubbleView) setSourceLang(code string) {
@@ -806,11 +814,11 @@ func (v *bubbleView) swapLanguages() {
 }
 
 func (v *bubbleView) onLanguageChanged() {
-	if v.isOCRDraft() || strings.TrimSpace(v.composerText) == "" {
-		v.bumpContent()
+	if v.isOCRDraft() || strings.TrimSpace(v.composerText.Peek()) == "" {
+		v.publish()
 		return
 	}
-	v.StartRun(v.composerText, "")
+	v.StartRun(v.composerText.Peek(), "")
 }
 
 func (v *bubbleView) togglePin() {
@@ -823,7 +831,7 @@ func (v *bubbleView) togglePin() {
 		if next {
 			v.replacementSource = ""
 		}
-		v.bumpContent()
+		v.publish()
 	}
 }
 
@@ -834,9 +842,10 @@ func (v *bubbleView) closeBubble() {
 	}
 }
 
-func (v *bubbleView) copyText(c *ui.Context, text string) bool {
+func (v *bubbleView) copyText(text string) bool {
+	c := ui.Current()
 	if v.actions.copyText == nil {
-		c.Services().WriteClipboard(text)
+		c.WriteClipboard(text)
 	} else if err := v.actions.copyText(text); err != nil {
 		c.Toast(usermessage.Format("复制失败", err))
 		return false
@@ -844,15 +853,16 @@ func (v *bubbleView) copyText(c *ui.Context, text string) bool {
 	return true
 }
 
-func (v *bubbleView) copyAndToast(c *ui.Context, text string, toast string) {
-	if v.copyText(c, text) {
+func (v *bubbleView) copyAndToast(text string, toast string) {
+	c := ui.Current()
+	if v.copyText(text) {
 		c.Toast(toast)
 	}
 }
 
 func (v *bubbleView) stopPlayback() {
 	v.playback.Stop()
-	v.speechError = nil
+	v.ui.speechError.Set(nil)
 }
 
 func (v *bubbleView) onHidden() {
@@ -860,8 +870,8 @@ func (v *bubbleView) onHidden() {
 	v.setMDictVisible(false)
 }
 
-func (v *bubbleView) renderSpeakButton(c *ui.Context, p bubblePalette, key, label, tip, text, lang string, ready bool) {
-	v.renderPlaybackButton(c, p, key, label, tip, ready, func(waiting func(bool), done func(error)) func() {
+func (v *bubbleView) renderSpeakButton(p bubblePalette, key, label, tip, text, lang string, ready bool) {
+	v.renderPlaybackButton(p, key, label, tip, ready, func(waiting func(bool), done func(error)) func() {
 		if strings.TrimSpace(text) == "" || v.actions.speakText == nil {
 			return nil
 		}
@@ -869,165 +879,121 @@ func (v *bubbleView) renderSpeakButton(c *ui.Context, p bubblePalette, key, labe
 	})
 }
 
-func (v *bubbleView) renderPlaybackButton(c *ui.Context, p bubblePalette, key, label, tip string, ready bool, play func(func(bool), func(error)) func()) {
-	icon := shared.SpeakIcon
-	if v.playback.Active(key) {
-		icon, label, tip, ready = shared.StopIcon, "停止"+label, "停止播放", true
-		if v.playback.Waiting(key) {
-			icon, tip = shared.WaitingIcon, "正在合成，点击取消"
+func (v *bubbleView) renderPlaybackButton(p bubblePalette, key, label, tip string, ready bool, play func(func(bool), func(error)) func()) {
+	ui.DynamicOn(func() playbackState {
+		active := v.ui.playing.Get()
+		if active.key == key {
+			return active
 		}
-	}
-	actionButton(c, p, icon, label, tip, ready).OnClick(func() {
-		v.speechError = nil
-		v.playback.Toggle(key, play, func(err error) { v.speechError = err })
+		return playbackState{}
+	}, func(active playbackState) {
+		icon, name, hint, enabled := shared.SpeakIcon, label, tip, ready
+		if active.key == key {
+			icon, name, hint, enabled = shared.StopIcon, "停止"+label, "停止播放", true
+			if active.waiting {
+				icon, hint = shared.WaitingIcon, "正在合成，点击取消"
+			}
+		}
+		actionButton(p, icon, name, hint, enabled).OnClick(func() {
+			v.ui.speechError.Set(nil)
+			v.playback.Toggle(key, play, func(err error) { msg := usermessage.Explicit(err, "朗读不可用"); v.ui.speechError.Set(&msg) })
+		})
 	})
 }
 
-func (v *bubbleView) renderResultCopyButton(c *ui.Context, p bubblePalette, label, tip, text string, ready bool) {
-	renderCopyButton(c, p, label, tip, ready, func() { v.copyAndToast(c, text, "已复制") })
+func (v *bubbleView) renderResultCopyButton(p bubblePalette, label, tip, text string, ready bool) {
+	renderCopyButton(p, label, tip, ready, func() { v.copyAndToast(text, "已复制") })
 }
 
-func renderCopyButton(c *ui.Context, p bubblePalette, label, tip string, ready bool, copyResult func()) {
-	if actionButton(c, p, shared.CopyIcon, label, tip, ready).Clicked() {
+func renderCopyButton(p bubblePalette, label, tip string, ready bool, copyResult func()) {
+	actionButton(p, shared.CopyIcon, label, tip, ready).OnClick(func() {
 		copyResult()
-	}
+	})
 }
 
-func actionButton(c *ui.Context, p bubblePalette, icon *ui.SVG, label, tip string, ready bool) ui.Element {
-	btn := ui.ButtonBase(c).Label(label).Tooltip(tip).Disabled(!ready).
-		Cursor(ui.CursorPointer).Size(design.IconButtonSize, design.IconButtonSize).Radius(design.IconButtonRadius).Center()
+func actionButton(p bubblePalette, icon *ui.SVG, label, tip string, ready bool) ui.Element {
+	btn := ui.ButtonBase().Label(label).Tooltip(tip).Disabled(!ready).
+		Style(s.Cursor(s.CursorPointer), s.Width(design.IconButtonSize), s.Height(design.IconButtonSize), s.Radius(design.IconButtonRadius), s.Align(s.Center), s.Justify(s.Center))
 	color := p.icon
 	if !ready {
 		color = p.icon.Alpha(0.45)
-	} else if btn.Hovered() {
-		btn.Background(p.hover)
-		color = p.iconStrong
+	} else {
+		btn.Group().Style(s.Hover(s.Background(p.hover)))
 	}
 	btn.Children(func() {
-		ui.Icon(c, icon).Size(design.ActionIconSize, design.ActionIconSize).TextColor(color)
+		ui.Icon(icon).Style(s.Width(design.ActionIconSize), s.Height(design.ActionIconSize), s.TextColor(color), s.GroupHover(s.TextColor(p.iconStrong)))
 	})
 	return btn
 }
 
-func (v *bubbleView) render(c *ui.Context) {
-	shared.BodyFontShortcuts(c, v.actions.adjustBodyFontSize)
-	v.reduceMotion = c.Preferences().ReduceMotion
-	if v.speechError != nil {
-		c.Toast(usermessage.Explicit(v.speechError, "朗读不可用"))
-		v.speechError = nil
-	}
-	p := paletteForTheme(c.Theme())
-	c.SetTheme(p.theme)
-
-	if v.composerText != v.lastComposer {
-		v.lastComposer = v.composerText
-		v.revokeEditedSelection(v.composerText)
-		if v.isScreenshot() && v.submittedText == "" {
-			// A manual correction replaces the previous recognition error.
-			v.phase, v.message = "", ""
+func (v *bubbleView) render() {
+	c := ui.Current()
+	v.mounted = true
+	ui.OnCleanup(func() { v.mounted = false; v.releaseMDict() })
+	shared.BodyFontShortcuts(v.actions.adjustBodyFontSize)
+	ui.Shortcut(0, ui.KeyEscape, v.closeBubble)
+	ui.Watch(v.ui.speechError.Get, func(msg, _ *string) {
+		if msg != nil {
+			c.Toast(*msg)
 		}
-		if strings.TrimSpace(v.composerText) == "" {
-			v.StartRun("", "")
-		} else {
-			v.bumpContent()
+	})
+	ui.Watch(func() bool { return c.Preferences().ReduceMotion }, func(reduce, _ bool) { v.reduceMotion = reduce })
+	if v.actions.heightFrame != nil {
+		v.heightLoop = ui.OnFrame(v.actions.heightFrame)
+		v.heightLoop.Stop()
+	}
+	palette := ui.NewMemo(func() *bubblePalette {
+		if c.Theme().Dark {
+			return &darkBubblePalette
 		}
-	}
-	if v.pendingScrollTop {
-		v.pendingScrollTop = false
-		v.scroll.Y = 0
-		v.readingScroll = 0
-		v.bodyScrollbar.reset(&v.scroll)
-	}
-	if c.Shortcut(0, ui.KeyEscape) {
-		v.closeBubble()
-	}
-
-	hasResult := false
-	c.Root().Background(p.panel).Padding(0).Children(func() {
-		ui.Column(c).FillHeight().Grow(1).Children(func() {
-			v.renderHeader(c, p)
-			theme := v.bodyScrollbar.themed(c, &v.scroll, p.theme)
-			ui.Themed(c, theme).Grow(1).Children(func() {
-				ui.Scroll(c).TrackScroll(&v.scroll).KeepScrollbars(true).Grow(1).Children(func() {
-					ui.Column(c).Padding(4, 14, 14, 14).Gap(6).Bind(&v.bodyHandle).Children(func() {
-						ui.Column(c.Key("source-area")).Margin(0, -4, 0, -5).Gap(6).Children(func() {
-							v.renderComposer(c, p)
-							v.renderComposerTools(c, p)
+		return &lightBubblePalette
+	})
+	bodyTheme := v.bodyScrollbar.themed(palette)
+	v.bodyScrollbar.track(v.scroll.Y)
+	inputTheme := v.inputScrollbar.themed(palette)
+	c.Root().Style(s.Background(func() s.Color { return palette.Get().panel }), s.Padding(0)).Children(func() {
+		ui.Column().Style(s.Height(s.Fill), s.Grow(1)).Children(func() {
+			ui.Dynamic(func() { v.ui.header.Get(); v.renderHeader(*palette.Get()) })
+			ui.Themed(bodyTheme).Style(s.Grow(1)).Children(func() {
+				ui.ScrollView().Ref(&v.viewport).TrackScroll(v.scroll).KeepScrollbars(true).Style(s.Grow(1)).Children(func() {
+					ui.Column().Style(s.Padding(4, 14, 14, 14), s.Gap(6)).Ref(&v.bodyHandle).Children(func() {
+						ui.Column().Style(s.Margin(0, -4, 0, -5), s.Gap(6)).Children(func() {
+							v.renderComposer(palette, inputTheme)
+							v.renderComposerTools(palette)
 						})
-						v.renderBanners(c, p)
-						hasResult = v.renderResults(c, p)
+						ui.Dynamic(func() { v.ui.banner.Get(); v.renderBanners(*palette.Get()) })
+						v.renderResults(palette)
 					})
 				})
 			})
 		})
 	})
-
-	// Bounds belong to the last committed frame, not the previous build pass.
-	// Paint acknowledges that this content version has actually been laid out.
-	if v.paintedVersion == v.contentVersion && v.measuredVersion != v.paintedVersion {
-		hdr := v.headerHandle.Bounds(c)
-		body := v.bodyHandle.Bounds(c)
-		if body.H > 0 {
-			v.measuredVersion = v.paintedVersion
-			total := float64(hdr.H + body.H)
-			measurement := bubbleHeightMeasurement{
-				height:      total,
-				animate:     v.animateHeight,
-				firstResult: hasResult && !v.measuredResult,
-				holdHeight:  len(v.refreshRuns) > 0 || (v.mdict.holdHeight && v.mdict.loading),
-			}
-			// Consume the toggle after measuring its layout, even when a
-			// stream updated another card before the measurement.
-			v.animateHeight = false
-			v.measuredResult = v.measuredResult || hasResult
-			if total != v.lastMeasuredH || v.maxHeight != v.lastMeasuredLimit ||
-				measurement.holdHeight != v.lastMeasuredHold || measurement.firstResult {
-				v.lastMeasuredH, v.lastMeasuredLimit = total, v.maxHeight
-				v.lastMeasuredHold = measurement.holdHeight
-				if v.actions.onHeightMeasured != nil {
-					v.actions.onHeightMeasured(measurement)
-				}
-			}
-		}
-	}
-	version := v.contentVersion
-	services := c.Services()
-	c.Root().DrawOver(func(_ *ui.Painter, _ ui.Rect) {
-		v.paintedVersion = version
-		if v.resetScrollbars {
-			// Initial caret placement is layout, not a user scroll gesture.
-			v.resetScrollbars = false
-			v.bodyScrollbar.reset(&v.scroll)
-			v.inputScrollbar.reset(&v.composerScroll)
-		}
-		// Caret reveal can scroll the editor during layout, after the theme
-		// was chosen. Rebuild once to reveal its scrollbar without another input.
-		scrolledMDict := v.applyMDictScroll(c)
-		restored := v.readingScroll.Restore(&v.scroll)
-		if restored || scrolledMDict || v.measuredVersion != version ||
-			v.bodyScrollbar.x != v.scroll.X || v.bodyScrollbar.y != v.scroll.Y ||
-			v.inputScrollbar.x != v.composerScroll.X || v.inputScrollbar.y != v.composerScroll.Y {
-			services.Invalidate()
+	// A first result or the end of a refresh can change placement without
+	// changing size. Measure once the frame has committed both boxes.
+	ui.AfterFrame(func() {
+		v.measure()
+		if v.readingScroll != 0 {
+			c.Post(func() { v.readingScroll.Restore(v.scroll) })
 		}
 	})
 }
 
-func (v *bubbleView) renderHeader(c *ui.Context, p bubblePalette) {
-	ui.Row(c).Height(30).Padding(6, 10, 2, 14).AlignItems(ui.Center).DragWindow().Bind(&v.headerHandle).Children(func() {
-		ui.Box(c).Size(20, 20).Children(func() {
-			ui.Icon(c, brandBubbleSVG).Size(20, 20).TextColor(p.accent)
-			ui.Box(c).Absolute().Top(0).Left(0).Size(20, 20).Children(func() {
-				ui.Icon(c, brandLetterSVG).Size(20, 20).TextColor(p.panel)
+func (v *bubbleView) renderHeader(p bubblePalette) {
+	ui.Row().Style(s.Height(30), s.Padding(6, 10, 2, 14), s.Align(s.Center)).DragWindow().Ref(&v.headerHandle).Children(func() {
+		ui.Box().Style(s.Width(20), s.Height(20)).Children(func() {
+			ui.Icon(brandBubbleSVG).Style(s.Width(20), s.Height(20), s.TextColor(p.accent))
+			ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(20), s.Height(20)).Children(func() {
+				ui.Icon(brandLetterSVG).Style(s.Width(20), s.Height(20), s.TextColor(p.panel))
 			})
 		})
-		ui.Row(c.Key("query-status")).Grow(1).MinWidth(0).Padding(0, 8).AlignItems(ui.Center).Children(func() {
+		ui.Row().Key("query-status").Style(s.Grow(1), s.MinWidth(0), s.Padding(0, 8), s.Align(s.Center)).Children(func() {
 			if v.editHintInHeader() {
-				ui.Text(c, v.statusMessage()).FontSize(12).TextColor(p.muted).SingleLine().Ellipsis("…")
+				ui.Text(v.statusMessage()).Style(s.FontSize(12), s.TextColor(p.muted), s.SingleLine(true), s.Ellipsis("…"))
 			}
 		})
 
-		ui.Row(c).AlignItems(ui.Center).Gap(2).Children(func() {
-			renderHeaderAction(c, p, headerAction{
+		ui.Row().Style(s.Align(s.Center), s.Gap(2)).Children(func() {
+			renderHeaderAction(p, headerAction{
 				label: "设置", tooltip: "打开设置", icon: settingsSVG, onClick: v.actions.openSettings,
 			})
 
@@ -1039,9 +1005,9 @@ func (v *bubbleView) renderHeader(c *ui.Context, p bubblePalette) {
 				pin.tooltip = "已钉住：点击取消，气泡恢复失焦隐藏"
 				pin.icon = pinFilledSVG
 			}
-			renderHeaderAction(c, p, pin)
+			renderHeaderAction(p, pin)
 
-			renderHeaderAction(c, p, headerAction{
+			renderHeaderAction(p, headerAction{
 				label: "关闭", tooltip: "关闭 (Esc)", icon: shared.CloseIcon, onClick: v.closeBubble,
 			})
 		})
@@ -1055,77 +1021,68 @@ type headerAction struct {
 	disabled, selected bool
 }
 
-func renderHeaderAction(c *ui.Context, p bubblePalette, action headerAction) {
-	c.Key(action.label)
-	btn := ui.ButtonBase(c).Label(action.label).Tooltip(action.tooltip).
-		Disabled(action.disabled).Cursor(ui.CursorPointer).Size(design.IconButtonSize, design.IconButtonSize).Radius(design.IconButtonRadius).
+func renderHeaderAction(p bubblePalette, action headerAction) {
+	btn := ui.ButtonBase().Key(action.label).Label(action.label).Tooltip(action.tooltip).
+		Disabled(action.disabled).Style(s.Cursor(s.CursorPointer), s.Width(design.IconButtonSize), s.Height(design.IconButtonSize), s.Radius(design.IconButtonRadius)).
 		OnClick(action.onClick)
 	color := p.icon
 	if action.disabled {
 		color = p.muted.Alpha(0.45)
-	} else if btn.Hovered() {
-		btn.Background(p.hover)
-		color = p.iconStrong
+	} else {
+		btn.Group().Style(s.Hover(s.Background(p.hover)))
 	}
 	if action.selected {
 		color = p.accent
-		if btn.Hovered() {
-			btn.Background(p.accent.Alpha(0.22))
-		} else {
-			btn.Background(p.accent.Alpha(0.14))
-		}
+		btn.Style(s.Background(p.accent.Alpha(.14)), s.Hover(s.Background(p.accent.Alpha(.22))))
 	}
 	btn.Children(func() {
-		ui.Icon(c, action.icon).Size(15, 15).TextColor(color)
+		ui.Icon(action.icon).Style(s.Width(15), s.Height(15), s.TextColor(color), s.GroupHover(s.TextColor(p.iconStrong)))
 	})
 }
 
-func (v *bubbleView) renderLinkButton(c *ui.Context, p bubblePalette, label string, onClick func()) {
-	btn := ui.ButtonBase(c).Label(label).Padding(2, 2).Radius(4).Cursor(ui.CursorPointer)
+func (v *bubbleView) renderLinkButton(p bubblePalette, label string, onClick func()) {
+	btn := ui.ButtonBase().Label(label).Style(s.Padding(2, 2), s.Radius(4), s.Cursor(s.CursorPointer))
 	if onClick != nil {
 		btn.OnClick(onClick)
 	}
-	btn.Children(func() {
-		txt := ui.Text(c, label).FontSize(12).TextColor(p.accentText).SingleLine()
-		if btn.Hovered() {
-			txt.Underline()
-		}
+	btn.Group().Children(func() {
+		ui.Text(label).Style(s.FontSize(12), s.TextColor(p.accentText), s.SingleLine(true), s.GroupHover(s.Underline(true)))
 	})
 }
 
-func (v *bubbleView) renderBanners(c *ui.Context, p bubblePalette) {
+func (v *bubbleView) renderBanners(p bubblePalette) {
 	status := v.statusMessage()
 	if status == "" || v.editHintInHeader() {
 		return
 	}
-	ui.Column(c.Key("status-banner")).Padding(0, 0, 2, 0).Children(func() {
+	ui.Column().Key("status-banner").Style(s.Padding(0, 0, 2, 0)).Children(func() {
 		isError := (v.phase == "error" || v.phase == PhaseScreenshotRetry) && !v.isDirty()
 		retryScreenshot := isError && v.phase == PhaseScreenshotRetry
 		textColor := p.muted
 		if isError {
 			textColor = p.error
 		}
-		ui.Row(c).AlignItems(ui.Center).Wrap().Gap(8).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(6).Grow(1).Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Wrap(true), s.Gap(8)).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Grow(1)).Children(func() {
 				if v.isRecognizing() {
-					ui.Row(c).AlignItems(ui.Center).Gap(3).Children(func() {
+					ui.Row().Style(s.Align(s.Center), s.Gap(3)).Children(func() {
+						loop := ui.Loop(900*time.Millisecond, ui.Bounce(ui.EaseInOut))
 						for i := range 3 {
-							dot := ui.Box(c).Size(4, 4).Radius(2).Background(p.muted)
+							dot := ui.Box().Style(s.Width(4), s.Height(4), s.Radius(2), s.Background(p.muted))
 							phase := float32(i) * 0.25
-							loop := dot.Loop("ocr-dot", 900*time.Millisecond, ui.Bounce(ui.EaseInOut))
-							alpha := 0.35 + 0.65*float32((loop+phase)-float32(int(loop+phase)))
-							dot.Opacity(alpha)
+							alpha := func() float32 { x := loop.Get() + phase; return .35 + .65*(x-float32(int(x))) }
+							dot.Style(ui.LiveOpacity(alpha))
 						}
 					})
 				}
-				ui.Text(c, status).FontSize(12).TextColor(textColor)
+				ui.Text(status).Style(s.FontSize(12), s.TextColor(textColor))
 			})
 			if v.isRecognizing() {
-				v.renderLinkButton(c, p, "取消识别", v.closeBubble)
+				v.renderLinkButton(p, "取消识别", v.closeBubble)
 			} else if v.isScreenshot() && (v.phase == "" || retryScreenshot) {
-				v.renderLinkButton(c, p, "重新框选", func() { v.startScreenshot(v.trigger) })
+				v.renderLinkButton(p, "重新框选", func() { v.startScreenshot(v.trigger) })
 			} else if v.trigger == "selection" && retryScreenshot {
-				v.renderLinkButton(c, p, "截图翻译", func() { v.startScreenshot("ocr") })
+				v.renderLinkButton(p, "截图翻译", func() { v.startScreenshot("ocr") })
 			}
 		})
 	})
@@ -1137,150 +1094,138 @@ func (v *bubbleView) startScreenshot(trigger string) {
 	}
 }
 
-func (v *bubbleView) renderComposer(c *ui.Context, p bubblePalette) {
-	placeholder := "输入要翻译的文本，回车翻译…"
-	if v.isRecognizing() {
-		placeholder = "识别完成后可修改原文"
-	}
-	box := ui.Column(c.Key("composer")).Margin(0, 4, 0, 5).Padding(2, 0, 2, 0)
-	box.Children(func() {
-		theme := v.inputScrollbar.themed(c, &v.composerScroll, p.theme)
-		ui.Themed(c, theme).Background(ui.Transparent).Children(func() {
-			editor := ui.TextAreaBase(c, &v.composerText).
-				Bind(&v.composerHandle).
-				TrackScroll(&v.composerScroll).
-				KeepScrollbars(true).
-				Label("要翻译的原文").
-				Lines(1, 5).
-				MaxHeight(float32(min(112, v.maxHeight*0.18))).
-				Padding(2, 0, 2, 0).
-				Placeholder(placeholder).
-				PlaceholderColor(p.muted).
-				TextColor(p.fg).
-				CaretColor(p.accent).
-				SelectionColor(p.selection).
-				ReadOnly(v.isRecognizing()).
-				FontSize(float32(config.NormalizeBodyFontSize(v.settings.Appearance.BodyFontSize))).
-				LineHeight(design.BubbleComposerLineHeight).
+func (v *bubbleView) renderComposer(palette *ui.Memo[*bubblePalette], theme *ui.Memo[*ui.Theme]) {
+	ui.Column().Style(s.Margin(0, 4, 0, 5), s.Padding(2, 0)).Children(func() {
+		ui.Themed(theme).Style(s.Background(s.Transparent)).Children(func() {
+			editor := ui.TextAreaBase(v.composerText).Lines(1, 5).
+				Placeholder(func() string {
+					if v.ui.header.Get().recognizing {
+						return "识别完成后可修改原文"
+					}
+					return "输入要翻译的文本，回车翻译…"
+				}).
+				ReadOnly(func() bool { return v.ui.header.Get().recognizing }).
 				OnTextKey(func(k ui.TextKey) bool {
-					if k.Key == ui.KeyEscape && k.Mods == 0 {
+					switch {
+					case k.Key == ui.KeyEscape && k.Mods == 0:
 						v.closeBubble()
-						return true
-					}
-					if k.Key == ui.KeyEnter && k.Mods == 0 {
+					case k.Key == ui.KeyEnter && k.Mods == 0:
 						v.submitComposer(k.Text())
-						return true
+					case k.Key == ui.KeyEnter && k.Mods == ui.Cmd && v.trigger == TriggerOCRText && !v.isRecognizing():
+						if text := k.Text(); strings.TrimSpace(text) != "" && v.copyText(text) {
+							v.closeBubble()
+						}
+					default:
+						return false
 					}
-					return false
+					return true
 				})
-			if v.trigger == TriggerOCRText {
-				v.ocrCopyShortcuts(c, editor)
-			}
-		})
-		if v.pendingFocus {
-			v.pendingFocus = false
-			v.composerHandle.Focus(c)
-		}
-	})
-}
-
-func (v *bubbleView) ocrCopyShortcuts(c *ui.Context, editor ui.Element) {
-	copyRequested := v.pendingCopy
-	v.pendingCopy = false
-	// A native copy command can commit marked text. Don't arm the fallback
-	// while composing, even if the composition is gone by the next frame.
-	if v.isRecognizing() || editor.Composing() {
-		return
-	}
-	// The editor handles selected text itself, including Edit menu commands.
-	editor.ObserveInput(func(ev ui.InputEvent) {
-		if (ev.Kind == ui.InputKeyDown && ev.Mods == ui.Cmd && ev.Key == ui.KeyC) ||
-			(ev.Kind == ui.InputCommand && ev.Text == "copy") {
-			v.pendingCopy = true
-		}
-	})
-	closeAfter := editor.Shortcut(ui.Cmd, ui.KeyEnter)
-	if (!copyRequested && !closeAfter) || strings.TrimSpace(v.composerText) == "" {
-		return
-	}
-	if closeAfter {
-		if v.copyText(c, v.composerText) {
-			v.closeBubble()
-		}
-	} else if start, end := editor.TextSelection(); start == end {
-		v.copyAndToast(c, v.composerText, "已复制原文")
-	}
-}
-
-func (v *bubbleView) renderComposerTools(c *ui.Context, p bubblePalette) {
-	ui.Row(c).MinHeight(26).AlignItems(ui.Center).Gap(2).Children(func() {
-		v.renderLanguageMenu(c.Key("source"), p, true)
-		v.renderSwapButton(c, p)
-		v.renderLanguageMenu(c.Key("target"), p, false)
-		ui.Spacer(c.Key("actions-spacer"))
-		text := strings.TrimSpace(v.composerText)
-		canClear := v.composerText != "" && !v.isRecognizing()
-		if text == "" && !canClear {
-			return
-		}
-		ui.Row(c.Key("composer-actions")).AlignItems(ui.Center).Gap(2).KeepFocus().Children(func() {
-			aux := ui.Row(c.Key("auxiliary")).AlignItems(ui.Center).Gap(2)
-			aux.Background(p.control).Radius(design.IconButtonSize/2).Padding(0, 3)
-			aux.Children(func() {
-				v.renderSourceActions(c, p, text, canClear)
+			v.composerLines = editor.TrackLines()
+			v.inputScrollbar.track(func() float32 { return v.composerLines.Get().ScrollY })
+			editor.Ref(&v.composerHandle).KeepScrollbars(true).Label("要翻译的原文").
+				Style(s.MaxHeight(func() float32 { return float32(min(112, v.ui.maxHeight.Get()*.18)) }), s.Padding(2, 0), s.LineHeight(design.BubbleComposerLineHeight),
+					s.FontSize(v.ui.fontSize), s.Dynamic(func() s.Attr {
+						p := palette.Get()
+						return s.Of(s.PlaceholderColor(p.muted), s.TextColor(p.fg), s.CaretColor(p.accent), s.SelectionColor(p.selection))
+					})).OnChange(v.edited)
+			// Inspect selection before a native Edit menu command can commit IME text.
+			editor.ObserveInput(func(ev ui.InputEvent) {
+				if v.trigger != TriggerOCRText || v.isRecognizing() || editor.Composing() {
+					return
+				}
+				if ev.Kind == ui.InputKeyDown && ev.Mods == ui.Cmd && ev.Key == ui.KeyC || ev.Kind == ui.InputCommand && ev.Text == "copy" {
+					text := v.composerText.Peek()
+					if start, end := editor.TextSelection(); start == end && strings.TrimSpace(text) != "" {
+						v.copyAndToast(text, "已复制原文")
+					}
+				}
 			})
-			if text != "" && canClear {
-				v.renderTranslateButton(c.Key("translate"), p)
+			if v.pendingFocus {
+				v.pendingFocus = false
+				editor.AutoFocus()
 			}
 		})
 	})
 }
 
-func (v *bubbleView) renderSourceActions(c *ui.Context, p bubblePalette, trimmedText string, canClear bool) {
+func (v *bubbleView) edited() {
+	text := v.composerText.Peek()
+	v.revokeEditedSelection(text)
+	if v.isScreenshot() && v.submittedText == "" {
+		v.phase, v.message = "", ""
+	}
+	if strings.TrimSpace(text) == "" {
+		v.StartRun("", "")
+		return
+	}
+	v.publish()
+}
+
+func (v *bubbleView) renderComposerTools(palette *ui.Memo[*bubblePalette]) {
+	ui.Row().Style(s.MinHeight(26), s.Align(s.Center), s.Gap(2)).Children(func() {
+		ui.Dynamic(func() {
+			v.ui.languages.Get()
+			p := *palette.Get()
+			v.renderLanguageMenu(p, true)
+			v.renderSwapButton(p)
+			v.renderLanguageMenu(p, false)
+		})
+		ui.Spacer()
+		ui.Dynamic(func() {
+			a := v.ui.actions.Get()
+			if a.text == "" && !a.canClear {
+				return
+			}
+			p := *palette.Get()
+			ui.Row().Style(s.Align(s.Center), s.Gap(2)).KeepFocus().Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(2), s.Background(p.control), s.Radius(design.IconButtonSize/2), s.Padding(0, 3)).Children(func() {
+					v.renderSourceActions(p, a.text, a.canClear)
+				})
+				if a.text != "" && a.canClear {
+					v.renderTranslateButton(p)
+				}
+			})
+		})
+	})
+}
+
+func (v *bubbleView) renderSourceActions(p bubblePalette, trimmedText string, canClear bool) {
 	if trimmedText != "" {
 		lang := cmp.Or(v.detected, v.sourceLang)
-		v.renderSpeakButton(c.Key("speak"), p, "source", "朗读输入", "朗读输入", trimmedText, lang, true)
-		renderCopyButton(c.Key("copy"), p, "复制原文", "复制原文", true, func() {
-			v.copyAndToast(c, v.composerText, "已复制原文")
+		v.renderSpeakButton(p, "source", "朗读输入", "朗读输入", trimmedText, lang, true)
+		renderCopyButton(p, "复制原文", "复制原文", true, func() {
+			v.copyAndToast(v.composerText.Peek(), "已复制原文")
 		})
 	}
 	if canClear {
-		actionButton(c.Key("clear"), p, shared.CloseIcon, "清空", "清空", true).
-			OnClick(func() { v.clearComposer(c) })
+		actionButton(p, shared.CloseIcon, "清空", "清空", true).
+			OnClick(func() { v.clearComposer() })
 	}
 }
 
-func (v *bubbleView) renderTranslateButton(c *ui.Context, p bubblePalette) {
+func (v *bubbleView) renderTranslateButton(p bubblePalette) {
 	const size = design.IconButtonSize
-	draft := v.composerText != v.submittedText
+	draft := v.composerText.Peek() != v.submittedText
 	label, icon, ink := "重新翻译", retranslateSVG, p.muted
 	if draft {
 		label, icon, ink = "翻译", submitSVG, p.theme.AccentText
 	}
-	btn := ui.ButtonBase(c).Label(label).Tooltip(label+" (Enter)").Cursor(ui.CursorPointer).
-		Size(size, size).Radius(size/2).Margin(0, 0, 0, 5).Center().
-		OnClick(func() { v.submitComposer(v.composerText) })
+	btn := ui.ButtonBase().Label(label).Tooltip(label+" (Enter)").Style(s.Cursor(s.CursorPointer), s.Width(size), s.Height(size), s.Radius(size/2), s.Margin(0, 0, 0, 5), s.Align(s.Center), s.Justify(s.Center)).
+		OnClick(func() { v.submitComposer(v.composerText.Peek()) })
 	if draft {
-		bg := p.accent
-		if btn.Pressed() {
-			bg = bg.Alpha(0.72)
-		} else if btn.Hovered() {
-			bg = bg.Alpha(0.86)
-		}
-		btn.Background(bg)
-	} else if btn.Hovered() {
-		btn.Background(p.hover)
-		ink = p.iconStrong
+		btn.Style(s.Background(p.accent), s.Hover(s.Background(p.accent.Alpha(.86))), s.Pressed(s.Background(p.accent.Alpha(.72))))
+	} else {
+		btn.Group().Style(s.Hover(s.Background(p.hover)))
 	}
 	btn.Children(func() {
-		ui.Icon(c, icon).Size(design.ActionIconSize, design.ActionIconSize).TextColor(ink)
+		ui.Icon(icon).Style(s.Width(design.ActionIconSize), s.Height(design.ActionIconSize), s.TextColor(ink), s.GroupHover(s.TextColor(p.iconStrong)))
 	})
 }
 
-func (v *bubbleView) renderSwapButton(c *ui.Context, p bubblePalette) {
+func (v *bubbleView) renderSwapButton(p bubblePalette) {
 	disabled := v.isRecognizing() || !v.canSwapLanguages()
-	btn := ui.ButtonBase(c.Key("swap")).Label("交换语言").Tooltip("交换语言").
-		Disabled(disabled).Cursor(ui.CursorPointer).Size(design.IconButtonSize, design.IconButtonSize).Radius(design.IconButtonRadius).Center().
+	btn := ui.ButtonBase().Key("swap").Label("交换语言").Tooltip("交换语言").
+		Disabled(disabled).Style(s.Cursor(s.CursorPointer), s.Width(design.IconButtonSize), s.Height(design.IconButtonSize), s.Radius(design.IconButtonRadius), s.Align(s.Center), s.Justify(s.Center)).
 		OnClick(v.swapLanguages)
 	icon := swapSVG
 	var iconSize float32 = 13
@@ -1289,16 +1234,15 @@ func (v *bubbleView) renderSwapButton(c *ui.Context, p bubblePalette) {
 		icon = directionSVG
 		iconSize = 12
 		color = p.muted.Alpha(0.45)
-	} else if btn.Hovered() {
-		btn.Background(p.hover)
-		color = p.iconStrong
+	} else {
+		btn.Group().Style(s.Hover(s.Background(p.hover)))
 	}
 	btn.Children(func() {
-		ui.Icon(c, icon).Size(iconSize, iconSize).TextColor(color)
+		ui.Icon(icon).Style(s.Width(iconSize), s.Height(iconSize), s.TextColor(color), s.GroupHover(s.TextColor(p.iconStrong)))
 	})
 }
 
-func (v *bubbleView) renderLanguageMenu(c *ui.Context, p bubblePalette, source bool) {
+func (v *bubbleView) renderLanguageMenu(p bubblePalette, source bool) {
 	selected, current, label, automatic := v.targetLang, v.resultTargetLang(), "目标语言", "自动互译"
 	selectLanguage := v.setTargetLang
 	if source {
@@ -1322,317 +1266,333 @@ func (v *bubbleView) renderLanguageMenu(c *ui.Context, p bubblePalette, source b
 		displayValue = "自动 · " + shared.LanguageName(v.autoTargetLang)
 	}
 	disabled := v.isRecognizing()
-	trigger := ui.ButtonBase(c).Label(label).Value(displayValue).Disabled(disabled).
-		Cursor(ui.CursorPointer).Height(24).Shrink(0).Radius(design.IconButtonRadius).Padding(0, 5).Center()
+	trigger := ui.ButtonBase().Label(label).Value(displayValue).Disabled(disabled).
+		Style(s.Cursor(s.CursorPointer), s.Height(24), s.NoShrink(true), s.Radius(design.IconButtonRadius), s.Padding(0, 5), s.Align(s.Center), s.Justify(s.Center))
 	textColor := p.muted
 	if disabled {
 		textColor = p.muted.Alpha(0.5)
-	} else if trigger.Hovered() {
-		trigger.Background(p.hover)
-		textColor = p.fg
+	} else {
+		trigger.Group().Style(s.Hover(s.Background(p.hover)))
 	}
 	trigger.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
 			switch {
 			case source && detected != "":
 				prefixColor, detectedColor := p.muted, p.accentText
 				if disabled {
 					prefixColor, detectedColor = textColor, textColor
 				}
-				ui.RichText(c,
-					ui.Span{Text: "自动 · ", Color: prefixColor},
-					ui.Span{Text: detected, Color: detectedColor, Weight: 500},
-				).FontSize(12).SingleLine()
+				ui.RichText(func() {
+					ui.Text("自动 · ").Style(s.TextColor(prefixColor))
+					ui.Text(detected).Style(s.TextColor(detectedColor), s.FontWeight(500))
+				}).Style(s.FontSize(12), s.SingleLine(true))
 			case !source && selected == "auto" && v.autoTargetLang != "":
 				prefixColor, resolvedColor := p.muted, p.fg
 				if disabled {
 					prefixColor, resolvedColor = textColor, textColor
 				}
-				ui.RichText(c,
-					ui.Span{Text: "自动 · ", Color: prefixColor},
-					ui.Span{Text: shared.LanguageName(v.autoTargetLang), Color: resolvedColor, Weight: 500},
-				).FontSize(12).SingleLine()
+				ui.RichText(func() {
+					ui.Text("自动 · ").Style(s.TextColor(prefixColor))
+					ui.Text(shared.LanguageName(v.autoTargetLang)).Style(s.TextColor(resolvedColor), s.FontWeight(500))
+				}).Style(s.FontSize(12), s.SingleLine(true))
 			case selected != "auto":
 				fg := p.fg
 				if disabled {
 					fg = textColor
 				}
-				ui.Text(c, displayValue).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
+				ui.Text(displayValue).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(fg), s.SingleLine(true))
 			default:
-				ui.Text(c, displayValue).FontSize(12).TextColor(textColor).SingleLine()
+				ui.Text(displayValue).Style(s.FontSize(12), s.TextColor(textColor), s.SingleLine(true))
 			}
-			ui.Icon(c, shared.ChevronDown).Size(11, 11).TextColor(p.muted)
+			ui.Icon(shared.ChevronDown).Style(s.Width(11), s.Height(11), s.TextColor(p.muted))
 		})
 	})
 	trigger.Menu(func(m *ui.Menu) {
 		codes := append([]string{"auto"}, languages.List...)
 		for _, code := range codes {
 			name := languageName(code)
-			if m.Item(name).ID(code).Radio(code == selected).Chosen() {
+			m.Item(name).ID(code).Radio(code == selected).OnClick(func() {
 				selectLanguage(code)
-			}
-		}
-	})
-}
-
-func (v *bubbleView) renderResults(c *ui.Context, p bubblePalette) bool {
-	showing := v.showingServices()
-	if len(showing) == 0 {
-		enabled := v.enabledServices()
-		skipped := slices.ContainsFunc(enabled, func(id string) bool {
-			card := v.cards[id]
-			return card != nil && card.skippedDirection
-		})
-		if v.phase == "" && v.submittedText != "" && (skipped || len(enabled) == 0) {
-			message := "没有可用的翻译服务"
-			if skipped {
-				message = translate.NoSupportedDirection
-			}
-			ui.Box(c.Key("results-divider")).Height(1).Background(p.pill.Alpha(0.75))
-			ui.Row(c).Padding(12, 0).Gap(12).Wrap().Center().Children(func() {
-				ui.Text(c, message).FontSize(12).TextColor(p.muted)
-				v.renderLinkButton(c, p, "配置翻译服务", v.actions.openServiceSettings)
 			})
 		}
-		return false
-	}
-
-	ui.Box(c.Key("results-divider")).Height(1).Background(p.pill.Alpha(0.75))
-	hasResult := false
-	ui.Column(c).Gap(8).Children(func() {
-		for _, svc := range showing {
-			card := v.cards[svc]
-			if card == nil {
-				continue
-			}
-			if card.Waiting {
-				v.renderManualCard(c.Key("manual:"+svc), p, svc, v.settings.Services.PromptFor(svc).Mode)
-				continue
-			}
-			if len(card.MDict) > 0 {
-				for i := range card.MDict {
-					hit := &card.MDict[i]
-					hasResult = v.renderCard(c.Key("card:"+svc+":"+hit.ID), p, svc, card, hit) || hasResult
-				}
-				continue
-			}
-			hasResult = v.renderCard(c.Key("card:"+svc), p, svc, card, nil) || hasResult
-		}
 	})
-	return hasResult
 }
 
-func renderCardHeader(c *ui.Context, p bubblePalette, title string, collapsed, streaming bool, goBack, toggle func()) {
+func (v *bubbleView) renderResults(palette *ui.Memo[*bubblePalette]) {
+	u := &v.ui
+	ui.Show(func() bool { return len(u.services.Get()) > 0 || u.empty.Get() != "" }, func() {
+		ui.Box().Style(s.Height(1), s.Background(func() s.Color { return palette.Get().pill.Alpha(.75) }))
+	})
+	ui.Show(func() bool { return u.empty.Get() != "" }, func() {
+		ui.DynamicOn(palette.Get, func(p *bubblePalette) {
+			ui.Row().Style(s.Padding(12, 0), s.Gap(12), s.Wrap(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				ui.Text(u.empty).Style(s.FontSize(12), s.TextColor(p.muted))
+				v.renderLinkButton(*p, "配置翻译服务", v.actions.openServiceSettings)
+			})
+		})
+	})
+	ui.Show(func() bool { return len(u.services.Get()) > 0 }, func() {
+		ui.Column().Style(s.Gap(8)).Children(func() {
+			ui.For(u.services, func(id string) string { return id }, func(id string) {
+				v.renderService(palette, id, u.service[id])
+			})
+		})
+	})
+}
+
+func (v *bubbleView) renderService(palette *ui.Memo[*bubblePalette], id string, row *serviceView) {
+	ui.DynamicOn(func() textCardKey { return row.layout.Get().textKey }, func(key textCardKey) {
+		if key.plain {
+			v.renderTextCard(palette, id, row)
+			return
+		}
+		ui.Dynamic(func() {
+			layout := row.layout.Get()
+			p := *palette.Get()
+			card := layout.result
+			if card == nil {
+				return
+			}
+			switch {
+			case card.Waiting:
+				v.renderManualCard(p, id, layout.mode)
+			case len(card.MDict) > 0:
+				for i := range card.MDict {
+					v.renderCard(p, id, card, &card.MDict[i])
+				}
+			default:
+				v.renderCard(p, id, card, nil)
+			}
+		})
+	})
+}
+
+func renderCardHeader(p bubblePalette, title string, collapsed, streaming bool, goBack, toggle func()) {
 	label := "折叠 " + title
 	if collapsed {
 		label = "展开 " + title
 	}
-	ui.Box(c.Key("header-row")).Children(func() {
-		header := ui.ButtonBase(c.Key("header")).Label(label).Expanded(!collapsed).
-			Cursor(ui.CursorPointer).OnClick(toggle)
+	ui.Box().Key("header-row").Group().Children(func() {
+		header := ui.ButtonBase().Key("header").Label(label).Expanded(!collapsed).
+			Style(s.Cursor(s.CursorPointer)).OnClick(toggle)
 		content := header
 		if goBack != nil {
 			// The Back button is a separate target above the full-width toggle.
-			header.Absolute().Top(0).Right(0).Bottom(0).Left(0)
-			content = ui.Row(c.Key("header-content")).FillWidth().ZIndex(1).PassThrough()
+			header.Style(s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0))
+			content = ui.Row().Key("header-content").Style(s.Width(s.Fill), s.ZIndex(1)).PassThrough(true)
 		}
 		topPad, bottomPad := float32(6), float32(2)
 		if collapsed {
 			bottomPad = 6
 		}
-		content.Padding(topPad, 8, bottomPad, 12).AlignItems(ui.Center).Gap(6).Children(func() {
-			ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(p.muted).
-				SingleLine().Ellipsis("…").MinWidth(0).PassThrough()
+		content.Style(s.Padding(topPad, 8, bottomPad, 12), s.Align(s.Center), s.Gap(6)).Children(func() {
+			ui.Text(title).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(p.muted), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0)).PassThrough(true)
 			if goBack != nil {
 				const label = "返回上一词条"
-				renderHeaderAction(c, p, headerAction{
+				renderHeaderAction(p, headerAction{
 					label: label, tooltip: label, icon: entryBackSVG, onClick: goBack,
 				})
 			}
-			ui.Spacer(c).PassThrough()
+			ui.Spacer().PassThrough(true)
 			if streaming {
-				ui.Text(c, "生成中").FontSize(11.5).TextColor(p.accentText).SingleLine().PassThrough()
+				ui.Text("生成中").Style(s.FontSize(11.5), s.TextColor(p.accentText), s.SingleLine(true)).PassThrough(true)
 			}
-			ui.Box(c).Size(24, 24).Shrink(0).Center().IgnoreInput(true).Children(func() {
-				color := p.muted.Alpha(0.75)
-				if header.Hovered() {
-					color = p.fg
-				}
+			ui.Box().Style(s.Width(24), s.Height(24), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).IgnoreInput(true).Children(func() {
 				icon := shared.ChevronDown
 				if collapsed {
 					icon = chevronLeftSVG
 				}
-				ui.Icon(c, icon).Size(14, 14).TextColor(color)
+				ui.Icon(icon).Style(s.Width(14), s.Height(14), s.TextColor(p.muted.Alpha(.75)), s.GroupHover(s.TextColor(p.fg)))
 			})
 		})
 	})
 }
 
-func (v *bubbleView) renderCardError(c *ui.Context, p bubblePalette, svc string, card *bubbleCard, hasContent bool) {
+func (v *bubbleView) renderCardError(p bubblePalette, svc string, card *bubbleCard, hasContent bool) {
 	message := card.Err
 	if hasContent {
 		message = "生成未完成：" + message
 	}
-	ui.Text(c, message).FontSize(12).TextColor(p.error)
+	ui.Text(message).Style(s.FontSize(12), s.TextColor(p.error))
 
 	// An edited draft would dispatch to all services, outside this permission request.
 	if card.deniedOrigin != "" && v.isDirty() {
 		return
 	}
-	ui.Row(c).Gap(12).Wrap().Children(func() {
+	ui.Row().Style(s.Gap(12), s.Wrap(true)).Children(func() {
 		if origin := card.deniedOrigin; origin != "" {
-			v.renderLinkButton(c.Key("retry-network"), p, "重新授权", func() {
-				v.startRun(v.composerText, svc, origin)
+			v.renderLinkButton(p, "重新授权", func() {
+				v.startRun(v.composerText.Peek(), svc, origin)
 			})
 			return
 		}
-		v.renderLinkButton(c, p, "重试", func() {
-			v.StartRun(v.composerText, svc)
+		v.renderLinkButton(p, "重试", func() {
+			v.StartRun(v.composerText.Peek(), svc)
 		})
 		if svc == "google" || svc == "index-translate" || strings.Contains(card.Err, "配置") {
-			v.renderLinkButton(c, p, "配置翻译服务", v.actions.openServiceSettings)
+			v.renderLinkButton(p, "配置翻译服务", v.actions.openServiceSettings)
 		}
 	})
 }
 
-func (v *bubbleView) renderCard(c *ui.Context, p bubblePalette, svc string, card *bubbleCard, hit *translate.MDictHit) bool {
-	hasContent := hit != nil || card.Text != ""
+func (c *bubbleCard) ready() bool {
+	return !c.Loading && !c.Streaming && c.Err == ""
+}
+
+func (v *bubbleView) renderCard(p bubblePalette, svc string, card *bubbleCard, hit *translate.MDictHit) {
 	collapsed := v.collapsed[svc]
 	title := shared.ResultTitle(shared.ServiceDisplayName(v.settings.Services, svc), card.Mode)
-	var goBack func()
 	if hit != nil {
 		collapsed = v.expandedMDict != hit.ID
 		title = hit.Title
-		if !collapsed && v.mdict.view != nil {
-			page := v.mdict.view.Page()
-			if page.CanGoBack() {
+	}
+	ui.Column().Style(s.Radius(design.BubbleCardRadius), s.Overflow(s.Clip), s.Background(p.cardBody)).Children(func() {
+		ui.Dynamic(func() {
+			var goBack func()
+			if hit != nil && !collapsed && v.ui.back.Get() {
 				goBack = func() {
-					v.mdict.back = true
-					page.GoBack()
+					if page := v.mdict.page; page != nil {
+						v.mdict.back = true
+						page.GoBack()
+					}
 				}
 			}
-		}
-	}
-	ui.Column(c).Radius(design.BubbleCardRadius).Clip().Background(p.cardBody).Children(func() {
-		renderCardHeader(c, p, title, collapsed, card.Streaming, goBack, func() {
-			switch {
-			case hit == nil:
-				v.collapsed[svc] = !v.collapsed[svc]
-			case collapsed:
-				v.selectMDict(hit.ID)
-			default:
-				v.selectMDict("")
-			}
-			v.bumpContent()
-			v.animateHeight = true
+			renderCardHeader(p, title, collapsed, card.Streaming, goBack, func() {
+				switch {
+				case hit == nil:
+					v.collapsed[svc] = !v.collapsed[svc]
+				case collapsed:
+					v.selectMDict(hit.ID)
+				default:
+					v.selectMDict("")
+				}
+				v.animateHeight = true
+				v.publish()
+			})
 		})
 
 		if collapsed {
 			return
 		}
 
-		ready := !card.Loading && !card.Streaming && card.Err == ""
-		ui.Column(c).Padding(2, 12, 8, 12).Gap(6).Children(func() {
+		ready := card.ready()
+		ui.Column().Style(s.Padding(2, 12, 8, 12), s.Gap(6)).Children(func() {
 			switch {
 			case hit != nil:
-				v.renderMDict(c, p, hit)
+				v.renderMDict(p, hit)
 			case card.Dictionary != nil:
-				v.renderDictionary(c, p, svc, card.Dictionary, ready)
+				v.renderDictionary(p, svc, card.Dictionary, ready)
 			case card.Loading && card.Text == "":
 				shimmer := p.pill
-				pulse := func(el ui.Element) float32 {
-					return 0.45 + 0.5*el.Loop("skel", 1200*time.Millisecond, ui.Bounce(ui.EaseInOut))
-				}
-				ui.Column(c).Padding(3, 0).Gap(7).Children(func() {
-					b1 := ui.Box(c).Height(12).WidthPercent(100).Radius(6).Background(shimmer)
-					b1.Opacity(pulse(b1))
-					b2 := ui.Box(c).Height(12).WidthPercent(55).Radius(6).Background(shimmer)
-					b2.Opacity(pulse(b2))
-				})
-			case card.Text != "":
-				ui.Text(c, card.Text).
-					Selectable().
-					FontSize(float32(config.NormalizeBodyFontSize(v.settings.Appearance.BodyFontSize))).
-					LineHeight(design.BubbleResultLineHeight).
-					TextColor(p.fg).
-					SelectionColor(p.selection)
-			}
-
-			if card.Err != "" {
-				v.renderCardError(c, p, svc, card, hasContent)
-			}
-
-			if hit != nil {
-				v.renderMDictTools(c, p, hit, ready)
-			} else if card.Text != "" {
-				ui.Row(c).Margin(0, -5, 0, -5).AlignItems(ui.Center).Gap(4).Children(func() {
-					if card.Dictionary != nil {
-						v.renderResultCopyButton(c.Key("copy"), p, "复制词条", "复制词条", card.Text, ready)
-						return
-					}
-
-					ui.Row(c).AlignItems(ui.Center).Gap(2).Shrink(0).Children(func() {
-						speakTip := "生成完成后可朗读"
-						if ready {
-							speakTip = "朗读"
-						}
-						v.renderSpeakButton(c.Key("speak"), p, "result:"+svc, "朗读 "+title, speakTip, card.Text, card.speechLang, ready)
-
-						copyTip := "生成完成后可复制"
-						if ready {
-							copyTip = "复制"
-						}
-						v.renderResultCopyButton(c.Key("copy"), p, "复制 "+title, copyTip, card.Text, ready)
-						if ready && card.Mode != config.Summarize && v.canReplaceOriginal() && strings.TrimSpace(card.Text) != "" {
-							v.renderReplaceButton(c.Key("replace"), p, title, card.Text)
-						}
-					})
-
-					if ready && card.Mode == config.Translate && v.resultTargetLang() == "en" && len(v.settings.Translation.CopyFormats) > 0 {
-						words := naming.SplitWords(card.Text)
-						if len(words) > 0 {
-							ui.Box(c.Key("formats-sep")).Size(1, 12).Margin(0, 2).Background(p.pill)
-							ui.Row(c).AlignItems(ui.Center).Wrap().Gap(2).Shrink(1).Children(func() {
-								for _, style := range v.settings.Translation.CopyFormats {
-									val := naming.Format(words, style)
-									if val == "" {
-										continue
-									}
-									label := naming.Labels[style]
-									tag := naming.ChipTag(style)
-									chip := ui.ButtonBase(c).
-										Tooltip(label+"："+val).
-										Cursor(ui.CursorPointer).
-										MinWidth(22).
-										Height(22).
-										Padding(0, 5).
-										Radius(5).
-										Center()
-									if chip.Hovered() {
-										chip.Background(p.hover)
-									}
-									if chip.Clicked() {
-										v.copyAndToast(c, val, "已复制 "+label)
-									}
-									chip.Children(func() {
-										color := p.muted
-										if chip.Hovered() {
-											color = p.iconStrong
-										}
-										ui.Text(c, tag).
-											Font("monospace").
-											FontSize(10.5).
-											LetterSpacing(-0.2).
-											TextColor(color).
-											SingleLine()
-									})
-								}
-							})
-						}
-					}
+				loop := ui.Loop(1200*time.Millisecond, ui.Bounce(ui.EaseInOut))
+				pulse := func() float32 { return .45 + .5*loop.Get() }
+				ui.Column().Style(s.Padding(3, 0), s.Gap(7)).Children(func() {
+					b1 := ui.Box().Style(s.Height(12), s.Width(s.Percent(100)), s.Radius(6), s.Background(shimmer))
+					b1.Style(ui.LiveOpacity(pulse))
+					b2 := ui.Box().Style(s.Height(12), s.Width(s.Percent(55)), s.Radius(6), s.Background(shimmer))
+					b2.Style(ui.LiveOpacity(pulse))
 				})
 			}
+			v.renderCardFooter(p, svc, title, card, hit, ready)
 		})
 	})
-	return hasContent && !collapsed && (hit == nil || v.visible)
+}
+
+// A stream and its final result share one selectable element. Only a new
+// request should discard a selection as the header and actions change.
+func (v *bubbleView) renderTextCard(palette *ui.Memo[*bubblePalette], svc string, row *serviceView) {
+	ui.Column().Style(s.Radius(design.BubbleCardRadius), s.Overflow(s.Clip),
+		s.Background(func() s.Color { return palette.Get().cardBody })).Children(func() {
+		ui.Dynamic(func() {
+			l := row.layout.Get()
+			renderCardHeader(*palette.Get(), shared.ResultTitle(l.name, l.mode), l.collapsed, l.streaming, nil, func() {
+				v.collapsed[svc] = !v.collapsed[svc]
+				v.animateHeight = true
+				v.publish()
+			})
+		})
+		ui.Show(func() bool { return !row.layout.Get().collapsed }, func() {
+			ui.Column().Style(s.Padding(2, 12, 8, 12), s.Gap(6)).Children(func() {
+				ui.Text(row.text).
+					Selectable().
+					Style(s.FontSize(v.ui.fontSize), s.LineHeight(design.BubbleResultLineHeight),
+						s.TextColor(func() s.Color { return palette.Get().fg }),
+						s.SelectionColor(func() s.Color { return palette.Get().selection }))
+				ui.Dynamic(func() {
+					l := row.layout.Get()
+					card := l.result
+					if l.streaming {
+						card = v.cards[svc]
+					}
+					if card != nil {
+						v.renderCardFooter(*palette.Get(), svc, shared.ResultTitle(l.name, l.mode), card, nil, card.ready())
+					}
+				})
+			})
+		})
+	})
+}
+
+func (v *bubbleView) renderCardFooter(p bubblePalette, svc, title string, card *bubbleCard, hit *translate.MDictHit, ready bool) {
+	if card.Err != "" {
+		v.renderCardError(p, svc, card, hit != nil || card.Text != "")
+	}
+
+	if hit != nil {
+		v.renderMDictTools(p, hit, ready)
+	} else if card.Text != "" {
+		ui.Row().Style(s.Margin(0, -5, 0, -5), s.Align(s.Center), s.Gap(4)).Children(func() {
+			if card.Dictionary != nil {
+				v.renderResultCopyButton(p, "复制词条", "复制词条", card.Text, ready)
+				return
+			}
+
+			ui.Row().Style(s.Align(s.Center), s.Gap(2), s.NoShrink(true)).Children(func() {
+				speakTip := "生成完成后可朗读"
+				if ready {
+					speakTip = "朗读"
+				}
+				v.renderSpeakButton(p, "result:"+svc, "朗读 "+title, speakTip, card.Text, card.speechLang, ready)
+
+				copyTip := "生成完成后可复制"
+				if ready {
+					copyTip = "复制"
+				}
+				v.renderResultCopyButton(p, "复制 "+title, copyTip, card.Text, ready)
+				if ready && card.Mode != config.Summarize && v.canReplaceOriginal() && strings.TrimSpace(card.Text) != "" {
+					v.renderReplaceButton(p, title, card.Text)
+				}
+			})
+
+			if ready && card.Mode == config.Translate && v.resultTargetLang() == "en" && len(v.settings.Translation.CopyFormats) > 0 {
+				words := naming.SplitWords(card.Text)
+				if len(words) > 0 {
+					ui.Box().Key("formats-sep").Style(s.Width(1), s.Height(12), s.Margin(0, 2), s.Background(p.pill))
+					ui.Row().Style(s.Align(s.Center), s.Wrap(true), s.Gap(2), s.Shrink(1)).Children(func() {
+						for _, style := range v.settings.Translation.CopyFormats {
+							val := naming.Format(words, style)
+							if val == "" {
+								continue
+							}
+							label := naming.Labels[style]
+							tag := naming.ChipTag(style)
+							chip := ui.ButtonBase().
+								Tooltip(label+"："+val).
+								Style(s.Cursor(s.CursorPointer), s.MinWidth(22), s.Height(22), s.Padding(0, 5), s.Radius(5), s.Align(s.Center), s.Justify(s.Center))
+							chip.Group().Style(s.Hover(s.Background(p.hover)))
+							chip.OnClick(func() {
+								v.copyAndToast(val, "已复制 "+label)
+							})
+							chip.Children(func() {
+								color := p.muted
+
+								ui.Text(tag).
+									Style(s.Font("monospace"), s.FontSize(10.5), s.LetterSpacing(-0.2), s.TextColor(color), s.SingleLine(true))
+							})
+						}
+					})
+				}
+			}
+		})
+	}
 }

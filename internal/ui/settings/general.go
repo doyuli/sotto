@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/config"
@@ -24,47 +25,56 @@ func trayClickActionLabel(action string) string {
 	return trayClickActionLabels[config.TrayActionPanel]
 }
 
-func (v *View) renderGeneral(c *ui.Context, p settingsPalette) {
-	v.mu.Lock()
-	cfg := v.settings
-	openAtLogin, savingOpenAtLogin := cfg.App.OpenAtLogin, v.savingOpenAtLogin
-	loginStateKnown := v.actions.ReadOpenAtLogin == nil || v.openAtLogin != nil
-	if v.openAtLogin != nil && !savingOpenAtLogin {
-		openAtLogin = *v.openAtLogin
-	}
-	v.mu.Unlock()
+func (v *View) renderGeneral(p settingsPalette) {
+	type loginState struct{ open, known, saving bool }
+	login := setting(v, func() loginState {
+		open := v.settings.App.OpenAtLogin
+		if v.openAtLogin != nil && !v.savingOpenAtLogin {
+			open = *v.openAtLogin
+		}
+		return loginState{open, v.actions.ReadOpenAtLogin == nil || v.openAtLogin != nil, v.savingOpenAtLogin}
+	})
+	tray := setting(v, func() string { return v.settings.App.TrayClickAction })
+	autoUpdate := setting(v, func() bool { return v.settings.App.AutoUpdate })
+	renderSettingsHeading(p, "通用", "", settingsPageTitleSize)
 
-	renderSettingsHeading(c, p, "通用", "", settingsPageTitleSize)
-
-	renderSettingsSection(c, p, "应用", "", func() {
-		renderSettingRow(c, p, "主题", "", true, func() {
+	renderSettingsSection(p, "应用", "", func() {
+		renderSettingRow(p, "主题", "", true, func() {
 			values := []string{config.ThemeSystem, config.ThemeLight, config.ThemeDark}
-			selected := slices.Index(values, cfg.Appearance.Theme)
+			selected := setting(v, func() int { return slices.Index(values, v.settings.Appearance.Theme) })
 			options := []segmentOption{{label: "系统"}, {label: "浅色"}, {label: "深色"}}
-			if index := renderSegments(c.Key("theme"), p, "主题", selected, false, options); index >= 0 {
+
+			renderSegments(p, "主题", selected, false, options, func(index int) {
 				v.changeSetting(func(next *config.Settings) { next.Appearance.Theme = values[index] })
-			}
+			})
 		})
-		renderSwitchRow(c, p, "开机自启", "登录后常驻托盘", "切换开机自启", openAtLogin, true, !loginStateKnown || savingOpenAtLogin, func(on bool) {
-			v.mu.Lock()
-			defer v.mu.Unlock()
-			v.enqueueOpenAtLoginLocked(on)
+		ui.DynamicOn(login.Get, func(cfg loginState) {
+			renderSwitchRow(p, "开机自启", "登录后常驻托盘", "切换开机自启", ui.NewSignal(cfg.open), true, !cfg.known || cfg.saving, func(on bool) {
+				v.mu.Lock()
+				defer v.unlockAndPublish()
+				v.enqueueOpenAtLoginLocked(on)
+			})
 		})
-		renderSettingRow(c, p, "点击托盘图标", "左键点击托盘图标时执行，右键打开菜单", true, func() {
-			renderSelect(c.Key("tray-click-action"), p, cfg.App.TrayClickAction, config.TrayClickActions, trayClickActionLabel, selectOptions{
+		renderSettingRow(p, "点击托盘图标", "左键点击托盘图标时执行，右键打开菜单", true, func() {
+			renderBoundSelect(p, tray, config.TrayClickActions, trayClickActionLabel, selectOptions{
 				label: "选择点击托盘图标动作", popup: "点击托盘图标选项", width: 176,
 			}, func(action string) {
 				v.changeSetting(func(next *config.Settings) { next.App.TrayClickAction = action })
 			})
 		})
 
-		renderSwitchRow(c, p, "自动检查更新", "", "切换自动检查更新", cfg.App.AutoUpdate, false, false, func(on bool) {
+		renderSwitchRow(p, "自动检查更新", "", "切换自动检查更新", autoUpdate, false, false, func(on bool) {
 			v.changeSetting(func(next *config.Settings) { next.App.AutoUpdate = on })
 		})
 	})
-	v.renderHistorySettings(c, p, cfg.History)
-	v.renderBackupSettings(c, p)
+	type historyState struct {
+		cfg  config.HistorySettings
+		busy bool
+	}
+	history := setting(v, func() historyState { return historyState{v.settings.History, v.historyBusy} })
+	ui.DynamicOn(history.Get, func(h historyState) { v.renderHistorySettings(p, h.cfg) })
+	v.renderBackupSettings(p)
 	if version := mygo.App.Version(); version != "" {
-		ui.Text(c, "Sotto v"+version).FillWidth().TextAlign(ui.Center).FontSize(12).TextColor(p.muted)
+		ui.Text("Sotto v"+version).Style(s.Width(s.Fill), s.TextAlign(s.Center), s.FontSize(12), s.TextColor(p.muted))
 	}
 }

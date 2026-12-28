@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/config"
@@ -14,29 +15,36 @@ import (
 
 // Use the same writer as the settings window so pending edits survive a toolbar exclusion.
 func (v *View) DisableSelectionApp(app config.SelectionApp) {
-	v.changeSetting(func(next *config.Settings) {
-		next.Selection.AppFilter.SetAppListed(app, next.Selection.AppFilter.Mode != config.FilterInclude)
-	})
+	defer v.postReadback()
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	next := v.settings.Clone()
+	next.Selection.AppFilter.SetAppListed(app, next.Selection.AppFilter.Mode != config.FilterInclude)
+	v.enqueueSaveLocked(next)
 }
 
 func selectionAppTooltip(label ui.Element, app config.SelectionApp) {
 	if app.Name == app.ID {
-		tooltipIfTruncated(label, app.ID)
-	} else if label.Truncated() {
-		label.Tooltip(app.Name + " · " + app.ID)
+		label.TooltipTruncated()
 	} else {
-		label.Tooltip(app.ID)
+		cut := label.Truncated()
+		label.Tooltip(func() string {
+			if cut.Get() {
+				return app.Name + " · " + app.ID
+			}
+			return app.ID
+		})
 	}
 }
 
-func (v *View) renderAppFilter(c *ui.Context, p settingsPalette, s config.SelectionAppFilter) {
-	renderSettingsSection(c, p, "应用过滤", "", func() {
+func (v *View) renderAppFilter(p settingsPalette, s config.SelectionAppFilter) {
+	renderSettingsSection(p, "应用过滤", "", func() {
 		help := "仅影响自动划词，仍可使用快捷键翻译"
 		if s.Mode == config.FilterInclude && len(s.Apps()) == 0 {
 			help = "尚未添加应用，工具栏不会自动显示"
 		}
-		renderSettingRow(c, p, "生效范围", help, true, func() {
-			renderSelect(c.Key("scope"), p, s.Mode, []config.AppFilterMode{config.FilterExclude, config.FilterInclude}, func(mode config.AppFilterMode) string {
+		renderSettingRow(p, "生效范围", help, true, func() {
+			renderSelect(p, s.Mode, []config.AppFilterMode{config.FilterExclude, config.FilterInclude}, func(mode config.AppFilterMode) string {
 				if mode == config.FilterInclude {
 					return "仅在指定应用中启用"
 				}
@@ -45,31 +53,29 @@ func (v *View) renderAppFilter(c *ui.Context, p settingsPalette, s config.Select
 				v.changeSetting(func(next *config.Settings) { next.Selection.AppFilter.Mode = mode })
 			})
 		})
-		ui.Row(c.Key("apps")).FillWidth().Padding(12, 16).Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Row().Key("apps").Style(style.Width(style.Fill), style.Padding(12, 16), style.Wrap(true), style.Align(style.Center), style.Gap(8)).Children(func() {
 			for _, app := range s.Apps() {
-				key := c.Key(app.ID)
-				ui.Row(key).Height(28).Padding(0, 3, 0, 10).Gap(3).AlignItems(ui.Center).Radius(7).Background(p.control).Children(func() {
-					name := ui.Text(key, app.Name).FontSize(13).TextColor(p.fg).SingleLine().MaxWidth(200).Ellipsis("…")
+				ui.Row().Key(app.ID).Style(style.Height(28), style.Padding(0, 3, 0, 10), style.Gap(3), style.Align(style.Center), style.Radius(7), style.Background(p.control)).Children(func() {
+					name := ui.Text(app.Name).Style(style.FontSize(13), style.TextColor(p.fg), style.SingleLine(true), style.MaxWidth(200), style.Ellipsis("…"))
 					selectionAppTooltip(name, app)
-					remove := ui.ButtonBase(key).Size(22, 22).Radius(5).Center().Label("移除" + app.Name).Tooltip("移除" + app.Name).Cursor(ui.CursorPointer)
-					ink := p.muted
-					if remove.Hovered() {
-						remove.Background(p.pill)
-						ink = p.fg
-					}
+					remove := ui.ButtonBase().Group().Style(style.Width(22), style.Height(22), style.Radius(5), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Label("移除" + app.Name).Tooltip("移除" + app.Name)
+					remove.Style(style.Hover(style.Background(p.pill)))
 					remove.OnClick(func() {
 						v.changeSetting(func(next *config.Settings) { next.Selection.AppFilter.SetAppListed(app, false) })
-					}).Children(func() { ui.Icon(key, shared.CloseIcon).Size(14, 14).TextColor(ink) })
+					}).Children(func() {
+						ui.Icon(shared.CloseIcon).Style(style.Width(14), style.Height(14), style.TextColor(p.muted), style.GroupHover(style.TextColor(p.fg)))
+					})
 				})
 			}
-			add := ui.ButtonBase(c.Key("add-app")).Height(28).Padding(0, 9).Radius(7).Border(1, p.btnBorder).Label("添加应用").Center().Cursor(ui.CursorPointer)
-			if add.Hovered() {
-				add.Background(p.btnHover)
-			}
+
+			add := ui.ButtonBase().Key("add-app").Style(style.Height(28), style.Padding(0, 9), style.Radius(7), style.BorderWidth(1), style.BorderColor(p.btnBorder), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Label("添加应用")
+
+			add.Style(style.Hover(style.Background(p.btnHover)))
 			add.OnClick(func() { v.loadSelectionApps(RunningApps) }).Children(func() {
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, shared.PlusIcon).Size(14, 14).TextColor(p.fg)
-					ui.Text(c, "添加应用").FontSize(13).TextColor(p.fg)
+				ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(func() {
+					ui.Icon(shared.PlusIcon).Style(style.Width(14), style.Height(14), style.TextColor(p.fg))
+
+					ui.Text("添加应用").Style(style.FontSize(13), style.TextColor(p.fg))
 				})
 			})
 		})
@@ -104,6 +110,7 @@ func (v *View) loadSelectionApps(source SelectionAppSource) {
 	d.busy = true
 	d.problem = ""
 	v.mu.Unlock()
+	v.publish()
 	go func() {
 		var apps []config.SelectionApp
 		var err error
@@ -142,89 +149,118 @@ func (v *View) loadSelectionApps(source SelectionAppSource) {
 			return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
 		})
 		v.mu.Unlock()
-		v.invalidate()
+		v.notify()
 	}()
 }
 
-func (v *View) renderAppPicker(c *ui.Context, p settingsPalette) {
-	v.mu.Lock()
-	d := v.picker
-	if d == nil {
-		v.mu.Unlock()
-		return
-	}
-	apps, selected := slices.Clone(d.apps), maps.Clone(d.selected)
-	busy, problem := d.busy, d.problem
-	s := v.settings.Selection.AppFilter
-	v.mu.Unlock()
-	closePicker := func() {
-		v.mu.Lock()
-		if v.picker == d {
-			v.picker = nil
+func (v *View) renderAppPicker(p settingsPalette) {
+	picker := setting(v, func() *appPicker { return v.picker })
+	ui.DynamicOn(picker.Get, func(d *appPicker) {
+		if d == nil {
+			return
 		}
-		v.mu.Unlock()
-	}
-
-	renderServiceDialog(c.Key("app-picker"), p, "选择应用", false, closePicker, func(_, h float32) {
-		settingsTitle(c, p, "添加应用", 16)
-		settingsTextInput(c.Key("search"), &d.query).FillWidth().Label("搜索应用").Placeholder("搜索应用名称或标识").AutoFocus()
-		term := strings.ToLower(strings.TrimSpace(d.query))
-		count := 0
-		ui.Scroll(c.Key("apps")).FillWidth().Height(min(float32(260), max(float32(72), h-205))).Children(func() {
-			ui.Column(c).FillWidth().Gap(4).Children(func() {
-				found := false
-				for _, app := range apps {
-					id := app.Key()
-					added := s.ListsApp(app.ID)
-					on := added || selected[id]
-					if on && !added {
-						count++
-					}
-					if !strings.Contains(strings.ToLower(app.Name), term) && !strings.Contains(strings.ToLower(app.ID), term) {
-						continue
-					}
-					found = true
-					checkbox := ui.Checkbox(c.Key(id), &on, app.Name).Disabled(added || busy).MinHeight(28)
-					selectionAppTooltip(checkbox, app)
-					checkbox.OnClick(func() {
-						v.mu.Lock()
-						d.selected[id] = on
-						v.mu.Unlock()
-					})
-				}
-				if !found {
-					hint := "未找到应用，可从文件选择"
-					if busy {
-						hint = "正在读取应用…"
-					}
-					settingsDescription(c, hint, p.muted)
-				}
-			})
+		type results struct {
+			apps     []config.SelectionApp
+			selected map[string]bool
+			busy     bool
+			problem  string
+		}
+		choices := settingFunc(v, func() results { return results{slices.Clone(d.apps), maps.Clone(d.selected), d.busy, d.problem} }, func(a, b results) bool {
+			return a.busy == b.busy && a.problem == b.problem && slices.Equal(a.apps, b.apps) && maps.Equal(a.selected, b.selected)
 		})
-		if problem != "" {
-			ui.Text(c, problem).FontSize(12).TextColor(p.error)
-		}
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			p.button(c, "从文件选择…", busy, func() { v.loadSelectionApps(AppFiles) })
-			if count > 0 {
-				settingsDescription(c, fmt.Sprintf("已选 %d 个应用", count), p.muted)
-			}
-			ui.Spacer(c)
-			p.button(c, "取消", false, closePicker)
-			p.button(c, "添加", count == 0 || busy, func() {
-				v.mu.Lock()
-				defer v.mu.Unlock()
-				if v.picker != d || d.busy {
-					return
-				}
-				next := v.settings.Clone()
-				for _, app := range d.apps {
-					if d.selected[app.Key()] {
-						next.Selection.AppFilter.SetAppListed(app, true)
-					}
-				}
+		query := ui.NewSignal(d.query)
+		scroll := ui.NewScrollState()
+		ui.Watch(query.Get, func(value, _ string) {
+			scroll.ScrollTo(0, 0)
+			v.mu.Lock()
+			d.query = value
+			v.mu.Unlock()
+		})
+		filter := settingFunc(v, func() config.SelectionSettings { return v.settings.Selection.Clone() }, config.SelectionSettings.Equal)
+		closePicker := func() {
+			defer v.publish()
+			v.mu.Lock()
+			if v.picker == d {
 				v.picker = nil
-				v.enqueueSaveLocked(next)
+			}
+			v.mu.Unlock()
+		}
+
+		renderServiceDialog("选择应用", false, closePicker, func(_ int, h func() float32) {
+			settingsTitle(p, "添加应用", 16)
+
+			settingsTextInput(query).Placeholder("搜索应用名称或标识").Style(style.Width(style.Fill)).Label("搜索应用").AutoFocus()
+			ui.Dynamic(func() {
+				data := choices.Get()
+				apps, selected, busy, problem := data.apps, data.selected, data.busy, data.problem
+				s := filter.Get().AppFilter
+				term := strings.ToLower(strings.TrimSpace(query.Get()))
+				count := 0
+				ui.ScrollView().TrackScroll(scroll).Key("apps").Style(style.Width(style.Fill), style.Height(func() float32 { return min(260, max(72, h()-205)) })).Children(func() {
+					ui.Column().Style(style.Width(style.Fill), style.Gap(4)).Children(func() {
+						found := false
+
+						for _, app := range apps {
+							id := app.Key()
+							added := s.ListsApp(app.ID)
+							on := added || selected[id]
+							if on && !added {
+								count++
+							}
+							if !strings.Contains(strings.ToLower(app.Name), term) && !strings.Contains(strings.ToLower(app.ID), term) {
+								continue
+							}
+							found = true
+
+							checked := ui.NewSignal(on)
+							checkbox := ui.Checkbox(checked, app.Name).Key(id).Disabled(added || busy).Style(style.MinHeight(28))
+							selectionAppTooltip(checkbox, app)
+							checkbox.OnChange(func() {
+								defer v.publish()
+								v.mu.Lock()
+								if v.picker == d && !d.busy {
+									d.selected[id] = checked.Peek()
+								}
+								v.mu.Unlock()
+							})
+						}
+						if !found {
+							hint := "未找到应用，可从文件选择"
+							if busy {
+								hint = "正在读取应用…"
+							}
+							settingsDescription(hint, p.muted)
+						}
+					})
+				})
+
+				if problem != "" {
+					ui.Text(problem).Style(style.FontSize(12), style.TextColor(p.error))
+				}
+				ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
+					p.button("从文件选择…", busy, func() { v.loadSelectionApps(AppFiles) })
+					if count > 0 {
+						settingsDescription(fmt.Sprintf("已选 %d 个应用", count), p.muted)
+					}
+					ui.Spacer()
+					p.button("取消", false, closePicker)
+					p.button("添加", count == 0 || busy, func() {
+						defer v.publish()
+						v.mu.Lock()
+						defer v.mu.Unlock()
+						if v.picker != d || d.busy {
+							return
+						}
+						next := v.settings.Clone()
+						for _, app := range d.apps {
+							if d.selected[app.Key()] {
+								next.Selection.AppFilter.SetAppListed(app, true)
+							}
+						}
+						v.picker = nil
+						v.enqueueSaveLocked(next)
+					})
+				})
 			})
 		})
 	})

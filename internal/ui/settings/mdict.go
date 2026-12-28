@@ -2,73 +2,77 @@ package settings
 
 import (
 	"context"
-	"fmt"
+	"slices"
+	"sotto/internal/dictionary/mdict"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/usermessage"
 )
 
-func (v *View) renderMDict(c *ui.Context, p settingsPalette) {
-	v.mu.Lock()
-	books, busy, errText := v.mdictBooks, v.mdictCancel != nil, v.mdictError
-	v.mu.Unlock()
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Text(c, "离线 MDX 词典").FontSize(13).FontWeight(600).TextColor(p.fg)
-				if len(books) > 0 {
-					ui.Text(c, fmt.Sprintf("已导入 %d 本", len(books))).FontSize(12).TextColor(p.muted)
+func (v *View) renderMDict(p settingsPalette) {
+	type bookState struct {
+		books []mdict.Book
+		busy  bool
+		err   string
+	}
+	state := settingFunc(v, func() bookState { return bookState{slices.Clone(v.mdictBooks), v.mdictCancel != nil, v.mdictError} }, func(a, b bookState) bool { return a.busy == b.busy && a.err == b.err && slices.Equal(a.books, b.books) })
+	ui.Dynamic(func() {
+		st := state.Get()
+		books, busy, errText := st.books, st.busy, st.err
+		ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+					ui.Text("离线 MDX 词典").Style(s.FontSize(13), s.FontWeight(600), s.TextColor(p.fg))
+
+					if len(books) > 0 {
+						ui.Textf("已导入 %d 本", len(books)).Style(s.FontSize(12), s.TextColor(p.muted))
+					}
+				})
+
+				p.button("导入 MDX 词典", busy, func() {
+					v.changeMDict(func(ctx context.Context) error { return v.actions.ImportMDict(ctx, "") })
+				})
+			})
+
+			if busy {
+				ui.Text("正在处理词典…").Style(s.FontSize(12), s.TextColor(p.muted))
+			} else if errText != "" {
+				ui.Text(errText).Style(s.FontSize(12), s.TextColor(p.error))
+			}
+
+			if len(books) == 0 {
+				ui.Text("尚未导入本地 MDX 词典，当前使用内置英文词典").Style(s.FontSize(12), s.LineHeight(1.5), s.TextColor(p.muted))
+				return
+			}
+
+			ui.Column().Style(s.Width(s.Fill), s.BorderColor(p.divider), s.Gap(1), s.BorderWidth(1, 0, 0, 0)).Dividers(s.Rule{Width: 1, Color: p.divider}).Children(func() {
+				for _, book := range books {
+					ui.Row().Key(book.ID).Style(s.Width(s.Fill), s.Padding(4, 0), s.Align(s.Center), s.Gap(8)).Children(func() {
+						title := book.DisplayName()
+						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+							ui.Text(title).Tooltip(book.Path).Style(s.MaxLines(2), s.Ellipsis("…"), s.FontSize(13), s.LineHeight(1.4), s.TextColor(p.fg))
+							if book.Unavailable {
+								path := ui.Text("路径不可用 · "+book.Path).Style(s.SingleLine(true), s.Ellipsis("…"), s.FontSize(12), s.TextColor(p.warning))
+								path.TooltipTruncated()
+							}
+						})
+						if book.Unavailable {
+							p.button("重新定位", busy, func() {
+								v.changeMDict(func(ctx context.Context) error { return v.actions.ImportMDict(ctx, book.ID) })
+							}).Label("重新定位" + title)
+						}
+						remove := ui.ButtonBase().Key("remove").Label("移除"+title).Disabled(busy).Style(s.Padding(0, 8), s.Radius(6), s.Cursor(s.CursorPointer), s.MinHeight(28)).OnClick(func() {
+							v.changeMDict(func(context.Context) error { return v.actions.RemoveMDict(book.ID) })
+						})
+						remove.Group().Style(s.Hover(s.Background(p.hover)), s.Pressed(s.Background(p.pill)))
+						remove.Children(func() {
+							ui.Text("移除").Style(s.FontSize(12), s.TextColor(p.muted), s.GroupHover(s.TextColor(p.fg)), s.SingleLine(true))
+						})
+					})
 				}
 			})
-			p.button(c.Key("import"), "导入 MDX 词典", busy, func() {
-				v.changeMDict(func(ctx context.Context) error { return v.actions.ImportMDict(ctx, "") })
-			})
-		})
-		if busy {
-			ui.Text(c, "正在处理词典…").FontSize(12).TextColor(p.muted)
-		} else if errText != "" {
-			ui.Text(c, errText).FontSize(12).TextColor(p.error)
-		}
-		if len(books) == 0 {
-			ui.Text(c, "尚未导入本地 MDX 词典，当前使用内置英文词典").FontSize(12).LineHeight(1.5).TextColor(p.muted)
-			return
-		}
-
-		ui.Column(c).FillWidth().BorderWidth(1, 0, 0, 0).BorderColor(p.divider).
-			Gap(1).Dividers(1, p.divider).Children(func() {
-			for _, book := range books {
-				ui.Row(c.Key(book.ID)).FillWidth().Padding(4, 0).AlignItems(ui.Center).Gap(8).Children(func() {
-					title := book.DisplayName()
-					ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-						ui.Text(c, title).Tooltip(book.Path).MaxLines(2).Ellipsis("…").FontSize(13).LineHeight(1.4).TextColor(p.fg)
-						if book.Unavailable {
-							path := ui.Text(c, "路径不可用 · "+book.Path).SingleLine().Ellipsis("…").FontSize(12).TextColor(p.warning)
-							tooltipIfTruncated(path, book.Path)
-						}
-					})
-					if book.Unavailable {
-						p.button(c.Key("relocate"), "重新定位", busy, func() {
-							v.changeMDict(func(ctx context.Context) error { return v.actions.ImportMDict(ctx, book.ID) })
-						}).Label("重新定位" + title)
-					}
-					remove := ui.ButtonBase(c.Key("remove")).Label("移除"+title).Disabled(busy).Padding(0, 8).Radius(6).Cursor(ui.CursorPointer).OnClick(func() {
-						v.changeMDict(func(context.Context) error { return v.actions.RemoveMDict(book.ID) })
-					}).MinHeight(28)
-					ink := p.muted
-					switch {
-					case !busy && remove.Pressed():
-						remove.Background(p.pill)
-						ink = p.fg
-					case !busy && remove.Hovered():
-						remove.Background(p.hover)
-						ink = p.fg
-					}
-					remove.Children(func() {
-						ui.Text(c, "移除").FontSize(12).TextColor(ink).SingleLine()
-					})
-				})
-			}
 		})
 	})
 }
@@ -86,11 +90,12 @@ func (v *View) RefreshMDictBooks() {
 		v.mu.Lock()
 		v.mdictBooks = books
 		v.mu.Unlock()
-		v.invalidate()
+		v.notify()
 	})
 }
 
 func (v *View) changeMDict(change func(context.Context) error) {
+	defer v.publish()
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.disposed || v.mdictCancel != nil {
@@ -119,7 +124,7 @@ func (v *View) changeMDict(change func(context.Context) error) {
 		disposed := v.disposed
 		v.mu.Unlock()
 		if !disposed {
-			v.invalidate()
+			v.notify()
 		}
 	})
 }

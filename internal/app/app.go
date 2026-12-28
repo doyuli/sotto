@@ -15,6 +15,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
+	"github.com/egoist/mygo/protocol"
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/config"
@@ -88,10 +89,7 @@ func newApplication() *application {
 	return &application{keys: keys.Store{}, snip: &snip.Manager{}}
 }
 
-// isQuitting reports whether a quit is under way. The bubbles' OnClose
-// handlers let their close through then: mygo's quit sequence closes
-// every window and aborts as soon as one prevents its close, so a bubble
-// hiding instead of closing would keep the app from ever exiting.
+// Stop new entries even during a quit deferred by the settings queue.
 func (a *application) isQuitting() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -117,14 +115,14 @@ func (a *application) ready() {
 	if pathErr == nil {
 		library, err := mdict.OpenLibrary(filepath.Join(dir, "mdict-paths.json"))
 		if err == nil {
-			err = mygo.Protocol.Handle(mdict.Scheme, library)
+			err = protocol.Handle(mdict.Scheme, library)
 		}
 		if err != nil {
 			log.Printf("initialize MDict: %v", err)
 		} else {
 			a.mdict = library
 			mygo.App.OnQuit(func() {
-				mygo.Protocol.Unhandle(mdict.Scheme)
+				protocol.Unhandle(mdict.Scheme)
 				library.Close()
 			})
 		}
@@ -153,22 +151,7 @@ func (a *application) ready() {
 	// A tray app: the last window closing hides to the tray, it does not
 	// quit. Without a listener mygo quits; with one it keeps running.
 	mygo.App.OnWindowAllClosed(func() {})
-	// Mark the quit so the bubbles' OnClose handlers let it close them
-	// (OnBeforeQuit runs before the quit sequence closes the windows).
-	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
-		a.mu.Lock()
-		a.quitting = true
-		sv := a.settingsView
-		a.mu.Unlock()
-		plugin.Close()
-		a.entry.cancel()
-		a.selectionButton.dismiss()
-		a.stopMinimalJobs()
-		a.snip.HideStale()
-		if sv != nil && !sv.PrepareQuit(mygo.App.Quit) {
-			e.PreventDefault()
-		}
-	})
+	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) { a.prepareQuit(e, mygo.App.Quit) })
 	a.speaker = speech.New()
 	mygo.App.OnQuit(a.speaker.Close)
 	a.bubbles = bubble.NewManager(a.isQuitting, bubble.Actions{
@@ -188,7 +171,6 @@ func (a *application) ready() {
 	a.overlays.SetBodyFontSize(cfg.Appearance.BodyFontSize)
 	a.overlays.SetAutoHide(cfg.Translation.Minimal.AutoHide)
 	mygo.Screen.OnDisplaysChanged(a.overlays.RefreshDisplays)
-	a.snip.IsQuitting = a.isQuitting
 	a.snip.Done = a.snipDone
 	a.snip.Failed = a.snipFailed
 	a.pins.Changed = a.refreshTrayMenu
@@ -212,6 +194,28 @@ func (a *application) ready() {
 	a.mu.Lock()
 	log.Printf("ready: hotkeys in force: %v", a.hotkeys)
 	a.mu.Unlock()
+}
+
+func (a *application) prepareQuit(e *mygo.QuitEvent, retry func()) {
+	a.mu.Lock()
+	a.quitting = true
+	sv := a.settingsView
+	a.mu.Unlock()
+	a.entry.cancel()
+	a.selectionButton.dismiss()
+	a.stopMinimalJobs()
+	a.snip.HideStale()
+	if sv != nil {
+		if e.SessionEnding {
+			// The OS won't wait for a retry or service further native calls.
+			sv.Dispose()
+		} else if !sv.PrepareQuit(retry) {
+			e.PreventDefault()
+			return
+		}
+	}
+	// A submitted permission edit still checks the installed package identity.
+	plugin.Close()
 }
 
 // settings returns a copy of the current settings.
@@ -378,9 +382,16 @@ func (a *application) applySettings(s config.Settings) {
 	a.broadcastSettings(a.settings())
 }
 
-// broadcastSettings tells open native bubbles and the settings window the new settings.
+// broadcastSettings publishes persisted settings to open views.
 func (a *application) broadcastSettings(s config.Settings) {
 	a.bubbles.ApplySettings(s)
+	if mygo.App.IsReady() {
+		mygo.RunOnMain(func() {
+			if a.refreshHistory != nil {
+				a.refreshHistory()
+			}
+		})
+	}
 	a.mu.Lock()
 	sv := a.settingsView
 	a.mu.Unlock()
@@ -1008,14 +1019,6 @@ func (a *application) settingsController() *settings.View {
 		PreviousBackup:         a.previousBackup,
 		UndoBackup:             a.undoSettingsBackup,
 		RestoreBackup:          a.restoreSettingsBackup,
-		Invalidate: func() {
-			a.mu.Lock()
-			w := a.settingsWin
-			a.mu.Unlock()
-			if w != nil {
-				w.Invalidate()
-			}
-		},
 	}
 	if a.mdict != nil {
 		actions.MDictBooks = a.mdict.BooksWithStatus

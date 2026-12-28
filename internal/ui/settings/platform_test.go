@@ -38,7 +38,7 @@ func TestSettingsPlatformShortcutPresentation(t *testing.T) {
 			t.Run(fmt.Sprintf("dark=%t/width=%d", dark, width), func(t *testing.T) {
 				v := NewView(TabHotkeys, testSettingsConfig(), Actions{})
 				defer v.Dispose()
-				tt := ui.NewTester(v.Render, width, 600)
+				tt := ui.NewTester(v.Render, float32(width), 600)
 				tt.SetDark(dark)
 				tt.Frame()
 				defaults := config.Default().Hotkeys
@@ -108,7 +108,7 @@ func TestSettingsPlatformPreferencesPreview(t *testing.T) {
 					if width == 820 {
 						height = 560
 					}
-					tt := ui.NewTester(v.Render, width, height)
+					tt := ui.NewTester(v.Render, float32(width), float32(height))
 					tt.SetDark(dark)
 					tt.Frame()
 					writeSettingsPreview(t, tt, filepath.Join(output, name+".png"))
@@ -137,7 +137,7 @@ func TestSettingsPlatformPreferencesPreview(t *testing.T) {
 							goos, cfg.OCR.Engine = "windows", config.EnginePPOCR
 						}
 						v.ApplyExternalSettings(cfg)
-						other := ui.NewTester(func(c *ui.Context) { v.render(c, goos) }, width, height)
+						other := ui.NewTester(func() { v.render(goos) }, float32(width), float32(height))
 						other.SetDark(dark)
 						writeSettingsPreview(t, other, filepath.Join(output, name+"-"+goos+".png"))
 						settingsClick(t, other, "添加在线识别服务")
@@ -218,7 +218,7 @@ func TestSettingsPlatformServicesPreview(t *testing.T) {
 				})
 				defer v.Dispose()
 				waitSettingsIdle(t, v)
-				tt := ui.NewTester(v.Render, width, height)
+				tt := ui.NewTester(v.Render, float32(width), float32(height))
 				tt.SetDark(dark)
 				tt.Frame()
 				save := func(state string) {
@@ -244,7 +244,7 @@ func TestSettingsPlatformServicesPreview(t *testing.T) {
 				save("translate")
 				settingsScrollClick(t, tt, "自定义模式", width, height)
 				save("empty-custom")
-				tt.Scroll(float32(width)-44, float32(height)/2, 0, 240)
+				tt.Scroll(ui.Point{X: float32(width) - 44, Y: float32(height) / 2}, 0, 240)
 				settingsScrollClick(t, tt, "编辑自定义提示词", width, height)
 				tt.Type("请用 {{target}} 解释以下内容：\n\n{{text}}")
 				save("custom")

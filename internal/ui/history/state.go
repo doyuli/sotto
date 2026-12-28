@@ -4,10 +4,12 @@ package historyview
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/config"
@@ -60,40 +62,91 @@ type View struct {
 	cancelDetail        context.CancelFunc
 	revision            uint64
 
-	search, query, requestedQuery string
-	searchDue                     time.Time
-	buckets                       dayBuckets // shared by the committed page and its counts
-	pageRevision, pageRemovals    uint64
-	focus                         bool
-	more, loading, ready, older   bool
-	refreshing                    bool
-	loadError, detailError        bool
-	entries                       []history.Entry
-	railRows                      []railRow
-	selected, detailTarget        int64
-	dictionaryEligible            bool
-	entry                         history.Entry
-	results                       []history.Result
-	status                        string
-	speechStatus                  string
-	copySerial                    uint64
-	playback                      shared.Playback
-	clearOpen, deleting           bool
-	providerOpen                  bool
-	retries                       map[int64]retryState
-	manualCollapse                map[string]bool
-	sourceExpanded, sourceManual  bool
-	detailMeasure                 detailMeasurement
-	groupCounts                   [3]int64
-	hasGroupCounts                bool
-	pendingToast                  string
-	clearToasts                   bool
-	copiedKey                     string
-	copiedUntil                   time.Time
+	search                       *ui.Signal[string]
+	query, requestedQuery        string
+	searchDue                    time.Time
+	buckets                      dayBuckets // shared by the committed page and its counts
+	pageRevision, pageRemovals   uint64
+	cancelSearch                 func()
+	more, loading, ready, older  bool
+	refreshing                   bool
+	loadError, detailError       bool
+	entries                      []history.Entry
+	rows                         *ui.Signal[[]railRow]
+	selected, detailTarget       int64
+	dictionaryEligible           bool
+	entry                        history.Entry
+	results                      []history.Result
+	status                       string
+	speechStatus                 string
+	copySerial                   uint64
+	playback                     shared.Playback
+	clearOpen, providerOpen      *ui.Signal[bool]
+	deleting                     bool
+	retries                      map[int64]retryState
+	manualCollapse               map[string]bool
+	sourceExpanded, sourceManual bool
+	detailMeasure                detailMeasurement
+	groupCounts                  [3]int64
+	hasGroupCounts               bool
+	feedback                     *ui.Signal[*copyFeedback]
+	copiedKey                    *ui.Signal[string]
+	rail                         *ui.ListElement[railRow, int64]
+	detailScroll                 *ui.ScrollState
+	searchField                  ui.Element
+	activeID                     *ui.Signal[int64]
+	detail                       *ui.Signal[detailContent]
+	summary                      *ui.Signal[pageSummary]
+	preferences                  *ui.Signal[preferences]
+	session                      *ui.Signal[context.Context]
+	speech                       *ui.Signal[speechState]
+}
 
-	rail         ui.ListState
-	detailScroll ui.ScrollState
-	searchField  ui.Handle
+type copyFeedback struct{ key, message string }
+type speechState struct {
+	key     string
+	waiting bool
+}
+type detailContent struct {
+	entry              history.Entry
+	results            []history.Result
+	query              string
+	failed, dictionary bool
+	retry              retryState
+}
+type preferences struct {
+	services config.ServiceSettings
+	formats  []string
+}
+type pageSummary struct {
+	status, query                                             string
+	count, total                                              int
+	ready, failed, loading, more, counted, deleting, hasEntry bool
+}
+
+func (v *View) publishSummary() {
+	v.summary.Set(pageSummary{
+		status: v.status, query: v.query, count: len(v.entries), total: v.totalCount(),
+		ready: v.ready, failed: v.loadError, loading: v.loading, more: v.more,
+		counted: v.hasGroupCounts, deleting: v.deleting, hasEntry: v.entry.ID != 0,
+	})
+}
+
+func (v *View) publishDetail() {
+	v.activeID.Set(v.selected)
+	v.detail.Set(detailContent{
+		entry: v.entry, results: v.results, query: v.query, failed: v.detailError,
+		dictionary: v.dictionaryEligible, retry: v.retries[v.selected],
+	})
+	v.publishSummary()
+}
+
+func (v *View) refreshPreferences() {
+	cfg := v.actions.GetSettings()
+	if !slices.Equal(v.preferences.Peek().services, cfg.Services) {
+		v.providerOpen.Set(false)
+	}
+	v.preferences.Set(preferences{cfg.Services.Clone(), slices.Clone(cfg.Translation.CopyFormats)})
 }
 
 type detailMeasurement struct {
@@ -110,26 +163,46 @@ func New(store *history.Store, actions Actions, now func() time.Time) *View {
 	if actions.Run == nil {
 		actions.Run = func(work func()) { go work() }
 	}
-	return &View{store: store, actions: actions, now: now, playback: shared.Playback{Post: actions.Post}}
+	v := &View{store: store, actions: actions, now: now,
+		search: ui.NewSignal(""), clearOpen: ui.NewSignal(false), providerOpen: ui.NewSignal(false),
+		feedback: ui.NewSignal[*copyFeedback](nil), copiedKey: ui.NewSignal(""),
+		detailScroll: ui.NewScrollState(), activeID: ui.NewSignal(int64(0)), session: ui.NewSignal[context.Context](nil),
+		rows: ui.NewSignalFunc([]railRow(nil), slices.Equal[[]railRow]),
+		detail: ui.NewSignalFunc(detailContent{}, func(a, b detailContent) bool {
+			return a.entry == b.entry && a.query == b.query && a.failed == b.failed && a.dictionary == b.dictionary && reflect.DeepEqual(a.retry, b.retry) && slices.Equal(a.results, b.results)
+		}),
+		preferences: ui.NewSignalFunc(preferences{}, func(a, b preferences) bool {
+			return slices.Equal(a.services, b.services) && slices.Equal(a.formats, b.formats)
+		}),
+		summary: ui.NewSignal(pageSummary{}), speech: ui.NewSignal(speechState{}),
+	}
+	v.playback = shared.Playback{Post: actions.Post, Changed: func(key string, waiting bool) { v.speech.Set(speechState{key, waiting}) }}
+	return v
 }
 
 func (v *View) Open() {
 	if v.life == nil {
 		v.life, v.cancel = context.WithCancel(context.Background())
-		v.search, v.query, v.status = "", "", ""
+		v.search.Set("")
+		v.query, v.status = "", ""
 		v.searchDue, v.buckets = time.Time{}, dayBuckets{}
-		v.older, v.clearOpen, v.deleting, v.providerOpen = false, false, false, false
+		v.older, v.deleting = false, false
+		v.clearOpen.Set(false)
+		v.providerOpen.Set(false)
 		v.retries = make(map[int64]retryState)
 		v.resetDetailDisclosure()
 		v.groupCounts, v.hasGroupCounts = [3]int64{}, false
-		v.pendingToast, v.clearToasts = "", true
-		v.copiedKey, v.copiedUntil = "", time.Time{}
+		v.session.Set(v.life)
+		v.feedback.Set(nil)
+		v.copiedKey.Set("")
 		v.ready, v.loadError = false, false
-		v.entries, v.railRows = nil, nil
+		v.entries = nil
+		v.rows.Set(nil)
 		v.commitDetail(0, history.Entry{}, nil, nil)
 		v.reset(true)
 	}
-	v.focus = true
+	v.refreshPreferences()
+	v.searchField.Focus()
 }
 
 func (v *View) Dispose() {
@@ -137,6 +210,10 @@ func (v *View) Dispose() {
 	if v.life != nil {
 		v.cancel()
 		v.life = nil
+		v.feedback.Set(nil)
+		v.copiedKey.Set("")
+		v.session.Set(nil)
+		v.stopSearch()
 	}
 }
 
@@ -150,13 +227,17 @@ func (v *View) Dismiss() {
 }
 
 func (v *View) Refresh() {
-	if v.life != nil && v.searchDue.IsZero() && v.revision != v.store.Revision() {
+	if v.life == nil {
+		return
+	}
+	v.refreshPreferences()
+	if v.searchDue.IsZero() && (v.revision != v.store.Revision() || v.ready && !v.refreshing && groupBounds(v.now()) != v.buckets) {
 		v.reset(false)
 	}
 }
 
 func (v *View) reset(clearSelection bool) {
-	query := strings.TrimSpace(v.search)
+	query := strings.TrimSpace(v.search.Peek())
 	clearSelection = clearSelection || query != v.query
 	id := v.navigationID()
 	if clearSelection {
@@ -171,6 +252,7 @@ func (v *View) reset(clearSelection bool) {
 	v.revision = v.store.Revision()
 	v.requestedQuery = query
 	v.refreshing, v.loading = true, false
+	v.publishSummary()
 	revision, older, buckets := v.revision, v.older, groupBounds(v.now())
 	removals := v.store.RemovalRevision()
 	previous, since, hadMore := v.entries, v.pageRevision, v.more
@@ -217,7 +299,9 @@ func (v *View) reset(clearSelection bool) {
 				return
 			}
 			if clearSelection {
-				v.rail.ScrollTo(0, ui.Start)
+				if v.rail != nil {
+					v.rail.ScrollTo(0, s.Start)
+				}
 				v.resetDetailDisclosure()
 			}
 			// Publish the list and first detail in the same frame so retained
@@ -250,8 +334,8 @@ func (v *View) loadCounts(ctx context.Context, revision uint64, query string, to
 	})
 }
 
-func (v *View) searchChanged(now time.Time) {
-	next := strings.TrimSpace(v.search)
+func (v *View) searchChanged(c *ui.Context) {
+	next := strings.TrimSpace(v.search.Peek())
 	if next == v.requestedQuery {
 		return
 	}
@@ -261,25 +345,26 @@ func (v *View) searchChanged(now time.Time) {
 	v.cancelQuery()
 	v.cancelDetailRead()
 	v.refreshing = true
-	v.searchDue = now.Add(searchDelay)
+	v.stopSearch()
+	v.publishSummary()
 	if next == "" {
+		v.reset(true)
+		return
+	}
+	v.searchDue = c.Now().Add(searchDelay)
+	v.cancelSearch = c.After(searchDelay, func() {
+		v.cancelSearch = nil
 		v.searchDue = time.Time{}
 		v.reset(true)
-	}
+	})
 }
 
-// The UI clock coalesces edits without timers or goroutines surviving the window.
-func (v *View) updateQuery(c *ui.Context) {
-	if !v.searchDue.IsZero() {
-		if remaining := v.searchDue.Sub(c.Now()); remaining > 0 {
-			c.After(remaining)
-		} else {
-			v.searchDue = time.Time{}
-			v.reset(true)
-		}
-	} else if v.ready && !v.refreshing && groupBounds(v.now()) != v.buckets {
-		v.reset(false)
+func (v *View) stopSearch() {
+	if v.cancelSearch != nil {
+		v.cancelSearch()
+		v.cancelSearch = nil
 	}
+	v.searchDue = time.Time{}
 }
 
 func (v *View) firstPageEntry(ctx context.Context, page []history.Entry, id int64, query string, older bool, buckets dayBuckets) (history.Entry, error) {
@@ -320,7 +405,7 @@ func (v *View) queryCurrent(ctx context.Context, revision uint64) bool {
 }
 
 func (v *View) pageUsable() bool {
-	return v.life != nil && !v.refreshing && strings.TrimSpace(v.search) == v.query
+	return v.life != nil && !v.refreshing && strings.TrimSpace(v.search.Peek()) == v.query
 }
 
 func (v *View) detailUsable() bool {
@@ -342,6 +427,7 @@ func (v *View) loadPage() {
 	}
 	after := v.entries[len(v.entries)-1].Cursor()
 	v.loading = true
+	v.publishSummary()
 	ctx, query, revision := v.queryCtx, v.query, v.revision
 	v.actions.Run(func() {
 		entries, err := v.store.List(ctx, query, after, pageSize+1)
@@ -352,6 +438,7 @@ func (v *View) loadPage() {
 			v.loading, v.ready = false, true
 			if err != nil {
 				v.loadError = true
+				v.publishSummary()
 				return
 			}
 			v.more = len(entries) > pageSize
@@ -404,13 +491,19 @@ func (v *View) resetDetailDisclosure() {
 func (v *View) commitDetail(id int64, entry history.Entry, results []history.Result, err error) {
 	if v.selected != id {
 		v.StopPlayback()
-		v.providerOpen, v.status = false, ""
+		v.providerOpen.Set(false)
+		v.status = ""
 		v.resetDetailDisclosure()
-		v.copiedKey, v.copiedUntil = "", time.Time{}
+		v.feedback.Set(nil)
+		v.copiedKey.Set("")
 		v.detailScroll.ScrollTo(0, 0, ui.Animation{})
 	}
 	v.detailMeasure = detailMeasurement{}
+	if err != nil || !slices.Equal(results, v.results) {
+		v.providerOpen.Set(false)
+	}
 	v.selected, v.entry, v.results, v.detailError = id, entry, results, err != nil
+	v.publishDetail()
 }
 
 func (v *View) loadDetail(id int64) {
@@ -444,6 +537,7 @@ func (v *View) StopPlayback() {
 	v.playback.Stop()
 	if v.status == v.speechStatus {
 		v.status = ""
+		v.publishSummary()
 	}
 }
 
@@ -455,6 +549,7 @@ func (v *View) speak(id int64, key, text, lang string) {
 	}
 	if v.status == v.speechStatus {
 		v.status = ""
+		v.publishSummary()
 	}
 	v.playback.Toggle(key, func(waiting func(bool), done func(error)) func() {
 		return v.actions.Speak(text, lang, waiting, done)
@@ -462,6 +557,7 @@ func (v *View) speak(id int64, key, text, lang string) {
 		if v.detailUsable() {
 			v.speechStatus = usermessage.Explicit(err, "朗读不可用")
 			v.status = v.speechStatus
+			v.publishSummary()
 		}
 	})
 }
@@ -471,6 +567,7 @@ func (v *View) delete(id int64) {
 		return
 	}
 	v.deleting, v.status = true, ""
+	v.publishSummary()
 	ctx := v.life
 	v.actions.Run(func() {
 		// An explicitly confirmed mutation keeps running after the window closes.
@@ -486,6 +583,7 @@ func (v *View) delete(id int64) {
 				return
 			}
 			v.deleting = false
+			defer v.publishSummary()
 			switch {
 			case err == nil || errors.Is(err, history.ErrMissing):
 				if id == 0 {
@@ -532,6 +630,7 @@ func (v *View) retry(entry history.Entry, task history.Task) {
 	}
 	state.task, state.pending, state.err = task, true, nil
 	v.retries[entry.ID] = state
+	v.publishDetail()
 	life := v.life
 	v.actions.Run(func() {
 		result, err := v.actions.Retry(entry, task)
@@ -548,6 +647,7 @@ func (v *View) retry(entry history.Entry, task history.Task) {
 				}
 				v.retries[entry.ID] = state
 			}
+			v.publishDetail()
 			v.Refresh()
 		})
 	})
@@ -577,9 +677,10 @@ func (v *View) visible(e history.Entry) bool {
 }
 
 type railRow struct {
-	group int
-	count int
-	entry *history.Entry // nil for a group header
+	group               int
+	count               int
+	expanded, searching bool
+	entry               *history.Entry // nil for a group header
 }
 
 func (r railRow) key() int64 {
@@ -598,7 +699,7 @@ func (v *View) rebuildRows() {
 		group := v.buckets.group(*e)
 		if group != previous {
 			header = len(rows)
-			rows = append(rows, railRow{group: group})
+			rows = append(rows, railRow{group: group, expanded: v.older, searching: v.query != ""})
 			previous = group
 		}
 		if v.hasGroupCounts {
@@ -613,7 +714,8 @@ func (v *View) rebuildRows() {
 	if v.more && !v.hasGroupCounts && len(rows) != 0 {
 		rows[header].count = 0
 	}
-	v.railRows = rows
+	v.rows.Set(rows)
+	v.publishSummary()
 }
 
 func (v *View) totalCount() int {
@@ -627,7 +729,7 @@ func (v *View) move(delta int) {
 	if !v.pageUsable() {
 		return
 	}
-	rows := v.railRows
+	rows := v.rows.Peek()
 	id := v.navigationID()
 	i := slices.IndexFunc(rows, func(r railRow) bool { return r.entry != nil && r.entry.ID == id })
 	if i < 0 && delta < 0 {
@@ -636,7 +738,9 @@ func (v *View) move(delta int) {
 	for i += delta; i >= 0 && i < len(rows); i += delta {
 		if rows[i].entry != nil {
 			v.selectEntry(rows[i].entry.ID)
-			v.rail.ScrollIntoView(i)
+			if v.rail != nil {
+				v.rail.ScrollTo(i, 0)
+			}
 			if delta > 0 && i >= len(rows)-3 && v.canExtend() {
 				v.loadPage()
 			}

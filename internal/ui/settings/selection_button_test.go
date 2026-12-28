@@ -81,7 +81,7 @@ func TestSelectionToolbarActions(t *testing.T) {
 	}
 	click := func(label string) { settingsScrollClick(t, tt, label, 780, 600); drainSettingsTasks(v); tt.Frame() }
 	click("切换划词翻译并替换")
-	if last, ok := tt.Access("切换划词翻译"); !ok || !last.Disabled {
+	if last, ok := tt.AccessNamed("切换划词翻译"); !ok || !last.Disabled {
 		t.Fatal("last action should stay enabled")
 	}
 	click("切换划词复制")
@@ -91,10 +91,10 @@ func TestSelectionToolbarActions(t *testing.T) {
 		t.Fatal("missing drag handle")
 	}
 	x, y := from.X+16, from.Y+from.H/2
-	tt.Press(x, y)
-	tt.Move(x, y-8)
-	tt.Move(x, to.Y+to.H/2)
-	tt.Release(x, to.Y+to.H/2)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: x, Y: y - 8})
+	tt.MoveTo(ui.Point{X: x, Y: to.Y + to.H/2})
+	tt.Release(ui.Point{X: x, Y: to.Y + to.H/2})
 	drainSettingsTasks(v)
 	tt.Frame()
 	click("切换划词工具栏")
@@ -110,7 +110,7 @@ func TestSelectionAppPicker(t *testing.T) {
 	firstLoad := make(chan struct{})
 	loaded := make(chan struct{}, 8)
 	v := NewView(TabSelection, cfg, Actions{
-		Invalidate:   func() { loaded <- struct{}{} },
+		StateChanged: func() { loaded <- struct{}{} },
 		SaveSettings: func(next config.Settings) error { cfg = next; return nil },
 		SelectionApps: func(source SelectionAppSource) ([]config.SelectionApp, error) {
 			if source == AppFiles {
@@ -135,13 +135,13 @@ func TestSelectionAppPicker(t *testing.T) {
 	}
 	// The first open must show the result on the loader's redraw without another click.
 	settingsClick(t, tt, "添加应用")
-	loading, visible := tt.Access("从文件选择…")
+	loading, visible := tt.AccessNamed("从文件选择…")
 	close(firstLoad)
 	if !visible || !loading.Disabled {
 		t.Fatal("picker did not open in the loading state")
 	}
 	wait()
-	if browser, ok := tt.Access("Browser"); !ok || browser.Disabled {
+	if browser, ok := tt.AccessNamed("Browser"); !ok || browser.Disabled {
 		t.Fatal("first load did not show a selectable application")
 	}
 	// Missing display names fall back to the ID, which used to appear again on hover.

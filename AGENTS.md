@@ -6,6 +6,7 @@ See `PRODUCT.md` for product positioning and `DESIGN.md` for brand and visual gu
 ## Development Loop
 
 ```bash
+export CGO_ENABLED=0
 bun install --frozen-lockfile  # Install locked dependencies
 bun run dev                    # Run the desktop app with hot reload
 CGO_ENABLED=0 go test ./...     # Run unit and native UI Tester cases
@@ -34,7 +35,7 @@ Use `build:win:arm64` for Windows ARM64. See the [build instructions](README_EN.
 4. **Threading model**:
    - GlobalShortcut/tray/menu callbacks run on the **main thread**: dispatch only, never block; move expensive work into a goroutine.
    - `Window` methods (Show/Hide/SetPosition, etc.) marshal internally and are safe to call from goroutines.
-   - Use `Window.Invalidate()` / `applyState` to publish background state asynchronously to native `ui` views. Native view state belongs to the UI thread, or must be protected by a mutex before triggering `Invalidate()`. Do not capture screens or run OCR in paint callbacks.
+   - Native views mount once. Bind changing properties to signals or memos and key dynamic rows by stable IDs. Keep signal reads and writes on the main thread. Capture `ui.Current()` before a worker starts and return through `Context.Post` or `Window.Update`. Check the current window and request identity before applying a result. Release controller locks before triggering effects. Keep capture and OCR out of paint callbacks.
    - UIA/COM calls run only on the dedicated MTA thread (see internal/selection/uia_windows.go).
    - macOS supports Apple Silicon (arm64) only. Keep the app in Accessory mode with no Dock icon; create interactive windows as nonactivating panels. Use `ShowInactive` for translation results; background results must not activate or focus windows. Run AppKit operations on the main thread, and AX / Vision in the background. Explicitly manage the lifetimes of objects and Blocks retained across asynchronous calls.
 5. **Pure logic and native UI behavior that can be regression-tested require unit tests** (see the tradeoffs below). Platform-native behavior such as selection/capture/ocr also requires acceptance testing on actual hardware; unit tests cannot replace desktop validation.
@@ -42,7 +43,7 @@ Use `build:win:arm64` for Windows ARM64. See the [build instructions](README_EN.
 8. **Error handling**: Wrap errors with `fmt.Errorf("...: %w", err)`. Map service errors to user-readable Chinese messages (see UserMessage in internal/translate).
 9. Match existing comments: English, explaining why. UI copy is Chinese.
 10. If API behavior conflicts with documentation or an unexpected platform anomaly occurs, record the behavior and source-code references, stop, and report it. Do not work around it.
-11. **Tray residency and quitting** (a subtle mygo pitfall): An empty `OnWindowAllClosed` listener keeps the app running, but quitting closes windows one by one, and **calling `PreventDefault` in any window's `OnClose` aborts the entire quit sequence**. This project sets `quitting` in `OnBeforeQuit`; bubble `OnClose` handlers allow closure when that flag is set. Preserve this path whenever changing window-close logic.
+11. **Tray residency and quitting** (a subtle mygo pitfall): An empty `OnWindowAllClosed` listener keeps the app running, but quitting closes windows one by one, and **calling `PreventDefault` in any window's `OnClose` aborts the entire quit sequence**. This project sets `quitting` in `OnBeforeQuit` to block new entries while settings drain. Bubble and snip `OnClose` handlers allow closure when MyGo sets `CloseEvent.Quitting`. The settings queue can defer an ordinary quit and retry it when submitted work drains. Preserve this path whenever changing window-close logic.
 12. **Maintain tests alongside changes**: Update relevant tests when changing functionality, and remove invalid cases, outdated assertions, and unused test helpers.
 
 ## Testing Tradeoffs and Methods
@@ -50,7 +51,7 @@ Use `build:win:arm64` for Windows ARM64. See the [build instructions](README_EN.
 - Prioritize inputs and outcomes: use `ui.NewTester` to drive clicks, keys, dragging, focus, and scrolling, then assert state changes or external actions. Examples include recording and saving hotkeys, canceling screenshots, and rejecting stale results. Add a brief English comment explaining the original bug in regression tests.
 - Do not write mechanical assertions for copy inventories, form-row order, or implementation details, or test MyGo's own widgets and animation internals. Assert defaults only when they are explicit contracts, such as configuration migration, compatibility, and platform hotkeys. Do not remove these protections to simplify tests.
 - Control asynchronous results with channels, fake runners/clocks, or `testing/synctest`; do not guess completion times with fixed real `time.Sleep` calls. Reuse existing `Actions` injection and test helpers. Restore replaced global hooks with `t.Cleanup`.
-- For animations or delayed refreshes, advance time with the Tester's `Advance`; do not depend on the real clock's phase. When checking idle refresh budgets, remember that `FramePending()` excludes `After` / `Painter.After` callbacks that are not yet due. It alone cannot prove there will be no later refresh.
+- Use `Tester.Advance` for delayed work. Its final frame advances a further 16 ms. Check both `FrameRequested()` and `NextTimer()` for idle behavior. Review `Untracked()`, `StaticEffects()`, `OwnedWrites()` and `StoreWrites()` when changing bindings.
 - Verify visuals primarily with rendered images or native windows. Use the existing `SOTTO_SETTINGS_PREVIEW` to export settings previews. Pixel assertions should protect explicit behavior such as overlay coverage and opacity; avoid tying entire images to layout and antialiasing details.
 - After adding or changing UI regression cases, check stability with `CGO_ENABLED=0 go test <package-path> -run '^TestCaseName$' -count=5`. Fix synchronization or assertions when failures are intermittent; do not mask them with automatic retries.
 
@@ -72,6 +73,8 @@ internal/ui/history   # Translation history search, details, and copy actions
 internal/ui/overlay   # Text-only results and mode status overlays for minimal translation
 internal/ui/settings  # Native settings view and asynchronous save state
 internal/ui/snip      # Selection overlays, display snapshots, and screenshot sessions
+internal/ui/toolbar   # Non-focusing selection actions and speech status
+internal/ui/pin       # Pinned screenshot windows, zoom, and copy
 internal/ui/shared    # Shared UI components, icons, and display labels
 internal/design       # Design tokens for native views and dictionary pages
 internal/platform     # URLs, updates, CLI diagnostics, and platform window policies

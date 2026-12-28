@@ -22,7 +22,7 @@ func TestComposerRejectsOversizedSubmissionAndRecovers(t *testing.T) {
 	if _, found := tt.Find("重新框选"); found {
 		t.Fatal("oversized manual input offered a new screenshot")
 	}
-	if len(runs) != 0 || v.composerText != text || !strings.Contains(v.message, "18000") {
+	if len(runs) != 0 || v.composerText.Peek() != text || !strings.Contains(v.message, "18000") {
 		t.Fatal("oversized submission was sent or silently truncated")
 	}
 	if err := tt.Click("清空"); err != nil {

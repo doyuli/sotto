@@ -134,7 +134,7 @@ func TestHistoryClearConfirmationInSettings(t *testing.T) {
 	})
 	defer v.Dispose()
 	const width, height = 780, 600
-	tt := ui.NewTester(v.Render, width, height)
+	tt := ui.NewTester(v.Render, float32(width), float32(height))
 	openConfirmation := func() {
 		t.Helper()
 		// The history action can be below the fold when more preferences are added.

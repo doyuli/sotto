@@ -24,7 +24,7 @@ func TestOCREngineSelection(t *testing.T) {
 		return nil
 	}})
 	defer v.Dispose()
-	tt := ui.NewTester(func(c *ui.Context) { v.render(c, "windows") }, 660, 480)
+	tt := ui.NewTester(func() { v.render("windows") }, 660, 480)
 	settingsClick(t, tt, "文字识别")
 	settingsClick(t, tt, "Windows OCR")
 	settingsClick(t, tt, "使用 Windows OCR")
@@ -58,7 +58,7 @@ func TestOCREngineSaveFailure(t *testing.T) {
 		},
 	})
 	defer v.Dispose()
-	tt := ui.NewTester(func(c *ui.Context) { v.render(c, "windows") }, 660, 480)
+	tt := ui.NewTester(func() { v.render("windows") }, 660, 480)
 	for _, want := range []bool{false, true} {
 		settingsClick(t, tt, "使用 Windows OCR")
 		drainSettingsTasks(v)
@@ -136,7 +136,7 @@ func TestOnlineOCRSettings(t *testing.T) {
 			cfg.OCR = config.OCRSettings{Engine: config.EngineVision}
 			return nil
 		},
-		Invalidate: func() {
+		StateChanged: func() {
 			select {
 			case refreshed <- struct{}{}:
 			default:
@@ -145,7 +145,7 @@ func TestOnlineOCRSettings(t *testing.T) {
 		TestOCR: func(ctx context.Context, edit OCREdit) error { tested <- edit; return nil },
 	})
 	defer v.Dispose()
-	tt := ui.NewTester(func(c *ui.Context) { v.render(c, "darwin") }, 820, 700)
+	tt := ui.NewTester(func() { v.render("darwin") }, 820, 700)
 	click := func(label string) { settingsClick(t, tt, label) }
 	click("添加在线识别服务")
 	click("添加 百度 OCR")
@@ -161,6 +161,14 @@ func TestOnlineOCRSettings(t *testing.T) {
 	tt.Frame()
 	if _, ok := tt.Find("识别成功"); !ok {
 		t.Fatal("probe result not shown")
+	}
+	// Clearing a successful probe used to replace the field on the first edit.
+	click("编辑Secret Key")
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("d")
+	tt.Type("ef")
+	if !tt.Focused("编辑Secret Key") || tt.HasText("识别成功") {
+		t.Fatal("editing did not dismiss the result in place")
 	}
 	click("保存配置")
 	drainSettingsTasks(v)
@@ -412,7 +420,7 @@ func TestOnlineOCRSwitchRollback(t *testing.T) {
 		},
 	})
 	defer v.Dispose()
-	tt := ui.NewTester(func(c *ui.Context) { v.render(c, "windows") }, 660, 480)
+	tt := ui.NewTester(func() { v.render("windows") }, 660, 480)
 	for _, want := range []bool{false, true} {
 		settingsClick(t, tt, "使用 腾讯云 OCR")
 		drainSettingsTasks(v)

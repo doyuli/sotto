@@ -45,7 +45,7 @@ func TestSettingsBackupPasswordOptIn(t *testing.T) {
 	})
 	t.Cleanup(v.Dispose)
 	const width, height = 860, 660
-	tt := ui.NewTester(v.Render, width, height)
+	tt := ui.NewTester(v.Render, float32(width), float32(height))
 
 	settingsScrollClick(t, tt, "备份设置", width, height)
 	settingsClick(t, tt, "保存备份")
@@ -134,7 +134,7 @@ func TestSettingsBackupRetriesOnlyUnlockErrors(t *testing.T) {
 	})
 	t.Cleanup(v.Dispose)
 	const width, height = 860, 660
-	tt := ui.NewTester(v.Render, width, height)
+	tt := ui.NewTester(v.Render, float32(width), float32(height))
 	settingsScrollClick(t, tt, "从备份恢复", width, height)
 	drainSettingsTasks(v)
 	tt.Frame()
@@ -181,7 +181,7 @@ func TestRestorePreviousSettings(t *testing.T) {
 	v.RefreshPreviousBackup()
 	drainSettingsTasks(v)
 	const width, height = 820, 560
-	tt := ui.NewTester(v.Render, width, height)
+	tt := ui.NewTester(v.Render, float32(width), float32(height))
 	settingsScrollClick(t, tt, "还原自动备份", width, height)
 	drainSettingsTasks(v)
 	tt.Frame()
@@ -252,7 +252,7 @@ func TestBackupScopeSelection(t *testing.T) {
 	click("备份应用偏好")
 	backupPreview(t, tt, "backup-disabled")
 	if bounds, ok := tt.Find("保存备份"); ok {
-		tt.ClickAt(bounds.X+bounds.W/2, bounds.Y+bounds.H/2)
+		tt.ClickAt(ui.Point{X: bounds.X + bounds.W/2, Y: bounds.Y + bounds.H/2})
 	}
 	drainSettingsTasks(v)
 	if saved.Sections != 0 {
@@ -411,7 +411,7 @@ func TestBackupRestoreUnaffectedPage(t *testing.T) {
 	tt.Frame()
 	backupPreview(t, tt, "backup-invalid")
 	if bounds, ok := tt.Find("恢复设置"); ok {
-		tt.ClickAt(bounds.X+bounds.W/2, bounds.Y+bounds.H/2)
+		tt.ClickAt(ui.Point{X: bounds.X + bounds.W/2, Y: bounds.Y + bounds.H/2})
 	}
 	drainSettingsTasks(v)
 	if restored != 0 {

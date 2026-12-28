@@ -4,49 +4,71 @@ import (
 	"fmt"
 	"image"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/design"
 )
 
-func (s *snipScreen) editorView(c *ui.Context, r *snipRound) {
+func (r *snipRound) showBrush() bool {
 	e := r.editor
-	w, h := c.Size()
-	dark := c.Theme().Dark
-	area := e.project(r)
-	canvas := ui.Box(c.Key(r.task.ID())).Fill().Cursor(e.pointer()).Focusable().AutoFocus().Bind(&e.canvas).Label("截图编辑").
-		HandleInput(func(ev ui.InputEvent) bool { return s.editInput(r, ev) })
+	return e.tool == mosaic && e.hasCursor && e.cursor.In(e.box) && (e.drag == drawing || e.drag == idle && r.hovered && !e.hideTools)
+}
+
+func (s *snipScreen) cursorShape(r *snipRound) style.CursorShape {
 	if s.blocked() {
-		canvas.Cursor(ui.CursorDefault).Draw(func(p *ui.Painter, b ui.Rect) {
-			if r.frame != nil {
-				p.ImageRegion(r.frame.bitmap, ui.Rect{}, area, ui.ImageOptions{})
-			}
-			p.Fill(b, ui.Hex(design.SnipVeil), 0)
-		})
-		return
+		return style.CursorDefault
 	}
-	showBrush := e.tool == mosaic && e.hasCursor && e.cursor.In(e.box) && (e.drag == drawing || e.drag == idle && canvas.Hovered() && !e.hideTools)
-	if showBrush {
-		canvas.Cursor(ui.CursorNone)
+	if r.pending != nil || r.editor == nil {
+		return style.CursorCrosshair
 	}
-	canvas.Draw(func(p *ui.Painter, b ui.Rect) {
-		if r.frame == nil {
-			return
-		}
-		p.ImageRegion(r.frame.bitmap, ui.Rect{}, area, ui.ImageOptions{})
-		e.paint(p, b, r.frame, dark)
-		if showBrush {
-			e.brushCursor(p)
+	if r.showBrush() {
+		return style.CursorNone
+	}
+	return r.editor.pointer()
+}
+
+type toolbarState struct {
+	anchor                        ui.Rect
+	kind                          tool
+	ink                           style.Color
+	stroke                        int
+	dragging, editing, undo, redo bool
+}
+
+func (s *snipScreen) toolbarState(r *snipRound) toolbarState {
+	e := r.editor
+	if s.blocked() || e == nil || r.pending != nil || e.hideTools {
+		return toolbarState{}
+	}
+	state := toolbarState{anchor: e.toolbarAnchor(), kind: e.tool, ink: style.Hex(inks[e.color]), stroke: e.strokeWidth(e.tool, e.size),
+		dragging: e.drag != idle, editing: e.draft != nil, undo: len(e.undo) > 0 || e.hasTextEdit(), redo: len(e.redo) > 0 && !e.hasTextEdit()}
+	if d := e.draft; d != nil {
+		state.kind, state.ink, state.stroke = textTool, d.ink, d.width
+	} else if e.selected >= 0 {
+		m := e.marks[e.selected]
+		state.kind, state.ink, state.stroke = m.kind, m.ink, m.width
+	}
+	return state
+}
+
+func (s *snipScreen) editorControls(r *snipRound) {
+	c := ui.Current()
+	type toolbarLayout struct {
+		toolbarState
+		size ui.Size
+		dark bool
+	}
+	ui.DynamicOn(func() toolbarLayout { return toolbarLayout{r.tools.Get(), c.Size().Get(), c.Theme().Dark} }, func(l toolbarLayout) {
+		if l.anchor.W > 0 && l.anchor.H > 0 {
+			s.toolbar(r, l.toolbarState, l.size.Width, l.size.Height, l.dark)
 		}
 	})
-	anchor := e.toolbarAnchor()
-	if anchor.W <= 0 || anchor.H <= 0 {
-		return
-	}
-	bar := s.toolbar(c, r, anchor, w, h)
-	if e.draft != nil {
-		e.textInput(c, bar)
-	}
+	ui.DynamicOn(r.draft.Get, func(d *textDraft) {
+		if d != nil {
+			s.textInput(r, d)
+		}
+	})
 }
 
 // Hold the toolbar at the last committed crop while the pointer is down.
@@ -69,7 +91,7 @@ func (e *editor) paint(p *ui.Painter, b ui.Rect, f *snapshotFrame, dark bool) {
 		rect = e.hover
 	}
 	box := e.view.rect(rect)
-	veil := ui.Hex(design.SnipVeil)
+	veil := style.Hex(design.SnipVeil)
 	if rect.Empty() {
 		p.Fill(b, veil, 0)
 	} else {
@@ -95,7 +117,8 @@ func (e *editor) paint(p *ui.Painter, b ui.Rect, f *snapshotFrame, dark bool) {
 			return
 		}
 		label := fmt.Sprintf("%d × %d px", rect.Dx(), rect.Dy())
-		lw, _ := p.MeasureText(0, ui.Span{Text: label, Size: design.SnipLabelSize})
+		layout := p.ShapeText(label, style.FontSize(design.SnipLabelSize), 0)
+		lw := layout.Width
 		x, y := max(4, min(b.W-lw-20, box.X)), box.Y-31
 		if anchor := e.toolbarAnchor(); anchor.W > 0 && anchor.H > 0 {
 			height := toolbarHeight(b.W)
@@ -117,7 +140,7 @@ func (e *editor) paint(p *ui.Painter, b ui.Rect, f *snapshotFrame, dark bool) {
 			}
 		}
 		y = max(4, min(y, b.H-28))
-		drawSizeBadge(p, x, y, lw, label)
+		drawSizeBadge(p, x, y, layout)
 	}
 	if e.hasCursor && (e.box.Empty() || e.drag == framing || e.drag == resizing) {
 		e.loupe(p, b, f, toolbarTheme(dark))
@@ -145,21 +168,21 @@ func (e *editor) loupe(p *ui.Painter, b ui.Rect, f *snapshotFrame, colors toolba
 	x, y := e.view.point(e.cursor)
 	x, y = loupePosition(x, loupeWidth, b.W), loupePosition(y, loupeHeight, b.H)
 	panel := ui.Rect{X: x, Y: y, W: loupeWidth, H: loupeHeight}
-	p.Shadow(panel, 13, 0, 3, 12, 0, ui.Hex("#0c172b33"))
+	p.Shadow(panel, 13, 0, 3, 12, 0, style.Hex("#0c172b33"))
 	p.Fill(panel, colors.panel, 13)
-	p.Stroke(panel, colors.edge, 13, 1)
+	p.Border(panel, colors.edge, 1, 13)
 	grid := ui.Rect{X: x + loupeInset, Y: y + loupeInset, W: loupeColumns * loupeCell, H: loupeRows * loupeCell}
 	p.Clip(grid, 8, func() {
 		// Clamp samples individually so the target stays centered at display edges.
-		light, dark := ui.Hex("#ffffff50"), ui.Hex("#18243422")
-		white, ink := ui.Hex("#ffffff"), ui.Hex("#182434b3")
+		light, dark := style.Hex("#ffffff50"), style.Hex("#18243422")
+		white, ink := style.Hex("#ffffff"), style.Hex("#182434b3")
 		hairline := 1 / p.Scale()
 		for row := range loupeRows {
 			for col := range loupeColumns {
 				q := e.clamp(e.cursor.Add(image.Pt(col-loupeColumns/2, row-loupeRows/2)))
 				r, g, bl, _ := f.image.At(q.X, q.Y).RGBA()
 				cell := ui.Rect{X: grid.X + float32(col*loupeCell), Y: grid.Y + float32(row*loupeCell), W: loupeCell, H: loupeCell}
-				p.Fill(cell, ui.RGBA(uint8(r>>8), uint8(g>>8), uint8(bl>>8), 1), 0)
+				p.Fill(cell, style.RGBA(uint8(r>>8), uint8(g>>8), uint8(bl>>8), 1), 0)
 				// Use local contrast so the grid survives both paper and dark text.
 				line, guide := light, white
 				if 3*r+6*g+bl > 10*186*257 {
@@ -183,26 +206,26 @@ func (e *editor) loupe(p *ui.Painter, b ui.Rect, f *snapshotFrame, colors toolba
 			}
 		}
 	})
-	p.Stroke(grid, ui.Hex("#10182820"), 8, 1)
+	p.Border(grid, style.Hex("#10182820"), 1, 8)
 	drawLoupeTarget(p, grid.X+grid.W/2, grid.Y+grid.H/2)
 	hex := e.colorAt(f)
 	cy := grid.Y + grid.H + 17
 	swatch := ui.Rect{X: x + 10, Y: cy - 7, W: 14, H: 14}
-	p.Fill(swatch, ui.Hex(hex), 4)
-	p.Stroke(swatch, colors.edge, 4, 1)
-	p.Text(x+31, cy-8, hex, 12, colors.ink)
+	p.Fill(swatch, style.Hex(hex), 4)
+	p.Border(swatch, colors.edge, 1, 4)
+	p.Text(p.ShapeText(hex, style.FontSize(12), 0), x+31, cy-8, colors.ink)
 	key := ui.Rect{X: x + loupeWidth - 29, Y: cy - 9, W: 19, H: 18}
-	p.Stroke(key, colors.edge, 5, 1)
-	p.Text(key.X+5, cy-7, "C", 11, colors.ink)
+	p.Border(key, colors.edge, 1, 5)
+	p.Text(p.ShapeText("C", style.FontSize(11), 0), key.X+5, cy-7, colors.ink)
 }
 
 func drawLoupeTarget(p *ui.Painter, x, y float32) {
 	// Outline the sampled cell from outside so its color remains unobstructed.
 	const half = loupeCell / 2
-	white, black := ui.Hex("#ffffff"), ui.Hex("#111827")
-	for i, c := range []ui.Color{white, black} {
+	white, black := style.Hex("#ffffff"), style.Hex("#111827")
+	for i, c := range []style.Color{white, black} {
 		r := float32(half + 2 - i)
-		p.Stroke(ui.Rect{X: x - r, Y: y - r, W: 2 * r, H: 2 * r}, c, 0, 1)
+		p.Border(ui.Rect{X: x - r, Y: y - r, W: 2 * r, H: 2 * r}, c, 1, 0)
 	}
 }
 
@@ -210,7 +233,7 @@ func drawLoupeTarget(p *ui.Painter, x, y float32) {
 func drawMarkSelection(p *ui.Painter, r ui.Rect) {
 	var path ui.Path
 	path.MoveTo(r.X, r.Y).LineTo(r.X+r.W, r.Y).LineTo(r.X+r.W, r.Y+r.H).LineTo(r.X, r.Y+r.H).Close()
-	p.StrokePath(&path, 1, ui.Hex("#ffffffcc"))
+	p.StrokePath(&path, 1, style.Hex("#ffffffcc"))
 	path.Dash(0, 4, 3)
-	p.StrokePath(&path, 1, ui.Hex(design.SelectionLight))
+	p.StrokePath(&path, 1, style.Hex(design.SelectionLight))
 }

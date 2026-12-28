@@ -27,7 +27,7 @@ func TestPreferencesKeepScrollPerPage(t *testing.T) {
 		return r.Y
 	}
 	start := y("选择默认翻译语言")
-	tt.Scroll(750, 260, 0, 160)
+	tt.Scroll(ui.Point{X: 750, Y: 260}, 0, 160)
 	after := y("选择默认翻译语言")
 	if after >= start {
 		t.Fatal("behavior did not scroll")
@@ -219,7 +219,7 @@ func TestSubmittedDraftFailureAfterNavigation(t *testing.T) {
 			drainSettingsTasks(v)
 			tt.Frame()
 			if bounds, ok := tt.Find("恢复设置"); ok {
-				tt.ClickAt(bounds.X+bounds.W/2, bounds.Y+bounds.H/2)
+				tt.ClickAt(ui.Point{X: bounds.X + bounds.W/2, Y: bounds.Y + bounds.H/2})
 			}
 			drainSettingsTasks(v)
 			if restored != 0 {
@@ -330,5 +330,61 @@ func TestInstructionEditorsKeepHeightAcrossOverflow(t *testing.T) {
 		if input, ok := tt.AccessByRole(ui.RoleTextField, field); !ok || input.Value != content+"{{target}}" {
 			t.Fatalf("overflow lost input or caret in %s: %q", field, input.Value)
 		}
+	}
+}
+
+// A failed save used to replace the entire section and strand keyboard focus.
+func TestPreferenceSwitchKeyboardRetry(t *testing.T) {
+	for _, tc := range []struct {
+		tab   Tab
+		label string
+	}{
+		{TabText, "切换自动拆分标识符"},
+		{TabBehavior, "切换简约翻译模式"},
+		{TabSelection, "切换划词工具栏"},
+		{TabSelection, "切换划词复制"},
+		{TabGeneral, "切换自动检查更新"},
+		{TabSpeech, "在线合成失败时使用系统语音"},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			cfg := config.Default()
+			cfg.Selection.ShowButton = true
+			var calls int
+			v := NewView(tc.tab, cfg, Actions{
+				GetSettings: func() config.Settings { return cfg },
+				SaveSettings: func(next config.Settings) error {
+					calls++
+					if calls == 1 {
+						return errors.New("disk full")
+					}
+					cfg = next
+					return nil
+				},
+			})
+			defer v.Dispose()
+			drainSettingsTasks(v)
+			tt := ui.NewTester(v.Render, 850, 940)
+			defer tt.Close()
+			sw, ok := tt.AccessByRole(ui.RoleSwitch, tc.label)
+			if !ok {
+				t.Fatal("switch not found")
+			}
+			before := sw.Checked
+			tt.ClickAt(ui.Point{X: sw.Bounds.X + sw.Bounds.W/2, Y: sw.Bounds.Y + sw.Bounds.H/2})
+			drainSettingsTasks(v)
+			tt.Frame()
+			sw, ok = tt.AccessByRole(ui.RoleSwitch, tc.label)
+			if !ok || calls != 1 || !tt.Focused(tc.label) || sw.Checked != before {
+				t.Fatalf("after rollback calls=%d focus=%v checked=%v", calls, tt.Focused(tc.label), sw.Checked)
+			}
+			tt.Key(0, ui.KeySpace)
+			drainSettingsTasks(v)
+			tt.Frame()
+			sw, ok = tt.AccessByRole(ui.RoleSwitch, tc.label)
+			if !ok || calls != 2 || !tt.Focused(tc.label) || sw.Checked == before {
+				t.Fatalf("after retry calls=%d focus=%v checked=%v", calls, tt.Focused(tc.label), sw.Checked)
+			}
+			checkSettingsBindings(t, tt)
+		})
 	}
 }

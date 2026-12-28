@@ -23,12 +23,12 @@ func (v *bubbleView) revokeEditedSelection(text string) {
 }
 
 func (v *bubbleView) canReplaceOriginal() bool {
-	return v.replacementSource != "" && v.composerText == v.replacementSource &&
+	return v.replacementSource != "" && v.composerText.Peek() == v.replacementSource &&
 		v.actions.replaceText != nil
 }
 
-func (v *bubbleView) renderReplaceButton(c *ui.Context, p bubblePalette, title, text string) {
-	actionButton(c, p, replaceIcon, "替换原文（"+title+"）", "替换原应用中选中的文字", true).
+func (v *bubbleView) renderReplaceButton(p bubblePalette, title, text string) {
+	actionButton(p, replaceIcon, "替换原文（"+title+"）", "替换原应用中选中的文字", true).
 		OnClick(func() { v.replaceOriginal(text) })
 }
 
@@ -37,6 +37,7 @@ func (v *bubbleView) replaceOriginal(text string) {
 		return
 	}
 	v.replacementSource = ""
+	v.publishServices()
 	v.actions.replaceText(v.sessionID, v.showID, text)
 }
 

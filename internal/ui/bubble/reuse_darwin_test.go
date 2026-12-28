@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -41,13 +40,12 @@ func TestMain(m *testing.M) {
 		os.Exit(m.Run())
 	}
 	platform.Init()
-	var quitting atomic.Bool
 	var failure error
 	mygo.App.OnWindowAllClosed(func() {})
 	mygo.App.WhenReady(func() {
 		cfg := config.Default()
 		cfg.Translation.Bubble.AutoHide = false
-		manager := NewManager(quitting.Load, Actions{})
+		manager := NewManager(nil, Actions{})
 		b := manager.createTransient(cfg)
 		// AppKit used to expose the previous result scaled to the new opening
 		// height before the recognition banner reached the window.
@@ -70,7 +68,7 @@ func TestMain(m *testing.M) {
 			})
 		}
 		go func() {
-			defer func() { quitting.Store(true); mygo.App.Quit() }()
+			defer mygo.App.Quit()
 			waitForFrame := func(shown Shown) {
 				for session := range done {
 					if session == shown.ReqID {

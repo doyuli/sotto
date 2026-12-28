@@ -8,8 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
-
-	"github.com/egoist/mygo/ui"
+	"sync/atomic"
 
 	"sotto/internal/config"
 	"sotto/internal/dictionary/mdict"
@@ -70,7 +69,7 @@ type Actions struct {
 	DeeplUsage             func(context.Context) (DeeplUsage, error)
 	SaveHotkey             func(action, accel string) error
 	HotkeyErrors           func() map[string]string
-	Invalidate             func()
+	StateChanged           func()
 	MDictBooks             func() []mdict.Book
 	ImportMDict            func(context.Context, string) error
 	RemoveMDict            func(string) error
@@ -138,6 +137,7 @@ type serviceTestStatus struct {
 type View struct {
 	mu      sync.Mutex
 	actions Actions
+	window  atomic.Pointer[settingsWindow]
 
 	picker           *appPicker
 	activeTab        Tab
@@ -157,8 +157,8 @@ type View struct {
 	windowGeneration uint64
 	windowAttached   bool
 	probeCancels     map[string]context.CancelFunc
-	serviceToggles   map[string]*ui.Handle
-	focusService     string
+
+	focusService string
 
 	openAtLogin              *bool // Last observed system state, independent of the saved preference.
 	savingOpenAtLogin        bool
@@ -205,19 +205,18 @@ type View struct {
 	hotkeyEditor    string
 	hotkeyDraft     hotkey.Shortcut
 	hotkeyConflicts map[string]string
-	hotkeyRecorders map[string]*ui.Handle
 }
 
 func NewView(initialTab Tab, cfg config.Settings, actions Actions) *View {
 	if initialTab == "" {
 		initialTab = DefaultTab
 	}
+
 	v := &View{
 		actions:          actions,
 		probeCancels:     make(map[string]context.CancelFunc),
 		credentialErrors: make(map[string]string),
 		credentialReads:  make(map[string]bool),
-		serviceToggles:   make(map[string]*ui.Handle),
 		activeTab:        initialTab,
 		settings:         cfg.Clone(),
 		taskWake:         make(chan struct{}, 1),
@@ -228,10 +227,6 @@ func NewView(initialTab Tab, cfg config.Settings, actions Actions) *View {
 		testStatuses:     make(map[string]serviceTestStatus),
 		deeplUsageText:   "额度查询中…",
 		hotkeyConflicts:  make(map[string]string),
-		hotkeyRecorders:  make(map[string]*ui.Handle, len(settingsHotkeys)),
-	}
-	for _, item := range settingsHotkeys {
-		v.hotkeyRecorders[item.id] = &ui.Handle{}
 	}
 	if initialTab == TabSpeech {
 		v.refreshSpeechLocked()
@@ -268,12 +263,6 @@ func (v *View) Dispose() {
 	}
 	close(v.taskStop)
 	v.mu.Unlock()
-}
-
-func (v *View) invalidate() {
-	if v.actions.Invalidate != nil {
-		v.actions.Invalidate()
-	}
 }
 
 // Submitted writes no longer need a reminder unless the write fails.
@@ -330,7 +319,7 @@ func (v *View) SetActiveTab(tab Tab) {
 		if tab == TabServices {
 			v.RefreshMDictBooks()
 		}
-		v.invalidate()
+		v.notify()
 	}
 }
 
@@ -342,7 +331,7 @@ func (v *View) ApplyExternalSettings(cfg config.Settings) {
 	}
 	v.mu.Unlock()
 	if !disposed {
-		v.invalidate()
+		v.notify()
 	}
 }
 
@@ -362,7 +351,7 @@ func (v *View) RefreshOpenAtLogin() {
 			v.mu.Lock()
 			v.openAtLogin = &open
 			v.mu.Unlock()
-			v.invalidate()
+			v.notify()
 		})
 	}
 }
@@ -387,7 +376,7 @@ func (v *View) enqueueTask(task func()) {
 
 func (v *View) changeSetting(change func(*config.Settings)) {
 	v.mu.Lock()
-	defer v.mu.Unlock()
+	defer v.unlockAndPublish()
 	next := v.settings.Clone()
 	change(&next)
 	v.enqueueSaveLocked(next)
@@ -441,6 +430,7 @@ func (v *View) enqueueSaveLocked(next config.Settings) {
 
 // AdjustBodyFontSize applies a shortcut to the latest queued size.
 func (v *View) AdjustBodyFontSize(step int) {
+	defer v.notify()
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	current := config.NormalizeBodyFontSize(v.settings.Appearance.BodyFontSize)
@@ -449,6 +439,7 @@ func (v *View) AdjustBodyFontSize(step int) {
 }
 
 func (v *View) setBodyFontSize(size int) {
+	defer v.publish()
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.setBodyFontSizeLocked(config.NormalizeBodyFontSize(size))
@@ -481,6 +472,7 @@ func (v *View) setBodyFontSizeLocked(size int) {
 }
 
 func (v *View) editGlobalTranslationInstructions(value string) {
+	defer v.publish()
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if !v.disposed && !v.savingGlobalInstructions {
@@ -489,6 +481,7 @@ func (v *View) editGlobalTranslationInstructions(value string) {
 }
 
 func (v *View) saveGlobalTranslationInstructions() {
+	defer v.publish()
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	save := v.actions.SaveGlobalInstructions
@@ -562,7 +555,7 @@ func (v *View) enqueueSettingsWriteLocked(next config.Settings, save func() erro
 		disposed := v.disposed
 		v.mu.Unlock()
 		if !disposed {
-			v.invalidate()
+			v.notify()
 		}
 	})
 }
@@ -610,6 +603,7 @@ func (v *View) AttachWindow() {
 func (v *View) DetachWindow() {
 	v.mu.Lock()
 	v.windowGeneration++
+	v.window.Store(nil)
 	v.pluginForm = nil
 	v.pluginError = ""
 	v.windowAttached = false
@@ -691,7 +685,7 @@ func (v *View) refreshCredentialsAsync(name string) {
 		if loadUsage {
 			v.loadDeeplUsageAsync()
 		}
-		v.invalidate()
+		v.notify()
 	})
 }
 
@@ -753,7 +747,7 @@ func (v *View) openKeyPageAsync(open func(string) error, service string) {
 			}
 			v.mu.Unlock()
 			if !stale {
-				v.invalidate()
+				v.notify()
 			}
 		}
 	}()
@@ -811,7 +805,7 @@ func (v *View) loadDeeplUsageAsync() {
 		}
 		v.mu.Unlock()
 		if !disposed {
-			v.invalidate()
+			v.notify()
 		}
 	}()
 }
@@ -867,6 +861,7 @@ func (v *View) serviceReadinessLocked(name string) serviceReadiness {
 }
 
 func (v *View) selectService(name string) {
+	defer v.postReadback()
 	v.mu.Lock()
 	if v.disposed {
 		v.mu.Unlock()
@@ -889,6 +884,7 @@ func (v *View) selectService(name string) {
 }
 
 func (v *View) openAddService() {
+	defer v.postReadback()
 	v.mu.Lock()
 	if v.disposed {
 		v.mu.Unlock()
@@ -900,6 +896,7 @@ func (v *View) openAddService() {
 }
 
 func (v *View) startAddingService(name string) {
+	defer v.postReadback()
 	v.mu.Lock()
 	if v.disposed {
 		v.mu.Unlock()
@@ -917,6 +914,7 @@ func (v *View) backFromAddService() { v.leaveAddService(true) }
 func (v *View) closeAddService()    { v.leaveAddService(false) }
 
 func (v *View) leaveAddService(back bool) {
+	defer v.postReadback()
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.serviceSaving[v.addingService] {
@@ -953,6 +951,7 @@ func (v *View) hasStoredCredentialLocked(fields config.CredentialFields) bool {
 }
 
 func (v *View) promptDeleteService(name string) {
+	defer v.postReadback()
 	v.mu.Lock()
 	if !v.disposed && v.canDeleteServiceLocked(name) {
 		v.deletingService = name
@@ -989,6 +988,7 @@ func changedOption(value, saved string) *string {
 }
 
 func (v *View) editServiceName(name, value string) {
+	defer v.postReadback()
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if !v.canEditServiceLocked(name) || config.TranslationDefinition(name).InstancePrefix == "" {
@@ -1004,6 +1004,7 @@ func (v *View) editServiceName(name, value string) {
 }
 
 func (v *View) editServiceBaseURL(name, value string) {
+	defer v.postReadback()
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if !v.canEditServiceLocked(name) || !config.SupportsCustomBaseURL(name) {
@@ -1020,6 +1021,7 @@ func (v *View) editServiceBaseURL(name, value string) {
 }
 
 func (v *View) editServiceModel(name, value string) {
+	defer v.postReadback()
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if !v.canEditServiceLocked(name) {
@@ -1041,6 +1043,7 @@ func (v *View) editServiceModel(name, value string) {
 }
 
 func (v *View) editServiceSelection(name string, field service.SelectField, value string) {
+	defer v.postReadback()
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if !v.canEditServiceLocked(name) {
@@ -1060,6 +1063,7 @@ func (v *View) editServiceSelection(name string, field service.SelectField, valu
 }
 
 func (v *View) editServicePrompt(name string, value config.PromptSettings) {
+	defer v.postReadback()
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if !v.canEditServiceLocked(name) || !config.SupportsTranslationInstructions(name) {
@@ -1076,7 +1080,7 @@ func (v *View) editServicePrompt(name string, value config.PromptSettings) {
 
 func (v *View) editServiceExecution(name string, manual bool) {
 	v.mu.Lock()
-	defer v.mu.Unlock()
+	defer v.unlockAndPublish()
 	if !v.canEditServiceLocked(name) {
 		return
 	}
@@ -1096,6 +1100,7 @@ func (v *View) editServiceExecution(name string, manual bool) {
 }
 
 func (v *View) editServiceCredential(name, field, value string) {
+	defer v.postReadback()
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if !v.canEditServiceLocked(name) {
@@ -1114,6 +1119,7 @@ func (v *View) editServiceCredential(name, field, value string) {
 }
 
 func (v *View) toggleCredentialRemoval(name, field string) {
+	defer v.postReadback()
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if !v.canEditServiceLocked(name) {
@@ -1134,6 +1140,7 @@ func (v *View) toggleCredentialRemoval(name, field string) {
 }
 
 func (v *View) discardService(name string) {
+	defer v.postReadback()
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if !v.serviceSaving[name] {
@@ -1177,6 +1184,7 @@ func (v *View) serviceSaveStateLocked(name string, dirty bool) (create, canSave 
 }
 
 func (v *View) saveService(name string) {
+	defer v.postReadback()
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	draft, dirty := v.serviceDrafts[name]
@@ -1294,12 +1302,13 @@ func (v *View) saveService(name string) {
 			v.loadDeeplUsageAsync()
 		}
 		if !disposed {
-			v.invalidate()
+			v.notify()
 		}
 	})
 }
 
 func (v *View) deleteService(name string) {
+	defer v.postReadback()
 	v.mu.Lock()
 	if v.disposed || !v.canDeleteServiceLocked(name) {
 		v.mu.Unlock()
@@ -1333,7 +1342,6 @@ func (v *View) deleteService(name string) {
 					v.selectedService = ""
 				}
 				if custom {
-					delete(v.serviceToggles, name)
 					delete(v.probeCancels, name)
 					v.pendingToast = displayName + " 已删除"
 				} else {
@@ -1343,13 +1351,14 @@ func (v *View) deleteService(name string) {
 		}
 		v.mu.Unlock()
 		if !disposed {
-			v.invalidate()
+			v.notify()
 		}
 	})
 	v.mu.Unlock()
 }
 
 func (v *View) cancelConnectionTest(name string) {
+	defer v.postReadback()
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if cancel := v.probeCancels[name]; cancel != nil {
@@ -1372,7 +1381,7 @@ func (v *View) testConnection(name string) {
 	v.probeCancels[name] = cancel
 	v.testStatuses[name] = serviceTestStatus{testing: true, result: "正在测试…"}
 	v.mu.Unlock()
-	v.invalidate()
+	v.notify()
 
 	v.enqueueTask(func() {
 		v.mu.Lock()
@@ -1400,31 +1409,10 @@ func (v *View) testConnection(name string) {
 			}
 			v.mu.Unlock()
 			if !disposed {
-				v.invalidate()
+				v.notify()
 			}
 		}()
 	})
-}
-
-func sameServiceSet(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for _, s := range a {
-		if !slices.Contains(b, s) {
-			return false
-		}
-	}
-	return true
-}
-
-func moveSliceItem[T any](items []T, from, to int) []T {
-	if from < 0 || to < 0 || from == to {
-		return items
-	}
-	moving := items[from]
-	items = slices.Delete(items, from, from+1)
-	return slices.Insert(items, to, moving)
 }
 
 type settingsDragState struct {

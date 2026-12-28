@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/config"
@@ -23,20 +24,16 @@ func officialOpenAIEndpoint(base string) bool {
 	return strings.TrimRight(strings.TrimSpace(base), "/") == config.DefaultOpenAIBaseURL
 }
 
-func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc string, def config.ServiceDefinition, saved config.ServiceSettings, draft serviceDraft, stored []string, magpie magpieStatus, locked bool) {
-	console := svc
-	if def.Console == "" {
-		console = ""
-	}
+func (v *View) renderConnectionFields(p settingsPalette, svc string, def config.ServiceDefinition, saved config.ServiceSettings, draft serviceDraft, stored []string, magpie magpieStatus, locked bool) {
 	opts := saved.Find(svc)
 	var name, baseURL string
 	if opts != nil {
 		name, baseURL = opts.Name, opts.BaseURL
 	}
 	if def.InstancePrefix != "" {
-		renderServiceField(c.Key("name"), p, serviceEditorField{
+		renderServiceField(p, serviceEditorField{
 			label: "服务名称", optional: true, help: "显示在左侧列表、译文卡片与历史记录中",
-			placeholder: def.Name, value: draftValue(draft.name, name),
+			placeholder: def.Name, text: setting(v, func() string { return draftValue(v.serviceDrafts[svc].name, name) }),
 		}, locked, func(value string) { v.editServiceName(svc, value) })
 	}
 	if pack := plugin.Lookup(svc); pack != nil {
@@ -44,11 +41,13 @@ func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc stri
 		if opts != nil {
 			savedValues = opts.Plugin.Data().Values
 		}
-		values := savedValues
-		if draft.pluginValues != nil {
-			values = *draft.pluginValues
-		}
-		v.renderPluginFields(c.Key("plugin"), p, pack, values, locked, func(next plugin.Values) {
+		values := setting(v, func() plugin.Values {
+			if d := v.serviceDrafts[svc].pluginValues; d != nil {
+				return *d
+			}
+			return savedValues
+		})
+		v.renderPluginFields(p, pack, values, locked, func(next plugin.Values) {
 			v.mu.Lock()
 			defer v.mu.Unlock()
 			if !v.canEditServiceLocked(svc) {
@@ -60,39 +59,38 @@ func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc stri
 				d.pluginValues = nil
 			}
 			v.updateServiceDraftLocked(svc, d)
+			v.postReadback()
 		})
 	}
 	address := def.Address
 	renderAddress := func() {
 		value := draftValue(draft.baseURL, baseURL)
-		base := serviceEditorField{label: address.Label, optional: !address.Required, help: address.Help, placeholder: address.Placeholder, value: value}
-		if config.IsOpenAICompatibleID(svc) {
-			console = ""
-			if strings.TrimSpace(value) == "" || officialOpenAIEndpoint(value) {
-				console = def.ID
-			}
-		}
-		if opts == nil && draft.canUseMagpie(svc) {
+		base := serviceEditorField{label: address.Label, optional: !address.Required, help: address.Help, placeholder: address.Placeholder, value: value, text: setting(v, func() string { return draftValue(v.serviceDrafts[svc].baseURL, baseURL) })}
+		if opts == nil && config.IsOpenAICompatibleID(svc) {
+			base.showLink = setting(v, func() bool { return v.serviceDrafts[svc].canUseMagpie(svc) })
 			v.magpieLink(&base, magpie, draft.magpie, func() { v.fillMagpieService(svc, magpie.gateway) })
 		}
-		renderServiceField(c.Key("baseURL"), p, base, locked, func(value string) { v.editServiceBaseURL(svc, value) })
+
+		renderServiceField(p, base, locked, func(value string) { v.editServiceBaseURL(svc, value) })
 	}
 	if address.Resolve != nil && !address.AfterCredentials {
 		renderAddress()
 	}
 
 	if svc == "magpie" {
-		v.renderMagpieOptions(c.Key("magpie"), p, saved.MagpieOptions(), draft, magpie, locked)
+		v.renderMagpieOptions(p, saved.MagpieOptions(), magpie, locked)
 	} else if def.Model {
 		field := serviceEditorField{label: "模型", value: draftValue(draft.model, saved.ModelName(svc))}
 		if draft.magpie {
 			field.placeholder = "请输入模型 ID"
 			field.models = magpie.modelsFor(draftValue(draft.baseURL, ""))
 		} else {
+			field.text = setting(v, func() string { return draftValue(v.serviceDrafts[svc].model, saved.ModelName(svc)) })
 			field.optional, field.help = true, "留空恢复默认模型"
 			field.placeholder = def.Defaults.Model
 		}
-		renderServiceField(c.Key("model"), p, field, locked, func(value string) { v.editServiceModel(svc, value) })
+
+		renderServiceField(p, field, locked, func(value string) { v.editServiceModel(svc, value) })
 	}
 
 	for _, field := range def.Selects {
@@ -100,42 +98,67 @@ func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc stri
 		if !edited {
 			value = savedSelection(field, opts, def.Defaults)
 		}
-		renderOptionSelect(c.Key("select:"+field.Name), p, def.Name, field, value, locked, func(value string) {
+
+		renderOptionSelect(p, def.Name, field, value, locked, func(value string) {
 			v.editServiceSelection(svc, field, value)
 		})
 	}
 
-	for i, spec := range def.Credentials {
-		edit := draft.credentials[spec.Name]
-		field := serviceEditorField{
-			credential: spec.Name, label: spec.Label, optional: spec.Optional,
-			help: spec.Help, placeholder: spec.Placeholder, value: edit.value,
-			remove: edit.remove,
+	type endpoint struct{ baseChanged, official, local bool }
+	addressState := setting(v, func() endpoint {
+		d := v.serviceDrafts[svc]
+		raw := draftValue(d.baseURL, baseURL)
+		current := config.TranslationDefinitionAt(svc, raw)
+		return endpoint{strings.TrimSpace(raw) != baseURL, strings.TrimSpace(raw) == "" || officialOpenAIEndpoint(raw), len(current.Credentials) > 0 && current.Credentials[0].Optional}
+	})
+	ui.Dynamic(func() {
+		addr := addressState.Get()
+		v.mu.Lock()
+		draft, _ := v.snapshotServiceDraftLocked(svc)
+		v.mu.Unlock()
+		def := config.TranslationDefinitionAt(svc, draftValue(draft.baseURL, baseURL))
+		console := svc
+		if def.Console == "" {
+			console = ""
 		}
-		if slices.Contains(stored, spec.Name) {
-			field.onToggle = func() { v.toggleCredentialRemoval(svc, spec.Name) }
-			field.placeholder = "已保存，留空保留"
-			if draft.baseURL != nil && strings.TrimSpace(*draft.baseURL) != baseURL {
-				field.placeholder = "留空时会向新地址发送已保存的凭证"
+		if config.IsOpenAICompatibleID(svc) {
+			console = ""
+			if addr.official {
+				console = def.ID
 			}
-			if field.help == "" {
-				field.help = "凭证已加密保存在系统密钥环中"
+		}
+		for i, spec := range def.Credentials {
+			edit := draft.credentials[spec.Name]
+			field := serviceEditorField{
+				credential: spec.Name, label: spec.Label, optional: spec.Optional,
+				help: spec.Help, placeholder: spec.Placeholder, text: setting(v, func() string { return v.serviceDrafts[svc].credentials[spec.Name].value }),
+				remove: edit.remove,
 			}
-		}
-		if i == 0 && console != "" {
-			field.link = consoleCaption
-			field.onLink = func() { v.openKeyPageAsync(v.actions.OpenKeyPage, console) }
-		}
-		renderServiceField(c.Key(spec.Name), p, field, locked, func(value string) {
-			v.editServiceCredential(svc, spec.Name, value)
-		})
-	}
+			if slices.Contains(stored, spec.Name) {
+				field.onToggle = func() { v.toggleCredentialRemoval(svc, spec.Name) }
+				field.placeholder = "已保存，留空保留"
+				if addr.baseChanged {
+					field.placeholder = "留空时会向新地址发送已保存的凭证"
+				}
+				if field.help == "" {
+					field.help = "凭证已加密保存在系统密钥环中"
+				}
+			}
+			if i == 0 && console != "" {
+				field.link = consoleCaption
+				field.onLink = func() { v.openKeyPageAsync(v.actions.OpenKeyPage, console) }
+			}
 
+			renderServiceField(p, field, locked, func(value string) {
+				v.editServiceCredential(svc, spec.Name, value)
+			})
+		}
+	})
 	if address.Resolve != nil && address.AfterCredentials {
 		renderAddress()
 	}
 	if def.Note != "" {
-		ui.Text(c, def.Note).FontSize(12).TextColor(p.muted)
+		ui.Text(def.Note).Style(s.FontSize(12), s.TextColor(p.muted))
 	}
 }
 
@@ -146,20 +169,23 @@ func savedSelection(field service.SelectField, item *config.Service, defaults co
 	return field.Value(nil, &defaults)
 }
 
-func renderOptionSelect(c *ui.Context, p settingsPalette, provider string, field service.SelectField, value string, locked bool, onChange func(string)) {
+func renderOptionSelect(p settingsPalette, provider string, field service.SelectField, value string, locked bool, onChange func(string)) {
 	selected, _ := field.Choice(value)
 	title := provider + " " + field.Label
-	ui.Column(c).FillWidth().Gap(4).Children(func() {
-		renderServiceFieldLabel(c, p, field.Label, false)
-		renderSelect(c.Key("picker"), p, selected, field.Choices, func(choice service.Choice) string {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+		renderServiceFieldLabel(p, field.Label, false)
+
+		renderSelect(p, selected, field.Choices, func(choice service.Choice) string {
 			return cmp.Or(choice.Label, choice.Value)
 		}, selectOptions{
 			label: "选择 " + title, popup: title + "选项", disabled: locked, menuWidth: 210,
-		}, func(choice service.Choice) { onChange(choice.Value) }).FillWidth()
+		}, func(choice service.Choice) { onChange(choice.Value) }).Style(s.Width(s.Fill))
 	})
 }
 
 type serviceEditorField struct {
+	showLink                                    *ui.Signal[bool]
+	text                                        *ui.Signal[string]
 	inlineHint                                  string
 	models                                      []string
 	credential, label, help, placeholder, value string
@@ -169,70 +195,67 @@ type serviceEditorField struct {
 	optional, remove                            bool
 }
 
-func renderServiceFieldLabel(c *ui.Context, p settingsPalette, label string, optional bool) ui.Element {
+func renderServiceFieldLabel(p settingsPalette, label string, optional bool) ui.Element {
 	var hint ui.Element
-	ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-		ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(p.fg).SingleLine().Ellipsis("…")
+	ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+		ui.Text(label).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(p.fg), s.SingleLine(true), s.Ellipsis("…"))
 		if optional {
-			hint = ui.Text(c, "选填").FontSize(12).TextColor(p.muted).SingleLine()
+			hint = ui.Text("选填").Style(s.FontSize(12), s.TextColor(p.muted), s.SingleLine(true))
 		}
 	})
 	return hint
 }
 
-func renderServiceField(c *ui.Context, p settingsPalette, field serviceEditorField, locked bool, onChange func(string)) {
+func renderServiceField(p settingsPalette, field serviceEditorField, locked bool, onChange func(string)) {
 	if field.remove {
 		field.placeholder, field.value = "保存后清除", ""
 	}
-	ui.Column(c).FillWidth().Gap(4).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
 		var hint ui.Element
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Children(func() {
-			hint = renderServiceFieldLabel(c, p, field.label, field.optional)
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center)).Children(func() {
+			hint = renderServiceFieldLabel(p, field.label, field.optional)
 			if field.inlineHint != "" || field.onLink != nil {
-				ui.Spacer(c)
+				ui.Spacer()
 			}
 			if field.inlineHint != "" {
-				ui.Text(c, field.inlineHint).FontSize(11.5).TextColor(p.muted).Margin(0, 8, 0, 0)
+				ui.Text(field.inlineHint).Style(s.FontSize(11.5), s.TextColor(p.muted), s.Margin(0, 8, 0, 0))
 			}
 			if field.onLink != nil {
-				link := ui.ButtonBase(c.Key(field.link)).Label(field.link).Cursor(ui.CursorPointer).
-					Disabled(locked).OnClick(field.onLink)
-				link.Children(func() {
-					text := ui.Text(c, field.link).FontSize(12).FontWeight(500).TextColor(p.accentText).SingleLine()
-					if link.Hovered() {
-						text.Underline()
-					}
+				ui.Show(func() bool { return field.showLink == nil || field.showLink.Get() }, func() {
+					link := ui.ButtonBase().Group().Key(field.link).Label(field.link).Style(s.Cursor(s.CursorPointer)).
+						Disabled(locked).OnClick(field.onLink)
+					link.Children(func() {
+						text := ui.Text(field.link).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(p.accentText), s.SingleLine(true))
+
+						text.Style(s.GroupHover(s.Underline(true)))
+					})
 				})
 			}
 		})
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 			if len(field.models) > 0 {
-				renderModelInput(c.Key("model-input"), p, field, locked, onChange)
+				renderModelInput(p, field, locked, onChange)
 				return
 			}
-			input := settingsTextInput(c.Key("input"), &field.value).
-				Label("编辑" + field.label).DescribedBy(hint).
-				Placeholder(field.placeholder).
-				PlaceholderColor(p.placeholder).
-				Disabled(locked).
-				Grow(1).
-				MinWidth(0)
-			if field.credential != "" {
-				input.Password()
+
+			value := field.text
+			if value == nil || field.remove {
+				value = ui.NewSignal(field.value)
 			}
-			if input.Changed() && !locked {
-				onChange(field.value)
-			}
+			input := settingsTextInput(value).Placeholder(field.placeholder).Password(field.credential != "")
+			input.Label("编辑"+field.label).DescribedBy(hint).Style(s.PlaceholderColor(p.placeholder), s.Grow(1), s.MinWidth(0)).Disabled(locked)
+			input.OnChange(func() { onChange(value.Peek()) })
 			if field.onToggle != nil {
 				action := "清除"
 				if field.remove {
 					action = "撤销清除"
 				}
-				p.button(c.Key("remove"), action, locked, field.onToggle).Label(action + field.label)
+
+				p.button(action, locked, field.onToggle).Label(action + field.label)
 			}
 		})
 		if field.help != "" {
-			ui.Text(c, field.help).FontSize(11.5).TextColor(p.muted).SingleLine().Ellipsis("…")
+			ui.Text(field.help).Style(s.FontSize(11.5), s.TextColor(p.muted), s.SingleLine(true), s.Ellipsis("…"))
 		}
 	})
 }

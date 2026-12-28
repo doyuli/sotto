@@ -33,14 +33,14 @@ func TestSnipUsesDisplayedSnapshotForOCR(t *testing.T) {
 			crop, err = shot.Grab()
 		}
 	}
-	tt := ui.NewTester(screen.view, content.Width, content.Height)
+	tt := ui.NewTester(screen.view, float32(content.Width), float32(content.Height))
 	preview := tt.Image()
 	if inside, outside := preview.RGBAAt(30, 20), preview.RGBAAt(30, 45); inside.R <= inside.B || outside.B <= outside.R {
 		t.Fatalf("preview did not place the menu at the expected offset: inside %v outside %v", inside, outside)
 	}
-	tt.Press(10, 10)
-	tt.Move(50, 30)
-	tt.Release(50, 30)
+	tt.Press(ui.Point{X: 10, Y: 10}, 0)
+	tt.MoveTo(ui.Point{X: 50, Y: 30})
+	tt.Release(ui.Point{X: 50, Y: 30})
 	if err != nil || crop == nil || crop.Bounds() != image.Rect(0, 0, 80, 40) {
 		t.Fatalf("menu crop: %v, %v", crop, err)
 	}

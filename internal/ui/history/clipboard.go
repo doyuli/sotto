@@ -2,7 +2,6 @@ package historyview
 
 import (
 	"errors"
-	"time"
 
 	"sotto/internal/history"
 )
@@ -31,6 +30,7 @@ func (v *View) copyCustom(id int64, task history.Task, overrideText, toastMsg, f
 		if ctx.Err() != nil || serial != v.copySerial {
 			return
 		}
+		defer v.publishSummary()
 		// Reject snapshots predating a removal, not unrelated incoming translations.
 		if v.store.RemovalRevision() != removals || errors.Is(err, history.ErrMissing) {
 			v.Refresh()
@@ -49,8 +49,8 @@ func (v *View) copyCustom(id int64, task history.Task, overrideText, toastMsg, f
 			v.Dismiss()
 			return
 		}
-		v.status, v.pendingToast = "", toastMsg
-		v.copiedKey, v.copiedUntil = feedbackKey, time.Time{}
+		v.status = ""
+		v.feedback.Set(&copyFeedback{feedbackKey, toastMsg})
 	}
 	if overrideText != "" {
 		finish(overrideText, nil)

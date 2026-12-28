@@ -49,8 +49,7 @@ type Manager struct {
 	transient  *bubble
 	byID       map[int64]*bubble
 	actions    Actions
-	// isQuitting reports a quit under way: the close handlers then let
-	// windows close instead of hiding, or the quit sequence would abort.
+	// Suppress late replacement feedback while settings drain before exit.
 	isQuitting func() bool
 }
 
@@ -135,7 +134,6 @@ func (m *Manager) FocusVisibleInput() bool {
 	b.win.Focus()
 	if b.view != nil {
 		b.view.onPresented(presented)
-		b.win.Invalidate()
 	}
 	m.refreshWindowLeave(b)
 	log.Printf("bubble: focus existing input id=%d show=%d", b.id, presented.ShowID)
@@ -275,7 +273,6 @@ func (m *Manager) ShowTask(cfg config.Settings, trigger, text string, anchor *An
 		m.mu.Unlock()
 		if view != nil {
 			view.applyState(state, focus)
-			b.win.Invalidate()
 		}
 		shown = Shown{Win: b.win, ReqID: state.ReqID, Text: state.Text}
 		m.showWin(b)
@@ -624,8 +621,9 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 			}
 			return nil
 		},
-		playAudio: m.actions.PlayAudio,
-		speakText: m.actions.Speak,
+		playAudio:   m.actions.PlayAudio,
+		speakText:   m.actions.Speak,
+		heightFrame: func(f ui.Frame) bool { return m.heightFrame(b, f) },
 		onHeightMeasured: func(measurement bubbleHeightMeasurement) {
 			session := b.view.sessionID
 			// AppKit can redraw during a resize. Apply the measurement after
@@ -673,10 +671,6 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 		m.showWin(b)
 	})
 	b.win.OnClose(func(e *mygo.CloseEvent) {
-		// The app quitting closes its windows for real: mygo's quit
-		// sequence aborts when a window refuses to close, and a bubble
-		// hiding instead would keep the app alive forever.
-		quitting := m.isQuitting != nil && m.isQuitting()
 		m.mu.Lock()
 		pinned := b.pinned
 		stopped := b.stopPresentation()
@@ -684,10 +678,10 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 		m.mu.Unlock()
 		if view != nil {
 			view.onStopped(stopped)
-			b.win.Invalidate()
 		}
-		if quitting || pinned {
-			return // close it for real
+		// Hiding a transient here during an app quit would cancel the quit.
+		if e.Quitting || pinned {
+			return
 		}
 		e.PreventDefault()
 		m.hideDismissed(b)
@@ -717,9 +711,6 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 	})
 	b.win.OnShow(func() {
 		b.view.setMDictVisible(true)
-		if b.view.expandedMDict != "" {
-			b.win.Invalidate()
-		}
 	})
 	m.mu.Lock()
 	m.setBlurLocked(b, cfg.Translation.Bubble.AutoHide)
@@ -782,7 +773,6 @@ func (m *Manager) commitTransientBubbleHide(b *bubble, press selection.PrimaryPr
 func (m *Manager) hideStopped(b *bubble, view *bubbleView, stopped RunStoppedMsg) {
 	if view != nil {
 		view.onStopped(stopped)
-		b.win.Invalidate()
 	}
 	m.hideDismissed(b)
 }
@@ -837,7 +827,6 @@ func (m *Manager) HideStale() {
 	for _, b := range stale {
 		if !b.pinned && b.view != nil {
 			b.view.onStopped(RunStoppedMsg{SessionID: b.sessionID, ShowID: b.showID, Revision: b.revision})
-			b.win.Invalidate()
 		}
 		m.hideDismissed(b)
 	}

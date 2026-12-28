@@ -71,10 +71,10 @@ func snipTestScreen(t *testing.T) (*snipScreen, *ui.Tester, *[]*Rect) {
 
 func TestNativeSnipDragAndRepeatedFrames(t *testing.T) {
 	_, tt, results := snipTestScreen(t)
-	tt.Press(110, 90)
-	tt.Move(10, 20)
+	tt.Press(ui.Point{X: 110, Y: 90}, 0)
+	tt.MoveTo(ui.Point{X: 10, Y: 20})
 	tt.Frame()
-	tt.Release(10, 20)
+	tt.Release(ui.Point{X: 10, Y: 20})
 	for range 5 {
 		tt.Frame()
 	}
@@ -89,20 +89,20 @@ func TestNativeSnipPreparesOnlyDuringValidDrag(t *testing.T) {
 	var prepared []Task
 	screen.dragReady = func(task Task) { prepared = append(prepared, task) }
 	tt.Frame()
-	tt.Move(100, 100)
-	tt.Press(100, 100)
-	tt.Move(130, 107)
+	tt.MoveTo(ui.Point{X: 100, Y: 100})
+	tt.Press(ui.Point{X: 100, Y: 100}, 0)
+	tt.MoveTo(ui.Point{X: 130, Y: 107})
 	if len(prepared) != 0 {
 		t.Fatal("prepared OCR before both sides reached the selection minimum")
 	}
-	tt.Move(130, 108)
-	tt.Move(140, 120)
+	tt.MoveTo(ui.Point{X: 130, Y: 108})
+	tt.MoveTo(ui.Point{X: 140, Y: 120})
 	tt.Frame()
 	if len(prepared) != 1 || prepared[0] != screen.round.task || len(*results) != 0 {
 		t.Fatal("a valid drag did not prepare OCR exactly once before submission")
 	}
 	tt.Key(0, ui.KeyEscape)
-	tt.Release(140, 120)
+	tt.Release(ui.Point{X: 140, Y: 120})
 	if len(prepared) != 1 || len(*results) != 1 || (*results)[0] != nil {
 		t.Fatal("canceling the drag submitted a crop or prepared another worker")
 	}
@@ -112,8 +112,8 @@ func TestNativeSnipFastReleaseDoesNotRequirePreparation(t *testing.T) {
 	// The release may supply the final coordinates before any qualifying move arrives.
 	screen, tt, results := snipTestScreen(t)
 	screen.dragReady = func(Task) { t.Fatal("release triggered speculative OCR") }
-	tt.Press(100, 100)
-	screen.input(screen.round, ui.InputEvent{Kind: ui.InputPointerUp, X: 130, Y: 125})
+	tt.Press(ui.Point{X: 100, Y: 100}, 0)
+	screen.pointer(screen.round, ui.PointerEvent{Kind: ui.PointerRelease, X: 130, Y: 125})
 	if len(*results) != 1 || (*results)[0] == nil {
 		t.Fatal("fast selection did not submit for on-demand OCR")
 	}
@@ -135,8 +135,8 @@ func TestNativeSnipKeepsSelectionClear(t *testing.T) {
 			}
 		}
 	}
-	tt.Press(100, 100)
-	tt.Move(500, 400)
+	tt.Press(ui.Point{X: 100, Y: 100}, 0)
+	tt.MoveTo(ui.Point{X: 500, Y: 400})
 	img := tt.Image()
 	if a := img.RGBAAt(300, 250).A; a != 0 {
 		t.Fatalf("selection should reveal original pixels, got alpha %d", a)
@@ -151,9 +151,9 @@ func TestNativeSnipKeepsSelectionClear(t *testing.T) {
 
 func TestNativeSnipCaptureClampsOutsideDisplay(t *testing.T) {
 	_, tt, results := snipTestScreen(t)
-	tt.Press(10, 10)
-	tt.Move(-100, -100)
-	tt.Release(900, 700)
+	tt.Press(ui.Point{X: 10, Y: 10}, 0)
+	tt.MoveTo(ui.Point{X: -100, Y: -100})
+	tt.Release(ui.Point{X: 900, Y: 700})
 	if len(*results) != 1 || (*results)[0] == nil || *(*results)[0] != (Rect{10, 10, 790, 590}) {
 		t.Fatalf("captured pointer did not clamp to its display: %v", *results)
 	}
@@ -163,22 +163,22 @@ func TestNativeSnipCancellation(t *testing.T) {
 	for _, reason := range []string{"escape", "right", "capture", "blur", "small"} {
 		t.Run(reason, func(t *testing.T) {
 			_, tt, results := snipTestScreen(t)
-			tt.Press(10, 10)
-			tt.Move(150, 120)
+			tt.Press(ui.Point{X: 10, Y: 10}, 0)
+			tt.MoveTo(ui.Point{X: 150, Y: 120})
 			switch reason {
 			case "escape":
 				tt.Key(0, ui.KeyEscape)
 			case "right":
-				tt.PressButton(1, 150, 120)
+				tt.PressButton(ui.Point{X: 150, Y: 120}, 1, 1)
 			case "capture":
 				tt.CancelPress()
 			case "blur":
 				tt.SetFocused(false)
 			case "small":
-				tt.Move(17, 17)
-				tt.Release(17, 17)
+				tt.MoveTo(ui.Point{X: 17, Y: 17})
+				tt.Release(ui.Point{X: 17, Y: 17})
 			}
-			tt.Release(150, 120)
+			tt.Release(ui.Point{X: 150, Y: 120})
 			tt.Key(0, ui.KeyEscape)
 			tt.Frame()
 			if len(*results) != 1 || (*results)[0] != nil {
@@ -192,7 +192,7 @@ func TestNativeSnipIdleCancellation(t *testing.T) {
 	for _, right := range []bool{false, true} {
 		_, tt, results := snipTestScreen(t)
 		if right {
-			tt.PressButton(1, 20, 20)
+			tt.PressButton(ui.Point{X: 20, Y: 20}, 1, 1)
 		} else {
 			tt.Key(0, ui.KeyEscape)
 		}
@@ -205,25 +205,25 @@ func TestNativeSnipIdleCancellation(t *testing.T) {
 func TestNativeSnipRoundReplacementRejectsOldInput(t *testing.T) {
 	screen, tt, results := snipTestScreen(t)
 	old := screen.round
-	tt.Press(10, 10)
-	tt.Move(100, 100)
+	tt.Press(ui.Point{X: 10, Y: 10}, 0)
+	tt.MoveTo(ui.Point{X: 100, Y: 100})
 	old.task.Cancel()
 	next := (&testGate{}).Begin()
-	screen.round = &snipRound{task: next}
+	screen.setRound(&snipRound{task: next})
 	tt.Frame() // Removing the pressed element delivers a canceled old release.
-	screen.input(old, ui.InputEvent{Kind: ui.InputPointerUp, Button: 0, X: 200, Y: 200})
+	screen.pointer(old, ui.PointerEvent{Kind: ui.PointerRelease, Button: 0, X: 200, Y: 200})
 	if len(*results) != 0 || screen.round.selection.submitted {
 		t.Fatal("old input submitted or canceled the replacement round")
 	}
-	tt.Press(50, 50)
-	tt.Release(150, 150)
+	tt.Press(ui.Point{X: 50, Y: 50}, 0)
+	tt.Release(ui.Point{X: 150, Y: 150})
 	if len(*results) != 1 || (*results)[0] == nil {
 		t.Fatal("replacement round did not accept a fresh gesture")
 	}
 	// A canceled task cannot accept events even before its next view frame.
-	screen.round = &snipRound{task: next}
+	screen.setRound(&snipRound{task: next})
 	next.cancel()
-	screen.input(screen.round, ui.InputEvent{Kind: ui.InputPointerDown, Button: 0, X: 10, Y: 10})
+	screen.pointer(screen.round, ui.PointerEvent{Kind: ui.PointerPress, Button: 0, X: 10, Y: 10})
 	if screen.round.selection.dragging {
 		t.Fatal("canceled entry began a drag")
 	}
@@ -231,15 +231,15 @@ func TestNativeSnipRoundReplacementRejectsOldInput(t *testing.T) {
 
 func TestNativeSnipHiddenRoundCannotSubmit(t *testing.T) {
 	screen, tt, results := snipTestScreen(t)
-	tt.Press(10, 10)
-	screen.round = nil
+	tt.Press(ui.Point{X: 10, Y: 10}, 0)
+	screen.setRound(nil)
 	tt.Frame()
-	tt.Release(150, 150)
+	tt.Release(ui.Point{X: 150, Y: 150})
 	if len(*results) != 0 {
 		t.Fatal("a hidden round submitted its canceled release")
 	}
 	var gate testGate
-	screen.round = &snipRound{task: gate.Begin()}
+	screen.setRound(&snipRound{task: gate.Begin()})
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
 	if len(*results) != 1 || (*results)[0] != nil {

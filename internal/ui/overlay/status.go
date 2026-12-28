@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/design"
@@ -31,13 +32,13 @@ func (m *Manager) ShowStatus(message string) {
 		Width: width, Height: height,
 	}
 	w := mygo.NewWindow(mygo.WindowOptions{
-		Title: "Sotto 状态", Content: ui.View(func(c *ui.Context) {
-			renderStatus(c, message)
+		Title: "Sotto 状态", Content: ui.View(func() {
+			renderStatus(message)
 		}),
 		X: bounds.X, Y: bounds.Y, Width: width, Height: height,
 		Hidden: true, Frameless: true, Transparent: true, Panel: true,
 		SkipTaskbar: true, AlwaysOnTop: true, DisableResize: true,
-		DisableMaximize: true, DisableFullScreen: true, DisableShadow: true, IgnoreMouseEvents: true,
+		DisableMaximize: true, DisableFullScreen: true, DisableShadow: true, DisableFocus: true, IgnoreMouseEvents: true,
 	})
 	platform.ConfigureOverlayWindow(w)
 	if w.Bounds() != bounds {
@@ -60,16 +61,14 @@ func (m *Manager) ShowStatus(message string) {
 	})
 }
 
-func renderStatus(c *ui.Context, message string) {
-	background, ink := ui.Hex(design.AppPanelLight), ui.Hex(design.AppTextLight)
-	if c.Theme().Dark {
-		background, ink = ui.Hex(design.AppPanelDark), ui.Hex(design.AppTextDark)
-	}
-	width, _ := c.Size()
-	c.Root().Background(ui.Transparent)
-	ui.Column(c).Fill().Center().Children(func() {
-		ui.Column(c).MaxWidth(width).Padding(8, 14).Radius(design.CardRadius).Background(background).Children(func() {
-			ui.Text(c, message).FontSize(13).TextColor(ink).TextAlign(ui.Center)
+func renderStatus(message string) {
+	c := ui.Current()
+	background := s.LightDark(s.Hex(design.AppPanelLight), s.Hex(design.AppPanelDark))
+	ink := s.LightDark(s.Hex(design.AppTextLight), s.Hex(design.AppTextDark))
+	c.Root().Style(s.Background(s.Transparent))
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		ui.Column().Style(s.MaxWidth(s.Fill), s.Padding(8, 14), s.Radius(design.CardRadius), s.Background(background)).Children(func() {
+			ui.Text(message).Style(s.FontSize(13), s.TextColor(ink), s.TextAlign(s.Center))
 		})
 	})
 }

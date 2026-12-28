@@ -179,8 +179,8 @@ func TestDictionaryCardPhonetics(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			v := newBubbleView(1, testBubbleConfig(), bubbleViewActions{})
-			tt := ui.NewTester(func(c *ui.Context) {
-				v.renderDictionary(c, lightBubblePalette, "dictionary", &tc.entry, true)
+			tt := ui.NewTester(func() {
+				v.renderDictionary(lightBubblePalette, "dictionary", &tc.entry, true)
 			}, 480, 110)
 			tt.Frame()
 			for _, text := range tc.shown {

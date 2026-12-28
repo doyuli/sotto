@@ -2,9 +2,11 @@ package settings
 
 import (
 	"context"
+	"maps"
 	"net/url"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/config"
@@ -39,6 +41,7 @@ func (v *View) closeOCREditorLocked() {
 }
 
 func (v *View) editOCR(s config.OCRService) {
+	defer v.postReadback()
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.closeOCREditorLocked()
@@ -65,75 +68,88 @@ func (v *View) refreshOCRCredentialsLocked() {
 		}
 		v.ocrIssues = issues
 		v.mu.Unlock()
-		v.invalidate()
+		v.notify()
 	})
 }
 
-func (v *View) renderOCR(c *ui.Context, p settingsPalette, goos string) {
-	v.mu.Lock()
-	cfg := v.settings.OCR
-	issues := v.ocrIssues
-	loading := issues == nil && v.actions.OCRCredentialIssues != nil
-	v.mu.Unlock()
-	renderSettingsHeading(c, p, "文字识别", "截图识字和截图翻译共用同一引擎，切换后立即生效", settingsPageTitleSize)
-	option := func(id, name, detail string, available bool, edit func()) {
-		renderEngineOption(c, p, cfg.Engine, id, name, detail, available, func() {
-			v.changeSetting(func(next *config.Settings) { next.OCR.Engine = id })
-		}, nil, edit)
+func (v *View) renderOCR(p settingsPalette, goos string) {
+	type engines struct {
+		cfg    config.OCRSettings
+		issues map[string]EngineCredentialStatus
 	}
-	renderSettingsSection(c, p, "本机识别", "图片仅在本机处理", func() {
-		ui.RadioGroup(c, func() {
-			if goos == "darwin" {
-				option(config.EngineVision, "Apple Vision", "使用 macOS 内置的文字识别功能", true, nil)
-				return
-			}
-			option(config.EnginePPOCR, "PP-OCR v6 Small（推荐）", "支持中文、英文、日文等，启动失败时使用 Windows OCR", true, nil)
-			ui.Box(c).FillWidth().Height(1).Background(p.border)
-			option(config.EngineWinRT, "Windows OCR", "使用系统已安装的 OCR 语言包", true, nil)
-		}).FillWidth().Gap(0).Label("本机识别")
+	selected := setting(v, func() string { return v.settings.OCR.Engine })
+	state := snapshot(v, func() engines {
+		cfg := v.settings.OCR
+		cfg.Engine = ""
+		return engines{cfg, v.ocrIssues}
 	})
-	ui.Column(c).FillWidth().Gap(settingsSectionGap).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
-			ui.Column(c).Grow(1).Children(func() {
-				renderSettingsHeading(c, p, "在线识别", "框选的图片会发送给所选服务，可能产生费用", settingsSectionTitleSize)
-			})
-			p.button(c.Key("add-ocr"), "＋ 添加服务", false, func() { v.editOCR(config.OCRService{}) }).Label("添加在线识别服务")
+	ui.Dynamic(func() {
+		data := state.Get()
+		cfg, issues := data.cfg, data.issues
+		loading := issues == nil && v.actions.OCRCredentialIssues != nil
+		renderSettingsHeading(p, "文字识别", "截图识字和截图翻译共用同一引擎，切换后立即生效", settingsPageTitleSize)
+		option := func(id, name, detail string, available bool, edit func()) {
+			renderEngineOption(p, selected, id, name, detail, available, func() {
+				v.changeSetting(func(next *config.Settings) { next.OCR.Engine = id })
+			}, nil, edit)
+		}
+		renderSettingsSection(p, "本机识别", "图片仅在本机处理", func() {
+			ui.RadioGroup(func() {
+				if goos == "darwin" {
+					option(config.EngineVision, "Apple Vision", "使用 macOS 内置的文字识别功能", true, nil)
+					return
+				}
+				option(config.EnginePPOCR, "PP-OCR v6 Small（推荐）", "支持中文、英文、日文等，启动失败时使用 Windows OCR", true, nil)
+
+				ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(p.border))
+				option(config.EngineWinRT, "Windows OCR", "使用系统已安装的 OCR 语言包", true, nil)
+			}).Style(style.Width(style.Fill), style.Gap(0)).Label("本机识别")
 		})
-		renderSettingsCard(c, p, func() {
-			if len(cfg.Services) == 0 {
-				var names []string
-				for _, d := range config.OCRProviders() {
-					names = append(names, d.Name)
+		ui.Column().Style(style.Width(style.Fill), style.Gap(settingsSectionGap)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(12)).Children(func() {
+				ui.Column().Style(style.Grow(1)).Children(func() {
+					renderSettingsHeading(p, "在线识别", "框选的图片会发送给所选服务，可能产生费用", settingsSectionTitleSize)
+				})
+
+				p.button("＋ 添加服务", false, func() { v.editOCR(config.OCRService{}) }).Label("添加在线识别服务")
+			})
+			renderSettingsCard(p, func() {
+				if len(cfg.Services) == 0 {
+					var names []string
+					for _, d := range config.OCRProviders() {
+						names = append(names, d.Name)
+					}
+					settingsDescription("支持 "+strings.Join(names, "、"), p.muted).Style(style.Padding(12, 16))
+					return
 				}
-				settingsDescription(c, "支持 "+strings.Join(names, "、"), p.muted).Padding(12, 16)
-				return
-			}
-			// Keep cloud radios outside the local arrow-key group so navigating
-			// local engines cannot accidentally switch to uploading screenshots.
-			for i, s := range cfg.Services {
-				if i > 0 {
-					ui.Box(c).FillWidth().Height(1).Background(p.border)
+				// Keep cloud radios outside the local arrow-key group so navigating
+				// local engines cannot accidentally switch to uploading screenshots.
+
+				for i, s := range cfg.Services {
+					if i > 0 {
+						ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(p.border))
+					}
+					if s.Provider == plugin.Provider && !s.Supported() {
+						option(s.ID, s.DisplayName(), "插件 · 未安装或已更改，请在插件页重新导入", false, nil)
+						continue
+					}
+					if !s.Supported() {
+						option(s.ID, s.DisplayName(), "当前版本不支持此识别服务", false, nil)
+						continue
+					}
+					summary, _ := ocrServiceHint(s)
+					issue := issues[s.ID].Issue
+					if err := s.Validate(); err != nil {
+						issue = usermessage.Format("配置不完整", err)
+					} else if loading && !s.CredentialFields().Complete(nil) {
+						issue = "正在检查凭证…"
+					}
+					if issue != "" {
+						summary = issue + " · " + summary
+					}
+					option(s.ID, s.DisplayName(), summary, issue == "", func() { v.editOCR(s) })
 				}
-				if s.Provider == plugin.Provider && !s.Supported() {
-					option(s.ID, s.DisplayName(), "插件 · 未安装或已更改，请在插件页重新导入", false, nil)
-					continue
-				}
-				if !s.Supported() {
-					option(s.ID, s.DisplayName(), "当前版本不支持此识别服务", false, nil)
-					continue
-				}
-				summary, _ := ocrServiceHint(s)
-				issue := issues[s.ID].Issue
-				if err := s.Validate(); err != nil {
-					issue = usermessage.Format("配置不完整", err)
-				} else if loading && !s.CredentialFields().Complete(nil) {
-					issue = "正在检查凭证…"
-				}
-				if issue != "" {
-					summary = issue + " · " + summary
-				}
-				option(s.ID, s.DisplayName(), summary, issue == "", func() { v.editOCR(s) })
-			}
+			})
 		})
 	})
 }
@@ -149,101 +165,144 @@ func ocrServiceHint(s config.OCRService) (summary, action string) {
 	return s.Model, ""
 }
 
-func (v *View) renderOCRDialog(c *ui.Context, p settingsPalette) {
-	v.mu.Lock()
-	editor, cfg, magpie, status := v.ocrEditor, v.settings.OCR, v.magpie, v.ocrIssues
-	var draft ocrEditor
-	if editor != nil {
-		draft = *editor
-		draft.edit = editor.edit.clone()
+func (v *View) renderOCRDialog(p settingsPalette) {
+	type formState struct {
+		editor                   *ocrEditor
+		saving, deleting, magpie bool
+
+		cleared   map[string]bool
+		status    EngineCredentialStatus
+		discovery gatewayState
 	}
-	v.mu.Unlock()
-	if editor == nil {
-		return
-	}
-	closeDialog := func() {
-		v.mu.Lock()
-		defer v.mu.Unlock()
-		if v.ocrEditor == editor && !editor.saving {
-			v.closeOCREditorLocked()
+	state := snapshot(v, func() formState {
+		e := v.ocrEditor
+		if e == nil {
+			return formState{}
 		}
-	}
-	s := draft.edit.Service
-	old, exists := cfg.Find(s.ID)
-	s.BaseURL = normalizedBaseURL(s.BaseURL)
-	if draft.deleting && exists {
-		v.renderOCRDeletion(c, p, old, editor)
-		return
-	}
-	title := "添加在线识别服务"
-	if exists {
-		title = "编辑 " + old.DisplayName()
-	} else if s.ID != "" {
-		title = "添加 " + s.DisplayName()
-	}
-	renderServiceDialog(c.Key("ocr-dialog"), p, title, s.ID == "", closeDialog, func(panelW, maxH float32) {
-		if s.ID == "" {
-			v.renderOCRCatalog(c, p, cfg, panelW, maxH, closeDialog)
+		service := e.edit.Service
+		st := formState{editor: e, saving: e.saving, deleting: e.deleting, magpie: e.magpie, cleared: maps.Clone(e.edit.Cleared), status: v.ocrIssues[service.ID]}
+		if _, exists := v.settings.OCR.Find(service.ID); !exists && service.Provider == config.OCROpenAI {
+			st.discovery = v.gatewayLocked()
+		}
+		return st
+	})
+	ui.Dynamic(func() {
+		state.Get()
+
+		v.mu.Lock()
+		editor, cfg, magpie, status := v.ocrEditor, v.settings.OCR, v.magpie, v.ocrIssues
+		var draft ocrEditor
+		if editor != nil {
+			draft = *editor
+			draft.edit = editor.edit.clone()
+		}
+		v.mu.Unlock()
+		if editor == nil {
 			return
 		}
-		var back func()
-		if !exists {
-			back = func() { v.editOCR(config.OCRService{}) }
+		closeDialog := func() {
+			defer v.postReadback()
+			v.mu.Lock()
+			defer v.mu.Unlock()
+			if v.ocrEditor == editor && !editor.saving {
+				v.closeOCREditorLocked()
+			}
 		}
-		busy := draft.saving
-		renderServiceFormHeader(c, p, title, busy, back, closeDialog)
-		// Keep the sample notice and actions in view even when fields scroll.
-		scrollH := maxH - 178
-		ui.Scroll(c.Key("ocr-fields:" + s.ID)).FillWidth().MaxHeight(max(float32(100), scrollH)).Children(func() {
-			ui.Column(c).FillWidth().Padding(2, 12, 2, 2).Gap(10).Children(func() {
-				v.renderOCRFields(c, p, old, editor, draft, magpie, status[s.ID])
+		s := draft.edit.Service
+		old, exists := cfg.Find(s.ID)
+		s.BaseURL = normalizedBaseURL(s.BaseURL)
+		if draft.deleting && exists {
+			v.renderOCRDeletion(p, old, editor)
+			return
+		}
+		title := "添加在线识别服务"
+		if exists {
+			title = "编辑 " + old.DisplayName()
+		} else if s.ID != "" {
+			title = "添加 " + s.DisplayName()
+		}
+
+		renderServiceDialog(title, s.ID == "", closeDialog, func(cols int, maxH func() float32) {
+			if s.ID == "" {
+				v.renderOCRCatalog(p, cfg, cols, maxH, closeDialog)
+				return
+			}
+			var back func()
+			if !exists {
+				back = func() { v.editOCR(config.OCRService{}) }
+			}
+			busy := draft.saving
+			renderServiceFormHeader(p, title, busy, back, closeDialog)
+			// Keep the sample notice and actions in view even when fields scroll.
+
+			ui.ScrollView().Key("ocr-fields:"+s.ID).Style(style.Width(style.Fill), style.MaxHeight(func() float32 { return max(100, maxH()-178) })).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.Padding(2, 12, 2, 2), style.Gap(10)).Children(func() {
+					v.renderOCRFields(p, old, editor, draft, magpie, status[s.ID])
+				})
 			})
-		})
-		ui.Box(c).FillWidth().Height(1).Background(p.divider)
-		message, color := "测试仅发送内置示例图，可能产生费用。凭证保存在系统密钥环中。", p.muted
-		if cfg.Engine == s.ID && len(draft.edit.Cleared) > 0 && s.CredentialFields().ClearsRequired(draft.edit.Cleared) {
-			message, color = "保存后将清除必填凭证，并切回本机识别", p.warning
-		}
-		if draft.result != "" {
-			message, color = draft.result, p.success
-			if draft.failed {
-				color = p.error
+
+			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(p.divider))
+			message, color := "测试仅发送内置示例图，可能产生费用。凭证保存在系统密钥环中。", p.muted
+			type notice struct {
+				clearing, failed bool
+				result           string
 			}
-		}
-		statusText := settingsDescription(c, message, color).SingleLine().Ellipsis("…")
-		tooltipIfTruncated(statusText, message)
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			if exists {
-				p.button(c, "删除服务", busy, func() { v.confirmOCRDeletion(editor, true) })
-			}
-			ui.Spacer(c)
-			p.button(c, "取消", busy, closeDialog)
-			if draft.cancel != nil {
-				p.button(c.Key("cancel-test"), "取消测试", busy, func() {
-					v.mu.Lock()
-					defer v.mu.Unlock()
-					if editor == v.ocrEditor && editor.probe == draft.probe {
-						editor.stopProbe()
+			footer := setting(v, func() notice {
+				svc := editor.edit.Service
+				svc.BaseURL = normalizedBaseURL(svc.BaseURL)
+				return notice{v.settings.OCR.Engine == svc.ID && len(editor.edit.Cleared) > 0 && svc.CredentialFields().ClearsRequired(editor.edit.Cleared), editor.failed, editor.result}
+			})
+			ui.DynamicOn(footer.Get, func(info notice) {
+				message, color := message, color
+				if info.clearing {
+					message, color = "保存后将清除必填凭证，并切回本机识别", p.warning
+				}
+				if info.result != "" {
+					message, color = info.result, p.success
+					if info.failed {
+						color = p.error
+					}
+				}
+				statusText := settingsDescription(message, color).Style(style.SingleLine(true), style.Ellipsis("…"))
+				statusText.TooltipTruncated()
+			})
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(8)).Children(func() {
+				if exists {
+					p.button("删除服务", busy, func() { v.confirmOCRDeletion(editor, true) })
+				}
+				ui.Spacer()
+				p.button("取消", busy, closeDialog)
+				probe := setting(v, func() context.Context { return editor.probe })
+				ui.DynamicOn(probe.Get, func(current context.Context) {
+					if current != nil {
+						p.button("取消测试", busy, func() {
+							defer v.postReadback()
+							v.mu.Lock()
+							defer v.mu.Unlock()
+							if editor == v.ocrEditor && editor.probe == current {
+								editor.stopProbe()
+							}
+						})
+					} else {
+						p.button("测试识别", busy, func() { v.testOCR(editor) })
 					}
 				})
-			} else {
-				p.button(c.Key("test"), "测试识别", busy, func() { v.testOCR(editor) })
-			}
-			p.saveButton(c, "保存配置", busy, false, func() { v.writeOCR(editor, false) })
+				p.saveButton("保存配置", busy, false, func() { v.writeOCR(editor, false) })
+			})
 		})
 	})
 }
 
-func (v *View) renderOCRCatalog(c *ui.Context, p settingsPalette, cfg config.OCRSettings, panelW, maxH float32, closeDialog func()) {
-	renderCatalogHeader(c, p, "添加在线识别服务", "识别凭证与翻译服务分开保存，添加后可在列表中选择使用", closeDialog)
+func (v *View) renderOCRCatalog(p settingsPalette, cfg config.OCRSettings, cols int, maxH func() float32, closeDialog func()) {
+	renderCatalogHeader(p, "添加在线识别服务", "识别凭证与翻译服务分开保存，添加后可在列表中选择使用", closeDialog)
 	providers := config.OCRProviders()
-	renderServiceCatalog(c, p, panelW, maxH, closeDialog, func() {
+	renderServiceCatalog(p, cols, maxH, closeDialog, func() {
 		for _, pack := range plugin.Installed("ocr") {
-			renderCatalogTile(c.Key(pack.Prefix()), p, pack.Name, "添加 "+pack.Name, "插件 · "+pack.Version, func() { v.editOCR(config.NewPluginOCR(pack)) })
+			renderCatalogTile(p, pack.Name, "添加 "+pack.Name, "插件 · "+pack.Version, func() { v.editOCR(config.NewPluginOCR(pack)) })
 		}
 		for _, d := range providers {
 			if d.Vision {
-				renderCatalogTile(c.Key(d.Provider), p, d.Name, "添加 "+d.Name, d.AddHint, func() { v.editOCR(config.NewOCRService(d.Provider)) })
+				renderCatalogTile(p, d.Name, "添加 "+d.Name, d.AddHint, func() { v.editOCR(config.NewOCRService(d.Provider)) })
 			}
 		}
 	}, func(cols int) {
@@ -258,22 +317,24 @@ func (v *View) renderOCRCatalog(c *ui.Context, p settingsPalette, cfg config.OCR
 			}
 		}
 		if len(available) == 0 {
-			settingsDescription(c, "内置识别服务均已配置", p.muted)
+			settingsDescription("内置识别服务均已配置", p.muted)
 			return
 		}
-		ui.Grid(c).FillWidth().Columns(cols).Gap(8).Children(func() {
+		ui.Box().Style(style.Width(style.Fill), style.Columns(style.Repeat(cols, style.Fr(1))), style.Gap(8)).Children(func() {
 			for _, item := range available {
 				title := item.DisplayName()
 				hint := catalogCredentialHint(item.CredentialFields(), nil, item.Definition().AddHint)
-				renderCatalogTile(c.Key(item.ID), p, title, "添加 "+title, hint, func() { v.editOCR(item) })
+
+				renderCatalogTile(p, title, "添加 "+title, hint, func() { v.editOCR(item) })
 			}
 		})
 	})
 }
 
-func (v *View) renderOCRFields(c *ui.Context, p settingsPalette, old config.OCRService, editor *ocrEditor, draft ocrEditor, magpie magpieStatus, status EngineCredentialStatus) {
+func (v *View) renderOCRFields(p settingsPalette, old config.OCRService, editor *ocrEditor, draft ocrEditor, magpie magpieStatus, status EngineCredentialStatus) {
 	s, busy, exists := draft.edit.Service, draft.saving, old.ID != ""
 	update := func(change func(*OCREdit)) {
+		defer v.postReadback()
 		v.mu.Lock()
 		defer v.mu.Unlock()
 		if editor != v.ocrEditor || editor.saving {
@@ -285,27 +346,23 @@ func (v *View) renderOCRFields(c *ui.Context, p settingsPalette, old config.OCRS
 	}
 	s.BaseURL = normalizedBaseURL(s.BaseURL)
 	def := s.Definition()
-	showConsole := def.Console != "" && (s.Provider != config.OCROpenAI || officialOpenAIEndpoint(s.BaseURL))
-	reuse := exists && old.CanReuseCredentials(s)
-	local := def.Vision && s.LocalEndpoint()
-	if !reuse {
-		status = EngineCredentialStatus{}
-	}
 	field := func(f serviceEditorField, set func(*OCREdit, string)) {
-		renderServiceField(c.Key(f.label), p, f, busy, func(value string) {
+		renderServiceField(p, f, busy, func(value string) {
 			update(func(e *OCREdit) { set(e, value) })
 		})
 	}
 
 	if pack := s.Plugin.Package("ocr"); pack != nil {
 		field(serviceEditorField{label: "服务名称", optional: true, placeholder: pack.Name, value: s.Name}, func(e *OCREdit, x string) { e.Service.Name = x })
-		v.renderPluginFields(c.Key("plugin"), p, pack, s.Plugin.Data().Values, busy, func(next plugin.Values) {
+
+		v.renderPluginFields(p, pack, setting(v, func() plugin.Values { return editor.edit.Service.Plugin.Data().Values }), busy, func(next plugin.Values) {
 			update(func(e *OCREdit) { e.Service.Plugin = e.Service.Plugin.WithValues(next) })
 		})
 	} else if def.Vision {
-		field(serviceEditorField{label: "服务名称", optional: true, placeholder: "默认显示服务类型", value: s.Name}, func(e *OCREdit, x string) { e.Service.Name = x })
+		field(serviceEditorField{label: "服务名称", optional: true, placeholder: "默认显示服务类型", text: setting(v, func() string { return editor.edit.Service.Name })}, func(e *OCREdit, x string) { e.Service.Name = x })
 		base := serviceEditorField{label: "Base URL", placeholder: def.DefaultBaseURL, value: draft.edit.Service.BaseURL}
-		if !exists && draft.canUseMagpie() {
+		if !exists && s.Provider == config.OCROpenAI {
+			base.showLink = setting(v, func() bool { return editor.canUseMagpie() })
 			v.magpieLink(&base, magpie, draft.magpie, func() {
 				update(func(*OCREdit) { editor.useMagpie(magpie.gateway) })
 			})
@@ -330,49 +387,72 @@ func (v *View) renderOCRFields(c *ui.Context, p settingsPalette, old config.OCRS
 		if action != "" {
 			hint += " · " + action
 		}
-		settingsDescription(c, hint, p.muted)
+		settingsDescription(hint, p.muted)
 	}
-	fields := s.CredentialFields()
-	changed := normalizedBaseURL(old.BaseURL) != s.BaseURL
-	hasOptional := false
-	for i, spec := range fields {
-		hasOptional = hasOptional || spec.Optional
-		f := draft.edit.credentialField(spec, status, local, changed, func() {
-			update(func(e *OCREdit) { e.toggleRemoval(spec.Name) })
-		})
-		if showConsole && i == 0 {
-			f.link = consoleCaption
-			f.onLink = func() { v.openKeyPageAsync(v.actions.OpenOCRKeyPage, s.Provider) }
+	type endpoint struct{ official, reuse, local, changed bool }
+	address := setting(v, func() endpoint {
+		next := editor.edit.Service
+		next.BaseURL = normalizedBaseURL(next.BaseURL)
+		return endpoint{officialOpenAIEndpoint(next.BaseURL), exists && old.CanReuseCredentials(next), def.Vision && next.LocalEndpoint(), normalizedBaseURL(old.BaseURL) != next.BaseURL}
+	})
+	ui.Dynamic(func() {
+		addr := address.Get()
+		v.mu.Lock()
+		draft := editor.edit.clone()
+		v.mu.Unlock()
+		s := draft.Service
+		s.BaseURL = normalizedBaseURL(s.BaseURL)
+		showConsole := def.Console != "" && (s.Provider != config.OCROpenAI || addr.official)
+		status := status
+		if !addr.reuse {
+			status = EngineCredentialStatus{}
 		}
-		field(f, func(e *OCREdit, x string) {
-			e.setCredential(spec.Name, x)
-		})
-	}
-	if def.Vision {
-		ui.Column(c).FillWidth().Gap(4).Children(func() {
-			hint := renderServiceFieldLabel(c, p, "识别提示词", true)
-			prompt := s.Prompt.Recognize
-			input := ui.TextArea(c.Key("prompt"), &prompt).Label("编辑识别提示词").DescribedBy(hint).
-				Placeholder("默认只转录原文，保留段落、换行和代码缩进").PlaceholderColor(p.placeholder).
-				Disabled(busy).FillWidth().Lines(2, 2).Padding(7, 10).Radius(6).FontSize(13)
-			if input.Changed() {
-				update(func(e *OCREdit) { e.Service.Prompt.Recognize = prompt })
+		fields := s.CredentialFields()
+
+		hasOptional := false
+		for i, spec := range fields {
+			hasOptional = hasOptional || spec.Optional
+			f := draft.credentialField(spec, status, addr.local, addr.changed, func() {
+				update(func(e *OCREdit) { e.toggleRemoval(spec.Name) })
+			})
+			if showConsole && i == 0 {
+				f.link = consoleCaption
+				f.onLink = func() { v.openKeyPageAsync(v.actions.OpenOCRKeyPage, s.Provider) }
 			}
+			field(f, func(e *OCREdit, x string) {
+				e.setCredential(spec.Name, x)
+			})
+		}
+		if exists && !addr.reuse && s.Provider == plugin.Provider {
+			message := "插件配置已更改"
+			if !fields.Complete(nil) {
+				message += "，请重新填写必填凭证"
+			}
+			if hasOptional {
+				message += "，选填凭证留空保存将清除原值"
+			}
+			settingsDescription(message+"，使用中的服务需重新启用", p.warning)
+		}
+	})
+	if def.Vision {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(4)).Children(func() {
+			hint := renderServiceFieldLabel(p, "识别提示词", true)
+			prompt := ui.NewSignal(s.Prompt.Recognize)
+
+			input := ui.TextArea(prompt).
+				Placeholder("默认只转录原文，保留段落、换行和代码缩进").
+				Lines(2, 2).Key("prompt").Label("编辑识别提示词").DescribedBy(hint).
+				Style(style.PlaceholderColor(p.placeholder), style.Width(style.Fill), style.Padding(7, 10), style.Radius(6), style.FontSize(13)).Disabled(busy)
+
+			input.OnChange(func() {
+				update(func(e *OCREdit) { e.Service.Prompt.Recognize = prompt.Peek() })
+			})
 		})
-	}
-	if exists && !reuse && s.Provider == plugin.Provider {
-		message := "插件配置已更改"
-		if !fields.Complete(nil) {
-			message += "，请重新填写必填凭证"
-		}
-		if hasOptional {
-			message += "，选填凭证留空保存将清除原值"
-		}
-		settingsDescription(c, message+"，使用中的服务需重新启用", p.warning)
 	}
 }
 
 func (v *View) confirmOCRDeletion(editor *ocrEditor, open bool) {
+	defer v.postReadback()
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.ocrEditor == editor {
@@ -380,15 +460,15 @@ func (v *View) confirmOCRDeletion(editor *ocrEditor, open bool) {
 	}
 }
 
-func (v *View) renderOCRDeletion(c *ui.Context, p settingsPalette, s config.OCRService, editor *ocrEditor) {
+func (v *View) renderOCRDeletion(p settingsPalette, s config.OCRService, editor *ocrEditor) {
 	open := true
 	cancel := func() { v.confirmOCRDeletion(editor, false) }
-	shared.ConfirmDialog(c.Key("ocr-delete"), &open, shared.ConfirmDialogOptions{
+	shared.ConfirmDialog(ui.NewSignal(open), shared.ConfirmDialogOptions{
 		Title:        "删除「" + s.DisplayName() + "」？",
 		Message:      "将删除此服务及其在系统密钥环中的凭证，若正在使用该服务，将切回本机识别。",
 		CancelLabel:  "取消",
 		ConfirmLabel: "确认删除",
-		Colors:       shared.ConfirmDialogColors{Dark: p.dark, Panel: p.panel, Border: p.border, Text: p.fg, Muted: p.muted},
+		Colors:       shared.ConfirmDialogColors{Panel: p.panel, Border: p.border, Text: p.fg, Muted: p.muted},
 		OnCancel:     cancel,
 		OnConfirm: func() {
 			cancel()
@@ -407,6 +487,7 @@ func normalizedOCREdit(e OCREdit) OCREdit {
 }
 
 func (v *View) writeOCR(editor *ocrEditor, remove bool) {
+	defer v.postReadback()
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if editor != v.ocrEditor || editor.saving {
@@ -449,6 +530,7 @@ func (v *View) writeOCR(editor *ocrEditor, remove bool) {
 }
 
 func (v *View) testOCR(editor *ocrEditor) {
+	defer v.postReadback()
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if editor != v.ocrEditor || editor.cancel != nil || editor.saving {
@@ -473,6 +555,6 @@ func (v *View) testOCR(editor *ocrEditor) {
 			editor.result = usermessage.Format("测试失败", err)
 		}
 		v.mu.Unlock()
-		v.invalidate()
+		v.notify()
 	}()
 }

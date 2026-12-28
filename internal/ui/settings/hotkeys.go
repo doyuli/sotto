@@ -74,7 +74,7 @@ func (v *View) CancelHotkeyRecording() {
 	v.mu.Lock()
 	v.hotkeyListening = ""
 	v.mu.Unlock()
-	v.invalidate()
+	v.notify()
 }
 
 // Global registrations bypass normal window key-down events. Route our own
@@ -87,12 +87,13 @@ func (v *View) CaptureGlobalHotkey(value string) bool {
 	}
 	v.submitHotkeyLocked(v.hotkeyListening, value)
 	v.mu.Unlock()
-	v.invalidate()
+	v.notify()
 	return true
 }
 
-func (v *View) captureHotkey(id string, ev ui.InputEvent) bool {
-	if ev.Kind != ui.InputKeyDown || ev.Repeat {
+func (v *View) captureHotkey(id string, ev ui.KeyEvent) bool {
+	defer v.publish()
+	if ev.Repeat {
 		return false
 	}
 	v.mu.Lock()
@@ -114,8 +115,8 @@ func (v *View) captureHotkey(id string, ev ui.InputEvent) bool {
 		return true
 	}
 	key := ev.Key
-	if runtime.GOOS == "darwin" && ev.PhysicalKey != ui.KeyUnknown {
-		key = ev.PhysicalKey
+	if runtime.GOOS == "darwin" && ev.Physical != ui.KeyUnknown {
+		key = ev.Physical
 	}
 	name := formatHotkeyKey(key)
 	if extended := extendedHotkeyKey(ev.Code); extended != "" {
@@ -222,7 +223,7 @@ func (v *View) submitHotkeyLocked(id, value string) {
 		disposed := v.disposed
 		v.mu.Unlock()
 		if !disposed {
-			v.invalidate()
+			v.notify()
 		}
 	})
 }

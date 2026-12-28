@@ -3,6 +3,7 @@ package snip
 import (
 	"image"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/design"
@@ -95,8 +96,8 @@ func (e *editor) drawSelection(p *ui.Painter, m mark) {
 	for _, g := range m.grips(e.scale(minGripSpan)) {
 		x, y := e.view.point(g.at)
 		r := ui.Rect{X: x - 3.5, Y: y - 3.5, W: 7, H: 7}
-		p.Fill(r, ui.Hex("#ffffff"), 1.5)
-		p.Stroke(r, ui.Hex(design.SelectionLight), 1.5, 1.5)
+		p.Fill(r, s.Hex("#ffffff"), 1.5)
+		p.Border(r, s.Hex(design.SelectionLight), 1.5, 1.5)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"runtime"
 	"strconv"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/design"
@@ -57,13 +58,13 @@ var commands = []struct {
 	{"copy", toolButton{"复制", "复制图片 · Enter", glyph("M10 8H18.5Q20.5 8 20.5 10V18.5Q20.5 20.5 18.5 20.5H10Q8 20.5 8 18.5V10Q8 8 10 8ZM4 15.5Q3.5 15 3.5 14V5.5Q3.5 3.5 5.5 3.5H14Q15 3.5 15.5 4")}},
 }
 
-type toolbarColors struct{ panel, edge, ink, hover, active, accent ui.Color }
+type toolbarColors struct{ panel, edge, ink, hover, active, accent style.Color }
 
 func toolbarTheme(dark bool) toolbarColors {
 	if dark {
-		return toolbarColors{ui.Hex(design.AppPanelDark), ui.Hex("#484b51"), ui.Hex(design.AppTextDark), ui.Hex(design.PillDark), ui.Hex("#273e59"), ui.Hex(design.AccentDark)}
+		return toolbarColors{style.Hex(design.AppPanelDark), style.Hex("#484b51"), style.Hex(design.AppTextDark), style.Hex(design.PillDark), style.Hex("#273e59"), style.Hex(design.AccentDark)}
 	}
-	return toolbarColors{ui.Hex(design.AppPanelLight), ui.Hex(design.BorderLight), ui.Hex("#333d4d"), ui.Hex("#eef1f5"), ui.Hex("#e2efff"), ui.Hex(design.SelectionLight)}
+	return toolbarColors{style.Hex(design.AppPanelLight), style.Hex(design.BorderLight), style.Hex("#333d4d"), style.Hex("#eef1f5"), style.Hex("#e2efff"), style.Hex(design.SelectionLight)}
 }
 
 const (
@@ -111,9 +112,7 @@ func toolbarHeight(w float32) float32 {
 	return toolSize + 2*barPadding
 }
 
-func (s *snipScreen) toolbar(c *ui.Context, r *snipRound, box ui.Rect, w, h float32) ui.Rect {
-	e := r.editor
-	colors := toolbarTheme(c.Theme().Dark)
+func toolbarBounds(box ui.Rect, w, h float32) (ui.Rect, float32, bool) {
 	width, cell := toolbarWidth(), toolStride
 	compact := w < width+10
 	height := toolbarHeight(w)
@@ -122,62 +121,62 @@ func (s *snipScreen) toolbar(c *ui.Context, r *snipRound, box ui.Rect, w, h floa
 		cell = min(cell, available/float32(len(drawingTools)), (available-2*separatorWidth)/float32(len(commands)))
 		width = max(cell*float32(len(drawingTools)), cell*float32(len(commands))+2*separatorWidth) + 2*rowInset
 	}
-	// The toolbar follows the selected mark while the canvas stays in selection mode.
-	kind := e.tool
-	ink := ui.Hex(inks[e.color])
-	stroke := e.strokeWidth(kind, e.size)
-	if e.draft != nil {
-		kind, ink, stroke = textTool, e.draft.ink, e.draft.width
-	} else if e.selected >= 0 {
-		m := e.marks[e.selected]
-		kind, ink, stroke = m.kind, m.ink, m.width
-	}
-	styles := kind != selectTool
 	x := max(5, min(w-width-5, box.X+box.W-width))
 	y, above := toolbarPosition(box, h, height)
+	return ui.Rect{X: x, Y: y, W: width, H: height}, cell, above
+}
+
+func (s *snipScreen) toolbar(r *snipRound, state toolbarState, w, h float32, dark bool) {
+	e := r.editor
+	colors := toolbarTheme(dark)
+	bar, cell, above := toolbarBounds(state.anchor, w, h)
+	x, y, width, height := bar.X, bar.Y, bar.W, bar.H
+	compact := w < toolbarWidth()+10
+	kind, ink, stroke := state.kind, state.ink, state.stroke
 	surface := func(key string, x, y, width, height float32) ui.Element {
-		return ui.Column(c.Key(key)).Absolute().Left(x).Top(y).Size(width, height).Center().IgnoreInput(e.drag != idle).
-			Background(colors.panel).Border(1, colors.edge).Radius(10).Shadow(0, 3, 12, 0, ui.Hex("#0c172b33"))
+		return ui.Column().Key(key).Style(style.Position(style.Absolute), style.Left(x), style.Top(y), style.Width(width), style.Height(height), style.Align(style.Center), style.Justify(style.Center), style.Background(colors.panel), style.BorderWidth(1), style.BorderColor(colors.edge), style.Radius(10), style.Shadow(style.BoxShadow{X: 0, Y: 3, Blur: 12, Spread: 0, Color: style.Hex("#0c172b33")})).IgnoreInput(state.dragging)
 	}
-	sep := func() { ui.Box(c).Size(1, 18).Margin(0, separatorMargin).Background(colors.edge) }
+	sep := func() {
+		ui.Box().Style(style.Width(1), style.Height(18), style.Margin(0, separatorMargin), style.Background(colors.edge))
+	}
 	onClick := func(fn func()) func() {
 		return func() {
-			if s.round != r || !r.task.Valid() || e.drag != idle || r.selection.submitted {
+			if !s.live(r) || s.blocked() || e.drag != idle {
 				return
 			}
 			fn()
+			s.finishInput(r)
 			if e.draft == nil && !r.selection.submitted {
-				e.canvas.Focus(c)
+				r.canvas.Focus()
 			}
 		}
 	}
 	button := func(key any, item toolButton, disabled bool, fn func()) {
-		b := ui.ButtonBase(c.Key(key)).Label(item.label).Tooltip(item.hint).KeepFocus().Disabled(disabled).Cursor(ui.CursorPointer).Size(cell-2*toolMargin, toolSize).Margin(0, toolMargin).Center().Radius(6).FocusRing(true)
+		b := ui.ButtonBase().Key(key).Label(item.label).Tooltip(item.hint).KeepFocus().Disabled(disabled).Style(style.Cursor(style.CursorPointer), style.Width(cell-2*toolMargin), style.Height(toolSize), style.Margin(0, toolMargin), style.Align(style.Center), style.Justify(style.Center), style.Radius(6)).FocusRing(true)
 		id, isTool := key.(tool)
 		active := isTool && id == kind
 		if isTool {
 			b.Role(ui.RoleToggleButton).Checked(active)
 		}
 		fg := colors.ink
-		switch {
-		case active:
-			b.Background(colors.active)
+		if active {
+			b.Style(style.Background(colors.active))
 			fg = colors.accent
-		case b.Hovered() && !disabled:
-			b.Background(colors.hover)
+		} else if !disabled {
+			b.Style(style.Hover(style.Background(colors.hover)))
 		}
 		if disabled {
-			b.Opacity(.43)
-		} else if b.Pressed() {
-			b.Opacity(.7)
+			b.Style(style.Opacity(.43))
+		} else {
+			b.Style(style.Pressed(style.Opacity(.7)))
 		}
 		b.OnClick(onClick(fn)).Children(func() {
-			ui.Icon(c, item.icon).Size(18, 18).TextColor(fg)
+			ui.Icon(item.icon).Style(style.Width(18), style.Height(18), style.TextColor(fg))
 		})
 	}
 	tools := func() {
 		for i, t := range drawingTools {
-			if tool(i) == textTool && e.draft != nil {
+			if tool(i) == textTool && state.editing {
 				t.hint = "文字 · Enter 确认，Shift+Enter 换行"
 			}
 			button(tool(i), t, false, func() {
@@ -189,13 +188,12 @@ func (s *snipScreen) toolbar(c *ui.Context, r *snipRound, box ui.Rect, w, h floa
 		}
 	}
 	actions := func() {
-		textChanged := e.hasTextEdit()
 		for _, a := range commands {
 			if a.id == "ocrText" || a.id == "cancel" {
 				sep()
 			}
-			disabled := a.id == "undo" && len(e.undo) == 0 && !textChanged ||
-				a.id == "redo" && (len(e.redo) == 0 || textChanged)
+			disabled := a.id == "undo" && !state.undo ||
+				a.id == "redo" && !state.redo
 			button(a.id, a.button, disabled, func() {
 				switch a.id {
 				case "cancel":
@@ -212,15 +210,14 @@ func (s *snipScreen) toolbar(c *ui.Context, r *snipRound, box ui.Rect, w, h floa
 	}
 	surface("tools", x, y, width, height).Children(func() {
 		if compact {
-			ui.Row(c).AlignItems(ui.Center).Children(tools)
-			ui.Row(c).AlignItems(ui.Center).Children(actions)
+			ui.Row().Style(style.Align(style.Center)).Children(tools)
+			ui.Row().Style(style.Align(style.Center)).Children(actions)
 		} else {
-			ui.Row(c).AlignItems(ui.Center).Children(func() { tools(); sep(); actions() })
+			ui.Row().Style(style.Align(style.Center)).Children(func() { tools(); sep(); actions() })
 		}
 	})
-	bar := ui.Rect{X: x, Y: y, W: width, H: height}
-	if !styles {
-		return bar
+	if kind == selectTool {
+		return
 	}
 	sy := y + height + paletteGap
 	if above {
@@ -237,21 +234,21 @@ func (s *snipScreen) toolbar(c *ui.Context, r *snipRound, box ui.Rect, w, h floa
 	}
 	sx := max(x, min(x+width-sw, toolStart+(float32(kind)+.5)*cell-sw/2))
 	surface("style", sx, sy, sw, paletteHeight).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(style.Align(style.Center)).Children(func() {
 			option := func(key any, label string, selected bool, fn, content func()) {
-				b := ui.ButtonBase(c.Key(key)).Size(styleSize, styleSize).KeepFocus().Label(label).Tooltip(label).Cursor(ui.CursorPointer).Center().Radius(6)
+				b := ui.ButtonBase().Key(key).Style(style.Width(styleSize), style.Height(styleSize), style.Cursor(style.CursorPointer), style.Align(style.Center), style.Justify(style.Center), style.Radius(6)).KeepFocus().Label(label).Tooltip(label)
 				if selected {
-					b.Background(colors.active).Border(1, colors.accent)
-				} else if b.Hovered() {
-					b.Background(colors.hover)
+					b.Style(style.Background(colors.active), style.BorderWidth(1), style.BorderColor(colors.accent))
+				} else {
+					b.Style(style.Hover(style.Background(colors.hover)))
 				}
 				b.OnClick(onClick(fn)).Children(content)
 			}
 			if showInk {
 				for i, name := range []string{"红色", "黄色", "绿色", "蓝色", "白色", "黑色"} {
-					color := ui.Hex(inks[i])
+					color := style.Hex(inks[i])
 					option(inks[i], name, ink == color, func() { s.restyle(r, i, -1) }, func() {
-						ui.Box(c).Size(14, 14).Radius(7).Background(color).Border(1, ui.Hex("#80808050"))
+						ui.Box().Style(style.Width(14), style.Height(14), style.Radius(7), style.Background(color), style.BorderWidth(1), style.BorderColor(style.Hex("#80808050")))
 					})
 				}
 				sep()
@@ -262,16 +259,13 @@ func (s *snipScreen) toolbar(c *ui.Context, r *snipRound, box ui.Rect, w, h floa
 				}
 				option(i, name, stroke == e.strokeWidth(kind, i), func() { s.restyle(r, -1, i) }, func() {
 					if kind == textTool {
-						ui.Text(c, name).FontSize(12).FontWeight(500).TextColor(colors.ink)
+						ui.Text(name).Style(style.FontSize(12), style.FontWeight(500), style.TextColor(colors.ink))
 						return
 					}
 					d := float32(4 + i*3)
-					ui.Box(c).Size(d, d).Radius(d / 2).Background(colors.ink)
+					ui.Box().Style(style.Width(d), style.Height(d), style.Radius(d/2), style.Background(colors.ink))
 				})
 			}
 		})
 	})
-	bar.Y = min(y, sy)
-	bar.H = max(y+height, sy+paletteHeight) - bar.Y
-	return bar
 }

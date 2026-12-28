@@ -10,14 +10,15 @@ func BodyFontScale(size int) float32 {
 	return float32(config.NormalizeBodyFontSize(size)) / config.DefaultBodyFontSize
 }
 
-func BodyFontShortcuts(c *ui.Context, adjust func(int)) {
+func BodyFontShortcuts(adjust func(int)) {
+	c := ui.Current()
 	if adjust == nil {
 		return
 	}
 	// Accept both ways of using the main keyboard's shared plus/equal key.
-	c.OnWindowShortcut(ui.Cmd, ui.KeyEqual, func() { adjust(1) })
-	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyEqual, func() { adjust(1) })
-	c.OnWindowShortcut(ui.Cmd, ui.KeyMinus, func() { adjust(-1) })
+	ui.Shortcut(ui.Cmd, ui.KeyEqual, func() { adjust(1) })
+	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyEqual, func() { adjust(1) })
+	ui.Shortcut(ui.Cmd, ui.KeyMinus, func() { adjust(-1) })
 	// The keypad operators are identified by their raw codes.
 	c.Root().ObserveInput(func(ev ui.InputEvent) {
 		if ev.Kind != ui.InputKeyDown || ev.Mods != ui.Cmd {
@@ -38,8 +39,8 @@ func BodyFontShortcuts(c *ui.Context, adjust func(int)) {
 type ScrollProgress float32
 
 func (p *ScrollProgress) Capture(scroll *ui.ScrollState) {
-	if *p == 0 && scroll.MaxY > 0 {
-		*p = ScrollProgress(min(1, scroll.Y/scroll.MaxY))
+	if *p == 0 && scroll.MaxY() > 0 {
+		*p = ScrollProgress(min(1, scroll.Y()/scroll.MaxY()))
 	}
 }
 
@@ -47,11 +48,11 @@ func (p *ScrollProgress) Restore(scroll *ui.ScrollState) bool {
 	if *p == 0 {
 		return false
 	}
-	y := float32(*p) * scroll.MaxY
+	y := float32(*p) * scroll.MaxY()
 	*p = 0
-	if y == scroll.Y {
+	if y == scroll.Y() {
 		return false
 	}
-	scroll.Y = y
+	scroll.ScrollTo(scroll.X(), y)
 	return true
 }
