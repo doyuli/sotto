@@ -237,6 +237,17 @@ func TestToolbarStaysVisibleDuringGestures(t *testing.T) {
 	if len(*out) != 0 || len(s.round.editor.marks) != 1 {
 		t.Fatal("release over the toolbar triggered a command or lost the stroke")
 	}
+	// With undo already enabled, a second stroke can reuse the same controls.
+	// They must ignore the release and accept the next click.
+	tt.Press(ui.Point{X: 220, Y: 260}, 0)
+	tt.MoveTo(ui.Point{X: x, Y: y})
+	tt.Release(ui.Point{X: x, Y: y})
+	if len(*out) != 0 || len(s.round.editor.marks) != 2 {
+		t.Fatal("second stroke triggered copy or was lost")
+	}
+	if err := tt.Click("撤销"); err != nil || len(s.round.editor.marks) != 1 {
+		t.Fatalf("could not undo the second stroke: %v", err)
+	}
 	if err := tt.Click("选择"); err != nil {
 		t.Fatal(err)
 	}

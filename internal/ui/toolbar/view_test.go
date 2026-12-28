@@ -61,6 +61,35 @@ func TestSelectionToolbarPlayback(t *testing.T) {
 	}
 }
 
+// A stop press used to restart speech if playback finished before release.
+func TestSelectionToolbarSpeechPress(t *testing.T) {
+	v := New()
+	clicks := 0
+	v.Show([]string{"speak"}, func(string) { clicks++ })
+	v.SetSpeech(true, false)
+	tt := ui.NewTester(v.Render, ButtonSize, ButtonSize)
+	defer tt.Close()
+	center := ui.Point{X: ButtonSize / 2, Y: ButtonSize / 2}
+	tt.Press(center, 0)
+	v.SetSpeech(false, false)
+	tt.Frame()
+	tt.Release(center)
+	if clicks != 0 {
+		t.Fatal("releasing stop restarted speech")
+	}
+
+	// The same request can still be stopped as synthesis turns into playback.
+	v.SetSpeech(true, true)
+	tt.Frame()
+	tt.Press(center, 0)
+	v.SetSpeech(true, false)
+	tt.Frame()
+	tt.Release(center)
+	if clicks != 1 {
+		t.Fatal("lost the stop press when playback began")
+	}
+}
+
 // An old press must not activate a different selection under the pointer.
 func TestSelectionToolbarPress(t *testing.T) {
 	v := New()

@@ -134,7 +134,8 @@ func (s *snipScreen) toolbar(r *snipRound, state toolbarState, w, h float32, dar
 	compact := w < toolbarWidth()+10
 	kind, ink, stroke := state.kind, state.ink, state.stroke
 	surface := func(key string, x, y, width, height float32) ui.Element {
-		return ui.Column().Key(key).Style(style.Position(style.Absolute), style.Left(x), style.Top(y), style.Width(width), style.Height(height), style.Align(style.Center), style.Justify(style.Center), style.Background(colors.panel), style.BorderWidth(1), style.BorderColor(colors.edge), style.Radius(10), style.Shadow(style.BoxShadow{X: 0, Y: 3, Blur: 12, Spread: 0, Color: style.Hex("#0c172b33")})).IgnoreInput(state.dragging)
+		return ui.Column().Key(key).Style(style.Position(style.Absolute), style.Left(x), style.Top(y), style.Width(width), style.Height(height), style.Align(style.Center), style.Justify(style.Center), style.Background(colors.panel), style.BorderWidth(1), style.BorderColor(colors.edge), style.Radius(10), style.Shadow(style.BoxShadow{X: 0, Y: 3, Blur: 12, Spread: 0, Color: style.Hex("#0c172b33")})).
+			IgnoreInput(r.dragging)
 	}
 	sep := func() {
 		ui.Box().Style(style.Width(1), style.Height(18), style.Margin(0, separatorMargin), style.Background(colors.edge))

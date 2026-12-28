@@ -29,11 +29,11 @@ func (s *snipScreen) cursorShape(r *snipRound) style.CursorShape {
 }
 
 type toolbarState struct {
-	anchor                        ui.Rect
-	kind                          tool
-	ink                           style.Color
-	stroke                        int
-	dragging, editing, undo, redo bool
+	anchor              ui.Rect
+	kind                tool
+	ink                 style.Color
+	stroke              int
+	editing, undo, redo bool
 }
 
 func (s *snipScreen) toolbarState(r *snipRound) toolbarState {
@@ -42,7 +42,7 @@ func (s *snipScreen) toolbarState(r *snipRound) toolbarState {
 		return toolbarState{}
 	}
 	state := toolbarState{anchor: e.toolbarAnchor(), kind: e.tool, ink: style.Hex(inks[e.color]), stroke: e.strokeWidth(e.tool, e.size),
-		dragging: e.drag != idle, editing: e.draft != nil, undo: len(e.undo) > 0 || e.hasTextEdit(), redo: len(e.redo) > 0 && !e.hasTextEdit()}
+		editing: e.draft != nil, undo: len(e.undo) > 0 || e.hasTextEdit(), redo: len(e.redo) > 0 && !e.hasTextEdit()}
 	if d := e.draft; d != nil {
 		state.kind, state.ink, state.stroke = textTool, d.ink, d.width
 	} else if e.selected >= 0 {

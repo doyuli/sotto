@@ -1406,6 +1406,21 @@ func TestHistoryLongSourceCollapsesAndAutoExpandsOnHiddenSearchMatch(t *testing.
 	}
 }
 
+// A height-only resize used to discard the selection in the result text.
+func TestHistoryResultSelectionSurvivesHeightChange(t *testing.T) {
+	h := newHarness(t)
+	h.put("source", "first result", "second result")
+	h.open()
+	defer h.ui.Close()
+	h.click("second result")
+	h.ui.Key(ui.Cmd, ui.KeyA)
+	h.ui.Resize(DefaultWidth, DefaultHeight+40)
+	h.ui.Key(ui.Cmd, ui.KeyC)
+	if got := h.ui.Clipboard(); got != "second result" {
+		t.Fatalf("copied after resize: %q", got)
+	}
+}
+
 func TestHistorySourceDisclosureUpdatesOnResize(t *testing.T) {
 	h := newHarness(t)
 	const wideWidth = 960

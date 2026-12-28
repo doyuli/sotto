@@ -17,13 +17,18 @@ type presentation struct {
 	click   func(string)
 }
 
+type speechState struct {
+	active bool
+	shared.SelectionTool
+}
+
 type View struct {
 	current *ui.Signal[*presentation]
-	speech  *ui.Signal[shared.SelectionTool]
+	speech  *ui.Signal[speechState]
 }
 
 func New() *View {
-	return &View{current: ui.NewSignal[*presentation](nil), speech: ui.NewSignal(shared.SelectionTool{})}
+	return &View{current: ui.NewSignal[*presentation](nil), speech: ui.NewSignal(speechState{})}
 }
 
 func (v *View) Clear() {
@@ -44,14 +49,13 @@ func (v *View) SetSpeech(active, waiting bool) {
 			tool = shared.SelectionTool{Label: "取消合成", Icon: shared.WaitingIcon}
 		}
 	}
-	v.speech.Set(tool)
+	v.speech.Set(speechState{active: active, SelectionTool: tool})
 }
 
 func (v *View) Render() {
 	ui.Current().Root().Style(s.Background(s.Transparent))
 	ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-		// Retire the pressed element on replacement, even for a toolbar of the
-		// same width. A speech update only changes the label and icon.
+		// Retire the pressed element even when the next selection has the same actions.
 		ui.DynamicOn(v.current.Get, v.renderActions)
 	})
 }
@@ -68,11 +72,19 @@ func (v *View) renderActions(p *presentation) {
 	}
 	row.Children(func() {
 		for _, id := range p.actions {
-			v.renderButton(id, single, func() {
+			click := func() {
 				if p == v.current.Peek() {
 					p.click(id)
 				}
-			})
+			}
+			if id == config.SelectSpeak {
+				// A press belongs to Play or Stop. Synthesis and playback share Stop.
+				ui.DynamicOn(func() bool { return v.speech.Get().active }, func(bool) {
+					v.renderButton(id, single, click)
+				})
+			} else {
+				v.renderButton(id, single, click)
+			}
 		}
 	})
 }

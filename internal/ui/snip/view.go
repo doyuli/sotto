@@ -23,6 +23,7 @@ type snipRound struct {
 	hovered     bool
 	cursor      *ui.Signal[style.CursorShape]
 	tools       *ui.Signal[toolbarState]
+	dragging    *ui.Signal[bool]
 	draft       *ui.Signal[*textDraft]
 }
 
@@ -101,6 +102,7 @@ func (s *snipScreen) mountRound(r *snipRound) {
 			return false
 		}).Draw(func(p *ui.Painter, b ui.Rect) { s.paintRound(r, p, b) })
 	if r.editor != nil {
+		r.dragging = ui.NewSignal(r.editor.drag != idle)
 		// macOS dispatches Edit menu commands through their key equivalents.
 		if runtime.GOOS != "darwin" {
 			r.canvas.ObserveInput(func(ev ui.InputEvent) {
@@ -131,6 +133,7 @@ func (s *snipScreen) publish(r *snipRound) {
 	r.cursor.Set(s.cursorShape(r))
 	r.canvas.Repaint()
 	if e := r.editor; e != nil {
+		r.dragging.Set(e.drag != idle)
 		r.tools.Set(s.toolbarState(r))
 		r.draft.Set(e.draft)
 	}

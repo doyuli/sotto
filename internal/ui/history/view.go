@@ -205,6 +205,7 @@ func (v *View) Render() {
 	})
 	size := c.Size()
 	railW := ui.NewMemo(func() float32 { return max(180, min(210, size.Get().Width*.29)) })
+	detailW := ui.NewMemo(func() float32 { return size.Get().Width - railW.Get() - railDividerWidth })
 	ui.Themed(func() *ui.Theme { return appearance.Get().theme }).Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(func() s.Color { return appearance.Get().panel })).Children(func() {
 		v.renderSearch()
 		ui.Box().Style(historyRuleStyle)
@@ -218,7 +219,7 @@ func (v *View) Render() {
 					ui.Dynamic(func() {
 						detail := v.detail.Get()
 						cfg := v.preferences.Get()
-						v.renderDetail(*appearance.Get(), size.Get().Width-railW.Get()-railDividerWidth, cfg, detail)
+						v.renderDetail(*appearance.Get(), detailW.Get(), cfg, detail)
 					})
 				})
 			})
