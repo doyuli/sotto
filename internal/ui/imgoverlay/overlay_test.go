@@ -83,7 +83,7 @@ func TestOverlayInteractionsAndRetranslation(t *testing.T) {
 
 	m := &Manager{
 		Actions: Actions{
-			Translate: func(ctx context.Context, _ image.Image, regions []imgtrans.Region, src, dst string) (Result, error) {
+			Translate: func(ctx context.Context, _ image.Image, regions []imgtrans.Region, src, dst string, _ func(Result)) (Result, error) {
 				retransCalled <- [2]string{src, dst}
 				<-releaseRetrans
 				return Result{

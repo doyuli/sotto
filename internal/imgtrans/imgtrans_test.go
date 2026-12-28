@@ -95,18 +95,20 @@ func TestColorSamplingIgnoresBorderNoiseAndEnforcesContrast(t *testing.T) {
 	}
 }
 
-func TestTranslateRegionsBatchAndFallback(t *testing.T) {
+func TestTranslateRegionsDedupIndexedStreamAndFallback(t *testing.T) {
 	regions := []Region{
 		{Text: "docs"},
 		{Text: "2026"},
 		{Text: "scripts"},
+		{Text: "docs"}, // duplicate must be translated once
 	}
 
+	// Machine-translator batching deduplicates repeated strings and skips pure numbers.
 	var calls atomic.Int32
-	got, detected, target, err := TranslateRegions(context.Background(), regions, func(_ context.Context, text string) (TranslateResult, error) {
+	got, detected, target, err := TranslateRegions(context.Background(), regions, TranslateOptions{}, func(_ context.Context, text string, _ func(string)) (TranslateResult, error) {
 		calls.Add(1)
 		if text != "docs\nscripts" {
-			t.Fatalf("batch input = %q, want non-letter token skipped", text)
+			t.Fatalf("batch input = %q, want deduplicated unique lines", text)
 		}
 		return TranslateResult{Text: "文档\n脚本", DetectedLang: "en", TargetLang: "zh-HANS"}, nil
 	})
@@ -116,27 +118,46 @@ func TestTranslateRegionsBatchAndFallback(t *testing.T) {
 	if calls.Load() != 1 || detected != "en" || target != "zh-HANS" {
 		t.Fatalf("calls=%d detected=%q target=%q", calls.Load(), detected, target)
 	}
-	if got[0].Translation != "文档" || got[1].Translation != "2026" || got[2].Translation != "脚本" {
+	if got[0].Translation != "文档" || got[1].Translation != "2026" || got[2].Translation != "脚本" || got[3].Translation != "文档" {
 		t.Fatalf("translations = %+v", got)
 	}
 
-	// If a provider collapses newlines in batch mode, fall back to individual calls.
-	var fallbackCalls atomic.Int32
-	got, _, _, err = TranslateRegions(context.Background(), regions, func(_ context.Context, text string) (TranslateResult, error) {
-		fallbackCalls.Add(1)
-		if strings.Contains(text, "\n") {
-			return TranslateResult{Text: "文档和脚本"}, nil
+	// Indexed LLM mode parses [1]..[N], emits progressive updates while streaming,
+	// and retries ONLY missing indices instead of the entire batch.
+	var progressCount atomic.Int32
+	var indexedCalls atomic.Int32
+	got, _, _, err = TranslateRegions(context.Background(), regions, TranslateOptions{
+		Indexed: true,
+		OnProgress: func(partial []Region, _, _ string) {
+			if partial[0].Translation == "文档" && partial[3].Translation == "文档" {
+				progressCount.Add(1)
+			}
+		},
+	}, func(_ context.Context, text string, emit func(string)) (TranslateResult, error) {
+		indexedCalls.Add(1)
+		if strings.Contains(text, "[1]") {
+			if emit != nil {
+				emit("[1] 文档\n[2] 脚")
+			}
+			// Simulate model dropping item [2] so only "scripts" needs a retry.
+			return TranslateResult{Text: "[1] 文档\n"}, nil
 		}
-		return TranslateResult{Text: "zh:" + text}, nil
+		if text != "scripts" {
+			t.Fatalf("expected selective retry of missing item only, got %q", text)
+		}
+		return TranslateResult{Text: "脚本"}, nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fallbackCalls.Load() != 3 {
-		t.Fatalf("fallback calls = %d, want 1 batch + 2 individual", fallbackCalls.Load())
+	if indexedCalls.Load() != 2 {
+		t.Fatalf("indexed calls = %d, want 1 batch + 1 selective retry", indexedCalls.Load())
 	}
-	if got[0].Translation != "zh:docs" || got[2].Translation != "zh:scripts" {
-		t.Fatalf("fallback translations = %+v", got)
+	if progressCount.Load() == 0 {
+		t.Fatal("expected progressive update during indexed streaming")
+	}
+	if got[0].Translation != "文档" || got[2].Translation != "脚本" || got[3].Translation != "文档" {
+		t.Fatalf("indexed translations = %+v", got)
 	}
 }
 

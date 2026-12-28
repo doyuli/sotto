@@ -96,13 +96,15 @@ func (p *panel) view(c *ui.Context) {
 		renderCornerBadge(c.Key("badge-peek"), cx+6, cy+6, "原图")
 	}
 
-	// Loading status pill while recognizing or translating.
+	// Loading status pill while recognizing or translating. Once progressive
+	// translation pixels appear, tuck the pill into the top-right corner so it
+	// does not block reading.
 	if p.phase == phaseRecognizing || p.phase == phaseTranslating {
 		label := "正在识别文字…"
 		if p.phase == phaseTranslating {
 			label = "正在翻译…"
 		}
-		p.renderLoadingPill(c, cx, cy, cw, ch, label)
+		p.renderLoadingPill(c, cx, cy, cw, ch, label, p.phase == phaseTranslating && p.transBitmap != nil)
 	}
 
 	// Error banner over the image when recognition or translation fails.
@@ -131,9 +133,15 @@ func renderCornerBadge(c *ui.Context, x, y float32, text string) {
 	})
 }
 
-func (p *panel) renderLoadingPill(c *ui.Context, cx, cy, cw, ch float32, label string) {
+func (p *panel) renderLoadingPill(c *ui.Context, cx, cy, cw, ch float32, label string, corner bool) {
 	reduceMotion := c.Preferences().ReduceMotion
-	ui.Column(c.Key("loading")).Absolute().Left(cx).Top(cy).Size(cw, ch).Center().IgnoreInput(true).Children(func() {
+	host := ui.Column(c.Key("loading")).Absolute().Left(cx).Top(cy).Size(cw, ch).IgnoreInput(true)
+	if corner {
+		host.Padding(8).AlignItems(ui.End).Justify(ui.Start)
+	} else {
+		host.Center()
+	}
+	host.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(6).Background(ui.Hex("#142134e6")).Padding(6, 12).Radius(8).
 			Shadow(0, 2, 8, 0, ui.Hex("#00000033")).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(3).Children(func() {

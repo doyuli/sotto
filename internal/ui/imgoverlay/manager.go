@@ -32,7 +32,7 @@ type Result struct {
 
 // Actions bridges background translation and image export from the app layer.
 type Actions struct {
-	Translate func(ctx context.Context, original image.Image, regions []imgtrans.Region, sourceLang, targetLang string) (Result, error)
+	Translate func(ctx context.Context, original image.Image, regions []imgtrans.Region, sourceLang, targetLang string, progress func(Result)) (Result, error)
 	Export    func(img image.Image, save bool)
 	Workspace func() uint64
 }
@@ -98,6 +98,19 @@ func (s *Session) SetRecognized(regions []imgtrans.Region) {
 		p.phase = phaseTranslating
 		p.errMsg = ""
 		p.win.Invalidate()
+	})
+}
+
+func (s *Session) UpdateProgress(res Result) {
+	if s == nil || s.panel == nil {
+		return
+	}
+	p := s.panel
+	p.runOnUI(func() {
+		if p.closed || s.ctx.Err() != nil {
+			return
+		}
+		p.applyProgress(p.jobSeq, res)
 	})
 }
 
@@ -306,6 +319,25 @@ func (p *panel) applyLayout() {
 	}
 }
 
+func (p *panel) applyProgress(seq uint64, res Result) {
+	if seq != p.jobSeq || p.closed || p.phase != phaseTranslating {
+		return
+	}
+	if res.Image != nil {
+		p.translated = res.Image
+	}
+	if res.Bitmap != nil {
+		p.transBitmap = res.Bitmap
+	}
+	if res.DetectedLang != "" {
+		p.detectedLang = res.DetectedLang
+	}
+	if res.TargetLang != "" {
+		p.resolvedTarget = res.TargetLang
+	}
+	p.win.Invalidate()
+}
+
 func (p *panel) applyResult(seq uint64, res Result, errMsg string) {
 	if seq != p.jobSeq || p.closed {
 		return
@@ -361,7 +393,14 @@ func (p *panel) retranslate() {
 	translate := p.owner.Actions.Translate
 	go func() {
 		defer cancel()
-		res, err := translate(ctx, original, regions, sourceLang, targetLang)
+		res, err := translate(ctx, original, regions, sourceLang, targetLang, func(partial Result) {
+			if ctx.Err() != nil {
+				return
+			}
+			p.runOnUI(func() {
+				p.applyProgress(seq, partial)
+			})
+		})
 		if ctx.Err() != nil {
 			return
 		}
