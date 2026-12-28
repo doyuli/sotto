@@ -606,6 +606,16 @@ func TestPluginOCRCredentialChange(t *testing.T) {
 	if a.cfg.OCR.Engine != s.ID || ring.values[required] != "replacement" || ring.values[optional] != "extra" {
 		t.Fatal("key rotation reset account")
 	}
+	// The editor uses local field names, even for encoded plugin keys.
+	edit.Credentials = nil
+	edit.Cleared = map[string]bool{"extra": true}
+	creds, err = a.ocrCredentials(t.Context(), edit)
+	if err != nil || creds["extra"] != "" || creds["token"] != "replacement" {
+		t.Fatal("plugin draft retained a cleared credential or lost another", err)
+	}
+	if err := a.saveOCR(edit); err != nil || a.cfg.OCR.Engine != s.ID || ring.values[required] != "replacement" || ring.values[optional] != "" {
+		t.Fatal("optional plugin key removal affected the account", err)
+	}
 }
 
 // Saving a URL or testing an OCR draft used to silently grant its origin.

@@ -538,7 +538,7 @@ func (v *View) renderPluginFields(c *ui.Context, p settingsPalette, pack *plugin
 				set(value)
 			}
 		default:
-			v.renderServiceField(field, p, pack.Prefix(), serviceEditorField{label: f.Label, optional: !f.Required, placeholder: f.Placeholder, value: value}, busy, set)
+			renderServiceField(field, p, serviceEditorField{label: f.Label, optional: !f.Required, placeholder: f.Placeholder, value: value}, busy, set)
 		}
 		if f.Description != "" {
 			help := settingsDescription(field.Key("help"), f.Description, p.muted).MaxLines(2).Ellipsis("…")

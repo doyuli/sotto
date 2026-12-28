@@ -62,6 +62,27 @@ func TestSpeechChangeEndpoint(t *testing.T) {
 	if err := a.saveSpeech(edit, false); err != nil || a.cfg.Speech.Engine != s.ID || k.values[s.KeyName()] != "changed-secret" {
 		t.Fatal("explicit key replacement lost the selection or key", err)
 	}
+	// A draft moved to loopback may drop authentication without losing selection.
+	localEdit := settings.SpeechEdit{Service: s, Cleared: map[string]bool{"key": true}}
+	localEdit.Service.BaseURL = "http://localhost:8787/v1"
+	if len(a.speechIssues()[s.ID].Stored) != 1 {
+		t.Fatal("missing saved credential in editor")
+	}
+	auth = "unexpected"
+	if _, err := a.speechSynthesizer(t.Context(), localEdit, "en", 1, true)(t.Context(), "sample"); err != nil || auth != "" || k.values[s.KeyName()] != "changed-secret" {
+		t.Fatal("draft removal sent or deleted the saved key", err)
+	}
+	if err := a.saveSpeech(localEdit, false); err != nil || a.cfg.Speech.Engine != s.ID || k.values[s.KeyName()] != "" || len(a.speechIssues()[s.ID].Stored) != 0 {
+		t.Fatal("clearing an optional key changed selection or left a saved key", err)
+	}
+	localEdit.Cleared = nil
+	localEdit.Credentials = map[string]string{"key": "local-key"}
+	if err := a.saveSpeech(localEdit, false); err != nil {
+		t.Fatal(err)
+	}
+	if status := a.speechIssues()[s.ID]; status.Issue != "" || len(status.Stored) != 1 || status.Stored[0] != "key" {
+		t.Fatal("saved optional key cannot be cleared from the local account")
+	}
 	local := a.settings().Clone()
 	local.Speech.Engine = config.SystemSpeech
 	if err := a.updateSettings(local); err != nil {
@@ -106,11 +127,11 @@ func TestSpeechCredentialIssues(t *testing.T) {
 	store.values[cloud.CredentialName("appkey")] = "account"
 	store.failRead = other.KeyName()
 	issues := a.speechIssues()
-	if len(issues) != 2 || !strings.Contains(issues[cloud.ID], "待配置") || !strings.Contains(issues[other.ID], "无法读取") {
+	if len(issues) != 2 || !strings.Contains(issues[cloud.ID].Issue, "待配置") || !strings.Contains(issues[other.ID].Issue, "无法读取") {
 		t.Fatalf("unexpected credential status: %v", issues)
 	}
 	store.values[cloud.CredentialName("secret")] = "secret"
-	if issue := a.speechIssues()[cloud.ID]; issue != "" {
+	if issue := a.speechIssues()[cloud.ID].Issue; issue != "" {
 		t.Fatalf("complete account still pending: %s", issue)
 	}
 }
@@ -436,4 +457,33 @@ func TestSpeechRestoreAccountAndUndo(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(s, "local-key")
+}
+
+func TestSpeechClearCredential(t *testing.T) {
+	// Neither voice discovery nor playback should fall back to a key marked for removal.
+	a, k := ocrApp(t)
+	s := config.NewProviderSpeech(config.SpeechAzure)
+	s.Region = "eastasia"
+	a.cfg.Speech.Services, a.cfg.Speech.Engine = []config.SpeechService{s}, s.ID
+	k.values[s.KeyName()] = "saved"
+	edit := settings.SpeechEdit{Service: s, Cleared: map[string]bool{"key": true}}
+	original := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = original })
+	http.DefaultTransport = directionTransport(func(*http.Request) (*http.Response, error) {
+		t.Error("sent request without required credentials")
+		return nil, fmt.Errorf("unexpected request")
+	})
+	if _, err := a.speechVoices(t.Context(), edit); err == nil {
+		t.Fatal("loaded voices with a cleared key")
+	}
+	if _, err := a.speechSynthesizer(t.Context(), edit, "en", 1, true)(t.Context(), "sample"); err == nil || k.values[s.KeyName()] != "saved" {
+		t.Fatal("preview used or deleted the saved key")
+	}
+	if err := a.saveSpeech(edit, false); err != nil {
+		t.Fatal(err)
+	}
+	status := a.speechIssues()[s.ID]
+	if a.cfg.Speech.Engine != config.SystemSpeech || status.Issue == "" || len(status.Stored) != 0 || k.values[s.KeyName()] != "" {
+		t.Fatal("clearing a required key did not switch to system speech and retain the pending service")
+	}
 }

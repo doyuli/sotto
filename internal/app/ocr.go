@@ -16,7 +16,7 @@ func (ConfigSvc) OpenOCRKeyPage(provider string) error {
 	return openCredentialPage(config.OCRService{Provider: provider}.Definition().Console, provider)
 }
 
-func (a *application) ocrCredentialIssues() map[string]string {
+func (a *application) ocrCredentialIssues() map[string]settings.EngineCredentialStatus {
 	a.configWriteMu.Lock()
 	defer a.configWriteMu.Unlock()
 	return engineCredentialIssues(a.keys, a.settings().OCR.Services)
@@ -55,7 +55,7 @@ func (a *application) ocrCredentials(ctx context.Context, edit settings.OCREdit)
 	old, exists := a.settings().OCR.Find(s.ID)
 	reuse := exists && old.CanReuseCredentials(s)
 	fields := s.CredentialFields()
-	creds, err := a.accountCredentials(s.ID, fields, edit.Credentials, reuse)
+	creds, err := a.accountCredentials(s.ID, fields, edit.Credentials, edit.Cleared, reuse)
 	if err != nil {
 		return nil, err
 	}
@@ -68,24 +68,24 @@ func (a *application) ocrCredentials(ctx context.Context, edit settings.OCREdit)
 func (a *application) saveOCR(edit settings.OCREdit) error {
 	a.configWriteMu.Lock()
 	defer a.configWriteMu.Unlock()
-	creds, err := a.ocrCredentials(context.Background(), edit)
-	if err != nil {
-		return err
-	}
 	next := a.settings()
 	next.OCR.Services = slices.Clone(next.OCR.Services)
 	s := edit.Service
 	idx := slices.IndexFunc(next.OCR.Services, func(item config.OCRService) bool { return item.ID == s.ID })
 	reuse := idx >= 0 && next.OCR.Services[idx].CanReuseCredentials(s)
+	unchanged := idx >= 0 && next.OCR.Services[idx] == s
+	writes, err := a.accountWrites(s, edit.Credentials, edit.Cleared, reuse, unchanged)
+	if err != nil {
+		return err
+	}
 	if idx < 0 {
 		next.OCR.Services = append(next.OCR.Services, s)
 	} else {
-		if next.OCR.Engine == s.ID && !reuse {
+		if next.OCR.Engine == s.ID && (!reuse || s.CredentialFields().ClearsRequired(edit.Cleared)) {
 			next.OCR.Engine = config.Default().OCR.Engine
 		}
 		next.OCR.Services[idx] = s
 	}
-	writes := accountWrites(s.ID, creds, edit.Credentials, reuse)
 	return a.commitService(next, true, writes)
 }
 

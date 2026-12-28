@@ -22,10 +22,11 @@ import (
 type SpeechEdit struct {
 	Service     config.SpeechService
 	Credentials map[string]string
+	Cleared     map[string]bool
 }
 
 func (e SpeechEdit) normalized() SpeechEdit {
-	e.Credentials = maps.Clone(e.Credentials)
+	e.Credentials, e.Cleared = credentialSnapshot(e.Credentials, e.Cleared)
 	s := &e.Service
 	s.Region = strings.ToLower(strings.TrimSpace(s.Region))
 	s.Name = strings.TrimSpace(s.Name)
@@ -118,7 +119,7 @@ func (v *View) editSpeech(s config.SpeechService) {
 	s.Languages = maps.Clone(s.Languages)
 	_, exists := v.settings.Speech.Find(s.ID)
 	editor := &speechEditor{
-		edit:     SpeechEdit{Service: s, Credentials: map[string]string{}},
+		edit:     SpeechEdit{Service: s, Credentials: map[string]string{}, Cleared: map[string]bool{}},
 		voices:   newVoiceCatalog(s.Voices()),
 		voiceTab: exists || s.ID == config.SystemSpeech,
 	}
@@ -321,7 +322,7 @@ func (v *View) renderSpeech(c *ui.Context, p settingsPalette, goos string) {
 				if i > 0 {
 					ui.Box(c).FillWidth().Height(1).Background(p.border)
 				}
-				issue := issues[s.ID]
+				issue := issues[s.ID].Issue
 				if issues == nil && v.actions.SpeechIssues != nil && !s.CredentialFields().Complete(nil) {
 					issue = "正在检查凭证…"
 				}
@@ -367,9 +368,11 @@ func (v *View) renderSpeechDialog(c *ui.Context, p settingsPalette) {
 	// Focus the new row once, so dismissing its popup keeps it closed.
 	editor.openLanguage = ""
 	draft.edit.Credentials = maps.Clone(editor.edit.Credentials)
+	draft.edit.Cleared = maps.Clone(editor.edit.Cleared)
 	draft.edit.Service.Languages = maps.Clone(editor.edit.Service.Languages)
 	s := draft.edit.Service
 	old, exists := v.settings.Speech.Find(s.ID)
+	status, active := v.speechIssues[s.ID], v.settings.Speech.Engine == s.ID
 	preview := v.preview
 	v.mu.Unlock()
 	local := s.ID == config.SystemSpeech
@@ -384,7 +387,7 @@ func (v *View) renderSpeechDialog(c *ui.Context, p settingsPalette) {
 		editor.stopLoading()
 		change(editor)
 		next := editor.edit.Service
-		if s.Model != next.Model || !s.SameEndpoint(next) || !maps.Equal(draft.edit.Credentials, editor.edit.Credentials) {
+		if s.Model != next.Model || !s.SameEndpoint(next) || !maps.Equal(draft.edit.Credentials, editor.edit.Credentials) || !maps.Equal(draft.edit.Cleared, editor.edit.Cleared) {
 			editor.voices = newVoiceCatalog(next.Voices())
 		}
 	}
@@ -451,7 +454,7 @@ func (v *View) renderSpeechDialog(c *ui.Context, p settingsPalette) {
 				return
 			}
 			ui.Column(c).FillWidth().Gap(10).Padding(2, 12, 2, 2).Children(func() {
-				v.renderSpeechFields(c, p, old, draft, update)
+				v.renderSpeechFields(c, p, old, draft, status, update)
 			})
 		})
 		ui.Box(c).FillWidth().Height(1).Background(p.divider)
@@ -462,6 +465,9 @@ func (v *View) renderSpeechDialog(c *ui.Context, p settingsPalette) {
 			msg = "试听仅发送内置例句，可能产生费用"
 		} else if hasVoices && s.Provider == config.SpeechOpenAI && s.Voice == "" {
 			msg = "请在「音色设置」中填写默认音色 ID"
+		}
+		if active && s.CredentialFields().ClearsRequired(draft.edit.Cleared) {
+			msg, ink = "保存后将清除必填凭证，并切回系统语音", p.warning
 		}
 		if draft.message != "" {
 			msg, ink = draft.message, p.error
@@ -548,10 +554,10 @@ func (v *View) renderSpeechCatalog(c *ui.Context, p settingsPalette, panelW, max
 	})
 }
 
-func (v *View) renderSpeechFields(c *ui.Context, p settingsPalette, old config.SpeechService, draft speechEditor, update func(func(*speechEditor))) {
+func (v *View) renderSpeechFields(c *ui.Context, p settingsPalette, old config.SpeechService, draft speechEditor, status EngineCredentialStatus, update func(func(*speechEditor))) {
 	s := draft.edit.Service
 	field := func(f serviceEditorField, set func(*SpeechEdit, string)) {
-		v.renderServiceField(c.Key(f.label), p, s.ID, f, draft.saving, func(x string) { update(func(e *speechEditor) { set(&e.edit, x) }) })
+		renderServiceField(c.Key(f.label), p, f, draft.saving, func(x string) { update(func(e *speechEditor) { set(&e.edit, x) }) })
 	}
 	field(serviceEditorField{label: "服务名称", optional: true, placeholder: s.ProviderName(), value: s.Name}, func(e *SpeechEdit, x string) { e.Service.Name = x })
 	switch s.Provider {
@@ -568,14 +574,18 @@ func (v *View) renderSpeechFields(c *ui.Context, p settingsPalette, old config.S
 	}
 	normalized := draft.edit.normalized().Service
 	reuse := old.ID != "" && old.CanReuseCredentials(normalized)
-	for _, f := range normalized.CredentialFields() {
-		hint := cmp.Or(f.Placeholder, "请输入 "+f.Label)
-		if reuse {
-			hint = savedCredentialHint(old.BaseURL != normalized.BaseURL || old.Region != normalized.Region)
-		} else if normalized.Local() {
-			hint = "仅在本机服务需要认证时填写"
-		}
-		field(serviceEditorField{label: f.Label, credential: f.Name, help: f.Help, optional: f.Optional, value: draft.edit.Credentials[f.Name], placeholder: hint}, func(e *SpeechEdit, x string) { e.Credentials[f.Name] = x })
+	if !reuse {
+		status = EngineCredentialStatus{}
+	}
+	changed := old.BaseURL != normalized.BaseURL || old.Region != normalized.Region
+	for _, spec := range normalized.CredentialFields() {
+		f := status.field(spec, draft.edit.Credentials[spec.Name], draft.edit.Cleared[spec.Name], normalized.Local(), changed, func() {
+			update(func(e *speechEditor) { toggleCleared(e.edit.Cleared, spec.Name) })
+		})
+		field(f, func(e *SpeechEdit, x string) {
+			delete(e.Cleared, spec.Name)
+			e.Credentials[spec.Name] = x
+		})
 	}
 	if old.ID != "" && !reuse {
 		settingsDescription(c, "服务已更换，请重新填写凭证，保存后需重新选用", p.warning)

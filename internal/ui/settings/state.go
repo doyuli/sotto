@@ -30,6 +30,13 @@ type CredentialStatus struct {
 	Configured []string `json:"configured"`
 }
 
+// EngineCredentialStatus exposes field names only. Optional keys can be
+// present even when a service works without credentials.
+type EngineCredentialStatus struct {
+	Stored []string
+	Issue  string
+}
+
 // DeeplUsage is DeepL's monthly character count and limit.
 type DeeplUsage struct {
 	Used  int `json:"used"`
@@ -55,11 +62,11 @@ type Actions struct {
 	DeleteService          func(name string) error
 	TestService            func(ctx context.Context, name string) string
 	SpeechVoices           func(context.Context, SpeechEdit) ([]synthesis.Voice, error)
-	SpeechIssues           func() map[string]string
+	SpeechIssues           func() map[string]EngineCredentialStatus
 	SaveSpeech             func(SpeechEdit, bool) error
 	PreviewSpeech          func(SpeechEdit, string, string, float64, func(bool), func(error)) func()
 	Voices                 func() ([]speech.Voice, error)
-	OCRCredentialIssues    func() map[string]string
+	OCRCredentialIssues    func() map[string]EngineCredentialStatus
 	SaveOCR                func(OCREdit) error
 	DeleteOCR              func(string) error
 	TestOCR                func(context.Context, OCREdit) error
@@ -173,11 +180,11 @@ type View struct {
 	mdictCancel              context.CancelFunc
 	mdictError               string
 	speechEditor             *speechEditor
-	speechIssues             map[string]string
+	speechIssues             map[string]EngineCredentialStatus
 	speechLanguage           string
 	preview                  *speechPreview
 	ocrEditor                *ocrEditor
-	ocrIssues                map[string]string
+	ocrIssues                map[string]EngineCredentialStatus
 	backupForm               *backupForm
 	previousBackupLabel      string
 	backupCancel             context.CancelFunc

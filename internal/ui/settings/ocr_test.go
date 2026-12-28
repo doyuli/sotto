@@ -465,11 +465,11 @@ func TestPendingOCRRepair(t *testing.T) {
 	ready := false
 	v := NewView(TabGeneral, cfg, Actions{
 		GetSettings: func() config.Settings { return cfg },
-		OCRCredentialIssues: func() map[string]string {
+		OCRCredentialIssues: func() map[string]EngineCredentialStatus {
 			if ready {
-				return map[string]string{}
+				return map[string]EngineCredentialStatus{}
 			}
-			return map[string]string{cloud.ID: "待配置，缺少服务凭证"}
+			return map[string]EngineCredentialStatus{cloud.ID: {Issue: "待配置，缺少服务凭证"}}
 		},
 		SaveOCR: func(edit OCREdit) error {
 			ready = edit.Service.ID == cloud.ID && edit.Credentials[config.OCRAccess] == "sample-api" && edit.Credentials[config.OCRSecret] == "sample"
@@ -495,6 +495,7 @@ func TestPendingOCRRepair(t *testing.T) {
 	tt.Type("sample")
 	settingsClick(t, tt, "保存配置")
 	drainSettingsTasks(v)
+	drainSettingsTasks(v)
 	tt.Frame()
 	if !ready || cfg.OCR.Engine != local {
 		t.Fatal("repair failed or selected the engine without consent")
@@ -513,14 +514,14 @@ func TestOCRRefreshPreservesSelection(t *testing.T) {
 	cfg.OCR = config.OCRSettings{Engine: service.ID, Services: []config.OCRService{service}}
 	started, release := make(chan struct{}), make(chan struct{})
 	first := true
-	v := NewView(TabOCR, cfg, Actions{OCRCredentialIssues: func() map[string]string {
+	v := NewView(TabOCR, cfg, Actions{OCRCredentialIssues: func() map[string]EngineCredentialStatus {
 		if first {
 			first = false
-			return map[string]string{}
+			return map[string]EngineCredentialStatus{}
 		}
 		close(started)
 		<-release
-		return map[string]string{service.ID: "待配置，缺少服务凭证"}
+		return map[string]EngineCredentialStatus{service.ID: {Issue: "待配置，缺少服务凭证"}}
 	}})
 	defer v.Dispose()
 	drainSettingsTasks(v)
@@ -549,9 +550,9 @@ func TestOCRSaveRereadsPendingCredentialCheck(t *testing.T) {
 	calls := 0
 	v := NewView(TabOCR, cfg, Actions{
 		GetSettings: func() config.Settings { return cfg },
-		OCRCredentialIssues: func() map[string]string {
+		OCRCredentialIssues: func() map[string]EngineCredentialStatus {
 			calls++
-			return map[string]string{}
+			return map[string]EngineCredentialStatus{}
 		},
 		SaveOCR: func(OCREdit) error { return nil },
 	})
@@ -574,5 +575,44 @@ func TestOCRSaveRereadsPendingCredentialCheck(t *testing.T) {
 	v.mu.Unlock()
 	if issues == nil || calls != 2 {
 		t.Fatalf("pending credential check was not restarted: calls=%d issues=%v", calls, issues)
+	}
+}
+
+func TestOCREditCredentialRemoval(t *testing.T) {
+	// A blank edit keeps a saved key. Only a staged removal should suppress it in a probe.
+	cfg := config.Default()
+	s := config.NewOCRService(config.OCRBaidu)
+	cfg.OCR.Services, cfg.OCR.Engine = []config.OCRService{s}, s.ID
+	probes := make(chan OCREdit, 1)
+	var saved OCREdit
+	v := NewView(TabOCR, cfg, Actions{
+		OCRCredentialIssues: func() map[string]EngineCredentialStatus {
+			return map[string]EngineCredentialStatus{s.ID: {Stored: []string{config.OCRAccess, config.OCRSecret}}}
+		},
+		TestOCR: func(_ context.Context, edit OCREdit) error { probes <- edit; return nil },
+		SaveOCR: func(edit OCREdit) error { saved = edit; return nil },
+	})
+	defer v.Dispose()
+	drainSettingsTasks(v)
+	tt := ui.NewTester(v.Render, 820, 560)
+	click := func(label string) { t.Helper(); settingsClick(t, tt, label) }
+	click("编辑 百度 OCR")
+	click("编辑Secret Key")
+	tt.Type("replacement")
+	click("清除Secret Key")
+	backupPreview(t, tt, "ocr-clear")
+	click("测试识别")
+	edit := <-probes
+	if !edit.Cleared[config.OCRSecret] || edit.Cleared[config.OCRAccess] || edit.Credentials[config.OCRSecret] != "" {
+		t.Fatal("test did not respect per-field removal")
+	}
+	click("撤销清除Secret Key")
+	click("清除API Key")
+	click("编辑API Key")
+	tt.Type("new-account")
+	click("保存配置")
+	drainSettingsTasks(v)
+	if len(saved.Cleared) != 0 || saved.Credentials[config.OCRSecret] != "replacement" || saved.Credentials[config.OCRAccess] != "new-account" {
+		t.Fatal("undo or typing into a cleared field lost the replacement")
 	}
 }

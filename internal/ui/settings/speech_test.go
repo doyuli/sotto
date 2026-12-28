@@ -674,3 +674,55 @@ func TestSpeechLongVoiceList(t *testing.T) {
 		t.Fatal("switching tabs lost focus or draft changes")
 	}
 }
+
+func TestSpeechEditCredentialRemoval(t *testing.T) {
+	// A staged removal must follow the draft across tabs, but never survive Cancel.
+	cfg := config.Default()
+	s := config.NewSpeechService()
+	s.Name, s.BaseURL, s.Model, s.Voice = "工作", "https://example.com/v1", "model", "alloy"
+	cfg.Speech.Services, cfg.Speech.Engine = []config.SpeechService{s}, s.ID
+	var preview, saved SpeechEdit
+	v := NewView(TabSpeech, cfg, Actions{
+		SpeechIssues: func() map[string]EngineCredentialStatus {
+			if saved.Cleared["key"] {
+				return map[string]EngineCredentialStatus{s.ID: {Issue: "待配置，缺少服务凭证"}}
+			}
+			return map[string]EngineCredentialStatus{s.ID: {Stored: []string{"key"}}}
+		},
+		PreviewSpeech: func(edit SpeechEdit, _, _ string, _ float64, _ func(bool), _ func(error)) func() {
+			preview = edit
+			return nil
+		},
+		SaveSpeech: func(edit SpeechEdit, _ bool) error { saved = edit; return nil },
+	})
+	defer v.Dispose()
+	drainSettingsTasks(v)
+	tt := ui.NewTester(v.Render, 820, 560)
+	click := func(label string) { t.Helper(); settingsClick(t, tt, label) }
+	click("编辑 工作")
+	click("服务配置")
+	click("清除API Key")
+	backupPreview(t, tt, "speech-clear")
+	click("音色设置")
+	click("试听 默认音色")
+	if !preview.Cleared["key"] {
+		t.Fatal("preview dropped the staged removal")
+	}
+	click("取消")
+	click("编辑 工作")
+	click("服务配置")
+	click("清除API Key")
+	click("撤销清除API Key")
+	click("清除API Key")
+	click("保存配置")
+	drainSettingsTasks(v)
+	drainSettingsTasks(v)
+	if !saved.Cleared["key"] {
+		t.Fatal("save dropped the staged removal")
+	}
+	click("编辑 工作")
+	click("服务配置")
+	if _, ok := tt.Find("清除API Key"); ok {
+		t.Fatal("reopened editor still offered to remove a deleted key")
+	}
+}

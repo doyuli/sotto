@@ -434,11 +434,11 @@ func TestRestoreRefreshesActiveOCRCredentials(t *testing.T) {
 	cfg.OCR.Services = []config.OCRService{service}
 	restored := false
 	v := NewView(TabOCR, cfg, Actions{
-		OCRCredentialIssues: func() map[string]string {
+		OCRCredentialIssues: func() map[string]EngineCredentialStatus {
 			if !restored {
-				return map[string]string{service.ID: "待配置，缺少服务凭证"}
+				return map[string]EngineCredentialStatus{service.ID: {Issue: "待配置，缺少服务凭证"}}
 			}
-			return map[string]string{}
+			return map[string]EngineCredentialStatus{}
 		},
 		OpenBackup: func(context.Context) (*config.BackupFile, error) { return file, nil },
 		RestoreBackup: func(_ context.Context, _ config.BackupData, sel config.BackupSelection) (string, error) {

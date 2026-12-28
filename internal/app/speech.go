@@ -29,7 +29,7 @@ func (a *application) speechCredentials(edit settings.SpeechEdit) (service.Crede
 	old, exists := a.settings().Speech.Find(s.ID)
 	reuse := exists && old.CanReuseCredentials(s)
 	fields := s.CredentialFields()
-	creds, err := a.accountCredentials(s.ID, fields, edit.Credentials, reuse)
+	creds, err := a.accountCredentials(s.ID, fields, edit.Credentials, edit.Cleared, reuse)
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +59,7 @@ func (a *application) speechVoices(ctx context.Context, edit settings.SpeechEdit
 	return nil, usermessage.New("插件未提供音色列表，请手动填写音色 ID")
 }
 
-func (a *application) speechIssues() map[string]string {
+func (a *application) speechIssues() map[string]settings.EngineCredentialStatus {
 	a.configWriteMu.Lock()
 	defer a.configWriteMu.Unlock()
 	return engineCredentialIssues(a.keys, a.settings().Speech.Services)
@@ -91,16 +91,17 @@ func (a *application) saveSpeech(edit settings.SpeechEdit, remove bool) error {
 			cfg.Engine = config.SystemSpeech
 		}
 	} else {
-		creds, err := a.speechCredentials(edit)
+		reuse := idx >= 0 && s.CanReuseCredentials(cfg.Services[idx])
+		unchanged := idx >= 0 && cfg.Services[idx].Equal(s)
+		var err error
+		writes, err = a.accountWrites(s, edit.Credentials, edit.Cleared, reuse, unchanged)
 		if err != nil {
 			return err
 		}
-		reuse := idx >= 0 && s.CanReuseCredentials(cfg.Services[idx])
-		writes = accountWrites(s.ID, creds, edit.Credentials, reuse)
 		if idx < 0 {
 			cfg.Services = append(cfg.Services, s)
 		} else {
-			if !reuse && cfg.Engine == s.ID {
+			if cfg.Engine == s.ID && (!reuse || s.CredentialFields().ClearsRequired(edit.Cleared)) {
 				cfg.Engine = config.SystemSpeech
 			}
 			cfg.Services[idx] = s

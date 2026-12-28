@@ -14,7 +14,7 @@ func (v *View) renderMagpieOptions(c *ui.Context, p settingsPalette, saved magpi
 	if status.gateway.Port != 0 && status.requestedPort == saved.Port {
 		placeholder += " · " + strconv.Itoa(status.gateway.Port)
 	}
-	v.renderServiceField(c.Key("port"), p, "magpie", serviceEditorField{
+	renderServiceField(c.Key("port"), p, serviceEditorField{
 		label: "端口", optional: true, placeholder: placeholder, value: port,
 	}, locked, v.editMagpiePort)
 

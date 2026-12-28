@@ -54,6 +54,15 @@ func CredentialName(id, field string) string {
 	return id + "-" + field
 }
 
+func (fields CredentialFields) ClearsRequired(cleared map[string]bool) bool {
+	for _, f := range fields {
+		if !f.Optional && cleared[f.Name] {
+			return true
+		}
+	}
+	return false
+}
+
 func (fields CredentialFields) Required(name string) bool {
 	return slices.ContainsFunc(fields, func(f CredentialField) bool { return f.Name == name && !f.Optional })
 }

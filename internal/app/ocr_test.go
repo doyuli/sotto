@@ -209,6 +209,27 @@ func TestOCRChangeEndpoint(t *testing.T) {
 	if err := a.saveOCR(edit); err != nil || a.cfg.OCR.Engine != s.ID || k.values[keys.ForOCR(s)[0]] != "replacement" {
 		t.Fatal("explicit key replacement lost the selection or key", err)
 	}
+	// A draft moved to loopback may drop authentication without losing selection.
+	localEdit := settings.OCREdit{Service: s, Cleared: map[string]bool{config.OCRSecret: true}}
+	localEdit.Service.BaseURL = "http://localhost:8787/v1"
+	if len(a.ocrCredentialIssues()[s.ID].Stored) != 1 {
+		t.Fatal("missing saved credential in editor")
+	}
+	auth = "unexpected"
+	if err := a.testOCR(t.Context(), localEdit); err != nil || auth != "" || k.values[s.CredentialName(config.OCRSecret)] != "replacement" {
+		t.Fatal("draft removal sent or deleted the saved key", err)
+	}
+	if err := a.saveOCR(localEdit); err != nil || a.cfg.OCR.Engine != s.ID || k.values[s.CredentialName(config.OCRSecret)] != "" || len(a.ocrCredentialIssues()[s.ID].Stored) != 0 {
+		t.Fatal("clearing an optional key changed selection or left a saved key", err)
+	}
+	localEdit.Cleared = nil
+	localEdit.Credentials = map[string]string{config.OCRSecret: "local-key"}
+	if err := a.saveOCR(localEdit); err != nil {
+		t.Fatal(err)
+	}
+	if status := a.ocrCredentialIssues()[s.ID]; status.Issue != "" || len(status.Stored) != 1 || status.Stored[0] != config.OCRSecret {
+		t.Fatal("saved optional key cannot be cleared from the local account")
+	}
 }
 
 func TestOCRCredentialIssues(t *testing.T) {
@@ -223,11 +244,54 @@ func TestOCRCredentialIssues(t *testing.T) {
 	store.values[names[0]] = "secret"
 	store.failRead = keys.ForOCR(other)[0]
 	issues := a.ocrCredentialIssues()
-	if len(issues) != 2 || !strings.Contains(issues[cloud.ID], "待配置") || !strings.Contains(issues[other.ID], "无法读取") {
+	if len(issues) != 2 || !strings.Contains(issues[cloud.ID].Issue, "待配置") || !strings.Contains(issues[other.ID].Issue, "无法读取") {
 		t.Fatalf("unexpected credential status: %v", issues)
 	}
 	store.values[names[1]] = "account"
-	if a.ocrCredentialIssues()[cloud.ID] != "" {
+	if a.ocrCredentialIssues()[cloud.ID].Issue != "" {
 		t.Fatal("complete service still pending")
+	}
+}
+
+func TestOCRClearCredential(t *testing.T) {
+	// Removing one credential must leave the other field and account available for repair.
+	a, k := ocrApp(t)
+	s := config.NewOCRService(config.OCRBaidu)
+	a.cfg.OCR.Services, a.cfg.OCR.Engine = []config.OCRService{s}, s.ID
+	access, secret := s.CredentialName(config.OCRAccess), s.CredentialName(config.OCRSecret)
+	k.values[access], k.values[secret] = "account", "secret"
+	edit := settings.OCREdit{Service: s, Cleared: map[string]bool{config.OCRSecret: true}}
+	if _, err := a.ocrCredentials(t.Context(), edit); err == nil || k.values[secret] != "secret" {
+		t.Fatal("probe used or deleted a credential marked for removal")
+	}
+	k.fail = secret
+	if err := a.saveOCR(edit); err == nil || a.cfg.OCR.Engine != s.ID || k.values[secret] != "secret" {
+		t.Fatal("failed removal changed the selected engine or credential")
+	}
+	k.fail = ""
+	if err := a.saveOCR(edit); err != nil {
+		t.Fatal(err)
+	}
+	status := a.ocrCredentialIssues()[s.ID]
+	if a.cfg.OCR.Engine != config.Default().OCR.Engine || status.Issue == "" || !slices.Equal(status.Stored, []string{config.OCRAccess}) || k.values[access] != "account" || k.values[secret] != "" {
+		t.Fatal("removal did not leave a pending account with its other credential intact")
+	}
+}
+
+func TestIncompleteAccountCredentialRemoval(t *testing.T) {
+	// A missing model after restore must not force users to repair the account to revoke a key.
+	a, k := ocrApp(t)
+	s := config.NewOCRService(config.OCROpenAI)
+	a.cfg.OCR.Services = []config.OCRService{s}
+	key := s.CredentialName(config.OCRSecret)
+	k.values[key] = "saved"
+	edit := settings.OCREdit{Service: s, Cleared: map[string]bool{config.OCRSecret: true}}
+	edit.Service.Name = "modified"
+	if err := a.saveOCR(edit); err == nil || k.values[key] != "saved" {
+		t.Fatal("revocation bypassed validation of other edits")
+	}
+	edit.Service = s
+	if err := a.saveOCR(edit); err != nil || k.values[key] != "" || a.cfg.OCR.Services[0] != s {
+		t.Fatal("could not revoke key on an incomplete account", err)
 	}
 }
