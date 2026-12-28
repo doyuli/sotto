@@ -178,13 +178,92 @@ func TestServiceCredentialsIgnoreUnrelatedKeyringFailure(t *testing.T) {
 		failRead: keys.DeeplKey,
 	}
 	svc := ConfigSvc{&application{cfg: config.Default(), keys: keyring}}
-	if _, err := svc.Credentials(""); err == nil {
-		t.Fatal("the full read did not report the unreadable credential")
+	all, err := svc.Credentials("")
+	if err != nil || len(all.Issues) != 1 || all.Issues["deepl"] == "" ||
+		!slices.Equal(all.Stored, []string{keys.OpenAIKey}) || !slices.Contains(all.Configured, "openai") {
+		t.Fatalf("batch read failed to isolate DeepL: %+v, %v", all, err)
+	}
+	if _, err := svc.Credentials("deepl"); err == nil {
+		t.Fatal("a scoped read must still report the affected service's error")
 	}
 	status, err := svc.Credentials("openai")
 	if err != nil || !slices.Equal(status.Stored, []string{keys.OpenAIKey}) ||
 		!slices.Equal(status.Configured, []string{"openai"}) {
 		t.Fatalf("scoped read did not return the edited service: %+v, %v", status, err)
+	}
+	// If every credential-backed account fails, keep the page-wide retry.
+	svc.app.cfg.Services = config.ServiceSettings{*svc.app.cfg.Services.Find("deepl"), *svc.app.cfg.Services.Find("google")}
+	if _, err := svc.Credentials(""); err == nil {
+		t.Fatal("a fully inaccessible keyring must report a global error")
+	}
+}
+
+func TestUnavailableOptionalTranslationKey(t *testing.T) {
+	// An unreadable optional key must not be mistaken for a deliberately empty one.
+	a, ring := ocrApp(t)
+	a.cfg.Services.Find("deeplx").BaseURL = "https://example.org/translate"
+	ring.failRead = keys.DeeplxToken
+	svc := ConfigSvc{a}
+	status, err := svc.Credentials("")
+	if err != nil || status.Issues["deeplx"] == "" || slices.Contains(status.Configured, "deeplx") {
+		t.Fatal("optional key read failure was lost", status, err)
+	}
+	ring.failRead = ""
+	status, err = svc.Credentials("")
+	if err != nil || len(status.Issues) != 0 || !slices.Contains(status.Configured, "deeplx") {
+		t.Fatal("recovery did not restore the keyless account", status, err)
+	}
+}
+
+func TestLocalTranslationCredentialLifecycle(t *testing.T) {
+	// The draft address controls whether a key is required, including during creation.
+	a, ring := ocrApp(t)
+	svc := ConfigSvc{a}
+	id := config.NewOpenAICompatibleID()
+	key := keys.OpenAIKeyFor(id)
+	ring.values[key] = "detached"
+	local, remote := "http://localhost:11434/v1", "https://relay.example/v1"
+	if _, err := svc.SaveService(id, settings.ServiceChanges{Create: true, BaseURL: &remote}); err == nil {
+		t.Fatal("remote instance accepted a missing key")
+	}
+	if _, err := svc.SaveService(id, settings.ServiceChanges{Create: true, BaseURL: &local}); err != nil {
+		t.Fatal(err)
+	}
+	status, err := svc.Credentials(id)
+	if err != nil || !slices.Contains(status.Configured, id) || ring.values[key] != "" {
+		t.Fatal("local instance inherited a detached key or cannot be enabled", status, err)
+	}
+	a.cfg.Services.Find(id).Enabled = true
+	for _, value := range []string{"local-key", ""} {
+		result, err := svc.SaveService(id, settings.ServiceChanges{Credentials: map[string]string{key: value}})
+		if err != nil || result.Disabled || !a.cfg.Services.IsEnabled(id) || ring.values[key] != value {
+			t.Fatal("optional credential edit changed activation", result, err)
+		}
+	}
+	result, err := svc.SaveService(id, settings.ServiceChanges{BaseURL: &remote})
+	if err != nil || !result.Disabled || a.cfg.Services.IsEnabled(id) || translate.Available(id, nil, a.cfg) {
+		t.Fatal("remote address inherited keyless activation", result, err)
+	}
+}
+
+func TestLocalTranslationReturnToDefault(t *testing.T) {
+	// Resetting a built-in loopback URL must leave a repairable account.
+	a, ring := ocrApp(t)
+	svc := ConfigSvc{a}
+	item := a.cfg.Services.Find("openai")
+	item.Enabled, item.BaseURL = true, "http://localhost:8080/v1"
+	empty := ""
+	remote := settings.ServiceChanges{BaseURL: &empty}
+	before := *item
+	ring.failRead = keys.OpenAIKey
+	if _, err := svc.SaveService(item.ID, remote); err == nil || *a.cfg.Services.Find(item.ID) != before {
+		t.Fatal("unreadable key allowed an unverified destination change")
+	}
+	ring.failRead = ""
+	result, err := svc.SaveService(item.ID, remote)
+	got := a.cfg.Services.Find(item.ID)
+	if err != nil || !result.Disabled || got.Unconfigured() || got.Enabled || got.BaseURL != config.DefaultOpenAIBaseURL {
+		t.Fatal("returning to the default endpoint discarded the account or left it active", err)
 	}
 }
 

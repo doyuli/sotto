@@ -221,7 +221,6 @@ func renderCatalogTile(c *ui.Context, p settingsPalette, title, label, hint stri
 
 func (v *View) renderAddServiceDialogForm(c *ui.Context, p settingsPalette, cfg config.Settings, svc string, maxH float32) {
 	title := shared.ServiceDisplayName(cfg.Services, svc)
-	def := config.TranslationDefinition(svc)
 	v.mu.Lock()
 	busy := v.serviceSaving[svc]
 	status := v.testStatuses[svc]
@@ -233,6 +232,7 @@ func (v *View) renderAddServiceDialogForm(c *ui.Context, p settingsPalette, cfg 
 	stored := v.credentials.Stored
 	magpie := v.magpie
 	v.mu.Unlock()
+	def := config.TranslationDefinitionAt(svc, draftValue(draft.baseURL, ""))
 	promptValid := true
 	renderServiceFormHeader(c, p, "添加 "+title, busy, v.backFromAddService, v.closeAddService)
 

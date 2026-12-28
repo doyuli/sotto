@@ -237,6 +237,10 @@ func (v *View) writeSpeech(editor *speechEditor, remove bool) {
 	editor.saving = true
 	editor.deleting = false
 	edit := normalizedSpeechEdit(editor.edit)
+	// Keep credential removal independent of normalization of restored fields.
+	if old, ok := v.settings.Speech.Find(edit.Service.ID); ok && len(edit.Cleared) > 0 && old.Equal(editor.edit.Service) {
+		edit.Service = old
+	}
 	v.enqueueSettingsWriteLocked(v.settings, func() error {
 		err := v.actions.SaveSpeech(edit, remove)
 		v.mu.Lock()

@@ -62,7 +62,7 @@ Toggle engines, drag to reorder cards, or configure custom LLM endpoints right i
 | Category | Supported Services | Details |
 | :--- | :--- | :--- |
 | No separate API key | Offline Dictionary, Youdao Dictionary & Translation, Bilibili (Index), Google Translate, Magpie | Bundled and imported MDX/MDD dictionaries work offline. Online lookups include UK/US pronunciations and bilingual examples. Start the local gateway before using Magpie. |
-| AI LLMs | OpenAI-Compatible, SiliconFlow, Zhipu AI | Streaming responses, custom models and global or per-service translation instructions. OpenAI-compatible services also support custom base URLs. |
+| AI LLMs | OpenAI-Compatible, SiliconFlow, Zhipu AI | Streaming responses, custom models and global or per-service translation instructions. OpenAI-compatible services support custom base URLs. The API key is optional for loopback addresses. |
 | Machine Translation APIs | DeepL (Free / Pro), Volcengine (ByteDance), Baidu Translate, Tencent Cloud (TMT), Youdao, Microsoft Azure, Alibaba Cloud Machine Translation, Caiyun, NiuTrans | Bring your own API keys for fast, reliable side-by-side comparison |
 | Self-hosted or third-party endpoints | DeepLX | Requires an endpoint URL. The token is optional. |
 

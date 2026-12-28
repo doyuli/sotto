@@ -9,6 +9,7 @@ import (
 
 	"sotto/internal/plugin"
 	"sotto/internal/providers"
+	"sotto/internal/providers/openai"
 	"sotto/internal/service"
 	"sotto/internal/usermessage"
 )
@@ -64,9 +65,29 @@ var builtinServiceOrder = func() []string {
 
 // TranslationDefinition binds credentials to the instance, not the provider.
 func TranslationDefinition(id string) ServiceDefinition {
-	d := translationDefinition(id)
+	return TranslationDefinitionAt(id, "")
+}
+
+// TranslationDefinitionAt resolves credential requirements for the draft destination.
+func TranslationDefinitionAt(id, baseURL string) ServiceDefinition {
+	d := translationDefinitionAt(id, baseURL)
 	d.Credentials = d.Credentials.Bind(id)
 	d.Selects = d.Selects.Clone()
+	return d
+}
+
+func translationDefinitionAt(id, baseURL string) ServiceDefinition {
+	d := translationDefinition(id)
+	if baseURL != "" && d.Provider == compatibleProvider && openai.LocalEndpoint(strings.TrimSpace(baseURL)) {
+		// The catalog is shared by local and remote instances.
+		d.Credentials = slices.Clone(d.Credentials)
+		for i, field := range d.Credentials {
+			if field.Name == "key" {
+				d.Credentials[i].Optional = true
+				d.Credentials[i].Placeholder = "仅在本机服务需要认证时填写"
+			}
+		}
+	}
 	return d
 }
 
@@ -98,7 +119,7 @@ func translationDefinition(id string) ServiceDefinition {
 // Definition keeps provider-local field names for a validated instance.
 // TranslationDefinition supplies the keyring names used by the settings editor.
 func (s Service) Definition() ServiceDefinition {
-	d := translationDefinition(s.ID)
+	d := translationDefinitionAt(s.ID, s.BaseURL)
 	if d.Provider != s.Provider {
 		return ServiceDefinition{}
 	}
@@ -192,7 +213,7 @@ func (s Service) AccountStatus(get func(string) string) AccountStatus {
 	if s.ValidateEndpoint() != nil {
 		return AccountIncomplete
 	}
-	return credentialStatus(s.ID, translationDefinition(s.ID).Credentials, get)
+	return credentialStatus(s.ID, translationDefinitionAt(s.ID, s.BaseURL).Credentials, get)
 }
 
 func credentialStatus(id string, fields CredentialFields, get func(string) string) AccountStatus {

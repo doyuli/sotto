@@ -31,7 +31,7 @@ func TestChatUnreadableErrorBodyUsesHTTPStatus(t *testing.T) {
 				return &http.Response{StatusCode: http.StatusBadGateway, Body: io.NopCloser(iotest.ErrReader(tc.readErr))}, nil
 			})}
 			_, err := requestChatCompletion(context.Background(), client, "https://example.invalid/v1/chat/completions",
-				"fixture", map[string]any{}, "OpenAI", nil, false, nil)
+				"fixture", map[string]any{}, Prompt{label: "OpenAI"}, false, nil)
 			if got := service.UserMessage(err); got != tc.want {
 				t.Fatalf("message = %q, want %q", got, tc.want)
 			}
@@ -47,7 +47,7 @@ func TestChatErrorBodyLimit(t *testing.T) {
 	client := &http.Client{Transport: testhttp.Transport(func(r *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 400, Header: make(http.Header), Body: io.NopCloser(reader)}, nil
 	})}
-	_, err := requestChatCompletion(context.Background(), client, "https://example.test", "key", map[string]any{}, "硅基流动", classify, false, nil)
+	_, err := requestChatCompletion(context.Background(), client, "https://example.test", "key", map[string]any{}, Prompt{label: "硅基流动", MapError: classify}, false, nil)
 	if read := len(body) - reader.Len(); read != maxChatErrorBytes {
 		t.Errorf("read %d error bytes, want %d", read, maxChatErrorBytes)
 	}

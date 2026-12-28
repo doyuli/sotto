@@ -248,7 +248,8 @@ func (v *View) renderLeftServiceRow(c *ui.Context, p settingsPalette, cfg config
 	title := shared.ServiceDisplayName(cfg.Services, svc)
 
 	v.mu.Lock()
-	credentialError := v.credentialErrors[svc] != ""
+	credentialError := v.credentialErrors[svc] != "" || (v.credentialErrors[""] != "" &&
+		len(credentialFieldsFor(svc)) > 0 && !v.hasServiceCredentialsLocked(svc))
 	readiness := v.serviceReadinessLocked(svc)
 	_, dirty := v.serviceDrafts[svc]
 	busy := v.serviceSaving[svc]

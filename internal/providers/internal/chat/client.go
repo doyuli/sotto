@@ -19,7 +19,7 @@ import (
 
 func (chat Prompt) Complete(ctx context.Context, client *http.Client, endpoint, key string, payload map[string]any, stream bool, emit func(service.Result)) (service.Result, error) {
 	payload["messages"] = chat.messages
-	choice, err := requestChatCompletion(ctx, client, endpoint, key, payload, chat.label, chat.MapError, stream, func(text string) {
+	choice, err := requestChatCompletion(ctx, client, endpoint, key, payload, chat, stream, func(text string) {
 		if emit != nil {
 			emit(chat.result(text, true))
 		}
@@ -67,7 +67,8 @@ const (
 )
 
 // requestChatCompletion shares the wire protocol between independent services.
-func requestChatCompletion(ctx context.Context, client *http.Client, endpoint, key string, payload map[string]any, label string, classify ErrorMapper, stream bool, emit func(string)) (choice chatChoice, resultErr error) {
+func requestChatCompletion(ctx context.Context, client *http.Client, endpoint, key string, payload map[string]any, prompt Prompt, stream bool, emit func(string)) (choice chatChoice, resultErr error) {
+	label, classify := prompt.label, prompt.MapError
 	ctx, activity := newChatActivity(ctx)
 	defer activity.stop()
 	defer func() {
@@ -121,7 +122,9 @@ func requestChatCompletion(ctx context.Context, client *http.Client, endpoint, k
 	activity.reset(chatFirstByteTimeout)
 	if resp.StatusCode != http.StatusOK {
 		var body []byte
-		if key != "" {
+		// A loopback server can accept requests without a token and still
+		// report configuration errors the user can resolve.
+		if !prompt.PublicGateway {
 			body, err = io.ReadAll(io.LimitReader(chatActivityReader{Reader: resp.Body, activity: activity}, maxChatErrorBytes))
 			if err != nil {
 				var timeout net.Error
@@ -133,7 +136,7 @@ func requestChatCompletion(ctx context.Context, client *http.Client, endpoint, k
 				body = nil
 			}
 		}
-		return chatChoice{}, chatResponseError(label, classify, resp.StatusCode, key == "", body)
+		return chatChoice{}, chatResponseError(label, classify, resp.StatusCode, prompt.PublicGateway, body)
 	}
 	// Some compatible endpoints ignore stream and return a regular JSON body.
 	// Sniff the body since relays may omit or mislabel the content type.
@@ -177,16 +180,16 @@ func requestChatCompletion(ctx context.Context, client *http.Client, endpoint, k
 			return chatChoice{}, fmt.Errorf("%s：解析响应：%w", label, err)
 		}
 		if len(out.Error) > 0 && string(out.Error) != "null" {
-			return chatChoice{}, chatResponseError(label, classify, http.StatusOK, key == "", body)
+			return chatChoice{}, chatResponseError(label, classify, http.StatusOK, prompt.PublicGateway, body)
 		}
 		if len(out.Choices) == 0 {
 			// Some gateways use code 0 for success; only a non-zero code is an error.
 			if code := strings.Trim(string(out.Code), `"`); code != "" && code != "null" && code != "0" {
-				return chatChoice{}, chatResponseError(label, classify, http.StatusOK, key == "", body)
+				return chatChoice{}, chatResponseError(label, classify, http.StatusOK, prompt.PublicGateway, body)
 			}
 			return chatChoice{}, fmt.Errorf("%s：空响应", label)
 		}
 		return out.Choices[0], chatCompletionError(out.Choices[0], label)
 	}
-	return readChatStream(reader, label, classify, key == "", emit)
+	return readChatStream(reader, label, classify, prompt.PublicGateway, emit)
 }

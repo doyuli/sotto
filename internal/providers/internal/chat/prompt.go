@@ -16,11 +16,12 @@ type chatMessage struct {
 
 // Keep the task that built the messages paired with its streamed and final output.
 type Prompt struct {
-	id, label  string
-	TrimQuotes bool
-	MapError   ErrorMapper
-	mode       service.PromptMode
-	messages   []chatMessage
+	id, label     string
+	TrimQuotes    bool
+	PublicGateway bool // Users cannot configure the gateway's credentials.
+	MapError      ErrorMapper
+	mode          service.PromptMode
+	messages      []chatMessage
 }
 
 type SingleMessage func(service.Request, string, string) string

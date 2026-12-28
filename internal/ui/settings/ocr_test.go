@@ -578,6 +578,31 @@ func TestOCRSaveRereadsPendingCredentialCheck(t *testing.T) {
 	}
 }
 
+func TestOCRRevokeOnRestoredAccount(t *testing.T) {
+	// Trimming restored fields turned a key removal into a configuration change.
+	cfg := config.Default()
+	s := config.NewOCRService(config.OCROpenAI)
+	s.Name, s.BaseURL, s.Prompt.Recognize = "Vision", "https://example.com/v1/", " read "
+	cfg.OCR.Services = []config.OCRService{s}
+	var saved OCREdit
+	v := NewView(TabOCR, cfg, Actions{
+		OCRCredentialIssues: func() map[string]EngineCredentialStatus {
+			return map[string]EngineCredentialStatus{s.ID: {Stored: []string{config.OCRSecret}}}
+		},
+		SaveOCR: func(edit OCREdit) error { saved = edit; return nil },
+	})
+	defer v.Dispose()
+	drainSettingsTasks(v)
+	tt := ui.NewTester(v.Render, 980, 700)
+	for _, label := range []string{"编辑 Vision", "清除API Key", "保存配置"} {
+		settingsClick(t, tt, label)
+	}
+	drainSettingsTasks(v)
+	if !saved.Cleared[config.OCRSecret] || saved.Service != s {
+		t.Fatal("revocation changed the restored account")
+	}
+}
+
 func TestOCREditCredentialRemoval(t *testing.T) {
 	// A blank edit keeps a saved key. Only a staged removal should suppress it in a probe.
 	cfg := config.Default()

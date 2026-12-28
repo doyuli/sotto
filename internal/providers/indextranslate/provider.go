@@ -55,6 +55,7 @@ func (t Provider) translate(ctx context.Context, req service.Request, conn servi
 	if err != nil {
 		return service.Result{}, err
 	}
+	prompt.PublicGateway = true
 	payload := map[string]any{
 		"model":       definition.EffectiveOptions(conn.ServiceOptions).Model,
 		"temperature": 0,

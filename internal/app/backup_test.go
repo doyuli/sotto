@@ -187,6 +187,22 @@ func TestRestoreBackupWithoutCredentialsDisablesChangedEndpoint(t *testing.T) {
 	}
 }
 
+func TestRestoreLocalTranslationWithoutKey(t *testing.T) {
+	// A local endpoint in a settings-only backup must not inherit a cloud key.
+	a, ring := ocrApp(t)
+	ring.values[keys.OpenAIKey] = "cloud"
+	next := config.Default()
+	item := next.Services.Find("openai")
+	item.BaseURL, item.Enabled = "http://[::1]:11434/v1", true
+	if _, err := restoreWithChoice(t, a, fullBackup(next, nil), config.BackupServices, true); err != nil {
+		t.Fatal(err)
+	}
+	got := a.cfg.Services.Find(item.ID)
+	if got.BaseURL != item.BaseURL || !got.Enabled || ring.values[keys.OpenAIKey] != "" {
+		t.Fatal("restored local service was disabled or retained the cloud key")
+	}
+}
+
 func TestRestoreBackupPreservesDevicePreferences(t *testing.T) {
 	// Restoring a shorter retention preference must not silently prune local translations.
 	ctx := t.Context()

@@ -64,7 +64,7 @@
 | 分类 | 支持服务 | 亮点说明 |
 | :--- | :--- | :--- |
 | 无需单独填写密钥 | 离线词典、有道查词与翻译、Bilibili (Index)、Google 翻译、Magpie | 离线词典（内置 + 导入 MDX/MDD）免网可查，在线查词支持英/美音发音与双语例句；使用 Magpie 前请先启动本机网关 |
-| AI 大模型 | OpenAI 兼容接口、硅基流动 (SiliconFlow)、智谱 AI (Zhipu) | 支持流式输出、自定义模型名和翻译指令，OpenAI 兼容接口可指定 Base URL |
+| AI 大模型 | OpenAI 兼容接口、硅基流动 (SiliconFlow)、智谱 AI (Zhipu) | 支持流式输出、自定义模型名和翻译指令，OpenAI 兼容接口可指定 Base URL，本机回环地址可留空 API Key |
 | 专业机翻 API | DeepL (Free / Pro)、火山引擎、百度翻译、腾讯云 TMT、网易有道、微软 Azure、阿里云翻译、彩云小译、小牛翻译 | 按需填写自有密钥，稳定高速对照 |
 | 自建或第三方接口 | DeepLX | 接口地址必填，Token 选填 |
 

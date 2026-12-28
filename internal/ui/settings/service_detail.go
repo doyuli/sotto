@@ -56,9 +56,10 @@ func (v *View) renderDetailBoxAndActions(c *ui.Context, p settingsPalette, cfg c
 	magpie := v.magpie
 	v.mu.Unlock()
 
-	def := config.TranslationDefinition(svc)
+	def := config.TranslationDefinitionAt(svc, draftValue(draft.baseURL, cfg.Services.Find(svc).BaseURL))
 	willDisable := cfg.Services.IsEnabled(svc) && readiness.ready && slices.ContainsFunc(def.Credentials, func(field config.CredentialField) bool {
-		return draft.credentials[field.Name].remove && !field.Optional
+		edit := draft.credentials[field.Name]
+		return !field.Optional && (edit.remove || (draft.baseURL != nil && edit.value == "" && !slices.Contains(stored, field.Name)))
 	})
 
 	detail := ui.Scroll(c.Key("detail-scroll:"+svc)).FillWidth().

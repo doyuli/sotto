@@ -57,6 +57,10 @@ func (a *application) saveOCR(edit settings.OCREdit) error {
 	a.configWriteMu.Lock()
 	defer a.configWriteMu.Unlock()
 	next := a.settings()
+	// Editing only the trailing slashes also leaves the request unchanged.
+	if old, ok := next.OCR.Find(edit.Service.ID); ok && len(edit.Cleared) > 0 && old.SameEndpoint(edit.Service) {
+		edit.Service.BaseURL = old.BaseURL
+	}
 	writes, err := stageEngineEdit(a.keys, &next.OCR.Services, &next.OCR.Engine, config.Default().OCR.Engine, edit)
 	if err != nil {
 		return err

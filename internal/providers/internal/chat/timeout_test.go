@@ -47,7 +47,7 @@ func TestChatStreamContinuesBeyondThirtySeconds(t *testing.T) {
 			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"你好\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
 		})
 		start := time.Now()
-		choice, err := requestChatCompletion(context.Background(), client, "http://test.invalid", "", map[string]any{}, "test", nil, true, nil)
+		choice, err := requestChatCompletion(context.Background(), client, "http://test.invalid", "", map[string]any{}, Prompt{label: "test"}, true, nil)
 		if err != nil || choice.Message.Content != "你好" || time.Since(start) != 85*time.Second {
 			t.Fatalf("elapsed=%v choice=%+v err=%v", time.Since(start), choice, err)
 		}
@@ -76,7 +76,7 @@ func TestChatTimeoutPhasesAndCancellation(t *testing.T) {
 					<-ctx.Done()
 				})
 				start := time.Now()
-				choice, err := requestChatCompletion(ctx, client, "http://test.invalid", "", map[string]any{}, "test", nil, true, nil)
+				choice, err := requestChatCompletion(ctx, client, "http://test.invalid", "", map[string]any{}, Prompt{label: "test"}, true, nil)
 				switch name {
 				case "first body byte":
 					if time.Since(start) != chatFirstByteTimeout || !errors.Is(err, service.ErrGenerationTimeout) {
@@ -129,7 +129,7 @@ func TestChatEmptyResponsesAreReadable(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, body) }))
 			defer server.Close()
 			for _, stream := range []bool{false, true} {
-				_, err := requestChatCompletion(t.Context(), server.Client(), server.URL, "test", map[string]any{}, "OpenAI", nil, stream, nil)
+				_, err := requestChatCompletion(t.Context(), server.Client(), server.URL, "test", map[string]any{}, Prompt{label: "OpenAI"}, stream, nil)
 				if service.UserMessage(err) != "OpenAI：未返回译文" {
 					t.Fatalf("stream=%v err=%v", stream, err)
 				}
@@ -158,7 +158,7 @@ func TestChatResponseHeaderTimeout(t *testing.T) {
 			_, _ = io.Copy(io.Discard, server)
 		}()
 		start := time.Now()
-		_, err := requestChatCompletion(context.Background(), client, "http://test.invalid", "", map[string]any{}, "test", nil, true, nil)
+		_, err := requestChatCompletion(context.Background(), client, "http://test.invalid", "", map[string]any{}, Prompt{label: "test"}, true, nil)
 		if time.Since(start) != 30*time.Second || service.UserMessage(err) != "连接超时，请稍后重试" {
 			t.Fatalf("header wait = %v, err = %v", time.Since(start), err)
 		}

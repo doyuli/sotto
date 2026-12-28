@@ -415,6 +415,11 @@ func (v *View) writeOCR(editor *ocrEditor, remove bool) {
 	editor.stopProbe()
 	editor.saving = true
 	edit := normalizedOCREdit(editor.edit)
+	// A restored account may be incomplete. Revoking a credential must
+	// preserve untouched fields exactly, including whitespace and slashes.
+	if old, ok := v.settings.OCR.Find(edit.Service.ID); ok && len(edit.Cleared) > 0 && old.Equal(editor.edit.Service) {
+		edit.Service = old
+	}
 	v.enqueueSettingsWriteLocked(v.settings, func() error {
 		var err error
 		action := "保存失败"

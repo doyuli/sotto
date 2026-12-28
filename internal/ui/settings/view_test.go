@@ -304,6 +304,87 @@ func TestSettingsRemovedServiceDoesNotStaySelectedWhileCredentialsLoad(t *testin
 	}
 }
 
+func TestSettingsPartialCredentialRead(t *testing.T) {
+	// One locked credential used to hide unrelated active services.
+	cfg := testSettingsConfig()
+	cfg.Services.Find("deepl").Enabled = true
+	v := NewView(TabServices, cfg, Actions{
+		GetSettings:  func() config.Settings { return cfg },
+		SaveSettings: func(next config.Settings) error { cfg = next; return nil },
+		Credentials: func(id string) (CredentialStatus, error) {
+			if id == "" {
+				return CredentialStatus{Configured: []string{"openai"}, Issues: map[string]string{"deepl": "无法读取凭证"}}, nil
+			}
+			return CredentialStatus{Configured: []string{id}}, nil
+		},
+	})
+	defer v.Dispose()
+	drainSettingsTasks(v)
+	tt := ui.NewTester(v.Render, 980, 700)
+	tt.Frame()
+	if _, ok := tt.Find("启用OpenAI"); !ok {
+		t.Fatal("an unrelated read failure hid OpenAI")
+	}
+	settingsClick(t, tt, "启用DeepL")
+	drainSettingsTasks(v)
+	tt.Frame()
+	if cfg.Services.IsEnabled("deepl") || !cfg.Services.IsEnabled("openai") {
+		t.Fatal("could not disable the affected service independently")
+	}
+	if _, ok := tt.Find("启用DeepL"); ok {
+		t.Fatal("unverified service can be enabled")
+	}
+	settingsClick(t, tt, "DeepL")
+	tt.Frame()
+	backupPreview(t, tt, "translation-credential-retry")
+	settingsClick(t, tt, "重试读取DeepL状态")
+	drainSettingsTasks(v)
+	tt.Frame()
+	for _, label := range []string{"启用OpenAI", "启用DeepL"} {
+		if _, ok := tt.Find(label); !ok {
+			t.Fatal("missing switch after scoped retry", label)
+		}
+	}
+}
+
+func TestSettingsCredentialRefreshLosesAccess(t *testing.T) {
+	// A failed batch refresh used to keep stale enable switches and connection probes.
+	cfg := testSettingsConfig()
+	locked := false
+	v := NewView(TabServices, cfg, Actions{
+		Credentials: func(string) (CredentialStatus, error) {
+			if locked {
+				return CredentialStatus{}, errors.New("keyring locked")
+			}
+			return CredentialStatus{Configured: []string{"openai", "deepl"}}, nil
+		},
+	})
+	defer v.Dispose()
+	drainSettingsTasks(v)
+	tt := ui.NewTester(v.Render, 980, 700)
+	tt.Frame()
+	if _, ok := tt.Find("启用DeepL"); !ok {
+		t.Fatal("missing initial switch")
+	}
+	locked = true
+	v.RefreshCredentialsAsync()
+	drainSettingsTasks(v)
+	tt.Frame()
+	if _, ok := tt.Find("启用DeepL"); ok {
+		t.Fatal("unverified service could still be activated")
+	}
+	if _, ok := tt.Find("启用OpenAI"); !ok {
+		t.Fatal("could not turn off a saved active service")
+	}
+	locked = false
+	settingsClick(t, tt, "重试")
+	drainSettingsTasks(v)
+	tt.Frame()
+	if _, ok := tt.Find("启用DeepL"); !ok {
+		t.Fatal("retry did not restore the switch")
+	}
+}
+
 func TestSettingsCredentialErrorKeepsServiceEditorFocus(t *testing.T) {
 	// An error banner used to shift both columns and interrupt the focused editor.
 	const failure = "keyring locked: the credential store is unavailable until the current user unlocks the system keychain and grants access to stored credentials"
@@ -2626,6 +2707,44 @@ func TestSettingsTrayClickActionSelect(t *testing.T) {
 	mu.Unlock()
 	if !slices.Equal(gotSaved, []string{config.TrayActionOcr, config.TrayActionMenu}) || gotAction != config.TrayActionMenu {
 		t.Fatalf("saved tray click actions = %v (current=%q), want [ocr menu]", gotSaved, gotAction)
+	}
+}
+
+func TestSettingsCreateKeylessLocalTranslation(t *testing.T) {
+	// The add form required a credential even for a loopback server.
+	cfg := config.Default()
+	v := NewView(TabServices, cfg, Actions{
+		GetSettings: func() config.Settings { return cfg },
+		Credentials: func(id string) (CredentialStatus, error) {
+			if item := cfg.Services.Find(id); item != nil && item.Complete(nil) {
+				return CredentialStatus{Configured: []string{id}}, nil
+			}
+			return CredentialStatus{}, nil
+		},
+		SaveService: func(id string, changes ServiceChanges) (ServiceSaveResult, error) {
+			if !changes.Create || changes.BaseURL == nil || len(changes.Credentials) != 0 {
+				return ServiceSaveResult{}, errors.New("unexpected draft")
+			}
+			item := config.NewOpenAICompatibleService(id)
+			item.BaseURL = *changes.BaseURL
+			cfg.Services = append(cfg.Services, item)
+			return ServiceSaveResult{}, nil
+		},
+	})
+	defer v.Dispose()
+	drainSettingsTasks(v)
+	tt := ui.NewTester(v.Render, 980, 700)
+	for _, label := range []string{"添加服务", "添加 OpenAI 兼容", "编辑Base URL"} {
+		settingsClick(t, tt, label)
+	}
+	tt.Type("http://127.0.0.1:11434/v1")
+	tt.Frame()
+	backupPreview(t, tt, "translation-local")
+	settingsClick(t, tt, "保存配置")
+	drainSettingsTasks(v)
+	tt.Frame()
+	if ids := cfg.Services.OpenAICompatibleIDs(); len(ids) != 1 || !cfg.Services.Find(ids[0]).Complete(nil) {
+		t.Fatal("could not save local endpoint without a key", tt.Texts())
 	}
 }
 

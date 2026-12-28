@@ -97,6 +97,52 @@ func TestMultipleOpenAICompatibleServicesRunIndependently(t *testing.T) {
 	}
 }
 
+func TestKeylessLoopbackTranslation(t *testing.T) {
+	// Local probes and translations used to reject endpoints without a token.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, sent := r.Header["Authorization"]; sent {
+			t.Error("sent an authorization header without a key")
+		}
+		fmt.Fprint(w, `{"choices":[{"message":{"content":"你好"}}]}`)
+	}))
+	defer server.Close()
+	cfg := config.Default()
+	cfg.Services = cfg.Services.WithEnabled("openai")
+	s := cfg.Services.Find("openai")
+	s.BaseURL = server.URL + "/v1"
+	if err := Test(t.Context(), s.ID, cfg, nil); err != nil {
+		t.Fatal(err)
+	}
+	var got Result
+	Run(t.Context(), cfg, nil, nil, Request{Text: "hello", SourceLang: "en", TargetLang: "zh-HANS"}, func(res Result) { got = res })
+	if got.Text != "你好" || got.Err != "" {
+		t.Fatalf("keyless translation failed: %+v", got)
+	}
+	for _, base := range []string{"https://localhost.example/v1", "http://192.168.1.2/v1", "https://localhost@remote.example/v1", config.DefaultOpenAIBaseURL} {
+		s.BaseURL = base
+		if Available(s.ID, nil, cfg) || Test(t.Context(), s.ID, cfg, nil) != ErrNotConfigured {
+			t.Fatalf("accepted a remote endpoint without a key: %s", base)
+		}
+	}
+}
+
+func TestKeylessTranslationStaysOnLoopbackEndpoint(t *testing.T) {
+	// A 307 would otherwise replay the source text at a different destination.
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("forwarded the translation to a second endpoint")
+	}))
+	defer other.Close()
+	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect)
+	}))
+	defer local.Close()
+	cfg := config.Default()
+	cfg.Services.Find("openai").BaseURL = local.URL
+	if err := Test(t.Context(), "openai", cfg, nil); err == nil {
+		t.Fatal("accepted redirected local translation")
+	}
+}
+
 func TestChatStreamCancellation(t *testing.T) {
 	closed := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

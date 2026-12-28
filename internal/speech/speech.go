@@ -207,7 +207,14 @@ func (s *Speaker) serve(wake <-chan struct{}) {
 					s.finish(playing, result.err)
 					return
 				}
-				poll = time.After(time.Minute)
+				// A transient completion or file cleanup error must not stall
+				// the next clip for a minute. Keep a longer grace period before
+				// retiring an engine that may still be speaking.
+				if checkFailures == 1 {
+					poll = time.After(time.Second)
+				} else {
+					poll = time.After(time.Minute)
+				}
 				continue
 			}
 			checkFailures = 0

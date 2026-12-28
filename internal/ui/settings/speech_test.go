@@ -679,7 +679,7 @@ func TestSpeechEditCredentialRemoval(t *testing.T) {
 	// A staged removal must follow the draft across tabs, but never survive Cancel.
 	cfg := config.Default()
 	s := config.NewSpeechService()
-	s.Name, s.BaseURL, s.Model, s.Voice = "工作", "https://example.com/v1", "model", "alloy"
+	s.Name, s.BaseURL, s.Model, s.Voice = "工作", "https://example.com/v1", " model ", "alloy"
 	cfg.Speech.Services, cfg.Speech.Engine = []config.SpeechService{s}, s.ID
 	var preview, saved SpeechEdit
 	v := NewView(TabSpeech, cfg, Actions{
@@ -734,8 +734,9 @@ func TestSpeechEditCredentialRemoval(t *testing.T) {
 	click("保存配置")
 	drainSettingsTasks(v)
 	drainSettingsTasks(v)
-	if !saved.Cleared["key"] {
-		t.Fatal("save dropped the staged removal")
+	// Trimming a restored model must not turn removal into a model edit.
+	if !saved.Cleared["key"] || !saved.Service.Equal(s) {
+		t.Fatal("save dropped the staged removal or changed the account")
 	}
 	// Saving and credential readback finish off the UI thread. Render the list before clicking Edit again.
 	tt.Frame()

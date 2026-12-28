@@ -54,7 +54,7 @@ func (o Provider) translate(ctx context.Context, req service.Request, conn servi
 		return service.Result{}, usermessage.Explain(err, usermessage.Format(label, err))
 	}
 	key := conn.Credentials["key"]
-	if !o.Definition().Credentials.Complete(conn.Credentials.Get) {
+	if !loopbackHost(endpoint.Hostname()) && !o.Definition().Credentials.Complete(conn.Credentials.Get) {
 		return service.Result{}, service.ErrNotConfigured
 	}
 	prompt, err := chat.Prepare(req, conn, label, nil)
@@ -68,7 +68,22 @@ func (o Provider) translate(ctx context.Context, req service.Request, conn servi
 		"model":       model,
 		"temperature": 0.1,
 	}
-	return prompt.Complete(ctx, o.Client, endpoint.String(), key, payload, stream, emit)
+	client := o.Client
+	if key == "" {
+		// A 307 can replay the source at another destination. Keep the
+		// caller's transport and timeouts without changing its redirect policy.
+		local := http.Client{Transport: chat.Transport()}
+		if client != nil {
+			local = *client
+		}
+		local.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		client = &local
+	}
+	result, err := prompt.Complete(ctx, client, endpoint.String(), key, payload, stream, emit)
+	if key == "" && errors.Is(err, service.ErrAuth) {
+		err = usermessage.New("本机服务需要认证，请填写 API Key")
+	}
+	return result, err
 }
 
 const CompatibleProvider = "openai-compatible"

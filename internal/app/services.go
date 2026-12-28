@@ -60,7 +60,13 @@ func (s ConfigSvc) SaveService(name string, changes settings.ServiceChanges) (se
 	previous := a.settings()
 	next := previous
 	next.Services = previous.Services.Clone()
-	def := config.TranslationDefinition(name)
+	var baseURL string
+	if changes.BaseURL != nil {
+		baseURL = *changes.BaseURL
+	} else if row := previous.Services.Find(name); row != nil {
+		baseURL = row.BaseURL
+	}
+	def := config.TranslationDefinitionAt(name, baseURL)
 	if changes.Create {
 		if !config.IsServiceInstance(name) || next.Services.Find(name) != nil {
 			return settings.ServiceSaveResult{}, errors.New("无法新建此服务实例")
@@ -148,6 +154,18 @@ func (s ConfigSvc) SaveService(name string, changes settings.ServiceChanges) (se
 	}
 	if addedRequired || removedRequired {
 		item.HasAccount = addedRequired
+	}
+	// Moving from loopback to a remote URL makes the key mandatory.
+	// Retain the row for repair even when its URL matches the default.
+	if changes.BaseURL != nil && !def.Credentials.Complete(nil) && before.Definition().Credentials.Complete(nil) {
+		item.HasAccount = true
+		if item.Enabled && !addedRequired {
+			stored := a.keys.Snapshot(allowed)
+			if err := stored.Err(); err != nil {
+				return settings.ServiceSaveResult{}, errors.New(translate.UserMessage(err))
+			}
+			item.Enabled = def.Credentials.Complete(stored.Get)
+		}
 	}
 	if changes.Port != nil {
 		if !def.Port {
@@ -314,12 +332,37 @@ func (s ConfigSvc) Credentials(name string) (settings.CredentialStatus, error) {
 		names = keys.ForServices(name)
 	}
 	credentials := a.keys.Snapshot(names)
-	if err := credentials.Err(names...); err != nil {
-		return settings.CredentialStatus{}, errors.New(translate.UserMessage(err))
-	}
 	status := settings.CredentialStatus{Stored: []string{}, Configured: []string{}}
+	if err := credentials.Err(names...); err != nil {
+		if name != "" {
+			return settings.CredentialStatus{}, errors.New(translate.UserMessage(err))
+		}
+		// Reuse the batch snapshot. An inaccessible optional key also prevents
+		// a request, whereas an absent optional key is a valid configuration.
+		status.Issues = make(map[string]string)
+		readable := false
+		for _, item := range cfg.Services {
+			fields := keys.ForServices(item.ID)
+			if len(fields) == 0 {
+				continue
+			}
+			if issue := credentials.Err(fields...); issue != nil {
+				status.Issues[item.ID] = translate.UserMessage(issue)
+			} else {
+				readable = true
+			}
+		}
+		if !readable {
+			return settings.CredentialStatus{}, errors.New(translate.UserMessage(err))
+		}
+	}
 	if name == "" {
 		status.Configured = translate.Configured(cfg, credentials)
+		if len(status.Issues) > 0 {
+			status.Configured = slices.DeleteFunc(status.Configured, func(id string) bool {
+				return status.Issues[id] != ""
+			})
+		}
 	} else if translate.Available(name, credentials, cfg) {
 		status.Configured = []string{name}
 	}

@@ -140,6 +140,45 @@ func chatProvider(client *http.Client) testhttp.ChatProvider {
 	return Provider{Client: client}
 }
 
+func TestKeylessLocalTranslationErrors(t *testing.T) {
+	// An empty local key used to suppress actionable model and authentication errors.
+	for _, tc := range []struct {
+		status     int
+		body, want string
+	}{
+		{401, "private", "API Key"},
+		{404, `{"error":{"code":"model_not_found","message":"private"}}`, "模型不可用"},
+		{200, "data: " + `{"error":{"code":"model_not_found","message":"private"}}` + "\n\n", "模型不可用"},
+	} {
+		client := &http.Client{Transport: testhttp.Transport(func(*http.Request) (*http.Response, error) {
+			return testhttp.Response(tc.status, tc.body), nil
+		})}
+		conn := service.Connection{Name: "Local", ServiceOptions: service.ServiceOptions{BaseURL: "http://localhost/v1"}}
+		_, err := (Provider{Client: client}).Stream(t.Context(), service.Request{Text: "hello", TargetLang: "zh-HANS"}, conn, nil)
+		if msg := service.UserMessage(err); !strings.Contains(msg, tc.want) || strings.Contains(msg, "private") {
+			t.Errorf("HTTP %d: %q, want %q", tc.status, msg, tc.want)
+		}
+	}
+}
+
+func TestKeylessLocalTranslationRedirectWithCustomClient(t *testing.T) {
+	// A caller-provided transport must keep the same local-only request policy.
+	client := &http.Client{Transport: testhttp.Transport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Hostname() != "localhost" {
+			t.Error("followed a local redirect outside the configured endpoint")
+			return testhttp.Response(400, ""), nil
+		}
+		resp := testhttp.Response(307, "")
+		resp.Header = http.Header{"Location": {"https://example.invalid/other"}}
+		return resp, nil
+	})}
+	conn := service.Connection{Name: "Local", ServiceOptions: service.ServiceOptions{BaseURL: "http://localhost/v1"}}
+	_, err := (Provider{Client: client}).Translate(t.Context(), service.Request{Text: "hello", TargetLang: "zh-HANS"}, conn)
+	if err == nil || client.CheckRedirect != nil {
+		t.Fatal("redirect succeeded or the shared client was modified")
+	}
+}
+
 func TestChatRequestErrors(t *testing.T) {
 	testhttp.CheckErrors(t, chatProvider, []testhttp.ChatError{
 		{Name: "OpenAI model access", Body: `{"error":{"code":"model_not_found"}}`, Want: "OpenAI：模型不可用，请检查模型名称与调用权限", Status: 404},

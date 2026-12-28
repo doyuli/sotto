@@ -331,6 +331,31 @@ func TestSpeakerAcceptsReplacementDuringIdleCleanup(t *testing.T) {
 	})
 }
 
+func TestSpeakerRecoversFromTransientPlaybackCheckError(t *testing.T) {
+	// A single failed check used to delay completion for a full minute.
+	synctest.Test(t, func(t *testing.T) {
+		e := &monitoredVoice{fakeEngine: fakeEngine{spoken: make(chan utterance, 1), closed: make(chan struct{})}, checkErr: errors.New("temporary failure")}
+		s := newSpeaker(func() (engine, error) { return e, nil })
+		defer s.Close()
+		done := make(chan error, 1)
+		s.Speak("hello", "en", func(err error) { done <- err })
+		receive(t, e.spoken)
+		time.Sleep(playbackCheckInterval)
+		synctest.Wait()
+		e.checkErr, e.finished = nil, true
+		time.Sleep(time.Second)
+		synctest.Wait()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		default:
+			t.Fatal("temporary status error stalled playback")
+		}
+	})
+}
+
 func TestSpeakerRetiresAfterPersistentPlaybackCheckErrors(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		// A broken completion check used to keep the native voice alive indefinitely.
@@ -350,14 +375,14 @@ func TestSpeakerRetiresAfterPersistentPlaybackCheckErrors(t *testing.T) {
 		}
 		s.Speak("first", "en", nil)
 		receive(t, first.spoken)
-		advance(time.Second + time.Minute) // Two failed checks.
+		advance(playbackCheckInterval + time.Second) // Two failed checks.
 		first.checkErr = nil
 		advance(time.Minute) // A successful check while still speaking.
 		first.checkErr = broken
-		advance(time.Second + time.Minute)
+		advance(playbackCheckInterval + time.Second)
 		s.Speak("replacement", "en", nil)
 		receive(t, first.spoken)
-		advance(time.Second + time.Minute)
+		advance(playbackCheckInterval + time.Second)
 		select {
 		case <-first.closed:
 			t.Fatal("replacement inherited failures from the first utterance")

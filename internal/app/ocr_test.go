@@ -282,15 +282,18 @@ func TestIncompleteAccountCredentialRemoval(t *testing.T) {
 	// A missing model after restore must not force users to repair the account to revoke a key.
 	a, k := ocrApp(t)
 	s := config.NewOCRService(config.OCROpenAI)
+	s.BaseURL += "/"
 	a.cfg.OCR.Services = []config.OCRService{s}
 	key := s.CredentialName(config.OCRSecret)
 	k.values[key] = "saved"
 	edit := settings.OCREdit{Service: s, Cleared: map[string]bool{config.OCRSecret: true}}
+	// A slash-only address edit still permits revocation, a rename does not.
+	edit.Service.BaseURL = strings.TrimRight(s.BaseURL, "/")
 	edit.Service.Name = "modified"
 	if err := a.saveOCR(edit); err == nil || k.values[key] != "saved" {
 		t.Fatal("revocation bypassed validation of other edits")
 	}
-	edit.Service = s
+	edit.Service.Name = s.Name
 	if err := a.saveOCR(edit); err != nil || k.values[key] != "" || a.cfg.OCR.Services[0] != s {
 		t.Fatal("could not revoke key on an incomplete account", err)
 	}

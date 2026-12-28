@@ -26,8 +26,9 @@ import (
 
 // CredentialStatus contains presence information without exposing stored values.
 type CredentialStatus struct {
-	Stored     []string `json:"stored"`
-	Configured []string `json:"configured"`
+	Stored     []string          `json:"stored"`
+	Configured []string          `json:"configured"`
+	Issues     map[string]string `json:"issues,omitempty"`
 }
 
 // DeeplUsage is DeepL's monthly character count and limit.
@@ -696,13 +697,21 @@ func (v *View) refreshCredentialsAsync(name string) {
 
 func (v *View) applyCredentialStatusLocked(name string, status CredentialStatus, err error) {
 	if err != nil {
+		if name == "" {
+			// A previous successful refresh cannot authorize new activations.
+			// Saved switches remain accessible so users can turn services off.
+			v.credentialsLoaded = false
+			v.credentials = CredentialStatus{}
+			clear(v.credentialErrors)
+		}
 		v.credentialErrors[name] = usermessage.Format("读取服务状态失败", err)
 		return
 	}
 	if name == "" {
 		v.credentialsLoaded = true
-		v.credentials = status
 		clear(v.credentialErrors)
+		maps.Copy(v.credentialErrors, status.Issues)
+		v.credentials = CredentialStatus{Stored: status.Stored, Configured: status.Configured}
 		return
 	}
 
@@ -832,7 +841,7 @@ func (v *View) hasServiceCredentialsLocked(name string) bool {
 // Dispatch follows the saved switch. After loading, keep it accessible
 // even when the address or credentials need repair.
 func (v *View) serviceOnLocked(name string) bool {
-	return v.settings.Services.IsEnabled(name) && (v.credentialsLoaded || v.hasServiceCredentialsLocked(name))
+	return v.settings.Services.IsEnabled(name) && (v.credentialsLoaded || v.credentialErrors[""] != "" || v.hasServiceCredentialsLocked(name))
 }
 
 type serviceReadiness struct {
@@ -1180,7 +1189,8 @@ func (v *View) saveService(name string) {
 		return
 	}
 	if create {
-		if field, missing := credentialFieldsFor(name).Missing(func(key string) string { return draft.credentials[key].value }); missing {
+		fields := config.TranslationDefinitionAt(name, draftValue(draft.baseURL, "")).Credentials
+		if field, missing := fields.Missing(func(key string) string { return draft.credentials[key].value }); missing {
 			v.testStatuses[name] = serviceTestStatus{result: "请输入 " + field.Label, isError: true}
 			return
 		}

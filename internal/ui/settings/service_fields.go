@@ -115,6 +115,9 @@ func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc stri
 		if slices.Contains(stored, spec.Name) {
 			field.onToggle = func() { v.toggleCredentialRemoval(svc, spec.Name) }
 			field.placeholder = "已保存，留空保留"
+			if draft.baseURL != nil && strings.TrimSpace(*draft.baseURL) != baseURL {
+				field.placeholder = "留空时会向新地址发送已保存的凭证"
+			}
 			if field.help == "" {
 				field.help = "凭证已加密保存在系统密钥环中"
 			}
