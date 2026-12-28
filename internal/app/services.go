@@ -16,7 +16,6 @@ import (
 	"sotto/internal/platform"
 	"sotto/internal/plugin"
 	"sotto/internal/providers/deepl"
-	"sotto/internal/service"
 	"sotto/internal/translate"
 	"sotto/internal/ui/settings"
 	"sotto/internal/usermessage"
@@ -208,112 +207,6 @@ func (s ConfigSvc) DeleteService(name string) error {
 		clearKeys[key] = ""
 	}
 	return a.commitService(next, true, clearKeys)
-}
-
-type credentialAccount interface {
-	ServiceID() string
-	CredentialFields() service.CredentialFields
-	Validate() error
-}
-
-// Read each account independently so a locked entry doesn't hide other engines.
-// Only the status, never the credential values, reaches the settings view.
-func engineCredentialIssues[T credentialAccount](store credentialStore, accounts []T) map[string]settings.EngineCredentialStatus {
-	issues := make(map[string]settings.EngineCredentialStatus)
-	for _, account := range accounts {
-		fields := account.CredentialFields()
-		if len(fields) == 0 {
-			continue
-		}
-		id := account.ServiceID()
-		bound := fields.Bind(id)
-		names := make([]string, len(bound))
-		for i, field := range bound {
-			names[i] = field.Name
-		}
-		stored := store.Snapshot(names)
-		var status settings.EngineCredentialStatus
-		for i, key := range names {
-			if stored.Get(key) != "" {
-				status.Stored = append(status.Stored, fields[i].Name)
-			}
-		}
-		if stored.Err() != nil {
-			status.Issue = "暂时无法读取系统凭证，请稍后重试"
-		} else if !bound.Complete(stored.Get) {
-			status.Issue = "待配置，缺少服务凭证"
-		}
-		if status.Issue != "" || len(status.Stored) > 0 {
-			issues[id] = status
-		}
-	}
-	return issues
-}
-
-// Callers validate the service and check account identity under configWriteMu.
-// A draft can override individual fields, but only a matching account can
-// supply omitted values. Ignore undeclared fields even on explicit edits.
-func (a *application) accountCredentials(id string, fields service.CredentialFields, draft map[string]string, cleared map[string]bool, reuse bool) (service.Credentials, error) {
-	var missing []string
-	creds := fields.Scope(func(field string) string {
-		if cleared[field] {
-			return ""
-		}
-		value := strings.TrimSpace(draft[field])
-		if reuse && value == "" {
-			missing = append(missing, service.CredentialName(id, field))
-		}
-		return value
-	})
-	if len(missing) == 0 {
-		return creds, nil
-	}
-	stored := a.keys.Snapshot(missing)
-	if stored.Err() != nil {
-		return nil, usermessage.New("无法读取系统凭证，请稍后重试")
-	}
-	for field, value := range creds {
-		if value == "" && !cleared[field] {
-			creds[field] = stored.Get(service.CredentialName(id, field))
-		}
-	}
-	return creds, nil
-}
-
-// Only an explicit removal may leave an existing account incomplete.
-// Tests and live requests always require complete credentials.
-func (a *application) accountWrites(account credentialAccount, draft map[string]string, cleared map[string]bool, reuse, unchanged bool) (map[string]string, error) {
-	id, fields := account.ServiceID(), account.CredentialFields()
-	// Leave unchanged keys alone. New accounts must clear detached optional keys.
-	writes := make(map[string]string)
-	onlyRemoving := unchanged
-	for _, field := range fields {
-		value := strings.TrimSpace(draft[field.Name])
-		if cleared[field.Name] {
-			value = ""
-		} else if reuse && value == "" {
-			continue
-		} else {
-			onlyRemoving = false
-		}
-		writes[service.CredentialName(id, field.Name)] = value
-	}
-	// A restored account may lack a model or voice. Revoking its saved
-	// keys should not depend on repairing those settings first.
-	if onlyRemoving && len(writes) > 0 {
-		return writes, nil
-	}
-	if err := account.Validate(); err != nil {
-		return nil, err
-	}
-	creds, err := a.accountCredentials(id, fields, draft, cleared, reuse)
-	if err != nil {
-		return nil, err
-	}
-	if f, missing := fields.Missing(creds.Get); missing && !(reuse && fields.ClearsRequired(cleared)) {
-		return nil, usermessage.New("请填写" + f.Label)
-	}
-	return writes, nil
 }
 
 // The caller holds configWriteMu. Restore only completed keyring writes if a

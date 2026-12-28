@@ -23,20 +23,8 @@ import (
 // Callers hold configWriteMu while resolving the account and its saved credentials.
 func (a *application) speechCredentials(edit settings.SpeechEdit) (service.Credentials, error) {
 	s := edit.Service
-	if err := s.Validate(); err != nil {
-		return nil, err
-	}
 	old, exists := a.settings().Speech.Find(s.ID)
-	reuse := exists && old.CanReuseCredentials(s)
-	fields := s.CredentialFields()
-	creds, err := a.accountCredentials(s.ID, fields, edit.Credentials, edit.Cleared, reuse)
-	if err != nil {
-		return nil, err
-	}
-	if f, missing := fields.Missing(creds.Get); missing {
-		return nil, usermessage.New("请填写" + f.Label)
-	}
-	return creds, nil
+	return accountCredentials(a.keys, edit, s.CredentialFields(), exists && old.CanReuseCredentials(s))
 }
 
 func (a *application) speechVoices(ctx context.Context, edit settings.SpeechEdit) ([]synthesis.Voice, error) {
@@ -62,7 +50,7 @@ func (a *application) speechVoices(ctx context.Context, edit settings.SpeechEdit
 func (a *application) speechIssues() map[string]settings.EngineCredentialStatus {
 	a.configWriteMu.Lock()
 	defer a.configWriteMu.Unlock()
-	return engineCredentialIssues(a.keys, a.settings().Speech.Services)
+	return engineCredentialStatus(a.keys, a.settings().Speech.Services)
 }
 
 func (a *application) saveSpeech(edit settings.SpeechEdit, remove bool) error {
@@ -70,42 +58,29 @@ func (a *application) saveSpeech(edit settings.SpeechEdit, remove bool) error {
 	defer a.configWriteMu.Unlock()
 	next := a.settings()
 	cfg := &next.Speech
-	cfg.Services = slices.Clone(cfg.Services)
 	s := edit.Service
 	if s.ID == config.SystemSpeech {
 		cfg.System = s.VoiceSettings
 		return a.commitService(next, true, nil)
 	}
-	idx := slices.IndexFunc(cfg.Services, func(old config.SpeechService) bool { return old.ID == s.ID })
-	var writes map[string]string
 	if remove {
-		writes = make(map[string]string)
+		idx := slices.IndexFunc(cfg.Services, func(old config.SpeechService) bool { return old.ID == s.ID })
+		writes := make(map[string]string)
 		if idx < 0 {
 			return usermessage.New("语音服务不存在")
 		}
 		for _, name := range keys.ForSpeech(cfg.Services[idx]) {
 			writes[name] = ""
 		}
-		cfg.Services = slices.Delete(cfg.Services, idx, idx+1)
+		cfg.Services = slices.Delete(slices.Clone(cfg.Services), idx, idx+1)
 		if cfg.Engine == s.ID {
 			cfg.Engine = config.SystemSpeech
 		}
-	} else {
-		reuse := idx >= 0 && s.CanReuseCredentials(cfg.Services[idx])
-		unchanged := idx >= 0 && cfg.Services[idx].Equal(s)
-		var err error
-		writes, err = a.accountWrites(s, edit.Credentials, edit.Cleared, reuse, unchanged)
-		if err != nil {
-			return err
-		}
-		if idx < 0 {
-			cfg.Services = append(cfg.Services, s)
-		} else {
-			if cfg.Engine == s.ID && (!reuse || s.CredentialFields().ClearsRequired(edit.Cleared)) {
-				cfg.Engine = config.SystemSpeech
-			}
-			cfg.Services[idx] = s
-		}
+		return a.commitService(next, true, writes)
+	}
+	writes, err := stageEngineEdit(a.keys, &cfg.Services, &cfg.Engine, config.SystemSpeech, edit)
+	if err != nil {
+		return err
 	}
 	return a.commitService(next, true, writes)
 }

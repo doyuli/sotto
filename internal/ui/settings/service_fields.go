@@ -2,7 +2,6 @@ package settings
 
 import (
 	"cmp"
-	"maps"
 	"slices"
 	"strings"
 
@@ -176,41 +175,6 @@ func renderServiceFieldLabel(c *ui.Context, p settingsPalette, label string, opt
 		}
 	})
 	return hint
-}
-
-// Keep replacement text in the editor for Undo, never in a cleared request or save.
-func credentialSnapshot(values map[string]string, cleared map[string]bool) (map[string]string, map[string]bool) {
-	values = maps.Clone(values)
-	for name, remove := range cleared {
-		if remove {
-			delete(values, name)
-		}
-	}
-	return values, maps.Clone(cleared)
-}
-
-func toggleCleared(cleared map[string]bool, name string) {
-	if cleared[name] {
-		delete(cleared, name)
-	} else {
-		cleared[name] = true
-	}
-}
-
-func (status EngineCredentialStatus) field(spec service.CredentialField, value string, removed, local, changed bool, toggle func()) serviceEditorField {
-	f := serviceEditorField{label: spec.Label, credential: spec.Name, optional: spec.Optional, help: spec.Help, value: value}
-	f.placeholder = cmp.Or(spec.Placeholder, "请输入 "+spec.Label)
-	if local && spec.Optional {
-		f.placeholder = "仅在本机服务需要认证时填写"
-	}
-	if slices.Contains(status.Stored, spec.Name) || removed {
-		f.remove, f.onToggle = removed, toggle
-		f.placeholder = "已保存，留空保留"
-		if changed {
-			f.placeholder = "留空时会向新地址发送已保存的凭证"
-		}
-	}
-	return f
 }
 
 func renderServiceField(c *ui.Context, p settingsPalette, field serviceEditorField, locked bool, onChange func(string)) {

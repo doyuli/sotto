@@ -713,7 +713,24 @@ func TestSpeechEditCredentialRemoval(t *testing.T) {
 	click("服务配置")
 	click("清除API Key")
 	click("撤销清除API Key")
+	// A pasted loopback URL should make the key optional before saving.
+	click("编辑Base URL")
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type(" http://localhost:8787/v1/ ")
+	assertServiceFieldOptional(t, tt, "编辑API Key", true)
 	click("清除API Key")
+	backupPreview(t, tt, "speech-clear-local")
+	click("音色设置")
+	click("试听 默认音色")
+	if !preview.Cleared["key"] || preview.Service.BaseURL != "http://localhost:8787/v1" {
+		t.Fatal("preview did not follow the edited address and key removal")
+	}
+	click("服务配置")
+	// Return to the selected cloud service to verify required-key removal.
+	click("编辑Base URL")
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type(s.BaseURL)
+	assertServiceFieldOptional(t, tt, "编辑API Key", false)
 	click("保存配置")
 	drainSettingsTasks(v)
 	drainSettingsTasks(v)

@@ -19,19 +19,13 @@ import (
 	"sotto/internal/usermessage"
 )
 
-type SpeechEdit struct {
-	Service     config.SpeechService
-	Credentials map[string]string
-	Cleared     map[string]bool
-}
-
-func (e SpeechEdit) normalized() SpeechEdit {
-	e.Credentials, e.Cleared = credentialSnapshot(e.Credentials, e.Cleared)
+func normalizedSpeechEdit(e SpeechEdit) SpeechEdit {
+	e = e.snapshot()
 	s := &e.Service
 	s.Region = strings.ToLower(strings.TrimSpace(s.Region))
 	s.Name = strings.TrimSpace(s.Name)
 	s.Model = strings.TrimSpace(s.Model)
-	s.BaseURL = strings.TrimRight(strings.TrimSpace(s.BaseURL), "/")
+	s.BaseURL = normalizedBaseURL(s.BaseURL)
 	s.Voice = strings.TrimSpace(s.Voice)
 	s.Languages = maps.Clone(s.Languages)
 	for lang, id := range s.Languages {
@@ -119,7 +113,7 @@ func (v *View) editSpeech(s config.SpeechService) {
 	s.Languages = maps.Clone(s.Languages)
 	_, exists := v.settings.Speech.Find(s.ID)
 	editor := &speechEditor{
-		edit:     SpeechEdit{Service: s, Credentials: map[string]string{}, Cleared: map[string]bool{}},
+		edit:     newEngineEdit(s),
 		voices:   newVoiceCatalog(s.Voices()),
 		voiceTab: exists || s.ID == config.SystemSpeech,
 	}
@@ -206,7 +200,7 @@ func (v *View) togglePreview(editor *speechEditor, edit SpeechEdit, target previ
 		}
 	}
 	// Cancellation and replacement may synchronously complete a previous request.
-	preview.stop = v.actions.PreviewSpeech(edit.normalized(), speechSamples[lang], lang, v.settings.Speech.Rate, waiting, func(err error) {
+	preview.stop = v.actions.PreviewSpeech(normalizedSpeechEdit(edit), speechSamples[lang], lang, v.settings.Speech.Rate, waiting, func(err error) {
 		go func() {
 			v.mu.Lock()
 			if v.preview != preview {
@@ -242,7 +236,7 @@ func (v *View) writeSpeech(editor *speechEditor, remove bool) {
 	editor.clearMessage()
 	editor.saving = true
 	editor.deleting = false
-	edit := editor.edit.normalized()
+	edit := normalizedSpeechEdit(editor.edit)
 	v.enqueueSettingsWriteLocked(v.settings, func() error {
 		err := v.actions.SaveSpeech(edit, remove)
 		v.mu.Lock()
@@ -367,8 +361,7 @@ func (v *View) renderSpeechDialog(c *ui.Context, p settingsPalette) {
 	draft := *editor
 	// Focus the new row once, so dismissing its popup keeps it closed.
 	editor.openLanguage = ""
-	draft.edit.Credentials = maps.Clone(editor.edit.Credentials)
-	draft.edit.Cleared = maps.Clone(editor.edit.Cleared)
+	draft.edit = editor.edit.clone()
 	draft.edit.Service.Languages = maps.Clone(editor.edit.Service.Languages)
 	s := draft.edit.Service
 	old, exists := v.settings.Speech.Find(s.ID)
@@ -387,7 +380,9 @@ func (v *View) renderSpeechDialog(c *ui.Context, p settingsPalette) {
 		editor.stopLoading()
 		change(editor)
 		next := editor.edit.Service
-		if s.Model != next.Model || !s.SameEndpoint(next) || !maps.Equal(draft.edit.Credentials, editor.edit.Credentials) || !maps.Equal(draft.edit.Cleared, editor.edit.Cleared) {
+		credentialsChanged := !maps.Equal(draft.edit.Credentials, editor.edit.Credentials) ||
+			!maps.Equal(draft.edit.Cleared, editor.edit.Cleared)
+		if s.Model != next.Model || !s.SameEndpoint(next) || credentialsChanged {
 			editor.voices = newVoiceCatalog(next.Voices())
 		}
 	}
@@ -466,8 +461,12 @@ func (v *View) renderSpeechDialog(c *ui.Context, p settingsPalette) {
 		} else if hasVoices && s.Provider == config.SpeechOpenAI && s.Voice == "" {
 			msg = "请在「音色设置」中填写默认音色 ID"
 		}
-		if active && s.CredentialFields().ClearsRequired(draft.edit.Cleared) {
-			msg, ink = "保存后将清除必填凭证，并切回系统语音", p.warning
+		if active && len(draft.edit.Cleared) > 0 {
+			effective := s
+			effective.BaseURL = normalizedBaseURL(s.BaseURL)
+			if effective.CredentialFields().ClearsRequired(draft.edit.Cleared) {
+				msg, ink = "保存后将清除必填凭证，并切回系统语音", p.warning
+			}
 		}
 		if draft.message != "" {
 			msg, ink = draft.message, p.error
@@ -509,7 +508,7 @@ func (v *View) loadSpeechVoices(editor *speechEditor) {
 	editor.clearMessage()
 	ctx, cancel := context.WithCancel(context.Background())
 	editor.load, editor.cancel = ctx, cancel
-	edit := editor.edit.normalized()
+	edit := normalizedSpeechEdit(editor.edit)
 	go func() {
 		defer cancel()
 		list, err := v.actions.SpeechVoices(ctx, edit)
@@ -572,19 +571,18 @@ func (v *View) renderSpeechFields(c *ui.Context, p settingsPalette, old config.S
 			})
 		}
 	}
-	normalized := draft.edit.normalized().Service
-	reuse := old.ID != "" && old.CanReuseCredentials(normalized)
+	s.BaseURL = normalizedBaseURL(s.BaseURL)
+	reuse := old.ID != "" && old.CanReuseCredentials(s)
 	if !reuse {
 		status = EngineCredentialStatus{}
 	}
-	changed := old.BaseURL != normalized.BaseURL || old.Region != normalized.Region
-	for _, spec := range normalized.CredentialFields() {
-		f := status.field(spec, draft.edit.Credentials[spec.Name], draft.edit.Cleared[spec.Name], normalized.Local(), changed, func() {
-			update(func(e *speechEditor) { toggleCleared(e.edit.Cleared, spec.Name) })
+	changed := normalizedBaseURL(old.BaseURL) != s.BaseURL || old.Region != strings.ToLower(strings.TrimSpace(s.Region))
+	for _, spec := range s.CredentialFields() {
+		f := draft.edit.credentialField(spec, status, s.Local(), changed, func() {
+			update(func(e *speechEditor) { e.edit.toggleRemoval(spec.Name) })
 		})
 		field(f, func(e *SpeechEdit, x string) {
-			delete(e.Cleared, spec.Name)
-			e.Credentials[spec.Name] = x
+			e.setCredential(spec.Name, x)
 		})
 	}
 	if old.ID != "" && !reuse {

@@ -487,3 +487,21 @@ func TestSpeechClearCredential(t *testing.T) {
 		t.Fatal("clearing a required key did not switch to system speech and retain the pending service")
 	}
 }
+
+func TestSpeechClearOneOfTwoRequiredCredentials(t *testing.T) {
+	// Clearing one key must not silently waive a different missing field when saving other edits.
+	a, k := ocrApp(t)
+	s := config.NewProviderSpeech(config.SpeechYoudao)
+	a.cfg.Speech.Services = []config.SpeechService{s}
+	key := s.CredentialName("appkey")
+	k.values[key] = "saved"
+	edit := settings.SpeechEdit{Service: s, Cleared: map[string]bool{"appkey": true}}
+	edit.Service.Name = "renamed"
+	if err := a.saveSpeech(edit, false); err == nil || k.values[key] != "saved" || !a.cfg.Speech.Services[0].Equal(s) {
+		t.Fatal("clearing the app ID bypassed validation of the missing secret")
+	}
+	edit.Service = s
+	if err := a.saveSpeech(edit, false); err != nil || k.values[key] != "" {
+		t.Fatal("could not revoke the remaining credential without editing settings", err)
+	}
+}

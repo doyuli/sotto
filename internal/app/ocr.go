@@ -19,7 +19,7 @@ func (ConfigSvc) OpenOCRKeyPage(provider string) error {
 func (a *application) ocrCredentialIssues() map[string]settings.EngineCredentialStatus {
 	a.configWriteMu.Lock()
 	defer a.configWriteMu.Unlock()
-	return engineCredentialIssues(a.keys, a.settings().OCR.Services)
+	return engineCredentialStatus(a.keys, a.settings().OCR.Services)
 }
 
 func (a *application) screenshotEngine(cfg config.OCRSettings) *ocr.Screenshot {
@@ -49,42 +49,17 @@ func (a *application) ocrCredentials(ctx context.Context, edit settings.OCREdit)
 		return nil, err
 	}
 	s := edit.Service
-	if err := s.Validate(); err != nil {
-		return nil, err
-	}
 	old, exists := a.settings().OCR.Find(s.ID)
-	reuse := exists && old.CanReuseCredentials(s)
-	fields := s.CredentialFields()
-	creds, err := a.accountCredentials(s.ID, fields, edit.Credentials, edit.Cleared, reuse)
-	if err != nil {
-		return nil, err
-	}
-	if !fields.Complete(creds.Get) {
-		return nil, usermessage.New("请填写完整的文字识别服务凭证")
-	}
-	return creds, nil
+	return accountCredentials(a.keys, edit, s.CredentialFields(), exists && old.CanReuseCredentials(s))
 }
 
 func (a *application) saveOCR(edit settings.OCREdit) error {
 	a.configWriteMu.Lock()
 	defer a.configWriteMu.Unlock()
 	next := a.settings()
-	next.OCR.Services = slices.Clone(next.OCR.Services)
-	s := edit.Service
-	idx := slices.IndexFunc(next.OCR.Services, func(item config.OCRService) bool { return item.ID == s.ID })
-	reuse := idx >= 0 && next.OCR.Services[idx].CanReuseCredentials(s)
-	unchanged := idx >= 0 && next.OCR.Services[idx] == s
-	writes, err := a.accountWrites(s, edit.Credentials, edit.Cleared, reuse, unchanged)
+	writes, err := stageEngineEdit(a.keys, &next.OCR.Services, &next.OCR.Engine, config.Default().OCR.Engine, edit)
 	if err != nil {
 		return err
-	}
-	if idx < 0 {
-		next.OCR.Services = append(next.OCR.Services, s)
-	} else {
-		if next.OCR.Engine == s.ID && (!reuse || s.CredentialFields().ClearsRequired(edit.Cleared)) {
-			next.OCR.Engine = config.Default().OCR.Engine
-		}
-		next.OCR.Services[idx] = s
 	}
 	return a.commitService(next, true, writes)
 }

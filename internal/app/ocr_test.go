@@ -295,3 +295,24 @@ func TestIncompleteAccountCredentialRemoval(t *testing.T) {
 		t.Fatal("could not revoke key on an incomplete account", err)
 	}
 }
+
+func TestOCRNewAccountIgnoresDetachedKey(t *testing.T) {
+	// Recreating an account must never attach a leftover key, even if it has the same ID.
+	a, k := ocrApp(t)
+	s := config.NewOCRService(config.OCROpenAI)
+	s.Model = "vision"
+	key := s.CredentialName(config.OCRSecret)
+	k.values[key] = "detached"
+	edit := settings.OCREdit{Service: s, Cleared: map[string]bool{config.OCRSecret: true}}
+	if err := a.saveOCR(edit); err == nil || k.values[key] != "detached" {
+		t.Fatal("new account bypassed required credentials")
+	}
+	edit.Service.BaseURL = "http://localhost:8787/v1"
+	edit.Cleared = nil
+	if creds, err := a.ocrCredentials(t.Context(), edit); err != nil || creds[config.OCRSecret] != "" {
+		t.Fatal("local draft inherited a detached key", err)
+	}
+	if err := a.saveOCR(edit); err != nil || k.values[key] != "" || a.cfg.OCR.Engine == s.ID {
+		t.Fatal("new local account kept an orphan key or became selected", err)
+	}
+}

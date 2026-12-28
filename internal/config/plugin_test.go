@@ -257,3 +257,27 @@ func TestSpeechPluginRestorePermissions(t *testing.T) {
 		t.Fatal("lost authorized selection")
 	}
 }
+
+func TestEngineCredentialBinding(t *testing.T) {
+	// Editing options on the same instance is distinct from replacing its package or adding an instance.
+	p := &plugin.Package{Digest: strings.Repeat("a", 64), Manifest: plugin.Manifest{
+		Source: plugin.SourceSotto, ID: "sample.dual", Name: "Example", Version: "1",
+		Capabilities: spec.Capabilities{OCR: &spec.OCRCapability{}, TTS: &spec.TTSCapability{}},
+		Settings:     map[string]plugin.Field{"token": {Type: "secret"}, "model": {Type: "text"}},
+	}}
+	o, s := NewPluginOCR(p), NewPluginSpeech(p)
+	if o.CanReuseCredentials(NewPluginOCR(p)) || s.CanReuseCredentials(NewPluginSpeech(p)) {
+		t.Fatal("new instance inherited credentials")
+	}
+	otherOCR, otherSpeech := o, s
+	values := plugin.Encode(map[string]string{"model": "new"})
+	otherOCR.Plugin, otherSpeech.Plugin = p.Bind(values), p.Bind(values)
+	if !o.CanReuseCredentials(otherOCR) || !s.CanReuseCredentials(otherSpeech) || o.SameEndpoint(otherOCR) || s.SameEndpoint(otherSpeech) {
+		t.Fatal("manual option edits and backup destination checks must stay independent")
+	}
+	p.Digest = strings.Repeat("b", 64)
+	otherOCR.Plugin, otherSpeech.Plugin = p.Bind(""), p.Bind("")
+	if o.CanReuseCredentials(otherOCR) || s.CanReuseCredentials(otherSpeech) {
+		t.Fatal("different plugin package inherited credentials")
+	}
+}

@@ -30,13 +30,6 @@ type CredentialStatus struct {
 	Configured []string `json:"configured"`
 }
 
-// EngineCredentialStatus exposes field names only. Optional keys can be
-// present even when a service works without credentials.
-type EngineCredentialStatus struct {
-	Stored []string
-	Issue  string
-}
-
 // DeeplUsage is DeepL's monthly character count and limit.
 type DeeplUsage struct {
 	Used  int `json:"used"`
