@@ -737,6 +737,8 @@ func TestSpeechEditCredentialRemoval(t *testing.T) {
 	if !saved.Cleared["key"] {
 		t.Fatal("save dropped the staged removal")
 	}
+	// Saving and credential readback finish off the UI thread. Render the list before clicking Edit again.
+	tt.Frame()
 	click("编辑 工作")
 	click("服务配置")
 	if _, ok := tt.Find("清除API Key"); ok {
