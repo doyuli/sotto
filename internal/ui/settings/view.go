@@ -61,7 +61,6 @@ func (v *View) render(goos string) {
 	v.mount(c)
 	active := setting(v, func() Tab { return v.activeTab })
 	backupBusy := setting(v, func() bool { return v.backupCancel != nil })
-	dirty := setting(v, func() [2]bool { a, b := v.unsavedPagesLocked(); return [2]bool{a, b} })
 	history := setting(v, func() *historyConfirmation { return v.historyPrompt })
 	scrolls := make(map[Tab]*ui.ScrollState)
 	for _, item := range settingsNavItems {
@@ -71,7 +70,7 @@ func (v *View) render(goos string) {
 	c.Root().Style(s.Background(p.panel), s.Padding(0)).Children(func() {
 		ui.Themed(currentSettingsTheme).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Disabled(backupBusy).Children(func() {
-				ui.Dynamic(func() { d := dirty.Get(); v.renderSidebar(p, active.Get(), d[0], d[1]) })
+				v.renderSidebar(p, active)
 				ui.Box().Style(s.Width(1), s.Height(s.Fill), s.Background(p.border))
 				ui.DynamicOn(active.Get, func(tab Tab) {
 					if tab == TabServices {
@@ -126,7 +125,13 @@ func (v *View) render(goos string) {
 	})
 }
 
-func (v *View) renderSidebar(p settingsPalette, active Tab, globalDirty, servicesDirty bool) {
+func (v *View) renderSidebar(p settingsPalette, active *ui.Signal[Tab]) {
+	selected := ui.NewSelector(active)
+	type drafts struct{ behavior, services bool }
+	dirty := setting(v, func() drafts {
+		behavior, services := v.unsavedPagesLocked()
+		return drafts{behavior, services}
+	})
 	ui.Column().Style(s.Width(164), s.Height(s.Fill), s.Background(p.sidebar), s.Padding(16, 12), s.Gap(3)).Children(func() {
 		for i, item := range settingsNavItems {
 			if item.groupHeading != "" {
@@ -137,42 +142,29 @@ func (v *View) renderSidebar(p settingsPalette, active Tab, globalDirty, service
 					ui.Text(item.groupHeading).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(p.muted))
 				})
 			}
-			isActive := item.id == active
-			dirty := (item.id == TabBehavior && globalDirty) || (item.id == TabServices && servicesDirty)
-			btn := ui.ButtonBase().
-				Label(item.label).
-				Style(s.Cursor(s.CursorPointer), s.Width(s.Fill), s.Radius(7), s.Padding(9, 9))
-
-			if isActive {
-				btn.Style(s.Background(p.selectedRow))
-			} else {
-				btn.Style(s.Hover(s.Background(p.rowHover)))
-			}
-			btn.OnClick(func() {
-				v.SetActiveTab(item.id)
-			})
-			btn.Children(func() {
-				color := p.fg
-				weight := 400
-				if isActive {
-					color = p.accentText
-					weight = 600
-				}
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(7)).Children(func() {
-					barColor := s.Transparent
-					if isActive {
-						barColor = p.accent
-					}
-					ui.Box().Style(s.Width(3), s.Height(14), s.Radius(999), s.Background(barColor))
-
-					ui.Text(item.label).Style(s.FontSize(13), s.FontWeight(s.Weight(weight)), s.TextColor(color), s.SingleLine(true))
-					if !isActive && dirty {
-						ui.Spacer()
-
-						ui.Text("未保存").Style(s.FontSize(11), s.TextColor(p.accentText), s.SingleLine(true))
-					}
+			isActive := func() bool { return selected.Is(item.id) }
+			ui.ButtonBase().Label(item.label).
+				Style(s.Cursor(s.CursorPointer), s.Width(s.Fill), s.Radius(7), s.Padding(9, 9),
+					s.Hover(s.Background(p.rowHover)),
+					s.When(isActive, s.Background(p.selectedRow), s.Hover())).
+				OnClick(func() { v.SetActiveTab(item.id) }).
+				Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(7)).Children(func() {
+						ui.Box().Style(s.Width(3), s.Height(14), s.Radius(999), s.Background(s.Transparent),
+							s.When(isActive, s.Background(p.accent)))
+						ui.Text(item.label).Style(s.FontSize(13), s.FontWeight(400), s.TextColor(p.fg), s.SingleLine(true),
+							s.When(isActive, s.FontWeight(600), s.TextColor(p.accentText)))
+						if item.id == TabBehavior || item.id == TabServices {
+							ui.Show(func() bool {
+								d := dirty.Get()
+								return !isActive() && (item.id == TabBehavior && d.behavior || item.id == TabServices && d.services)
+							}, func() {
+								ui.Spacer()
+								ui.Text("未保存").Style(s.FontSize(11), s.TextColor(p.accentText), s.SingleLine(true))
+							})
+						}
+					})
 				})
-			})
 		}
 	})
 }

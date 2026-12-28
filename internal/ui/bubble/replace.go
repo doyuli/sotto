@@ -27,8 +27,8 @@ func (v *bubbleView) canReplaceOriginal() bool {
 		v.actions.replaceText != nil
 }
 
-func (v *bubbleView) renderReplaceButton(p bubblePalette, title, text string) {
-	actionButton(p, replaceIcon, "替换原文（"+title+"）", "替换原应用中选中的文字", true).
+func (v *bubbleView) renderReplaceButton(title, text string) {
+	actionButton(replaceIcon, "替换原文（"+title+"）", "替换原应用中选中的文字", true).
 		OnClick(func() { v.replaceOriginal(text) })
 }
 

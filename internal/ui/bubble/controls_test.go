@@ -291,3 +291,61 @@ func TestBubbleEmptyHeightStaysCompactAcrossMenuOpen(t *testing.T) {
 		t.Fatalf("open language menu changed height to %d, want %d", got, compact)
 	}
 }
+
+// A transient window can be hidden without a blur. A held press must not
+// copy the text of the next selection when the window is reused.
+func TestBubbleSessionChangeCancelsSourcePress(t *testing.T) {
+	cfg := testBubbleConfig()
+	var copies []string
+	v := newBubbleView(1, cfg, bubbleViewActions{copyText: func(text string) error {
+		copies = append(copies, text)
+		return nil
+	}})
+	v.applyState(BubbleState{SessionID: "first", ShowID: 1, Text: "hello", Trigger: "selection", Settings: cfg}, false)
+	tt := ui.NewTester(v.render, 480, 380)
+	defer tt.Close()
+	r, ok := tt.Find("复制原文")
+	if !ok {
+		t.Fatal("missing source copy")
+	}
+	at := ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
+	tt.Press(at, 0)
+	tt.SetWindowHidden(true)
+	v.onHidden()
+	v.applyState(BubbleState{SessionID: "second", ShowID: 2, Generation: 2, Text: "world", Trigger: "selection", Settings: cfg}, false)
+	tt.SetWindowHidden(false)
+	tt.Frame()
+	tt.Release(at)
+	if len(copies) != 0 {
+		t.Fatalf("old press copied %q", copies)
+	}
+	if err := tt.Click("复制原文"); err != nil || len(copies) != 1 || copies[0] != "world" {
+		t.Fatalf("new click copied %q, err=%v", copies, err)
+	}
+}
+
+// Finishing a stream used to remove the pressed header before release.
+func TestBubbleCollapseDuringStreamCompletion(t *testing.T) {
+	cfg := testBubbleConfig()
+	v := newBubbleView(1, cfg, bubbleViewActions{})
+	v.applyState(BubbleState{SessionID: "stream", ReqID: "req", Text: "hello", Trigger: "selection", Settings: cfg}, false)
+	v.applyResult(TranslationUpdateMsg{ReqID: "req", Service: "google", Text: "你", Streaming: true})
+	tt := ui.NewTester(v.render, 480, 380)
+	defer tt.Close()
+	r, ok := tt.Find("折叠 Google")
+	if !ok {
+		t.Fatal("missing stream header")
+	}
+	at := ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
+	tt.Press(at, 0)
+	v.applyResult(TranslationUpdateMsg{ReqID: "req", Service: "google", Text: "你好"})
+	tt.Frame()
+	tt.Release(at)
+	if tt.HasText("你好") || !tt.Focused("展开 Google") {
+		t.Fatal("final result interrupted collapse")
+	}
+	tt.Key(0, ui.KeySpace)
+	if !tt.HasText("你好") || tt.HasText("生成中") {
+		t.Fatal("expanding did not reveal the completed result")
+	}
+}

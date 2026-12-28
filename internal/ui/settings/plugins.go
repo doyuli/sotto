@@ -127,7 +127,7 @@ func (v *View) renderPlugins(p settingsPalette) {
 		rows := pluginRows(cfg)
 		renderSettingsHeading(p, "插件", "安装后，前往「翻译服务」「文字识别」或「语音合成」配置并启用服务", settingsPageTitleSize)
 		ui.Column().Style(style.Width(style.Fill), style.Gap(settingsSectionGap)).Children(func() {
-			renderSettingsCard(p, func() {
+			renderSettingsCard(func() {
 				title := "安装与更新"
 				if len(rows) == 0 {
 					title = "尚未安装插件"
@@ -403,7 +403,7 @@ func (v *View) renderPluginDialog(p settingsPalette) {
 func renderPluginNetwork(p settingsPalette, f pluginForm, network *ui.Signal[string], grants ui.Reader[[]string], busy bool, change func(string)) {
 	if f.action == installPlugin {
 		if suggested := f.suggested; suggested != "" {
-			renderSettingsCard(p, func() {
+			renderSettingsCard(func() {
 				renderSwitchRow(p, "允许访问以下地址", suggested, "切换安装时授权", ui.NewSignal(f.network.Value != ""), false, busy, func(on bool) {
 					if on {
 						change(suggested)

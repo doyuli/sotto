@@ -1719,3 +1719,44 @@ func TestHistoryReopenCancelsSearch(t *testing.T) {
 		t.Fatal("stale search ran in the reopened window")
 	}
 }
+
+// Remounting the search field on a theme change used to discard its selection.
+func TestHistorySearchKeepsSelectionOnThemeChange(t *testing.T) {
+	h := newHarness(t)
+	h.open()
+	defer h.ui.Close()
+	h.ui.Type("abc")
+	h.ui.Key(ui.Shift, ui.KeyLeft)
+	h.ui.SetDark(true)
+	h.ui.Frame()
+	h.ui.Type("d")
+	if field, ok := h.ui.AccessByRole(ui.RoleTextField, searchLabel); !ok || field.Value != "abd" {
+		t.Fatalf("editing the selected suffix gave %q", field.Value)
+	}
+	if issues := slices.Concat(h.ui.Untracked(), h.ui.StaticEffects(), h.ui.OwnedWrites(), h.ui.StoreWrites()); len(issues) != 0 {
+		t.Errorf("unexpected reactive diagnostics: %v", issues)
+	}
+}
+
+// Space activates on release, which can fall after the utterance ended.
+func TestHistoryStopKeyDuringCompletion(t *testing.T) {
+	h := newHarness(t)
+	h.put("original", "译文")
+	h.open()
+	defer h.ui.Close()
+	h.click("朗读原文")
+	if err := h.ui.Focus("停止朗读原文"); err != nil {
+		t.Fatal(err)
+	}
+	h.ui.KeyPress(0, ui.KeySpace)
+	h.speechDone[0](nil)
+	h.settle()
+	h.ui.KeyRelease(0, ui.KeySpace)
+	if len(h.spoken) != 1 || !h.ui.Focused("朗读原文") {
+		t.Fatalf("releasing Stop started speech or lost focus: %v", h.spoken)
+	}
+	h.ui.Key(0, ui.KeySpace)
+	if len(h.spoken) != 2 {
+		t.Fatal("a fresh Space press did not start speech")
+	}
+}

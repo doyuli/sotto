@@ -29,12 +29,18 @@ func renderSettingsHeading(p settingsPalette, title, description string, size fl
 func renderSettingsSection(p settingsPalette, title, description string, rows func()) {
 	ui.Column().Style(s.Width(s.Fill), s.Gap(settingsSectionGap)).Children(func() {
 		renderSettingsHeading(p, title, description, settingsSectionTitleSize)
-		renderSettingsCard(p, rows)
+		renderSettingsCard(rows)
 	})
 }
 
-func renderSettingsCard(p settingsPalette, rows func()) {
-	ui.Column().Style(s.Width(s.Fill), s.Radius(design.CardRadius), s.Background(p.card), s.BorderWidth(1), s.BorderColor(p.border), s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: p.cardShadow}), s.Overflow(s.Clip)).Children(rows)
+var settingsCardStyle = s.Of(
+	s.Width(s.Fill), s.Radius(design.CardRadius), s.Background(settingsColors.card),
+	s.BorderWidth(1), s.BorderColor(settingsColors.border),
+	s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: settingsColors.cardShadow}),
+)
+
+func renderSettingsCard(rows func()) {
+	ui.Column().Style(settingsCardStyle, s.Overflow(s.Clip)).Children(rows)
 }
 
 func renderSettingRow(p settingsPalette, title, sub string, divider bool, control func()) ui.Element {
@@ -70,27 +76,10 @@ func renderSwitchRow(p settingsPalette, title, help, label string, value *ui.Sig
 func renderEngineOption(p settingsPalette, selected *ui.Signal[string], id, name, detail string, available bool, selectEngine, extra, edit func()) {
 	active := func() bool { return selected.Get() == id }
 	row := ui.Row().Key(id).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12), s.Padding(0, 16, 0, 0))
-	row.Style(s.Dynamic(func() s.Attr {
-		if active() {
-			return s.Background(p.selectedRow)
-		}
-		if available {
-			return s.Hover(s.Background(p.rowHover))
-		}
-		return s.Attr{}
-	}))
-	weight := func() s.Weight {
-		if active() {
-			return 600
-		}
-		return 500
+	if available {
+		row.Style(s.Hover(s.Background(p.rowHover)))
 	}
-	titleColor := func() s.Color {
-		if active() {
-			return p.accentText
-		}
-		return p.fg
-	}
+	row.Style(s.When(active, s.Background(p.selectedRow), s.Hover()))
 	row.Children(func() {
 		// The edit action has a separate hit target so inspecting a service never enables it.
 		target := ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Padding(10, 0, 10, 16), s.Gap(10))
@@ -106,7 +95,8 @@ func renderEngineOption(p settingsPalette, selected *ui.Signal[string], id, name
 				ui.Radio(selected, id, "").Label("使用 " + name).Style(s.Cursor(s.CursorPointer)).OnChange(selectEngine)
 			}
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
-				title := ui.Text(name).Style(s.FontSize(13), s.FontWeight(weight), s.TextColor(titleColor), s.SingleLine(true), s.Ellipsis("…"))
+				title := ui.Text(name).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(p.fg), s.SingleLine(true), s.Ellipsis("…"),
+					s.When(active, s.FontWeight(600), s.TextColor(p.accentText)))
 				title.TooltipTruncated()
 
 				sub := ui.Text(detail).Style(s.FontSize(12), s.LineHeight(1.5), s.TextColor(p.muted), s.SingleLine(true), s.Ellipsis("…"))

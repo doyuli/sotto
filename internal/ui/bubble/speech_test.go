@@ -2,6 +2,7 @@ package bubble
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -120,5 +121,85 @@ func TestBubbleSpeechStopsWhenHiddenAndIgnoresLateCompletion(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("朗读不可用") {
 		t.Fatal("missing error toast")
+	}
+}
+
+// Language detection used to cancel a press before the speaker received its click.
+func TestSourceSpeechDuringDetection(t *testing.T) {
+	cfg := testBubbleConfig()
+	var waiting func(bool)
+	var spoken, language string
+	var stopped bool
+	v := newBubbleView(1, cfg, bubbleViewActions{speakText: func(text, lang string, wait func(bool), _ func(error)) func() {
+		spoken, language, waiting = text, lang, wait
+		wait(true)
+		return func() { stopped = true }
+	}})
+	v.applyState(BubbleState{SessionID: "speech", ReqID: "req", Text: "old", Settings: cfg}, false)
+	tt := ui.NewTester(v.render, 480, 420)
+	defer tt.Close()
+	if err := tt.Focus("要翻译的原文"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("  こんにちは ")
+	r, ok := tt.Find("朗读输入")
+	if !ok {
+		t.Fatal("missing source speaker")
+	}
+	at := ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
+	tt.Press(at, 0)
+	v.applyMeta(RunMetaMsg{ReqID: "req", SourceLang: "ja", Services: []string{"google"}})
+	tt.Frame()
+	tt.Release(at)
+	if spoken != "こんにちは" || language != "ja" {
+		t.Fatalf("speech after detection = %q (%s)", spoken, language)
+	}
+	if err := tt.Focus("停止朗读输入"); err != nil {
+		t.Fatal(err)
+	}
+	// The same Stop press remains valid as synthesis becomes playback.
+	tt.KeyPress(0, ui.KeySpace)
+	waiting(false)
+	tt.Frame()
+	tt.KeyRelease(0, ui.KeySpace)
+	if !stopped || !tt.Focused("朗读输入") {
+		t.Fatal("keyboard could not stop the playing utterance")
+	}
+	if issues := slices.Concat(tt.Untracked(), tt.StaticEffects(), tt.OwnedWrites(), tt.StoreWrites()); len(issues) != 0 {
+		t.Errorf("unexpected reactive diagnostics: %v", issues)
+	}
+}
+
+// Releasing Stop after natural completion used to start speech again.
+func TestSourceStopPressDuringCompletion(t *testing.T) {
+	cfg := testBubbleConfig()
+	var starts int
+	var done func(error)
+	v := newBubbleView(1, cfg, bubbleViewActions{speakText: func(_, _ string, _ func(bool), finish func(error)) func() {
+		starts++
+		done = finish
+		return func() {}
+	}})
+	v.applyState(BubbleState{SessionID: "speech", Text: "hello", Settings: cfg}, false)
+	tt := ui.NewTester(v.render, 480, 420)
+	defer tt.Close()
+	if err := tt.Click("朗读输入"); err != nil {
+		t.Fatal(err)
+	}
+	r, ok := tt.Find("停止朗读输入")
+	if !ok {
+		t.Fatal("missing stop button")
+	}
+	at := ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
+	tt.Press(at, 0)
+	done(nil)
+	tt.Frame()
+	tt.Release(at)
+	if starts != 1 {
+		t.Fatalf("Stop started speech %d times", starts)
+	}
+	if err := tt.Click("朗读输入"); err != nil || starts != 2 {
+		t.Fatalf("next click starts=%d, err=%v", starts, err)
 	}
 }

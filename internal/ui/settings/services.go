@@ -156,7 +156,7 @@ func (v *View) renderServicesMasterColumn(p settingsPalette, list *ui.Signal[ser
 	listWidth := func() float32 { return min(224, max(172, size.Get().Width-448)) }
 
 	ui.Column().Style(s.Width(listWidth), s.NoShrink(true), s.Height(s.Fill), s.Gap(10)).Children(func() {
-		ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Radius(design.CardRadius), s.Background(p.card), s.BorderWidth(1), s.BorderColor(p.border), s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: p.cardShadow}), s.Overflow(s.Clip)).Children(func() {
+		ui.Column().Style(s.Grow(1), settingsCardStyle, s.Overflow(s.Clip)).Children(func() {
 			ui.ScrollView().TrackScroll(scroll).Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(8), s.Gap(settingsSectionGap)).Children(func() {
 					v.renderServiceGroups(p, focus, list)

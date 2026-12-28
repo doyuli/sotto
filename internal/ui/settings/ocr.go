@@ -113,7 +113,7 @@ func (v *View) renderOCR(p settingsPalette, goos string) {
 
 				p.button("＋ 添加服务", false, func() { v.editOCR(config.OCRService{}) }).Label("添加在线识别服务")
 			})
-			renderSettingsCard(p, func() {
+			renderSettingsCard(func() {
 				if len(cfg.Services) == 0 {
 					var names []string
 					for _, d := range config.OCRProviders() {

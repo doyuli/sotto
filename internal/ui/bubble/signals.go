@@ -26,12 +26,7 @@ type languageState struct {
 	recognizing                        bool
 }
 type composerActions struct {
-	text, lang      string
-	canClear, draft bool
-}
-type playbackState struct {
-	key     string
-	waiting bool
+	hasText, canClear, draft bool
 }
 type previewState struct {
 	view                     ui.NativeWebView
@@ -59,13 +54,13 @@ type serviceView struct {
 }
 
 type bubbleSignals struct {
+	session     *ui.Signal[string]
 	header      *ui.Signal[headerState]
 	banner      *ui.Signal[bannerState]
 	languages   *ui.Signal[languageState]
 	actions     *ui.Signal[composerActions]
 	fontSize    *ui.Signal[float32]
 	maxHeight   *ui.Signal[float64]
-	playing     *ui.Signal[playbackState]
 	speechError *ui.Signal[*string]
 	services    *ui.Signal[[]string]
 	service     map[string]*serviceView
@@ -76,11 +71,12 @@ type bubbleSignals struct {
 
 func newBubbleSignals(cfg config.Settings) bubbleSignals {
 	return bubbleSignals{
-		header: ui.NewSignal(headerState{}), banner: ui.NewSignal(bannerState{}),
+		session: ui.NewSignal(""),
+		header:  ui.NewSignal(headerState{}), banner: ui.NewSignal(bannerState{}),
 		languages: ui.NewSignal(languageState{}), actions: ui.NewSignal(composerActions{}),
 		fontSize: ui.NewSignal(float32(config.NormalizeBodyFontSize(cfg.Appearance.BodyFontSize))), maxHeight: ui.NewSignal(float64(bubbleMaxHeight)),
-		playing: ui.NewSignal(playbackState{}), speechError: ui.NewSignal[*string](nil),
-		services: ui.NewSignalFunc([]string(nil), slices.Equal[[]string]), service: make(map[string]*serviceView),
+		speechError: ui.NewSignal[*string](nil),
+		services:    ui.NewSignalFunc([]string(nil), slices.Equal[[]string]), service: make(map[string]*serviceView),
 		empty: ui.NewSignal(""), preview: ui.NewSignal(previewState{}), back: ui.NewSignal(false),
 	}
 }
@@ -93,10 +89,15 @@ func (v *bubbleView) publish() {
 	if v.editHintInHeader() {
 		hint = status
 	}
+	u.session.Set(v.sessionID)
 	u.header.Set(headerState{hint, v.pinned, v.isRecognizing()})
 	u.banner.Set(bannerState{status, v.phase, v.trigger, v.isDirty(), hint != ""})
 	u.languages.Set(languageState{v.sourceLang, v.targetLang, v.detected, v.autoTargetLang, v.isRecognizing()})
-	u.actions.Set(composerActions{strings.TrimSpace(text), cmp.Or(v.detected, v.sourceLang), text != "" && !v.isRecognizing(), text != v.submittedText})
+	u.actions.Set(composerActions{
+		hasText:  strings.TrimSpace(text) != "",
+		canClear: text != "" && !v.isRecognizing(),
+		draft:    text != v.submittedText,
+	})
 	u.fontSize.Set(float32(config.NormalizeBodyFontSize(v.settings.Appearance.BodyFontSize)))
 	u.maxHeight.Set(v.maxHeight)
 	if v.pendingScrollTop {

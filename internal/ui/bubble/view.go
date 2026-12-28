@@ -257,8 +257,8 @@ func newBubbleView(id int64, cfg config.Settings, actions bubbleViewActions) *bu
 		cards:         make(map[string]*bubbleCard),
 		collapsed:     make(map[string]bool),
 		actions:       actions,
+		playback:      shared.NewPlayback(nil),
 	}
-	v.playback.Changed = func(key string, waiting bool) { v.ui.playing.Set(playbackState{key, waiting}) }
 	return v
 }
 
@@ -870,8 +870,15 @@ func (v *bubbleView) onHidden() {
 	v.setMDictVisible(false)
 }
 
-func (v *bubbleView) renderSpeakButton(p bubblePalette, key, label, tip, text, lang string, ready bool) {
-	v.renderPlaybackButton(p, key, label, tip, ready, func(waiting func(bool), done func(error)) func() {
+var (
+	bubbleIcon            = s.LightDark(lightBubblePalette.icon, darkBubblePalette.icon)
+	bubbleIconStrong      = s.LightDark(lightBubblePalette.iconStrong, darkBubblePalette.iconStrong)
+	bubbleActionIconStyle = s.Of(shared.ActionIconStyle, s.TextColor(bubbleIcon),
+		s.GroupHover(s.TextColor(bubbleIconStrong)), s.Disabled(s.TextColor(bubbleIcon.Alpha(.45))))
+)
+
+func (v *bubbleView) renderSpeakButton(key, label, tip, text, lang string, ready bool) {
+	v.renderPlaybackButton(key, label, tip, ready, func(waiting func(bool), done func(error)) func() {
 		if strings.TrimSpace(text) == "" || v.actions.speakText == nil {
 			return nil
 		}
@@ -879,51 +886,28 @@ func (v *bubbleView) renderSpeakButton(p bubblePalette, key, label, tip, text, l
 	})
 }
 
-func (v *bubbleView) renderPlaybackButton(p bubblePalette, key, label, tip string, ready bool, play func(func(bool), func(error)) func()) {
-	ui.DynamicOn(func() playbackState {
-		active := v.ui.playing.Get()
-		if active.key == key {
-			return active
-		}
-		return playbackState{}
-	}, func(active playbackState) {
-		icon, name, hint, enabled := shared.SpeakIcon, label, tip, ready
-		if active.key == key {
-			icon, name, hint, enabled = shared.StopIcon, "停止"+label, "停止播放", true
-			if active.waiting {
-				icon, hint = shared.WaitingIcon, "正在合成，点击取消"
-			}
-		}
-		actionButton(p, icon, name, hint, enabled).OnClick(func() {
-			v.ui.speechError.Set(nil)
-			v.playback.Toggle(key, play, func(err error) { msg := usermessage.Explicit(err, "朗读不可用"); v.ui.speechError.Set(&msg) })
+func (v *bubbleView) renderPlaybackButton(key, label, tip string, ready bool, play func(func(bool), func(error)) func()) {
+	v.playback.Button(key, label, tip, ready, bubbleActionIconStyle, func() {
+		v.ui.speechError.Set(nil)
+		v.playback.Toggle(key, play, func(err error) {
+			msg := usermessage.Explicit(err, "朗读不可用")
+			v.ui.speechError.Set(&msg)
 		})
 	})
 }
 
-func (v *bubbleView) renderResultCopyButton(p bubblePalette, label, tip, text string, ready bool) {
-	renderCopyButton(p, label, tip, ready, func() { v.copyAndToast(text, "已复制") })
+func (v *bubbleView) renderResultCopyButton(label, tip, text string, ready bool) {
+	renderCopyButton(label, tip, ready, func() { v.copyAndToast(text, "已复制") })
 }
 
-func renderCopyButton(p bubblePalette, label, tip string, ready bool, copyResult func()) {
-	actionButton(p, shared.CopyIcon, label, tip, ready).OnClick(func() {
-		copyResult()
-	})
+func renderCopyButton(label, tip string, ready bool, copyResult func()) {
+	actionButton(shared.CopyIcon, label, tip, ready).OnClick(copyResult)
 }
 
-func actionButton(p bubblePalette, icon *ui.SVG, label, tip string, ready bool) ui.Element {
-	btn := ui.ButtonBase().Label(label).Tooltip(tip).Disabled(!ready).
-		Style(s.Cursor(s.CursorPointer), s.Width(design.IconButtonSize), s.Height(design.IconButtonSize), s.Radius(design.IconButtonRadius), s.Align(s.Center), s.Justify(s.Center))
-	color := p.icon
-	if !ready {
-		color = p.icon.Alpha(0.45)
-	} else {
-		btn.Group().Style(s.Hover(s.Background(p.hover)))
-	}
-	btn.Children(func() {
-		ui.Icon(icon).Style(s.Width(design.ActionIconSize), s.Height(design.ActionIconSize), s.TextColor(color), s.GroupHover(s.TextColor(p.iconStrong)))
-	})
-	return btn
+func actionButton(icon *ui.SVG, label, tip string, ready bool) ui.Element {
+	return ui.ButtonBase().Group().Label(label).Tooltip(tip).Disabled(!ready).
+		Style(shared.ActionButtonStyle).
+		Children(func() { ui.Icon(icon).Style(bubbleActionIconStyle) })
 }
 
 func (v *bubbleView) render() {
@@ -953,13 +937,15 @@ func (v *bubbleView) render() {
 	inputTheme := v.inputScrollbar.themed(palette)
 	c.Root().Style(s.Background(func() s.Color { return palette.Get().panel }), s.Padding(0)).Children(func() {
 		ui.Column().Style(s.Height(s.Fill), s.Grow(1)).Children(func() {
-			ui.Dynamic(func() { v.ui.header.Get(); v.renderHeader(*palette.Get()) })
+			// A reused window can hide without losing focus. End pending presses
+			// on the previous session's controls without replacing the editor.
+			ui.DynamicOn(v.ui.session.Get, func(string) { v.renderHeader() })
 			ui.Themed(bodyTheme).Style(s.Grow(1)).Children(func() {
 				ui.ScrollView().Ref(&v.viewport).TrackScroll(v.scroll).KeepScrollbars(true).Style(s.Grow(1)).Children(func() {
 					ui.Column().Style(s.Padding(4, 14, 14, 14), s.Gap(6)).Ref(&v.bodyHandle).Children(func() {
 						ui.Column().Style(s.Margin(0, -4, 0, -5), s.Gap(6)).Children(func() {
 							v.renderComposer(palette, inputTheme)
-							v.renderComposerTools(palette)
+							ui.DynamicOn(v.ui.session.Get, func(string) { v.renderComposerTools(palette) })
 						})
 						ui.Dynamic(func() { v.ui.banner.Get(); v.renderBanners(*palette.Get()) })
 						v.renderResults(palette)
@@ -978,65 +964,63 @@ func (v *bubbleView) render() {
 	})
 }
 
-func (v *bubbleView) renderHeader(p bubblePalette) {
+// The draggable header sits outside the body’s scrollbar theme.
+var (
+	headerAccent      = s.LightDark(lightBubblePalette.accent, darkBubblePalette.accent)
+	headerMuted       = s.LightDark(lightBubblePalette.muted, darkBubblePalette.muted)
+	headerPanel       = s.LightDark(lightBubblePalette.panel, darkBubblePalette.panel)
+	headerButtonStyle = s.Of(shared.IconButtonStyle,
+		s.Hover(s.Background(s.LightDark(lightBubblePalette.hover, darkBubblePalette.hover))))
+	headerIconStyle = s.Of(s.Width(15), s.Height(15), s.TextColor(bubbleIcon), s.GroupHover(s.TextColor(bubbleIconStrong)))
+)
+
+func (v *bubbleView) renderHeader() {
 	ui.Row().Style(s.Height(30), s.Padding(6, 10, 2, 14), s.Align(s.Center)).DragWindow().Ref(&v.headerHandle).Children(func() {
 		ui.Box().Style(s.Width(20), s.Height(20)).Children(func() {
-			ui.Icon(brandBubbleSVG).Style(s.Width(20), s.Height(20), s.TextColor(p.accent))
+			ui.Icon(brandBubbleSVG).Style(s.Width(20), s.Height(20), s.TextColor(headerAccent))
 			ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(20), s.Height(20)).Children(func() {
-				ui.Icon(brandLetterSVG).Style(s.Width(20), s.Height(20), s.TextColor(p.panel))
+				ui.Icon(brandLetterSVG).Style(s.Width(20), s.Height(20), s.TextColor(headerPanel))
 			})
 		})
 		ui.Row().Key("query-status").Style(s.Grow(1), s.MinWidth(0), s.Padding(0, 8), s.Align(s.Center)).Children(func() {
-			if v.editHintInHeader() {
-				ui.Text(v.statusMessage()).Style(s.FontSize(12), s.TextColor(p.muted), s.SingleLine(true), s.Ellipsis("…"))
-			}
+			ui.Text(func() string { return v.ui.header.Get().hint }).
+				Style(s.FontSize(12), s.TextColor(headerMuted), s.SingleLine(true), s.Ellipsis("…"))
 		})
 
 		ui.Row().Style(s.Align(s.Center), s.Gap(2)).Children(func() {
-			renderHeaderAction(p, headerAction{
-				label: "设置", tooltip: "打开设置", icon: settingsSVG, onClick: v.actions.openSettings,
-			})
-
-			pin := headerAction{
-				label: "钉住", tooltip: "钉住：失焦不隐藏，之后的新翻译另开气泡",
-				icon: pinOutlineSVG, onClick: v.togglePin, selected: v.pinned, disabled: v.isRecognizing(),
-			}
-			if v.pinned {
-				pin.tooltip = "已钉住：点击取消，气泡恢复失焦隐藏"
-				pin.icon = pinFilledSVG
-			}
-			renderHeaderAction(p, pin)
-
-			renderHeaderAction(p, headerAction{
-				label: "关闭", tooltip: "关闭 (Esc)", icon: shared.CloseIcon, onClick: v.closeBubble,
-			})
+			renderHeaderAction("设置", "打开设置", settingsSVG, v.actions.openSettings)
+			v.renderPinButton()
+			renderHeaderAction("关闭", "关闭 (Esc)", shared.CloseIcon, v.closeBubble)
 		})
 	})
 }
 
-type headerAction struct {
-	label, tooltip     string
-	icon               *ui.SVG
-	onClick            func()
-	disabled, selected bool
+func renderHeaderAction(label, tip string, icon *ui.SVG, onClick func()) {
+	ui.ButtonBase().Key(label).Label(label).Tooltip(tip).Group().Style(headerButtonStyle).
+		OnClick(onClick).Children(func() {
+		ui.Icon(icon).Style(headerIconStyle)
+	})
 }
 
-func renderHeaderAction(p bubblePalette, action headerAction) {
-	btn := ui.ButtonBase().Key(action.label).Label(action.label).Tooltip(action.tooltip).
-		Disabled(action.disabled).Style(s.Cursor(s.CursorPointer), s.Width(design.IconButtonSize), s.Height(design.IconButtonSize), s.Radius(design.IconButtonRadius)).
-		OnClick(action.onClick)
-	color := p.icon
-	if action.disabled {
-		color = p.muted.Alpha(0.45)
-	} else {
-		btn.Group().Style(s.Hover(s.Background(p.hover)))
+func (v *bubbleView) renderPinButton() {
+	pinned := func() bool { return v.ui.header.Get().pinned }
+	tip := func() string {
+		if pinned() {
+			return "已钉住：点击取消，气泡恢复失焦隐藏"
+		}
+		return "钉住：失焦不隐藏，之后的新翻译另开气泡"
 	}
-	if action.selected {
-		color = p.accent
-		btn.Style(s.Background(p.accent.Alpha(.14)), s.Hover(s.Background(p.accent.Alpha(.22))))
-	}
-	btn.Children(func() {
-		ui.Icon(action.icon).Style(s.Width(15), s.Height(15), s.TextColor(color), s.GroupHover(s.TextColor(p.iconStrong)))
+	ui.ButtonBase().Key("钉住").Label("钉住").Tooltip(tip).Group().
+		Disabled(func() bool { return v.ui.header.Get().recognizing }).
+		Style(headerButtonStyle, s.When(pinned, s.Background(headerAccent.Alpha(.14)), s.Hover(s.Background(headerAccent.Alpha(.22))))).
+		OnClick(v.togglePin).Children(func() {
+		ui.Icon(func() *ui.SVG {
+			if pinned() {
+				return pinFilledSVG
+			}
+			return pinOutlineSVG
+		}).Style(headerIconStyle, s.Disabled(s.TextColor(headerMuted.Alpha(.45))),
+			s.When(pinned, s.TextColor(headerAccent), s.Disabled(s.TextColor(headerAccent))))
 	})
 }
 
@@ -1171,61 +1155,67 @@ func (v *bubbleView) renderComposerTools(palette *ui.Memo[*bubblePalette]) {
 			v.renderLanguageMenu(p, false)
 		})
 		ui.Spacer()
-		ui.Dynamic(func() {
-			a := v.ui.actions.Get()
-			if a.text == "" && !a.canClear {
-				return
-			}
-			p := *palette.Get()
-			ui.Row().Style(s.Align(s.Center), s.Gap(2)).KeepFocus().Children(func() {
-				ui.Row().Style(s.Align(s.Center), s.Gap(2), s.Background(p.control), s.Radius(design.IconButtonSize/2), s.Padding(0, 3)).Children(func() {
-					v.renderSourceActions(p, a.text, a.canClear)
+		v.renderSourceActions()
+	})
+}
+
+func (v *bubbleView) speakSource(waiting func(bool), done func(error)) func() {
+	text := strings.TrimSpace(v.composerText.Peek())
+	if text == "" || v.actions.speakText == nil {
+		return nil
+	}
+	return v.actions.speakText(text, cmp.Or(v.detected, v.sourceLang), waiting, done)
+}
+
+func (v *bubbleView) renderSourceActions() {
+	actions := v.ui.actions
+	ui.Show(func() bool { a := actions.Get(); return a.hasText || a.canClear }, func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(2)).KeepFocus().Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(2), s.Background(s.Palette.Surface), s.Radius(design.IconButtonSize/2), s.Padding(0, 3)).Children(func() {
+				ui.Show(func() bool { return actions.Get().hasText }, func() {
+					v.renderPlaybackButton("source", "朗读输入", "朗读输入", true, v.speakSource)
+					renderCopyButton("复制原文", "复制原文", true, func() {
+						v.copyAndToast(v.composerText.Peek(), "已复制原文")
+					})
 				})
-				if a.text != "" && a.canClear {
-					v.renderTranslateButton(p)
-				}
+				ui.Show(func() bool { return actions.Get().canClear }, func() {
+					actionButton(shared.CloseIcon, "清空", "清空", true).OnClick(v.clearComposer)
+				})
 			})
+			ui.Show(func() bool { a := actions.Get(); return a.hasText && a.canClear }, v.renderTranslateButton)
 		})
 	})
 }
 
-func (v *bubbleView) renderSourceActions(p bubblePalette, trimmedText string, canClear bool) {
-	if trimmedText != "" {
-		lang := cmp.Or(v.detected, v.sourceLang)
-		v.renderSpeakButton(p, "source", "朗读输入", "朗读输入", trimmedText, lang, true)
-		renderCopyButton(p, "复制原文", "复制原文", true, func() {
-			v.copyAndToast(v.composerText.Peek(), "已复制原文")
+func (v *bubbleView) renderTranslateButton() {
+	draft := func() bool { return v.ui.actions.Get().draft }
+	label := func() string {
+		if draft() {
+			return "翻译"
+		}
+		return "重新翻译"
+	}
+	accent := s.Palette.Accent
+	ui.ButtonBase().Group().Label(label).Tooltip(func() string { return label() + " (Enter)" }).
+		Style(shared.IconButtonStyle, s.Radius(design.IconButtonSize/2), s.Margin(0, 0, 0, 5),
+			s.Hover(s.Background(s.Palette.SurfaceHover)),
+			s.When(draft, s.Background(accent), s.Hover(s.Background(accent.Alpha(.86))), s.Pressed(s.Background(accent.Alpha(.72))))).
+		OnClick(func() { v.submitComposer(v.composerText.Peek()) }).
+		Children(func() {
+			ui.Icon(func() *ui.SVG {
+				if draft() {
+					return submitSVG
+				}
+				return retranslateSVG
+			}).Style(shared.ActionIconStyle, s.TextColor(s.Palette.TextMuted), s.GroupHover(s.TextColor(bubbleIconStrong)),
+				s.When(draft, s.TextColor(s.Palette.AccentText), s.GroupHover()))
 		})
-	}
-	if canClear {
-		actionButton(p, shared.CloseIcon, "清空", "清空", true).
-			OnClick(func() { v.clearComposer() })
-	}
-}
-
-func (v *bubbleView) renderTranslateButton(p bubblePalette) {
-	const size = design.IconButtonSize
-	draft := v.composerText.Peek() != v.submittedText
-	label, icon, ink := "重新翻译", retranslateSVG, p.muted
-	if draft {
-		label, icon, ink = "翻译", submitSVG, p.theme.AccentText
-	}
-	btn := ui.ButtonBase().Label(label).Tooltip(label+" (Enter)").Style(s.Cursor(s.CursorPointer), s.Width(size), s.Height(size), s.Radius(size/2), s.Margin(0, 0, 0, 5), s.Align(s.Center), s.Justify(s.Center)).
-		OnClick(func() { v.submitComposer(v.composerText.Peek()) })
-	if draft {
-		btn.Style(s.Background(p.accent), s.Hover(s.Background(p.accent.Alpha(.86))), s.Pressed(s.Background(p.accent.Alpha(.72))))
-	} else {
-		btn.Group().Style(s.Hover(s.Background(p.hover)))
-	}
-	btn.Children(func() {
-		ui.Icon(icon).Style(s.Width(design.ActionIconSize), s.Height(design.ActionIconSize), s.TextColor(ink), s.GroupHover(s.TextColor(p.iconStrong)))
-	})
 }
 
 func (v *bubbleView) renderSwapButton(p bubblePalette) {
 	disabled := v.isRecognizing() || !v.canSwapLanguages()
 	btn := ui.ButtonBase().Key("swap").Label("交换语言").Tooltip("交换语言").
-		Disabled(disabled).Style(s.Cursor(s.CursorPointer), s.Width(design.IconButtonSize), s.Height(design.IconButtonSize), s.Radius(design.IconButtonRadius), s.Align(s.Center), s.Justify(s.Center)).
+		Disabled(disabled).Style(shared.IconButtonStyle).
 		OnClick(v.swapLanguages)
 	icon := swapSVG
 	var iconSize float32 = 13
@@ -1367,7 +1357,7 @@ func (v *bubbleView) renderService(palette *ui.Memo[*bubblePalette], id string, 
 	})
 }
 
-func renderCardHeader(p bubblePalette, title string, collapsed, streaming bool, goBack, toggle func()) {
+func renderCardHeader[B ui.BoolValue](p bubblePalette, title string, collapsed bool, streaming B, goBack, toggle func()) {
 	label := "折叠 " + title
 	if collapsed {
 		label = "展开 " + title
@@ -1389,14 +1379,12 @@ func renderCardHeader(p bubblePalette, title string, collapsed, streaming bool, 
 			ui.Text(title).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(p.muted), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0)).PassThrough(true)
 			if goBack != nil {
 				const label = "返回上一词条"
-				renderHeaderAction(p, headerAction{
-					label: label, tooltip: label, icon: entryBackSVG, onClick: goBack,
-				})
+				renderHeaderAction(label, label, entryBackSVG, goBack)
 			}
 			ui.Spacer().PassThrough(true)
-			if streaming {
+			ui.Show(streaming, func() {
 				ui.Text("生成中").Style(s.FontSize(11.5), s.TextColor(p.accentText), s.SingleLine(true)).PassThrough(true)
-			}
+			})
 			ui.Box().Style(s.Width(24), s.Height(24), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).IgnoreInput(true).Children(func() {
 				icon := shared.ChevronDown
 				if collapsed {
@@ -1503,9 +1491,18 @@ func (v *bubbleView) renderCard(p bubblePalette, svc string, card *bubbleCard, h
 func (v *bubbleView) renderTextCard(palette *ui.Memo[*bubblePalette], svc string, row *serviceView) {
 	ui.Column().Style(s.Radius(design.BubbleCardRadius), s.Overflow(s.Clip),
 		s.Background(func() s.Color { return palette.Get().cardBody })).Children(func() {
-		ui.Dynamic(func() {
+		// Completing a stream changes the badge and footer, not the toggle target.
+		type heading struct {
+			title     string
+			collapsed bool
+			palette   *bubblePalette
+		}
+		ui.DynamicOn(func() heading {
 			l := row.layout.Get()
-			renderCardHeader(*palette.Get(), shared.ResultTitle(l.name, l.mode), l.collapsed, l.streaming, nil, func() {
+			return heading{shared.ResultTitle(l.name, l.mode), l.collapsed, palette.Get()}
+		}, func(h heading) {
+			streaming := func() bool { return row.layout.Get().streaming }
+			renderCardHeader(*h.palette, h.title, h.collapsed, streaming, nil, func() {
 				v.collapsed[svc] = !v.collapsed[svc]
 				v.animateHeight = true
 				v.publish()
@@ -1543,7 +1540,7 @@ func (v *bubbleView) renderCardFooter(p bubblePalette, svc, title string, card *
 	} else if card.Text != "" {
 		ui.Row().Style(s.Margin(0, -5, 0, -5), s.Align(s.Center), s.Gap(4)).Children(func() {
 			if card.Dictionary != nil {
-				v.renderResultCopyButton(p, "复制词条", "复制词条", card.Text, ready)
+				v.renderResultCopyButton("复制词条", "复制词条", card.Text, ready)
 				return
 			}
 
@@ -1552,15 +1549,15 @@ func (v *bubbleView) renderCardFooter(p bubblePalette, svc, title string, card *
 				if ready {
 					speakTip = "朗读"
 				}
-				v.renderSpeakButton(p, "result:"+svc, "朗读 "+title, speakTip, card.Text, card.speechLang, ready)
+				v.renderSpeakButton("result:"+svc, "朗读 "+title, speakTip, card.Text, card.speechLang, ready)
 
 				copyTip := "生成完成后可复制"
 				if ready {
 					copyTip = "复制"
 				}
-				v.renderResultCopyButton(p, "复制 "+title, copyTip, card.Text, ready)
+				v.renderResultCopyButton("复制 "+title, copyTip, card.Text, ready)
 				if ready && card.Mode != config.Summarize && v.canReplaceOriginal() && strings.TrimSpace(card.Text) != "" {
-					v.renderReplaceButton(p, title, card.Text)
+					v.renderReplaceButton(title, card.Text)
 				}
 			})
 

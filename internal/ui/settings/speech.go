@@ -351,7 +351,7 @@ func (v *View) renderSpeech(p settingsPalette, goos string) {
 
 				p.button("＋ 添加服务", false, func() { v.editSpeech(config.SpeechService{}) }).Label("添加在线语音服务")
 			})
-			renderSettingsCard(p, func() {
+			renderSettingsCard(func() {
 				if len(cfg.Services) == 0 {
 					settingsDescription("支持微软 Azure、火山引擎、有道智云、硅基流动、OpenAI 兼容服务和插件", p.muted).Style(style.Padding(12, 16))
 				}

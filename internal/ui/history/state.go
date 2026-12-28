@@ -99,14 +99,9 @@ type View struct {
 	summary                      *ui.Signal[pageSummary]
 	preferences                  *ui.Signal[preferences]
 	session                      *ui.Signal[context.Context]
-	speech                       *ui.Signal[speechState]
 }
 
 type copyFeedback struct{ key, message string }
-type speechState struct {
-	key     string
-	waiting bool
-}
 type detailContent struct {
 	entry              history.Entry
 	results            []history.Result
@@ -174,9 +169,8 @@ func New(store *history.Store, actions Actions, now func() time.Time) *View {
 		preferences: ui.NewSignalFunc(preferences{}, func(a, b preferences) bool {
 			return slices.Equal(a.services, b.services) && slices.Equal(a.formats, b.formats)
 		}),
-		summary: ui.NewSignal(pageSummary{}), speech: ui.NewSignal(speechState{}),
+		summary: ui.NewSignal(pageSummary{}), playback: shared.NewPlayback(actions.Post),
 	}
-	v.playback = shared.Playback{Post: actions.Post, Changed: func(key string, waiting bool) { v.speech.Set(speechState{key, waiting}) }}
 	return v
 }
 

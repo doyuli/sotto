@@ -206,13 +206,14 @@ func (v *View) Render() {
 	size := c.Size()
 	railW := ui.NewMemo(func() float32 { return max(180, min(210, size.Get().Width*.29)) })
 	ui.Themed(func() *ui.Theme { return appearance.Get().theme }).Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(func() s.Color { return appearance.Get().panel })).Children(func() {
-		ui.DynamicOn(appearance.Get, func(p *palette) { v.renderSearch(*p); rule(*p) })
+		v.renderSearch()
+		ui.Box().Style(historyRuleStyle)
 		ui.Show(func() bool { return len(v.rows.Get()) > 0 }, func() {
 			ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
 				ui.Column().Style(s.Width(railW), s.Height(s.Fill), s.Background(func() s.Color { return appearance.Get().rail })).Children(func() {
 					v.renderRail(appearance)
 				})
-				ui.Box().Style(s.Width(railDividerWidth), s.Height(s.Fill), s.Background(func() s.Color { return appearance.Get().line }))
+				ui.Box().Style(s.Width(railDividerWidth), s.Height(s.Fill), s.Background(historyLine))
 				ui.ScrollView().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).TrackScroll(v.detailScroll).Children(func() {
 					ui.Dynamic(func() {
 						detail := v.detail.Get()
@@ -224,8 +225,8 @@ func (v *View) Render() {
 		}, func() {
 			ui.Dynamic(func() { v.renderPlaceholder(*appearance.Get(), v.summary.Get()) })
 		})
+		ui.Box().Style(historyRuleStyle)
 		ui.DynamicOn(appearance.Get, func(p *palette) {
-			rule(*p)
 			ui.DynamicOn(v.summary.Get, func(page pageSummary) { v.renderFooter(*p, page) })
 			shared.ConfirmDialog(v.clearOpen, shared.ConfirmDialogOptions{
 				Title:        "清空翻译历史？",
@@ -244,14 +245,24 @@ func (v *View) Render() {
 	})
 }
 
-func rule(p palette) {
-	ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(p.line))
-}
+var (
+	historyLine           = s.LightDark(lightHistoryPalette.line, darkHistoryPalette.line)
+	historyRuleStyle      = s.Of(s.Width(s.Fill), s.Height(1), s.Background(historyLine))
+	searchClearBackground = s.LightDark(lightHistoryPalette.clearBg, darkHistoryPalette.clearBg)
+	searchClearIcon       = s.LightDark(lightHistoryPalette.clearFg, darkHistoryPalette.clearFg)
+	historyIcon           = s.LightDark(lightHistoryPalette.icon, darkHistoryPalette.icon)
+	historyActionInk      = s.Of(s.TextColor(historyIcon),
+		s.GroupHover(s.TextColor(s.LightDark(lightHistoryPalette.iconStrong, darkHistoryPalette.iconStrong))))
+	historyActionIconStyle = s.Of(shared.ActionIconStyle, historyActionInk,
+		s.Disabled(s.TextColor(s.Palette.TextMuted.Alpha(.45))))
+	copiedInk = s.Of(s.TextColor(s.LightDark(lightHistoryPalette.success, darkHistoryPalette.success)), s.GroupHover())
+)
 
-func (v *View) renderSearch(p palette) {
+// Keep the field and its selection mounted while the enclosing theme changes.
+func (v *View) renderSearch() {
 	c := ui.Current()
 	ui.Row().Style(s.Width(s.Fill), s.Height(44), s.Padding(0, 10, 0, 14), s.Align(s.Center), s.Gap(8)).DragWindow().Children(func() {
-		ui.Icon(searchIcon).Style(s.Width(15), s.Height(15), s.TextColor(p.muted))
+		ui.Icon(searchIcon).Style(s.Width(15), s.Height(15), s.TextColor(s.Palette.TextMuted))
 		ui.TextInputBase(v.search).
 			Placeholder(searchLabel).
 			OnChange(func() { v.searchChanged(c) }).
@@ -273,24 +284,24 @@ func (v *View) renderSearch(p palette) {
 				}
 				return true
 			}).Key("history-search").Ref(&v.searchField).AutoFocus().
-			Label(searchLabel).Style(s.PlaceholderColor(p.muted.Alpha(0.75)), s.Grow(1), s.Height(s.Fill), s.MinWidth(0), s.FontSize(14), s.TextColor(p.ink), s.CaretColor(p.accent), s.SelectionColor(p.selection)).FocusRing(false)
+			Label(searchLabel).Style(s.PlaceholderColor(s.Palette.TextMuted.Alpha(0.75)), s.Grow(1), s.Height(s.Fill), s.MinWidth(0), s.FontSize(14), s.TextColor(s.Palette.Text), s.CaretColor(s.Palette.Accent), s.SelectionColor(s.Palette.Selection)).FocusRing(false)
 
 		ui.Show(func() bool { return v.search.Get() != "" }, func() {
 			clearBtn := ui.ButtonBase().Key("clear-search").Label("清空搜索").Tooltip("清空搜索").
-				Style(s.Cursor(s.CursorPointer), s.Width(18), s.Height(18), s.Radius(9), s.Background(p.clearBg), s.Align(s.Center), s.Justify(s.Center)).
+				Style(s.Cursor(s.CursorPointer), s.Width(18), s.Height(18), s.Radius(9), s.Background(searchClearBackground), s.Align(s.Center), s.Justify(s.Center)).
 				OnClick(func() {
 					v.search.Set("")
 					v.searchChanged(c)
 					v.searchField.Focus()
 				})
-			clearBtn.Group().Style(s.Hover(s.Background(p.icon))).Children(func() {
-				ui.Icon(shared.CloseIcon).Style(s.Width(10), s.Height(10), s.TextColor(p.clearFg), s.GroupHover(s.TextColor(s.Hex("#ffffff"))))
+			clearBtn.Group().Style(s.Hover(s.Background(historyIcon))).Children(func() {
+				ui.Icon(shared.CloseIcon).Style(s.Width(10), s.Height(10), s.TextColor(searchClearIcon), s.GroupHover(s.TextColor(s.Hex("#ffffff"))))
 			})
 		})
 		closeBtn := ui.ButtonBase().Key("close-history").Label("关闭翻译历史").Tooltip("关闭翻译历史 (Esc)").
 			Style(s.Width(26), s.Height(26), s.Radius(design.IconButtonRadius), s.Cursor(s.CursorPointer), s.Align(s.Center), s.Justify(s.Center)).FocusRing(true).OnClick(v.Dismiss)
-		closeBtn.Group().Style(s.Hover(s.Background(p.hover))).Children(func() {
-			ui.Icon(shared.CloseIcon).Style(s.Width(15), s.Height(15), s.TextColor(p.muted), s.GroupHover(s.TextColor(p.ink)))
+		closeBtn.Group().Style(s.Hover(s.Background(s.Palette.SurfaceHover))).Children(func() {
+			ui.Icon(shared.CloseIcon).Style(s.Width(15), s.Height(15), s.TextColor(s.Palette.TextMuted), s.GroupHover(s.TextColor(s.Palette.Text)))
 		})
 	})
 }
@@ -478,8 +489,8 @@ func (v *View) renderDetail(p palette, width float32, cfg preferences, detail de
 		direction := shared.LanguageName(entry.SourceLang) + " → " + shared.LanguageName(entry.TargetLang)
 		ui.Row().Style(s.Width(s.Fill), s.Gap(2), s.Align(s.Center)).Children(func() {
 			ui.Text("原文 · "+direction).Style(s.Grow(1), s.MinWidth(0), s.FontSize(12), s.TextColor(p.muted), s.SingleLine(true), s.Ellipsis("…"))
-			v.renderSpeakButton(p, entry.ID, "source", "朗读原文", "朗读原文", entry.Text, func() string { return entry.SourceLang })
-			v.renderCopyButton(p, "复制原文", "复制原文", "source", false, v.copySource)
+			v.renderSpeakButton(entry.ID, "source", "朗读原文", "朗读原文", entry.Text, func() string { return entry.SourceLang })
+			v.renderCopyButton("复制原文", "复制原文", "source", v.copySource)
 		})
 		expanded := ui.NewSignal(sourceExpanded)
 		ui.DynamicOn(expanded.Get, func(sourceExpanded bool) {
@@ -587,15 +598,15 @@ func (v *View) renderResult(p palette, entry history.Entry, result history.Resul
 				}), s.GroupHover(s.TextColor(p.ink)), s.SingleLine(true), s.Ellipsis("…"))
 			})
 
-			v.renderResultSpeakButton(p, entry, rowKey, speechName, result)
+			v.renderResultSpeakButton(entry, rowKey, speechName, result)
 			if canRetry {
 				action := "重译"
 				if result.Mode != config.Translate {
 					action = "重新生成"
 				}
-				iconButton(p, retranslateIcon, action+" "+title+" "+noun, action, retry.pending, func() { v.retry(entry, result.Task) })
+				iconButton(retranslateIcon, action+" "+title+" "+noun, action, retry.pending, func() { v.retry(entry, result.Task) })
 			}
-			v.renderCopyButton(p, copyLabel, "复制", copyFeedbackKey, false, func() {
+			v.renderCopyButton(copyLabel, "复制", copyFeedbackKey, func() {
 				if !v.detailUsable() {
 					return
 				}
@@ -610,13 +621,13 @@ func (v *View) renderResult(p palette, entry history.Entry, result history.Resul
 		ui.Show(func() bool { return !folded.Get() }, func() {
 			v.renderResultText(p, resultType, text)
 			if result.Mode == config.Translate && entry.TargetLang == "en" && resultType != history.ResultDictionary {
-				v.renderNamingChips(p, entry, collapseKey, text, cfg.formats)
+				v.renderNamingChips(entry, collapseKey, text, cfg.formats)
 			}
 		})
 	})
 }
 
-func (v *View) renderNamingChips(p palette, entry history.Entry, cardKey, text string, formats []string) {
+func (v *View) renderNamingChips(entry history.Entry, cardKey, text string, formats []string) {
 	if len(formats) == 0 || len(text) > maxNamingTextBytes || strings.ContainsAny(text, "\r\n") {
 		return
 	}
@@ -649,24 +660,16 @@ func (v *View) renderNamingChips(p palette, entry history.Entry, cardKey, text s
 						v.copyCustom(entry.ID, history.Task{}, val, "已复制 "+label, chipKey, false)
 					}
 				})
-			chip.Group().Style(s.Dynamic(func() s.Attr {
-				if copied.Get() {
-					return s.Background(p.hover)
-				}
-				return s.Hover(s.Background(p.hover))
-			})).Children(func() {
-				ui.Text(tag).Style(s.Font("monospace"), s.FontSize(10), s.LetterSpacing(-.2), s.SingleLine(true), s.Dynamic(func() s.Attr {
-					if copied.Get() {
-						return s.TextColor(p.success)
-					}
-					return s.Of(s.TextColor(p.icon), s.GroupHover(s.TextColor(p.iconStrong)))
-				}))
+			hover := s.Background(s.Palette.SurfaceHover)
+			chip.Group().Style(s.Hover(hover), s.When(copied, hover)).Children(func() {
+				ui.Text(tag).Style(s.Font("monospace"), s.FontSize(10), s.LetterSpacing(-.2), s.SingleLine(true),
+					historyActionInk, s.When(copied, copiedInk))
 			})
 		}
 	})
 }
 
-func (v *View) renderResultSpeakButton(p palette, entry history.Entry, key, speechName string, result history.Result) {
+func (v *View) renderResultSpeakButton(entry history.Entry, key, speechName string, result history.Result) {
 	text := result.Text
 	label, tip, lang := "朗读"+resultNoun(result.Task)+" · "+speechName, "朗读", entry.TargetLang
 	if result.Type == history.ResultDictionary {
@@ -676,54 +679,32 @@ func (v *View) renderResultSpeakButton(p palette, entry history.Entry, key, spee
 			lang = langdetect.SpeechLanguage(text, "")
 		}
 	}
-	v.renderSpeakButton(p, entry.ID, key, label, tip, text, func() string { return shared.ResultLanguage(result.Mode, entry.SourceLang, lang, text) })
+	v.renderSpeakButton(entry.ID, key, label, tip, text, func() string { return shared.ResultLanguage(result.Mode, entry.SourceLang, lang, text) })
 }
 
-func (v *View) renderSpeakButton(p palette, id int64, key, label, tip, text string, lang func() string) {
+func (v *View) renderSpeakButton(id int64, key, label, tip, text string, lang func() string) {
 	if v.actions.Speak != nil {
-		ui.DynamicOn(func() speechState {
-			active := v.speech.Get()
-			if active.key == key {
-				return active
-			}
-			return speechState{}
-		}, func(active speechState) {
-			icon, name, hint := shared.SpeakIcon, label, tip
-			if active.key == key {
-				icon, name, hint = shared.StopIcon, "停止"+label, "停止播放"
-				if active.waiting {
-					icon, hint = shared.WaitingIcon, "正在合成，点击取消"
-				}
-			}
-			iconButton(p, icon, name, hint, false, func() { v.speak(id, key, text, lang()) })
+		v.playback.Button(key, label, tip, true, historyActionIconStyle, func() {
+			v.speak(id, key, text, lang())
 		})
 	}
 }
 
-func (v *View) renderCopyButton(p palette, label, tip, feedbackKey string, disabled bool, fn func()) {
+func (v *View) renderCopyButton(label, tip, feedbackKey string, fn func()) {
 	copied := ui.NewMemo(func() bool { return feedbackKey != "" && v.copiedKey.Get() == feedbackKey })
 	button := ui.ButtonBase().Key(label).Label(label).Tooltip(func() string {
 		if copied.Get() {
 			return "已复制"
 		}
 		return tip
-	}).Disabled(disabled).FocusRing(true).
-		Style(s.Width(design.IconButtonSize), s.Height(design.IconButtonSize), s.Radius(design.IconButtonRadius), s.Cursor(s.CursorPointer), s.Hover(s.Background(p.hover)), s.Disabled(s.Cursor(s.CursorDefault))).OnClick(fn)
+	}).FocusRing(true).Style(shared.ActionButtonStyle).OnClick(fn)
 	button.Group().Children(func() {
 		ui.Icon(func() *ui.SVG {
 			if copied.Get() {
 				return shared.CheckIcon
 			}
 			return shared.CopyIcon
-		}).Style(s.Width(design.ActionIconSize), s.Height(design.ActionIconSize), s.Dynamic(func() s.Attr {
-			if disabled {
-				return s.TextColor(p.muted.Alpha(.45))
-			}
-			if copied.Get() {
-				return s.TextColor(p.success)
-			}
-			return s.Of(s.TextColor(p.icon), s.GroupHover(s.TextColor(p.iconStrong)))
-		}))
+		}).Style(historyActionIconStyle, s.When(copied, copiedInk))
 	})
 }
 
@@ -956,18 +937,8 @@ func quietButton(p palette, text, label string, disabled bool, fn func()) {
 	})
 }
 
-func iconButton(p palette, icon *ui.SVG, label, tip string, disabled bool, fn func()) {
-	button := ui.ButtonBase().Label(label).Tooltip(tip).Disabled(disabled).FocusRing(true).
-		Style(s.Width(design.IconButtonSize), s.Height(design.IconButtonSize), s.Radius(design.IconButtonRadius), s.Cursor(s.CursorPointer)).OnClick(fn)
-	color := s.Of(s.TextColor(p.icon), s.GroupHover(s.TextColor(p.iconStrong)))
-	if disabled {
-		color = s.TextColor(p.muted.Alpha(.45))
-		button.Style(s.Cursor(s.CursorDefault))
-	} else {
-		button.Style(s.Hover(s.Background(p.hover)))
-	}
-	button.Group()
-	button.Children(func() {
-		ui.Icon(icon).Style(s.Width(design.ActionIconSize), s.Height(design.ActionIconSize), color)
-	})
+func iconButton(icon *ui.SVG, label, tip string, disabled bool, fn func()) {
+	ui.ButtonBase().Label(label).Tooltip(tip).Disabled(disabled).FocusRing(true).Group().
+		Style(shared.ActionButtonStyle, s.Disabled(s.Cursor(s.CursorDefault))).
+		OnClick(fn).Children(func() { ui.Icon(icon).Style(historyActionIconStyle) })
 }

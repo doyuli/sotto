@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/config"
-	"sotto/internal/design"
 	"sotto/internal/keys"
 	"sotto/internal/ui/shared"
 	"sotto/internal/usermessage"
@@ -27,7 +26,7 @@ func (v *View) renderServicesDetailColumn(p settingsPalette, selected string, lo
 				message = "正在读取服务状态…"
 			}
 
-			ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Radius(design.CardRadius), s.Background(p.card), s.BorderWidth(1), s.BorderColor(p.border), s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: p.cardShadow}), s.Align(s.Center), s.Justify(s.Center), s.Gap(10), s.Padding(24)).Children(func() {
+			ui.Column().Style(s.Grow(1), settingsCardStyle, s.Align(s.Center), s.Justify(s.Center), s.Gap(10), s.Padding(24)).Children(func() {
 				ui.Text(message).Style(s.FontSize(13), s.TextColor(p.muted), s.TextAlign(s.Center))
 			})
 			ui.Box().Style(s.Width(s.Fill), s.Height(28))
@@ -70,7 +69,7 @@ func (v *View) renderDetailBoxAndActions(p settingsPalette, svc string) {
 		v.mu.Unlock()
 
 		def := config.TranslationDefinitionAt(svc, draftValue(draft.baseURL, cfg.Services.Find(svc).BaseURL))
-		detail := ui.ScrollView().TrackScroll(scroll).Style(s.Width(s.Fill), s.Radius(design.CardRadius), s.Background(p.card), s.BorderWidth(1), s.BorderColor(p.border), s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: p.cardShadow}))
+		detail := ui.ScrollView().TrackScroll(scroll).Style(settingsCardStyle)
 		// The dictionary card fits short lists and scrolls when it runs out of height.
 		if svc != "dictionary" {
 			detail.Style(s.Grow(1))

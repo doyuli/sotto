@@ -49,7 +49,7 @@ func TestSettingsPagesSettle(t *testing.T) {
 
 func checkSettingsBindings(t *testing.T, tt *ui.Tester) {
 	t.Helper()
-	if issues := slices.Concat(tt.Untracked(), tt.StaticEffects(), tt.OwnedWrites()); len(issues) != 0 {
+	if issues := slices.Concat(tt.Untracked(), tt.StaticEffects(), tt.OwnedWrites(), tt.StoreWrites()); len(issues) != 0 {
 		t.Errorf("unexpected reactive diagnostics: %v", issues)
 	}
 }
@@ -118,6 +118,28 @@ func TestServiceRowRetainsKeyboardFocus(t *testing.T) {
 	tt.Key(0, ui.KeyTab)
 	if !tt.Focused("启用OpenAI") {
 		t.Fatal("Tab did not reach the selected service's switch")
+	}
+	checkSettingsBindings(t, tt)
+}
+
+// A draft update used to cancel a click in progress on another page's button.
+func TestSidebarKeepsPendingClick(t *testing.T) {
+	v := NewView(TabGeneral, config.Default(), Actions{})
+	defer v.Dispose()
+	tt := ui.NewTester(v.Render, 820, 560)
+	defer tt.Close()
+	r, ok := tt.Find("文本与复制")
+	if !ok {
+		t.Fatal("missing navigation button")
+	}
+	at := ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
+	tt.Press(at, 0)
+	v.editGlobalTranslationInstructions("Preserve acronyms")
+	tt.Frame()
+	tt.Release(at)
+	tt.Frame()
+	if !tt.Focused("文本与复制") || !tt.HasText("复制格式") || !tt.HasText("未保存") {
+		t.Fatal("draft update interrupted navigation or lost the unsaved reminder")
 	}
 	checkSettingsBindings(t, tt)
 }

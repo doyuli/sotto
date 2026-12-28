@@ -3,6 +3,17 @@ package shared
 import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"sotto/internal/design"
+)
+
+var (
+	IconButtonStyle = s.Of(
+		s.Width(design.IconButtonSize), s.Height(design.IconButtonSize),
+		s.Radius(design.IconButtonRadius), s.Cursor(s.CursorPointer),
+	)
+	ActionButtonStyle = s.Of(IconButtonStyle, s.Hover(s.Background(s.Palette.SurfaceHover)), s.Disabled(s.Background(s.Transparent)))
+	ActionIconStyle   = s.Of(s.Width(design.ActionIconSize), s.Height(design.ActionIconSize))
 )
 
 type ButtonStyle struct {

@@ -184,7 +184,7 @@ func renderMDictLoading(p bubblePalette) {
 
 func (v *bubbleView) renderMDictTools(p bubblePalette, hit *translate.MDictHit, ready bool) {
 	ui.Row().Style(s.Margin(0, -5, 0, -5), s.Align(s.Center), s.Gap(6)).Children(func() {
-		renderCopyButton(p, "复制 "+hit.Title+" 词条", "复制词条", ready, func() {
+		renderCopyButton("复制 "+hit.Title+" 词条", "复制词条", ready, func() {
 			v.copyMDict(hit)
 		})
 		ui.Show(func() bool { return ready && v.ui.preview.Get().failed }, func() {

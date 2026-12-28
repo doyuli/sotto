@@ -28,7 +28,7 @@ func (v *bubbleView) renderDictionary(p bubblePalette, service string, entry *tr
 					if pron.Accent != "" {
 						label = "播放" + pron.Accent + "音"
 					}
-					v.renderPlaybackButton(p, "audio:"+service+":"+pron.Accent, label, label, ready, func(_ func(bool), done func(error)) func() {
+					v.renderPlaybackButton("audio:"+service+":"+pron.Accent, label, label, ready, func(_ func(bool), done func(error)) func() {
 						if v.actions.playAudio == nil {
 							return nil
 						}
@@ -38,7 +38,7 @@ func (v *bubbleView) renderDictionary(p bubblePalette, service string, entry *tr
 			})
 		}
 		if !hasAudio {
-			v.renderSpeakButton(p, "word:"+service, "朗读单词", "朗读单词", entry.Word, "en", ready)
+			v.renderSpeakButton("word:"+service, "朗读单词", "朗读单词", entry.Word, "en", ready)
 		}
 	})
 	var spans []ui.Span
