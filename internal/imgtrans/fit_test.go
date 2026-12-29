@@ -7,6 +7,22 @@ import (
 	"testing"
 )
 
+// A tall fallback font on Windows made even a short translation expand
+// into the gap below a code line. Simulate the extra leading on every OS.
+func TestLiteralRowFitsTallText(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 240, 60))
+	white := color.RGBA{255, 255, 255, 255}
+	fillRect(img, img.Bounds(), white)
+	r := Region{
+		Box: image.Rect(20, 10, 220, 34), LineHeight: 30, LineCount: 1, IsLiteral: true,
+		Text: "var first = 1", Translation: "第一项", Bg: white, Fg: color.RGBA{A: 255},
+	}
+	p := Prepare(img, []Region{r}, nil).patches[0]
+	if p.text == nil || p.box != r.Box || p.y < 0 || p.y+p.text.Height > float32(r.Box.Dy()) {
+		t.Fatalf("translation must fit inside %v, got %+v", r.Box, p)
+	}
+}
+
 // Long translations should wrap into blank space, stopping at controls
 // and separators even when OCR did not report them.
 func TestWrapBetweenControls(t *testing.T) {

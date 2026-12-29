@@ -40,6 +40,11 @@ func separate(box, neighbor image.Rectangle, tolerance int) image.Rectangle {
 // Extend in whole strips only. A single divider, icon or change of
 // background stops expansion even when the OCR engine missed it.
 func extend(src image.Image, r Region, box image.Rectangle, delta image.Point, limit int, obstacles []image.Rectangle) image.Rectangle {
+	// Code and table rows must stay aligned with neighboring columns.
+	// Let the font shrink when its line metrics exceed the OCR row height.
+	if r.IsLiteral && delta.Y != 0 {
+		return box
+	}
 	bounds := image.Rectangle{Max: src.Bounds().Size()}
 	reach := box.Union(box.Add(delta.Mul(limit))).Intersect(bounds)
 	for _, other := range obstacles {

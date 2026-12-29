@@ -49,11 +49,13 @@ func TestListTypography(t *testing.T) {
 		}
 	}
 	rendered := l.Render(img)
+	// ClearType can give the new glyphs red fringes. Check for unchanged
+	// source ink instead of inferring it from the output's color channels.
 	for _, r := range rows {
 		for y := r.Box.Min.Y; y < r.Box.Max.Y; y++ {
 			for x := r.Box.Min.X; x < r.Box.Max.X; x++ {
-				c := rendered.RGBAAt(x, y)
-				if c.R > c.G {
+				c := img.RGBAAt(x, y)
+				if c != r.Bg && rendered.RGBAAt(x, y) == c {
 					t.Fatal("old source text survived reflow", x, y)
 				}
 			}
