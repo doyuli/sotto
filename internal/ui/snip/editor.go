@@ -18,6 +18,7 @@ type gesture int
 const (
 	idle gesture = iota
 	framing
+	pendingMove
 	moving
 	resizing
 	drawing
@@ -34,14 +35,16 @@ type editor struct {
 	markStyle
 	view                         projection
 	limits, box, hover, original image.Rectangle
-	cursor, anchor, edge         image.Point
+	cursor, anchor               image.Point
+	pressPoint                   ui.Point
 	hasCursor                    bool
 	hideTools                    bool
 	drag                         gesture
 	grip                         shapeGrip
 	tool                         tool
 	selected                     int
-	marks, before                []mark
+	marks                        []mark
+	originalMark                 mark
 	undo, redo                   [][]mark
 	draft                        *textDraft
 	action                       string
@@ -119,48 +122,60 @@ func boundedDelta(r, b image.Rectangle, d image.Point) image.Point {
 		max(min(0, b.Min.Y-r.Min.Y), min(max(0, b.Max.Y-r.Max.Y), d.Y)))
 }
 
-func (e *editor) start(q image.Point) {
-	e.anchor, e.original, e.before = q, e.box, slices.Clone(e.marks)
-	if g, ok := e.gripAt(q); ok {
-		e.drag, e.grip = reshaping, g
+func (s *snipScreen) press(r *snipRound, ev ui.PointerEvent) {
+	e := r.editor
+	q := e.cursor
+	editing := e.draft != nil
+	if editing {
+		e.commitText()
+		e.selected = -1
+	}
+	target := e.targetAt(q)
+	// Finishing text may start a drag on another mark, but should never
+	// draw, recrop or submit the screenshot.
+	if editing && target.mode != movingMark {
 		return
 	}
-	e.selected = -1
-	if !e.box.Empty() {
-		if e.edge = e.resizeEdge(q); e.edge != (image.Point{}) {
-			e.drag = resizing
+	if !editing && ev.Clicks == 2 {
+		switch target.mode {
+		case pendingMove:
+			s.complete(r, "copy")
 			return
-		}
-		if q.In(e.box) {
-			if i := e.draggableMarkAt(q); i >= 0 {
-				e.tool, e.drag, e.selected = selectTool, movingMark, i
+		case movingMark:
+			if m := e.marks[target.index]; m.kind == textTool {
+				e.beginText(m.points[0], target.index)
 				return
 			}
-			switch e.tool {
-			case selectTool:
-				e.drag = moving
-				return
-			case textTool:
-				e.beginText(q, -1)
-				return
-			}
-			e.drag = drawing
-			m := mark{kind: e.tool, points: []image.Point{q, q}, width: e.strokeWidth(e.tool, e.size), ink: style.Hex(inks[e.color])}
-			if m.kind == mosaic {
-				m.mosaicStep = e.scale(mosaicStepDIP)
-			}
-			if m.kind.freehand() {
-				m.points = m.points[:1]
-			}
-			e.marks = append(e.marks, m)
-			return
 		}
 	}
-	e.drag = framing
-	e.box = image.Rectangle{}
+	if target.mode == drawing && e.tool == textTool {
+		e.beginText(q, -1)
+		return
+	}
+	e.anchor, e.original = q, e.box
+	e.drag, e.grip, e.selected = target.mode, target.grip, -1
+	switch e.drag {
+	case framing:
+		e.snap(r)
+		e.box = image.Rectangle{}
+	case pendingMove:
+		e.pressPoint = ui.Point{X: ev.X, Y: ev.Y}
+	case movingMark, reshaping:
+		e.selected, e.originalMark = target.index, e.marks[target.index]
+	case drawing:
+		m := mark{kind: e.tool, points: []image.Point{q, q}, width: e.strokeWidth(e.tool, e.size), ink: style.Hex(inks[e.color])}
+		if m.kind == mosaic {
+			m.mosaicStep = e.scale(mosaicStepDIP)
+		}
+		if m.kind.freehand() {
+			m.points = m.points[:1]
+		}
+		e.marks = append(e.marks, m)
+	}
 }
 
-func (e *editor) move(q image.Point, shift bool) {
+func (e *editor) move(q image.Point, ev ui.PointerEvent) {
+	shift := ev.Mods&ui.Shift != 0
 	d := q.Sub(e.anchor)
 	switch e.drag {
 	case framing:
@@ -180,16 +195,25 @@ func (e *editor) move(q image.Point, shift bool) {
 			return lo, hi
 		}
 		r := e.original
-		r.Min.X, r.Max.X = adjust(r.Min.X, r.Max.X, e.edge.X, d.X)
-		r.Min.Y, r.Max.Y = adjust(r.Min.Y, r.Max.Y, e.edge.Y, d.Y)
+		r.Min.X, r.Max.X = adjust(r.Min.X, r.Max.X, e.grip.edge.X, d.X)
+		r.Min.Y, r.Max.Y = adjust(r.Min.Y, r.Max.Y, e.grip.edge.Y, d.Y)
 		e.box = r.Intersect(e.limits)
+	case pendingMove:
+		// Ignore click jitter, but allow fine positioning once a drag starts.
+		const thresholdDIP = 4
+		dx, dy := ev.X-e.pressPoint.X, ev.Y-e.pressPoint.Y
+		if dx*dx+dy*dy < thresholdDIP*thresholdDIP {
+			return
+		}
+		e.drag = moving
+		fallthrough
 	case moving:
 		e.box = e.original.Add(boundedDelta(e.original, e.limits, d))
 	case movingMark:
-		m := e.before[e.selected]
+		m := e.originalMark
 		e.marks[e.selected] = m.moved(boundedDelta(m.bounds(), e.box, d))
 	case reshaping:
-		e.marks[e.selected] = e.before[e.selected].reshaped(e.grip, d, e.box, shift)
+		e.marks[e.selected] = e.originalMark.reshaped(e.grip, d, e.box, shift)
 	case drawing:
 		q = clampToBox(q, e.box)
 		m := &e.marks[len(e.marks)-1]
@@ -209,48 +233,53 @@ func (e *editor) move(q image.Point, shift bool) {
 func (e *editor) release(canceled bool) {
 	mode := e.drag
 	e.drag = idle
-	if canceled {
-		if mode == drawing && e.tool.shape() {
-			e.tool = selectTool
-		}
-		e.box, e.marks = e.original, e.before
-		if mode != reshaping {
-			e.selected = -1
-		}
-		return
-	}
 	switch mode {
-	case framing:
-		// A long, thin drag is not a click on the window under its origin.
-		if e.box.Dx() < e.scale(minSnipSide) || e.box.Dy() < e.scale(minSnipSide) {
+	case drawing:
+		last := len(e.marks) - 1
+		m := e.marks[last]
+		if canceled || !m.drawable() {
+			e.marks = slices.Delete(e.marks, last, len(e.marks))
+			return
+		}
+		if m.kind.shape() {
+			e.selected = last
+		}
+		e.record(e.marks[:last])
+	case movingMark, reshaping:
+		// Only one mark changed. Save an undo snapshot only on commit.
+		original := e.originalMark
+		e.originalMark = mark{}
+		if canceled {
+			e.marks[e.selected] = original
+			if mode == movingMark {
+				e.selected = -1
+			}
+		} else if !slices.Equal(e.marks[e.selected].points, original.points) {
+			old := slices.Clone(e.marks)
+			old[e.selected] = original
+			e.pushUndo(old)
+		}
+	default:
+		if canceled {
+			e.box = e.original
+		} else if mode == framing && (e.box.Dx() < e.scale(minSnipSide) || e.box.Dy() < e.scale(minSnipSide)) {
+			// A long, thin drag is not a click on the window under its origin.
 			e.box = e.original
 			if !e.hover.Empty() {
 				e.box = e.hover
 			}
 		}
-	case drawing:
-		m := e.marks[len(e.marks)-1]
-		r := m.bounds()
-		if (r.Empty() && (m.kind == rectangle || m.kind == ellipse)) || (r.Dx() == 0 && r.Dy() == 0) {
-			e.marks = e.before
-			return
-		}
-		// Leave brushes active for the next stroke, but make a finished
-		// shape immediately editable alongside all other annotations.
-		if m.kind.shape() {
-			e.tool, e.selected = selectTool, len(e.marks)-1
-		}
-		e.record(e.before)
-	case movingMark, reshaping:
-		if !slices.Equal(e.marks[e.selected].points, e.before[e.selected].points) {
-			e.record(e.before)
-		}
 	}
 }
 
 func (e *editor) record(old []mark) {
-	e.undo = append(e.undo, slices.Clone(old))
+	e.pushUndo(slices.Clone(old))
+}
+
+func (e *editor) pushUndo(old []mark) {
+	e.undo = append(e.undo, old)
 	if len(e.undo) > 100 {
+		e.undo[0] = nil
 		e.undo = e.undo[1:]
 	}
 	e.redo = nil
@@ -264,6 +293,7 @@ func (e *editor) history(redo bool) {
 	if n := len(*from); n > 0 {
 		*to = append(*to, e.marks)
 		e.marks = (*from)[n-1]
+		(*from)[n-1] = nil
 		*from = (*from)[:n-1]
 		e.selected = -1
 	}
@@ -340,33 +370,7 @@ func (s *snipScreen) editPointer(r *snipRound, ev ui.PointerEvent) {
 		if ev.Button != 0 || e.drag != idle {
 			return
 		}
-		if e.draft != nil {
-			e.commitText()
-			e.selected = -1
-			// A press on another mark should also start moving it, but a
-			// click to finish typing must never move or submit the crop.
-			if q.In(e.box) && e.resizeEdge(q) == (image.Point{}) && e.markAt(q) >= 0 {
-				e.start(q)
-			}
-			return
-		}
-		if ev.Clicks == 2 && q.In(e.box) && (e.tool == selectTool || e.tool == textTool) {
-			if _, ok := e.gripAt(q); ok {
-				e.start(q)
-				return
-			}
-			i := e.markAt(q)
-			if i >= 0 && e.marks[i].kind == textTool {
-				e.beginText(e.marks[i].points[0], i)
-				return
-			}
-			if e.tool == selectTool && i < 0 && e.resizeEdge(q) == (image.Point{}) {
-				s.complete(r, "copy")
-				return
-			}
-		}
-		e.snap(r)
-		e.start(q)
+		s.press(r, ev)
 	} else if e.drag != idle {
 		if ev.X >= e.view.x+e.view.sx*float32(e.limits.Max.X-1) {
 			q.X = e.limits.Max.X
@@ -374,7 +378,7 @@ func (s *snipScreen) editPointer(r *snipRound, ev ui.PointerEvent) {
 		if ev.Y >= e.view.y+e.view.sy*float32(e.limits.Max.Y-1) {
 			q.Y = e.limits.Max.Y
 		}
-		e.move(q, ev.Mods&ui.Shift != 0)
+		e.move(q, ev)
 		if ev.Kind == ui.PointerRelease && ev.Button == 0 {
 			e.release(false)
 			s.refreshEffects(r)
@@ -382,7 +386,6 @@ func (s *snipScreen) editPointer(r *snipRound, ev ui.PointerEvent) {
 	} else if e.box.Empty() {
 		e.snap(r)
 	}
-
 }
 
 func (s *snipScreen) editKey(r *snipRound, ev ui.KeyEvent) bool {

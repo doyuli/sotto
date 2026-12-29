@@ -80,9 +80,6 @@ func TestReshapeBox(t *testing.T) {
 			if e.marks[0].ink != style.Hex(inks[3]) {
 				t.Fatal("style did not apply to the resized shape")
 			}
-			if err := tt.Click(name); err != nil {
-				t.Fatal(err)
-			}
 			tt.Press(ui.Point{X: 260, Y: 185}, 0)
 			tt.Release(ui.Point{X: 340, Y: 240})
 			if len(e.marks) != 2 {
@@ -106,8 +103,8 @@ func TestReshapeSegment(t *testing.T) {
 			tt.Press(ui.Point{X: 180, Y: 140}, 0)
 			tt.Release(ui.Point{X: 340, Y: 140})
 			tt.MoveTo(ui.Point{X: 480, Y: 300})
-			if tt.Cursor() != style.CursorDefault {
-				t.Fatal("drawing did not return to selection")
+			if tt.Cursor() != style.CursorCrosshair {
+				t.Fatal("drawing tool was deactivated")
 			}
 			e := s.round.editor
 			check := func(a, b image.Point) {
@@ -139,7 +136,7 @@ func TestReshapeSegment(t *testing.T) {
 			tt.Key(0, ui.KeyEscape)
 			tt.Release(ui.Point{X: 500, Y: 260})
 			check(a, b)
-			if err := tt.Click("选择"); err != nil {
+			if err := tt.Click(name); err != nil {
 				t.Fatal(err)
 			}
 			tt.ClickAt(ui.Point{X: 300, Y: 220})

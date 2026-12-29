@@ -25,7 +25,7 @@ func (e *editor) beginText(at image.Point, index int) {
 	if index >= 0 {
 		m = e.marks[index]
 	}
-	e.tool, e.selected, e.hideTools = textTool, index, false
+	e.selected, e.hideTools = index, false
 	e.draft = &textDraft{mark: m, anchor: at, value: ui.NewSignal(m.text)}
 }
 
@@ -47,7 +47,7 @@ func (e *editor) commitText() {
 		return
 	}
 	changed := e.hasTextEdit()
-	e.tool, e.draft = selectTool, nil
+	e.draft = nil
 	if !changed {
 		return
 	}
@@ -123,7 +123,7 @@ func (screen *snipScreen) textInput(r *snipRound, d *textDraft) {
 		}
 		switch k.Key {
 		case ui.KeyEscape:
-			e.tool, e.draft = selectTool, nil
+			e.draft = nil
 		case ui.KeyEnter:
 			d.value.Set(k.Text())
 			e.commitText()

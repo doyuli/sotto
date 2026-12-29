@@ -2,6 +2,7 @@ package snip
 
 import (
 	"runtime"
+	"slices"
 	"strconv"
 
 	"github.com/egoist/mygo/style"
@@ -26,15 +27,20 @@ var mosaicIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24">
 	<path fill="currentColor" d="M4 4H9.33V9.33H4ZM14.67 4H20V9.33H14.67ZM9.33 9.33H14.67V14.67H9.33ZM4 14.67H9.33V20H4ZM14.67 14.67H20V20H14.67Z"/>
 </svg>`))
 
-var drawingTools = [...]toolButton{
-	selectTool: {"选择", "选择标注，拖动调整位置", glyph("M4.5 3.5 20 12 13 13.5 10 20.5Z")},
-	rectangle:  {"矩形", "矩形 · 拖动控制点调整大小，按住 Shift 画正方形", glyph("M5.5 4.5H18.5Q20.5 4.5 20.5 6.5V17.5Q20.5 19.5 18.5 19.5H5.5Q3.5 19.5 3.5 17.5V6.5Q3.5 4.5 5.5 4.5Z")},
-	ellipse:    {"椭圆", "椭圆 · 拖动控制点调整大小，按住 Shift 画正圆", glyph("M21 12A9 8.5 0 1 1 3 12A9 8.5 0 1 1 21 12Z")},
-	line:       {"直线", "直线 · 拖动端点调整，按住 Shift 锁定角度", glyph("M4 20 20 4")},
-	arrow:      {"箭头", "箭头 · 拖动端点调整，按住 Shift 锁定角度", glyph("M4.5 19.5 19.5 4.5M8.5 4.5H19.5V15.5")},
-	pen:        {"画笔", "画笔 · 按住拖动绘制", glyph("M4.5 15 15 4.5Q17 2.5 19 4.5L19.5 5Q21.5 7 19.5 9L9 19.5 3.5 20.5ZM13 6.5 17.5 11")},
-	textTool:   {"文字", "文字 · 拖动调整位置，双击编辑", glyph("M4 7V4H20V7M12 4V20M8 20H16")},
-	mosaic:     {"马赛克", "马赛克 · 单击点涂，按住拖动涂抹", mosaicIcon},
+type drawingTool struct {
+	id     tool
+	button toolButton
+}
+
+// Selection is the default when no drawing tool is active.
+var drawingTools = []drawingTool{
+	{rectangle, toolButton{"矩形", "矩形 · 拖动控制点调整大小，按住 Shift 画正方形", glyph("M5.5 4.5H18.5Q20.5 4.5 20.5 6.5V17.5Q20.5 19.5 18.5 19.5H5.5Q3.5 19.5 3.5 17.5V6.5Q3.5 4.5 5.5 4.5Z")}},
+	{ellipse, toolButton{"椭圆", "椭圆 · 拖动控制点调整大小，按住 Shift 画正圆", glyph("M21 12A9 8.5 0 1 1 3 12A9 8.5 0 1 1 21 12Z")}},
+	{line, toolButton{"直线", "直线 · 拖动端点调整，按住 Shift 锁定角度", glyph("M4 20 20 4")}},
+	{arrow, toolButton{"箭头", "箭头 · 拖动端点调整，按住 Shift 锁定角度", glyph("M4.5 19.5 19.5 4.5M8.5 4.5H19.5V15.5")}},
+	{pen, toolButton{"画笔", "画笔 · 按住拖动绘制", glyph("M4.5 15 15 4.5Q17 2.5 19 4.5L19.5 5Q21.5 7 19.5 9L9 19.5 3.5 20.5ZM13 6.5 17.5 11")}},
+	{textTool, toolButton{"文字", "文字 · 拖动调整位置，双击编辑", glyph("M4 7V4H20V7M12 4V20M8 20H16")}},
+	{mosaic, toolButton{"马赛克", "马赛克 · 单击点涂，按住拖动涂抹", mosaicIcon}},
 }
 
 func shortcutHint(label, key string) string {
@@ -132,7 +138,7 @@ func (s *snipScreen) toolbar(r *snipRound, state toolbarState, w, h float32, dar
 	bar, cell, above := toolbarBounds(state.anchor, w, h)
 	x, y, width, height := bar.X, bar.Y, bar.W, bar.H
 	compact := w < toolbarWidth()+10
-	kind, ink, stroke := state.kind, state.ink, state.stroke
+	kind, ink, stroke := state.palette, state.ink, state.stroke
 	surface := func(key string, x, y, width, height float32) ui.Element {
 		return ui.Column().Key(key).Style(style.Position(style.Absolute), style.Left(x), style.Top(y), style.Width(width), style.Height(height), style.Align(style.Center), style.Justify(style.Center), style.Background(colors.panel), style.BorderWidth(1), style.BorderColor(colors.edge), style.Radius(10), style.Shadow(style.BoxShadow{X: 0, Y: 3, Blur: 12, Spread: 0, Color: style.Hex("#0c172b33")})).
 			IgnoreInput(r.dragging)
@@ -155,7 +161,7 @@ func (s *snipScreen) toolbar(r *snipRound, state toolbarState, w, h float32, dar
 	button := func(key any, item toolButton, disabled bool, fn func()) {
 		b := ui.ButtonBase().Key(key).Label(item.label).Tooltip(item.hint).KeepFocus().Disabled(disabled).Style(style.Cursor(style.CursorPointer), style.Width(cell-2*toolMargin), style.Height(toolSize), style.Margin(0, toolMargin), style.Align(style.Center), style.Justify(style.Center), style.Radius(6)).FocusRing(true)
 		id, isTool := key.(tool)
-		active := isTool && id == kind
+		active := isTool && id == state.active
 		if isTool {
 			b.Role(ui.RoleToggleButton).Checked(active)
 		}
@@ -176,14 +182,16 @@ func (s *snipScreen) toolbar(r *snipRound, state toolbarState, w, h float32, dar
 		})
 	}
 	tools := func() {
-		for i, t := range drawingTools {
-			if tool(i) == textTool && state.editing {
+		for _, item := range drawingTools {
+			id, t := item.id, item.button
+			if id == textTool && state.editing {
 				t.hint = "文字 · Enter 确认，Shift+Enter 换行"
 			}
-			button(tool(i), t, false, func() {
-				e.commitText()
-				e.tool = tool(i)
-				e.selected = -1
+			if id == state.active {
+				t.hint += "，再次点击退出"
+			}
+			button(id, t, false, func() {
+				e.toggleTool(id)
 				s.refreshEffects(r)
 			})
 		}
@@ -233,7 +241,8 @@ func (s *snipScreen) toolbar(r *snipRound, state toolbarState, w, h float32, dar
 	if !compact {
 		toolStart = x + rowInset
 	}
-	sx := max(x, min(x+width-sw, toolStart+(float32(kind)+.5)*cell-sw/2))
+	slot := slices.IndexFunc(drawingTools, func(t drawingTool) bool { return t.id == kind })
+	sx := max(x, min(x+width-sw, toolStart+(float32(slot)+.5)*cell-sw/2))
 	surface("style", sx, sy, sw, paletteHeight).Children(func() {
 		ui.Row().Style(style.Align(style.Center)).Children(func() {
 			option := func(key any, label string, selected bool, fn, content func()) {

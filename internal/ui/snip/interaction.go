@@ -8,34 +8,59 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+type pointerTarget struct {
+	mode  gesture
+	grip  shapeGrip
+	index int
+}
+
+// Hover, press and double click must agree when a handle overlaps a mark.
+func (e *editor) targetAt(q image.Point) pointerTarget {
+	if e.box.Empty() {
+		return pointerTarget{mode: framing}
+	}
+	if g, ok := e.gripAt(q); ok {
+		return pointerTarget{mode: reshaping, grip: g, index: e.selected}
+	}
+	// Keep the inside drawable to the edge while a tool is active.
+	if e.tool == selectTool || !q.In(e.box) {
+		if edge := e.handle(q); edge != (image.Point{}) {
+			return pointerTarget{mode: resizing, grip: shapeGrip{edge: edge}}
+		}
+	}
+	if !q.In(e.box) {
+		return pointerTarget{mode: framing}
+	}
+	if i := e.draggableMarkAt(q); i >= 0 {
+		return pointerTarget{mode: movingMark, index: i}
+	}
+	if e.tool == selectTool {
+		return pointerTarget{mode: pendingMove}
+	}
+	return pointerTarget{mode: drawing}
+}
+
 func (e *editor) pointer() style.CursorShape {
 	if !e.hasCursor || e.box.Empty() {
 		return style.CursorCrosshair
 	}
-	switch e.drag {
+	mode, grip := e.drag, e.grip
+	if mode == idle {
+		target := e.targetAt(e.cursor)
+		mode, grip = target.mode, target.grip
+	}
+	switch mode {
+	case reshaping, resizing:
+		return resizeCursor(grip.edge)
 	case moving, movingMark:
-		return style.CursorGrabbing
-	case drawing, framing:
-		return style.CursorCrosshair
-	case reshaping:
-		return resizeCursor(e.grip.edge)
-	case resizing:
-		return resizeCursor(e.edge)
-	}
-	if g, ok := e.gripAt(e.cursor); ok {
-		return resizeCursor(g.edge)
-	}
-	if edge := e.resizeEdge(e.cursor); edge != (image.Point{}) {
-		return resizeCursor(edge)
-	}
-	if e.cursor.In(e.box) {
-		if e.draggableMarkAt(e.cursor) >= 0 {
+		if e.drag == idle {
 			return style.CursorGrab
 		}
-		switch e.tool {
-		case selectTool:
-			return style.CursorDefault
-		case textTool:
+		return style.CursorGrabbing
+	case pendingMove:
+		return style.CursorDefault
+	case drawing:
+		if e.tool == textTool {
 			return style.CursorText
 		}
 	}
@@ -56,18 +81,13 @@ func resizeCursor(edge image.Point) style.CursorShape {
 	return style.CursorCrosshair
 }
 
-// Keep the inside of the crop drawable right up to its edge. With a
-// drawing tool active, only the exterior half of each grip resizes it.
-func (e *editor) resizeEdge(q image.Point) image.Point {
-	if e.box.Empty() || e.tool != selectTool && q.In(e.box) {
-		return image.Point{}
-	}
-	return e.handle(q)
-}
-
 // Prefer visible strokes and text over the empty interior of a shape
-// drawn around them. The interior still moves the shape when it is empty.
-func (e *editor) markAt(q image.Point) int {
+// drawn around them. Keep interiors free for nested drawings until the
+// user turns the tool off.
+func (e *editor) draggableMarkAt(q image.Point) int {
+	if e.tool.freehand() {
+		return -1
+	}
 	inside := -1
 	tolerance := e.scale(4)
 	for i := len(e.marks) - 1; i >= 0; i-- {
@@ -76,39 +96,28 @@ func (e *editor) markAt(q image.Point) int {
 			if m.onOutline(q, tolerance) {
 				return i
 			}
-			if inside < 0 && m.contains(q, 0) {
+			if e.tool == selectTool && inside < 0 && m.contains(q, 0) {
 				inside = i
 			}
-		} else if m.hit(q, tolerance) {
+		} else if (e.tool == selectTool || !m.kind.freehand()) && m.hit(q, tolerance) {
 			return i
 		}
 	}
 	return inside
 }
 
-func (e *editor) draggableMarkAt(q image.Point) int {
-	switch {
-	case e.tool == selectTool || e.draft != nil:
-		return e.markAt(q)
-	case e.tool == textTool:
-		if i := e.markAt(q); i >= 0 && e.marks[i].kind == textTool {
-			return i
-		}
-	case e.tool.shape():
-		for i := len(e.marks) - 1; i >= 0; i-- {
-			m := e.marks[i]
-			if m.kind == e.tool && m.onOutline(q, e.scale(4)) {
-				return i
-			}
-		}
+func (e *editor) toggleTool(id tool) {
+	e.commitText()
+	e.selected = -1
+	if e.tool == id {
+		id = selectTool
 	}
-	return -1
+	e.tool = id
 }
 
 func (e *editor) selectDisplay() {
 	e.box = e.limits
 	e.selected = -1
-	e.tool = selectTool
 }
 
 // Work in physical pixels so a square remains square in the exported PNG.

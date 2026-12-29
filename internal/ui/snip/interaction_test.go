@@ -2,12 +2,146 @@ package snip
 
 import (
 	"image"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+// Drawing the next shape used to move the crop because release reset the tool.
+func TestToggleDrawingTool(t *testing.T) {
+	for _, name := range []string{"矩形", "椭圆", "直线", "箭头", "画笔"} {
+		t.Run(name, func(t *testing.T) {
+			s, tt, _ := editScreen(t)
+			e := s.round.editor
+			tt.Press(ui.Point{X: 100, Y: 90}, 0)
+			tt.Release(ui.Point{X: 650, Y: 380})
+			crop := e.box
+			if err := tt.Click(name); err != nil {
+				t.Fatal(err)
+			}
+			for _, x := range []float32{140, 300} {
+				tt.Press(ui.Point{X: x, Y: 120}, 0)
+				tt.Release(ui.Point{X: x + 100, Y: 200})
+			}
+			if len(e.marks) != 2 || e.marks[0].kind != e.marks[1].kind || e.box != crop {
+				t.Fatal("second gesture did not draw another mark", e.marks, e.box)
+			}
+			if err := tt.Click(name); err != nil {
+				t.Fatal(err)
+			}
+			tt.Press(ui.Point{X: 500, Y: 250}, 0)
+			tt.Release(ui.Point{X: 520, Y: 260})
+			if len(e.marks) != 2 || e.box != crop.Add(image.Pt(30, 15)) {
+				t.Fatal("toggling off did not restore crop movement", e.marks, e.box)
+			}
+		})
+	}
+}
+
+// Canceling a partial drawing or a move must preserve both the last mark
+// and any redo entry. The same tool should still draw after the cancellation.
+func TestCancelAnnotationKeepsRedo(t *testing.T) {
+	s, tt, _ := editScreen(t)
+	tt.Command("selectAll")
+	if err := tt.Click("矩形"); err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []float32{100, 300} {
+		tt.Press(ui.Point{X: x, Y: 100}, 0)
+		tt.Release(ui.Point{X: x + 100, Y: 200})
+	}
+	e := s.round.editor
+	first, second := e.marks[0].bounds(), e.marks[1].bounds()
+	tt.Command("undo")
+	for _, x := range []float32{150, 350} {
+		tt.Press(ui.Point{X: x, Y: 100}, 0)
+		end := ui.Point{X: x + 40, Y: 180}
+		tt.MoveTo(end)
+		tt.Key(0, ui.KeyEscape)
+		tt.Release(end)
+		if len(e.marks) != 1 || e.marks[0].bounds() != first {
+			t.Fatal("canceled gesture changed the first shape", e.marks)
+		}
+	}
+	tt.Command("redo")
+	if len(e.marks) != 2 || e.marks[1].bounds() != second {
+		t.Fatal("canceled gesture lost redo", e.marks)
+	}
+	tt.Press(ui.Point{X: 500, Y: 100}, 0)
+	tt.Release(ui.Point{X: 600, Y: 200})
+	if len(e.marks) != 3 || e.marks[2].kind != rectangle {
+		t.Fatal("canceling a gesture disabled the tool", e.marks)
+	}
+	if issues := slices.Concat(tt.Untracked(), tt.StaticEffects(), tt.OwnedWrites(), tt.StoreWrites()); len(issues) > 0 {
+		t.Fatal(issues)
+	}
+}
+
+// A slight slip during a click or double click used to offset the entire crop.
+func TestCropDragThreshold(t *testing.T) {
+	s, tt, _ := editScreen(t)
+	tt.Press(ui.Point{X: 100, Y: 90}, 0)
+	tt.Release(ui.Point{X: 650, Y: 380})
+	e := s.round.editor
+	crop := e.box
+	at := ui.Point{X: 300, Y: 200}
+	tt.Press(at, 0)
+	tt.Release(ui.Point{X: 303, Y: 201})
+	if e.box != crop {
+		t.Fatal("click jitter moved the crop", e.box)
+	}
+	// At 150% scale, rounding the two endpoints first turns 3.8 DIPs into 4.
+	tt.Press(ui.Point{X: 301.3, Y: 200}, 0)
+	tt.Release(ui.Point{X: 305.1, Y: 200})
+	if e.box != crop {
+		t.Fatal("fractional pointer positions moved the crop", e.box)
+	}
+	tt.Press(at, 0)
+	tt.MoveTo(ui.Point{X: 304, Y: 200})
+	if e.box != crop.Add(image.Pt(6, 0)) {
+		t.Fatal("drag did not start at four logical pixels", e.box)
+	}
+	tt.Release(ui.Point{X: 302, Y: 200})
+	if e.box != crop.Add(image.Pt(3, 0)) {
+		t.Fatal("could not fine-tune a drag near its origin", e.box)
+	}
+}
+
+// A second click on a resize handle must not submit or edit the mark underneath.
+func TestDoubleClickCropAndAnnotation(t *testing.T) {
+	s, tt, out := editScreen(t)
+	tt.Press(ui.Point{X: 100, Y: 90}, 0)
+	tt.Release(ui.Point{X: 650, Y: 380})
+	e := s.round.editor
+	if err := tt.Click("文字"); err != nil {
+		t.Fatal(err)
+	}
+	tt.ClickAt(ui.Point{X: 102, Y: 180})
+	tt.Type("边缘")
+	if err := tt.Click("文字"); err != nil {
+		t.Fatal(err)
+	}
+	if e.draft != nil || len(e.marks) != 1 || e.marks[0].text != "边缘" {
+		t.Fatal("turning off the text tool lost the draft")
+	}
+	at := ui.Point{X: 104, Y: 186}
+	tt.ClickAt(at)
+	tt.PressButton(at, 0, 2)
+	tt.Release(at)
+	if len(*out) != 0 || e.draft != nil {
+		t.Fatal("double click ignored the resize handle")
+	}
+	at = ui.Point{X: 400, Y: 280}
+	tt.ClickAt(at)
+	tt.PressButton(at, 0, 2)
+	tt.Release(at)
+	if len(*out) != 1 || e.action != "copy" {
+		t.Fatal("double click on empty space did not copy")
+	}
+}
 
 func TestEditExistingMark(t *testing.T) {
 	s, tt, _ := editScreen(t)
@@ -85,7 +219,7 @@ func TestReopenText(t *testing.T) {
 		} else {
 			tt.Key(0, ui.KeyEscape)
 		}
-		if e.tool != selectTool || len(e.marks) != 1 || !accept && e.marks[0].text != "原文" {
+		if e.tool != textTool || len(e.marks) != 1 || !accept && e.marks[0].text != "原文" {
 			t.Fatal(e.marks)
 		}
 	}
@@ -144,7 +278,7 @@ func TestClippedMarkStaysPut(t *testing.T) {
 	tt.Press(ui.Point{X: 140, Y: 130}, 0)
 	tt.MoveTo(ui.Point{X: 350, Y: 130})
 	tt.Release(ui.Point{X: 350, Y: 130})
-	if err := tt.Click("选择"); err != nil {
+	if err := tt.Click("直线"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Press(ui.Point{X: 100, Y: 170}, 0)
@@ -248,7 +382,7 @@ func TestToolbarStaysVisibleDuringGestures(t *testing.T) {
 	if err := tt.Click("撤销"); err != nil || len(s.round.editor.marks) != 1 {
 		t.Fatalf("could not undo the second stroke: %v", err)
 	}
-	if err := tt.Click("选择"); err != nil {
+	if err := tt.Click("画笔"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Press(ui.Point{X: 200, Y: 200}, 0)
@@ -327,8 +461,7 @@ func TestToolbarUndoPendingText(t *testing.T) {
 	}
 }
 
-// A new shape used to leave its drawing tool active, and a hollow outline
-// drawn last could intercept every attempt to edit the text inside it.
+// A hollow outline drawn last could intercept attempts to edit the text inside it.
 func TestSelectAcrossAnnotations(t *testing.T) {
 	for _, name := range []string{"矩形", "椭圆"} {
 		t.Run(name, func(t *testing.T) {
@@ -344,8 +477,8 @@ func TestSelectAcrossAnnotations(t *testing.T) {
 			tt.Type("原文")
 			tt.Key(0, ui.KeyEnter)
 			tt.MoveTo(ui.Point{X: 520, Y: 300})
-			if tt.Cursor() != style.CursorDefault || e.selected != 0 {
-				t.Fatal("text did not finish in selection mode")
+			if tt.Cursor() != style.CursorText || e.selected != 0 {
+				t.Fatal("text tool did not stay active")
 			}
 			if err := tt.Click(name); err != nil {
 				t.Fatal(err)
@@ -384,9 +517,9 @@ func TestSelectAcrossAnnotations(t *testing.T) {
 	}
 }
 
-// The palette followed a selected mark but the main toolbar kept highlighting
-// Select. Changing the highlight must not arm a drawing tool on the canvas.
-func TestToolbarFollowsSelectedMark(t *testing.T) {
+// Selecting an existing mark should change the palette without silently
+// switching the tool that will handle the next press on empty space.
+func TestToolbarSeparatesToolAndSelection(t *testing.T) {
 	s, tt, _ := editScreen(t)
 	tt.Press(ui.Point{X: 100, Y: 90}, 0)
 	tt.Release(ui.Point{X: 650, Y: 380})
@@ -403,7 +536,7 @@ func TestToolbarFollowsSelectedMark(t *testing.T) {
 	tt.Key(0, ui.KeyEnter)
 	check := func(want string) {
 		t.Helper()
-		for _, label := range []string{"选择", "矩形", "文字"} {
+		for _, label := range []string{"矩形", "文字"} {
 			button, ok := tt.AccessNamed(label)
 			if !ok || button.Checked != (label == want) {
 				t.Fatalf("expected %s active, got %s checked=%v, found=%v", want, label, button.Checked, ok)
@@ -412,7 +545,7 @@ func TestToolbarFollowsSelectedMark(t *testing.T) {
 	}
 	check("文字")
 	tt.ClickAt(ui.Point{X: 180, Y: 120})
-	check("矩形")
+	check("文字")
 	if err := tt.Click("蓝色"); err != nil {
 		t.Fatal(err)
 	}
@@ -421,8 +554,13 @@ func TestToolbarFollowsSelectedMark(t *testing.T) {
 	if err := tt.Click("20"); err != nil {
 		t.Fatal(err)
 	}
+	if err := tt.Click("文字"); err != nil {
+		t.Fatal(err)
+	}
+	tt.ClickAt(ui.Point{X: 180, Y: 120})
+	check("")
 	tt.ClickAt(ui.Point{X: 540, Y: 310})
-	check("选择")
+	check("")
 	e := s.round.editor
 	if len(e.marks) != 2 || e.marks[0].ink != style.Hex(inks[3]) || e.marks[1].width != e.scale(20) || e.draft != nil {
 		t.Fatal("selection switched drawing mode or restyled the wrong mark", e.marks)

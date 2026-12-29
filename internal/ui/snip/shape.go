@@ -17,9 +17,6 @@ func (t tool) shape() bool {
 
 // Leave the interior available for drawing nested shapes with the same tool.
 func (m mark) onOutline(q image.Point, tolerance int) bool {
-	if m.kind == line || m.kind == arrow {
-		return m.hit(q, tolerance)
-	}
 	reach := tolerance + (m.width+1)/2
 	return m.contains(q, -reach) && !m.contains(q, reach)
 }

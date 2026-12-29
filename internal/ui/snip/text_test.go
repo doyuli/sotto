@@ -169,8 +169,8 @@ func TestDragFinishedText(t *testing.T) {
 		t.Fatal("text did not follow the pointer", e.marks[0].bounds())
 	}
 	tt.Release(ui.Point{X: 230, Y: 198})
-	if len(e.marks) != 1 || e.marks[0].bounds() != moved || e.draft != nil || e.tool != selectTool {
-		t.Fatal("drag did not stay in selection mode", e.marks)
+	if len(e.marks) != 1 || e.marks[0].bounds() != moved || e.draft != nil || e.tool != textTool {
+		t.Fatal("drag changed the text or left the text tool", e.marks)
 	}
 	tt.Command("undo")
 	if len(e.marks) != 1 || e.marks[0].bounds() != first {
@@ -188,9 +188,6 @@ func TestDragFinishedText(t *testing.T) {
 	tt.Key(0, ui.KeyEnter)
 	if len(*out) != 0 || len(e.marks) != 1 || e.marks[0].text != "已修改" || e.marks[0].bounds().Min != moved.Min {
 		t.Fatal("double click did not edit the moved annotation in place", e.marks)
-	}
-	if err := tt.Click("文字"); err != nil {
-		t.Fatal(err)
 	}
 	tt.ClickAt(ui.Point{X: 320, Y: 200})
 	tt.Type("新增")

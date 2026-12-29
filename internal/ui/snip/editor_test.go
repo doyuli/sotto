@@ -71,7 +71,7 @@ func TestEditorAnnotations(t *testing.T) {
 	if len(e.marks) != 1 || e.marks[0].kind != arrow {
 		t.Fatal(e.marks)
 	}
-	click("选择")
+	click("箭头")
 	tt.Press(ui.Point{X: 170, Y: 170}, 0)
 	tt.MoveTo(ui.Point{X: 190, Y: 190})
 	tt.Release(ui.Point{X: 190, Y: 190})
@@ -358,7 +358,7 @@ func TestRecropEffectPreview(t *testing.T) {
 	tt.MoveTo(ui.Point{X: 240, Y: 200})
 	tt.Release(ui.Point{X: 350, Y: 300})
 	old := nextUpdate()
-	if err := tt.Click("选择"); err != nil {
+	if err := tt.Click("马赛克"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Press(ui.Point{X: 0, Y: 200}, 0)
@@ -388,7 +388,7 @@ func TestBlockedNudgePreservesUndo(t *testing.T) {
 	}
 	tt.Press(ui.Point{X: 0, Y: 100}, 0)
 	tt.Release(ui.Point{X: 300, Y: 100})
-	if err := tt.Click("选择"); err != nil {
+	if err := tt.Click("直线"); err != nil {
 		t.Fatal(err)
 	}
 	tt.ClickAt(ui.Point{X: 120, Y: 100})

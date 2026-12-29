@@ -161,7 +161,7 @@ func TestEffectBrushStroke(t *testing.T) {
 		t.Fatal("undo did not remove just the stamp")
 	}
 	tt.Command("redo")
-	click("选择")
+	click("马赛克")
 	tt.ClickAt(ui.Point{X: 280, Y: 300})
 	tt.Key(0, ui.KeyDelete)
 	if len(e.marks) != 1 {

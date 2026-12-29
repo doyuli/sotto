@@ -30,7 +30,7 @@ func (s *snipScreen) cursorShape(r *snipRound) style.CursorShape {
 
 type toolbarState struct {
 	anchor              ui.Rect
-	kind                tool
+	active, palette     tool // The selected mark can have a different palette than the active tool.
 	ink                 style.Color
 	stroke              int
 	editing, undo, redo bool
@@ -41,13 +41,19 @@ func (s *snipScreen) toolbarState(r *snipRound) toolbarState {
 	if s.blocked() || e == nil || r.pending != nil || e.hideTools {
 		return toolbarState{}
 	}
-	state := toolbarState{anchor: e.toolbarAnchor(), kind: e.tool, ink: style.Hex(inks[e.color]), stroke: e.strokeWidth(e.tool, e.size),
-		editing: e.draft != nil, undo: len(e.undo) > 0 || e.hasTextEdit(), redo: len(e.redo) > 0 && !e.hasTextEdit()}
-	if d := e.draft; d != nil {
-		state.kind, state.ink, state.stroke = textTool, d.ink, d.width
-	} else if e.selected >= 0 {
+	changed := e.hasTextEdit()
+	state := toolbarState{
+		anchor: e.toolbarAnchor(), active: e.tool, editing: e.draft != nil,
+		undo: len(e.undo) > 0 || changed, redo: len(e.redo) > 0 && !changed,
+	}
+	switch {
+	case e.draft != nil:
+		state.palette, state.ink, state.stroke = textTool, e.draft.ink, e.draft.width
+	case e.selected >= 0:
 		m := e.marks[e.selected]
-		state.kind, state.ink, state.stroke = m.kind, m.ink, m.width
+		state.palette, state.ink, state.stroke = m.kind, m.ink, m.width
+	case e.tool != selectTool:
+		state.palette, state.ink, state.stroke = e.tool, style.Hex(inks[e.color]), e.strokeWidth(e.tool, e.size)
 	}
 	return state
 }
@@ -110,7 +116,7 @@ func (e *editor) paint(p *ui.Painter, b ui.Rect, f *snapshotFrame, dark bool) {
 			})
 		}
 		drawCropBorder(p, b, box, e.box.Empty())
-		if !e.box.Empty() && (e.drag == idle || e.drag == drawing || e.drag == movingMark || e.drag == reshaping) && !e.hideTools {
+		if !e.box.Empty() && !e.hideTools && e.drag != framing && e.drag != moving && e.drag != resizing {
 			drawGrips(p, b, box)
 		}
 		if e.hideTools && e.drag == idle {

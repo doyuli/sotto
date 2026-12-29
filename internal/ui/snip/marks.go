@@ -58,7 +58,24 @@ func (m mark) bounds() image.Rectangle {
 	return r
 }
 
+// A tap leaves a mosaic stamp, while lines and boxes need a nonzero span.
+func (m mark) drawable() bool {
+	switch m.kind {
+	case rectangle, ellipse:
+		return !m.bounds().Empty()
+	case line, arrow:
+		return m.points[0] != m.points[1]
+	case pen:
+		return len(m.points) > 1
+	default:
+		return true
+	}
+}
+
 func (m mark) moved(d image.Point) mark {
+	if d == (image.Point{}) {
+		return m
+	}
 	pts := make([]image.Point, len(m.points))
 	for i, p := range m.points {
 		pts[i] = p.Add(d)
