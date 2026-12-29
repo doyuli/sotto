@@ -3,6 +3,7 @@ package imgtrans
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -128,19 +129,21 @@ func translateBatch(ctx context.Context, keys []string, indexed bool, run Batch,
 		}
 	}
 	// Streams are cumulative. Parse only when a new complete line arrives.
-	end, seen := 0, 0
+	var complete string
+	var seen map[int]string
 	result, err := run(strings.Join(rows, "\n"), func(text string) {
 		if !numbered || ctx.Err() != nil {
 			return
 		}
 		next := strings.LastIndexByte(text, '\n')
-		if next <= end {
+		if next < 0 || text[:next] == complete {
 			return
 		}
-		end = next
-		parts := aligned(text[:end], n, true)
-		if len(parts) > seen {
-			seen = len(parts)
+		complete = text[:next]
+		parts := aligned(complete, n, true)
+		// A continuation can retract one label while completing another.
+		if !maps.Equal(seen, parts) {
+			seen = parts
 			preview(parts)
 		}
 	})

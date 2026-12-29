@@ -7,15 +7,18 @@ import (
 )
 
 // sampleColors estimates a clean background color from the box perimeter and
-// a readable ink color from the highest-contrast pixels inside the box.
-func sampleColors(img image.Image, box image.Rectangle) (bg, fg color.RGBA) {
+// a readable ink color from the original text fragments in image coordinates.
+func sampleColors(img image.Image, box image.Rectangle, fragments ...image.Rectangle) (bg, fg color.RGBA) {
 	bounds := img.Bounds()
 	box = box.Intersect(bounds)
 	if box.Empty() {
 		return color.RGBA{255, 255, 255, 255}, color.RGBA{26, 31, 41, 255}
 	}
 	bg = sampleBackground(img, bounds, box)
-	fg = sampleForeground(img, box, bg)
+	if len(fragments) == 0 {
+		fragments = []image.Rectangle{box}
+	}
+	fg = sampleForeground(img, fragments, bg)
 	return bg, fg
 }
 
@@ -38,7 +41,7 @@ type colorBucket struct {
 // never muddy the background patch.
 func sampleBackground(img image.Image, bounds, box image.Rectangle) color.RGBA {
 	ring := box.Inset(-2).Intersect(bounds)
-	buckets := make(map[uint16]*colorBucket, 16)
+	buckets := make(map[uint16]*colorBucket)
 	var best *colorBucket
 	add := func(x, y int) {
 		c := readPixel(img, x, y)
@@ -102,28 +105,38 @@ func sampleBackground(img image.Image, bounds, box image.Rectangle) color.RGBA {
 	}
 }
 
-func sampleForeground(img image.Image, box image.Rectangle, bg color.RGBA) color.RGBA {
+func sampleForeground(img image.Image, fragments []image.Rectangle, bg color.RGBA) color.RGBA {
 	// Stagger the grid so repeated glyphs don't always contribute the same
 	// subpixel edge. Limit work even for full-screen paragraph boxes.
 	const columns, rows = 128, 32
-	stepX, stepY := (box.Dx()+columns-1)/columns, (box.Dy()+rows-1)/rows
 	// Bin zero contains near-background noise. The channel weights in
 	// distanceSquared sum to 9, so the histogram covers black through white.
 	const binWidth = 32 * 32
-	var counts [9*255*255/binWidth + 1]int
+	var counts [9*255*255/binWidth + 1]uint16
 	type sample struct {
 		c   color.RGBA
 		bin int32
 	}
 	samples := make([]sample, 0, columns*rows)
-	for y, offset := box.Min.Y, 0; y < box.Max.Y; y, offset = y+stepY, (offset+1)%stepX {
-		for x := box.Min.X + offset; x < box.Max.X; x += stepX {
-			c := readPixel(img, x, y)
-			bin := distanceSquared(c, bg) / binWidth
-			if bin > 0 {
-				counts[bin]++
-				samples = append(samples, sample{c, bin})
+	// Share the 32 scanlines across the paragraph. Sample inside each
+	// selected fragment so evenly spaced lines cannot alias with padding.
+	nBoxes := min(rows, len(fragments))
+	offset := 0
+	for i := range nBoxes {
+		box := fragments[i*len(fragments)/nBoxes]
+		budget := (i+1)*rows/nBoxes - i*rows/nBoxes
+		stepY := (box.Dy() + budget - 1) / budget
+		stepX := (box.Dx() + columns - 1) / columns
+		for y := box.Min.Y + stepY/2; y < box.Max.Y; y += stepY {
+			for x := box.Min.X + offset%stepX; x < box.Max.X; x += stepX {
+				c := readPixel(img, x, y)
+				bin := distanceSquared(c, bg) / binWidth
+				if bin > 0 {
+					counts[bin]++
+					samples = append(samples, sample{c, bin})
+				}
 			}
+			offset++
 		}
 	}
 	if len(samples) == 0 {
@@ -137,9 +150,9 @@ func sampleForeground(img image.Image, box image.Rectangle, bg color.RGBA) color
 	target := min(len(samples), max(3, len(samples)/20))
 	for n < target {
 		cutoff--
-		n += counts[cutoff]
+		n += int(counts[cutoff])
 	}
-	var red, green, blue [256]int
+	var red, green, blue [256]uint16
 	for _, s := range samples {
 		if int(s.bin) >= cutoff {
 			red[s.c.R]++
@@ -147,10 +160,10 @@ func sampleForeground(img image.Image, box image.Rectangle, bg color.RGBA) color
 			blue[s.c.B]++
 		}
 	}
-	median := func(hist *[256]int) uint8 {
+	median := func(hist *[256]uint16) uint8 {
 		rank := n / 2
 		for c, count := range hist {
-			rank -= count
+			rank -= int(count)
 			if rank < 0 {
 				return uint8(c)
 			}

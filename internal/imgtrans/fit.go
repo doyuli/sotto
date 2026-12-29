@@ -102,14 +102,14 @@ func textBounds(size image.Point) image.Rectangle {
 	return image.Rectangle{Max: size}.Inset(inset)
 }
 
-func place(src image.Image, regions []Region, i int, placed []patch, obstacles []image.Rectangle) patch {
-	r := regions[i]
+func (layout *Layout) place(src image.Image, i int, obstacles []image.Rectangle) patch {
+	r, style := layout.Regions[i], layout.doc.styles[i]
 	b := r.Box.Intersect(image.Rectangle{Max: src.Bounds().Size()})
 	if b.Empty() {
 		return patch{}
 	}
 	margin := max(1, int(math.Round(r.LineHeight*.18)))
-	for j, n := range regions {
+	for j, n := range layout.Regions {
 		if i == j {
 			continue
 		}
@@ -120,8 +120,8 @@ func place(src image.Image, regions []Region, i int, placed []patch, obstacles [
 				return patch{}
 			}
 		}
-		if j < i && !placed[j].box.Empty() {
-			other = placed[j].box
+		if !layout.patches[j].box.Empty() {
+			other = layout.patches[j].box
 			if b.Overlaps(other) {
 				return patch{}
 			}
@@ -129,25 +129,21 @@ func place(src image.Image, regions []Region, i int, placed []patch, obstacles [
 		obstacles = append(obstacles, other)
 	}
 	size := src.Bounds().Size()
-	bounds := textBounds(size)
-	p := fitLabel(src, r, b, bounds, margin, obstacles)
+	bounds := textBounds(size).Intersect(style.bounds)
+	p := fitLabel(src, r, style, b, bounds, margin, obstacles)
 	// Even an interior label can need the outer margin when a nearby
 	// divider blocks expansion on the opposite side.
-	full := image.Rectangle{Max: size}
+	full := style.bounds
 	if p.text == nil && bounds != full {
-		return fitLabel(src, r, b, full, margin, obstacles)
+		return fitLabel(src, r, style, b, full, margin, obstacles)
 	}
 	return p
 }
 
-func fitLabel(src image.Image, r Region, b, bounds image.Rectangle, margin int, obstacles []image.Rectangle) patch {
+func fitLabel(src image.Image, r Region, style blockStyle, b, bounds image.Rectangle, margin int, obstacles []image.Rectangle) patch {
 	anchor := b.Intersect(bounds)
 	if anchor.Empty() {
 		return patch{}
-	}
-	weight := 400
-	if r.IsHeading {
-		weight = 600
 	}
 	// A label such as "Notifications" must not break mid-word just
 	// because there is vertical room below a two-character source.
@@ -158,9 +154,13 @@ func fitLabel(src image.Image, r Region, b, bounds image.Rectangle, margin int, 
 		if singleWord {
 			width = 0
 		}
-		return ui.ShapeText(r.Translation, s.Of(s.FontSize(size), s.FontWeight(weight)), width)
+		font := s.Of(s.FontSize(size), s.FontWeight(weight(r)))
+		if width == 0 {
+			return ui.ShapeText(r.Translation, font, 0)
+		}
+		return ui.ShapeRichTextWith([]ui.Span{{Text: r.Translation}}, font, ui.TextShape{Width: width, Balance: r.IsHeading, Pretty: !r.IsHeading, NoBreakWords: true})
 	}
-	size := preferredSize(r.LineHeight)
+	size := style.size
 	text := shape(size, 0)
 	fits := func(area image.Rectangle, l *ui.TextLayout) bool {
 		return l.Width <= float32(area.Dx()) && l.Height <= float32(area.Dy())
@@ -168,11 +168,17 @@ func fitLabel(src image.Image, r Region, b, bounds image.Rectangle, margin int, 
 	// Keep the original alignment if possible. Only cover the extra
 	// background occupied by the final layout.
 	finish := func(area image.Rectangle, l *ui.TextLayout) patch {
-		w, h := max(anchor.Dx(), int(math.Ceil(float64(l.Width)))), max(anchor.Dy(), int(math.Ceil(float64(l.Height))))
-		x := min(anchor.Min.X, area.Max.X-w)
-		y := max(area.Min.Y, min(area.Max.Y-h, anchor.Min.Y-(h-anchor.Dy())/2))
-		box := b.Union(image.Rect(x, y, x+w, y+h))
-		return patch{box: box, text: l, x: float32(x - box.Min.X), y: float32(y-box.Min.Y) + (float32(h)-l.Height)/2}
+		if len(l.Lines) > 1 && style.align != s.Start {
+			font := s.Of(s.FontSize(l.Params.Style.Size), s.FontWeight(weight(r)))
+			aligned := ui.ShapeRichTextWith([]ui.Span{{Text: lineText(l)}}, font, ui.TextShape{Align: style.align})
+			if fits(area, aligned) {
+				l = aligned
+			}
+		}
+		x := max(float32(area.Min.X), min(float32(area.Max.X)-l.Width, anchorX(b, l.Width, style.align)))
+		y := max(float32(area.Min.Y), min(float32(area.Max.Y)-l.Height, float32(anchor.Min.Y)+(float32(anchor.Dy())-l.Height)/2))
+		box := b.Union(image.Rect(int(x), int(y), int(math.Ceil(float64(x+l.Width))), int(math.Ceil(float64(y+l.Height)))))
+		return patch{box: box, text: l, x: x - float32(box.Min.X), y: y - float32(box.Min.Y), align: style.align}
 	}
 	if fits(anchor, text) {
 		return finish(anchor, text)
@@ -186,7 +192,11 @@ func fitLabel(src image.Image, r Region, b, bounds image.Rectangle, margin int, 
 	// centered button. Then allow up to two more lines on a uniform surface.
 	extra := min(int(math.Ceil(float64(text.Width)))-anchor.Dx(), max(b.Dx(), int(18*r.LineHeight)))
 	wide := b
-	if extra > 0 {
+	if extra > 0 && style.align != s.Start {
+		// Both sides must be checked to keep a growing title centered.
+		wide = extend(src, r, b, image.Pt(-1, 0), extra, obstacles)
+		wide = extend(src, r, wide, image.Pt(1, 0), extra, obstacles)
+	} else if extra > 0 {
 		wide = extend(src, r, b, image.Pt(1, 0), min(extra, bounds.Max.X-anchor.Max.X), obstacles)
 		if left := extra - (wide.Dx() - b.Dx()); left > 0 {
 			wide = extend(src, r, wide, image.Pt(-1, 0), left, obstacles)
@@ -199,6 +209,11 @@ func fitLabel(src image.Image, r Region, b, bounds image.Rectangle, margin int, 
 	candidates := []image.Rectangle{available}
 	for _, area := range []image.Rectangle{wide, b} {
 		h := max(2, int(r.LineHeight*2.2))
+		if style.fixed && r.LineCount <= 1 && !r.IsHeading {
+			// A control must stay on its baseline even if there is whitespace
+			// in the next table row or outside the button.
+			break
+		}
 		if singleWord {
 			h = margin * 2
 		}
@@ -211,39 +226,48 @@ func fitLabel(src image.Image, r Region, b, bounds image.Rectangle, margin int, 
 			break
 		}
 	}
-	fit := func(size float32) patch {
+	var best patch
+	fit := func(size float32) bool {
 		for _, area := range candidates {
 			// Prefer a wrapped paragraph aligned with the other labels
 			// over reclaiming a few pixels of its left inset.
-			if !singleWord && area.Min.X < anchor.Min.X {
+			if !singleWord && style.align == s.Start && area.Min.X < anchor.Min.X {
 				aligned := area
 				aligned.Min.X = anchor.Min.X
 				if l := shape(size, float32(aligned.Dx())); fits(aligned, l) {
-					return finish(aligned, l)
+					best = finish(aligned, l)
+					return true
 				}
 			}
 			l := shape(size, float32(area.Dx()))
 			if fits(area, l) {
-				return finish(area, l)
+				best = finish(area, l)
+				return true
 			}
 		}
-		return patch{}
+		return false
 	}
-	if p := fit(size); p.text != nil {
-		return p
+	fitFontSize(size, .6, fit)
+	return best
+}
+
+// Each successful trial keeps its layout. A failed trial must leave the
+// last fit untouched, including all other labels sharing the same size.
+func fitFontSize(size, fraction float32, fit func(float32) bool) bool {
+	if fit(size) {
+		return true
 	}
-	low, high := min(size, max(float32(10), size*.6)), size
-	best := fit(low)
-	if best.text == nil {
-		return patch{}
+	low, high := max(float32(10), size*fraction), size
+	if low >= high || !fit(low) {
+		return false
 	}
 	for range 5 {
 		mid := (low + high) / 2
-		if p := fit(mid); p.text != nil {
-			low, best = mid, p
+		if fit(mid) {
+			low = mid
 		} else {
 			high = mid
 		}
 	}
-	return best
+	return true
 }

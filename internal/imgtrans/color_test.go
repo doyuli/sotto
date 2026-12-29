@@ -47,3 +47,54 @@ func TestForegroundPreservesColoredInk(t *testing.T) {
 		t.Fatalf("got %v, want link color %v", fg, blue)
 	}
 }
+
+// The darkest pixels in a paragraph can belong to an icon beside a short
+// line. The same icon should neither tint the translation nor trigger its hint.
+func TestParagraphInkExcludesArtwork(t *testing.T) {
+	src := image.NewRGBA(image.Rect(17, 31, 377, 143))
+	origin := src.Bounds().Min
+	blue := color.RGBA{0, 102, 204, 255}
+	fillRect(src, src.Bounds(), color.RGBA{255, 255, 255, 255})
+	fillRect(src, image.Rect(30, 24, 315, 31).Add(origin), blue)
+	fillRect(src, image.Rect(30, 65, 105, 73).Add(origin), blue)
+	fillRect(src, image.Rect(240, 54, 300, 82).Add(origin), color.RGBA{A: 255})
+	rs := ExtractRegions(src, ocr.Text{
+		Lines: []pipeline.Line{
+			{Text: "First", Quad: quad(20, 15, 320, 39)},
+			{Text: "second", Quad: quad(20, 55, 110, 79)},
+		},
+		Blocks: []pipeline.Block{{Kind: "paragraph", Text: "First second", Rows: [][]int{{0}, {1}}}},
+	})
+	if len(rs) != 1 || rs[0].Fg != blue {
+		t.Errorf("expected blue ink, got %+v", rs)
+	}
+	l := Layout{Unplaced: rs}
+	if _, ok := l.UnplacedAt(image.Pt(70, 65)); !ok {
+		t.Error("missing hint on text")
+	}
+	for _, pt := range []image.Point{{270, 65}, {75, 45}} {
+		if _, ok := l.UnplacedAt(pt); ok {
+			t.Errorf("hint outside text at %v", pt)
+		}
+	}
+}
+
+// A regular grid over stacked lines can land on the same empty padding
+// in every row when a long paragraph exceeds the vertical sample budget.
+func TestTallParagraphInk(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 160, 1600))
+	fillRect(img, img.Bounds(), color.RGBA{255, 255, 255, 255})
+	blue := color.RGBA{0, 102, 204, 255}
+	text := ocr.Text{}
+	block := pipeline.Block{Kind: "paragraph", Text: "Document"}
+	for i := range 64 {
+		top := i*25 + 2
+		fillRect(img, image.Rect(20, top+5, 135, top+15), blue)
+		text.Lines = append(text.Lines, pipeline.Line{Text: "Text", Quad: quad(10, float64(top), 150, float64(top+20))})
+		block.Rows = append(block.Rows, []int{i})
+	}
+	text.Blocks = []pipeline.Block{block}
+	if got := ExtractRegions(img, text)[0].Fg; got != blue {
+		t.Fatalf("got %v, want %v", got, blue)
+	}
+}

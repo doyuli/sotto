@@ -180,3 +180,27 @@ func TestBatchWrappedLabel(t *testing.T) {
 		t.Fatal(out, err)
 	}
 }
+
+// A continuation can invalidate a preview at the same time another row
+// completes. Counting lines alone left the stale, truncated label on screen.
+func TestStreamReplacesInvalidatedLabel(t *testing.T) {
+	rows := []Region{{Text: "Save this image"}, {Text: "Close"}}
+	var preview []Region
+	result, err := Translate(t.Context(), rows, true, func(text string, emit func(string)) (string, error) {
+		if text == "Save this image" {
+			return "保存这张图片", nil
+		}
+		emit("[1] 保存\n")
+		if len(preview) != 2 || preview[0].Translation != "保存" {
+			t.Fatal("missing initial label", preview)
+		}
+		emit("[1] 保存\n这张图片\n[2] 关闭\n")
+		if preview[0].Translation != "" || preview[1].Translation != "关闭" {
+			t.Error("stale translation", preview)
+		}
+		return "[1] 保存\n这张图片\n[2] 关闭", nil
+	}, func(next []Region) { preview = next })
+	if err != nil || JoinedTranslation(result) != "保存这张图片\n关闭" {
+		t.Fatal(result, err)
+	}
+}

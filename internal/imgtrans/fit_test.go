@@ -179,7 +179,7 @@ func TestPreviewTextFitsScaledBounds(t *testing.T) {
 		for _, width := range []float32{0, 280} {
 			src := ui.ShapeText(text, style.FontSize(19), width)
 			for _, scale := range []float32{.25, .5, 2.0 / 3} {
-				got := previewText(p, src, scale)
+				got := previewText(p, src, scale, style.Start)
 				if got.Width > src.Width*scale+.01 || got.Height > src.Height*scale+.01 {
 					t.Errorf("scale %.3f: %.2f×%.2f exceeds %.2f×%.2f", scale, got.Width, got.Height, src.Width*scale, src.Height*scale)
 				}

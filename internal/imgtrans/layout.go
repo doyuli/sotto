@@ -9,6 +9,8 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"sotto/internal/ui/composite"
 )
 
 // Layout is an immutable snapshot. Unchanged patches share text layouts with
@@ -16,6 +18,7 @@ import (
 type Layout struct {
 	Regions  []Region
 	patches  []patch
+	doc      *structure
 	Unplaced []Region // Kept as original pixels, with the translation available on hover.
 }
 
@@ -24,6 +27,8 @@ type patch struct {
 	text, marker  *ui.TextLayout
 	x, y, markerX float32
 	flowed        bool
+	reserved      bool
+	align         s.Alignment
 }
 
 func Prepare(src image.Image, regions []Region, previous *Layout) *Layout {
@@ -32,20 +37,24 @@ func Prepare(src image.Image, regions []Region, previous *Layout) *Layout {
 		return previous
 	}
 	l := &Layout{Regions: regions, patches: make([]patch, len(regions))}
-	// A previously translated row can become a fixed label or vice versa.
-	// Its neighbors must then recompute both their group and its font size.
-	reuse := previous != nil && slices.EqualFunc(previous.Regions, regions, func(a, b Region) bool {
-		if (a.Translation == a.Text) != (b.Translation == b.Text) {
-			return false
-		}
+	if previous != nil && slices.EqualFunc(previous.Regions, regions, func(a, b Region) bool {
 		a.Translation, b.Translation = "", ""
 		return a == b
-	})
+	}) {
+		l.doc = previous.doc
+	} else {
+		previous = nil
+		l.doc = analyze(src, regions)
+	}
+	l.planRows(src.Bounds().Size(), previous)
+	if previous != nil && !l.sameReservations(previous) {
+		previous = nil
+	}
 	obstacles := make([]image.Rectangle, 0, len(regions))
 	for start := 0; start < len(regions); {
-		end := start + bodyRun(regions[start:])
+		end := start + bodyRun(regions[start:], l.doc.styles[start:])
 		complete := false
-		if reuse && slices.Equal(regions[start:end], previous.Regions[start:end]) {
+		if previous != nil && !l.patches[start].reserved && slices.Equal(regions[start:end], previous.Regions[start:end]) {
 			copy(l.patches[start:end], previous.patches[start:end])
 			complete = true
 		} else if end-start > 1 {
@@ -53,20 +62,20 @@ func Prepare(src image.Image, regions []Region, previous *Layout) *Layout {
 		}
 		for i := start; i < end; i++ {
 			r := regions[i]
-			needsText := r.Translation != "" && r.Translation != r.Text
-			if needsText && !complete {
-				if reuse && previous.Regions[i] == r && !previous.patches[i].flowed {
+			needsText := r.needsText()
+			if needsText && !complete && l.patches[i].text == nil {
+				if previous != nil && previous.Regions[i] == r && !previous.patches[i].flowed {
 					l.patches[i] = previous.patches[i]
 				} else {
-					l.patches[i] = place(src, regions, i, l.patches[:i], obstacles)
+					l.patches[i] = l.place(src, i, obstacles)
 				}
 			}
 			if needsText && l.patches[i].text == nil {
 				l.Unplaced = append(l.Unplaced, r)
 			}
 			// The next label may reclaim space even when a translation vanished.
-			if reuse && previous.patches[i].box != l.patches[i].box {
-				reuse = false
+			if previous != nil && previous.patches[i].box != l.patches[i].box {
+				previous = nil
 			}
 		}
 		start = end
@@ -74,15 +83,22 @@ func Prepare(src image.Image, regions []Region, previous *Layout) *Layout {
 	return l
 }
 
+// A completed row can claim space before a paragraph earlier in OCR
+// order. Reuse that paragraph only if the same space is still available.
+func (l *Layout) sameReservations(prev *Layout) bool {
+	for i, r := range l.Regions {
+		old, next := prev.patches[i], l.patches[i]
+		if (r.Translation == r.Text) != (prev.Regions[i].Translation == r.Text) ||
+			old.reserved != next.reserved || (next.reserved && old.box != next.box) {
+			return false
+		}
+	}
+	return true
+}
+
 func ink(c color.RGBA) s.Color { return s.RGB(c.R, c.G, c.B) }
 
-// A painter transform disables glyph grid fitting at non-unit scales on
-// Windows. Shape directly in display DIPs, keeping the source line breaks
-// even when font metrics change at the smaller comparison size.
-func previewText(p *ui.Painter, l *ui.TextLayout, scale float32) *ui.TextLayout {
-	if scale == 1 {
-		return l
-	}
+func lineText(l *ui.TextLayout) string {
 	text := l.Params.Text
 	if len(l.Lines) > 1 {
 		var b strings.Builder
@@ -94,9 +110,24 @@ func previewText(p *ui.Painter, l *ui.TextLayout, scale float32) *ui.TextLayout 
 		}
 		text = b.String()
 	}
+	return text
+}
+
+// A painter transform disables glyph grid fitting at non-unit scales on
+// Windows. Shape directly in display DIPs, keeping the source line breaks
+// even when font metrics change at the smaller comparison size.
+func previewText(p *ui.Painter, l *ui.TextLayout, scale float32, align s.Alignment) *ui.TextLayout {
+	if scale == 1 {
+		return l
+	}
+	text := lineText(l)
 	font := l.Params.Style
 	shape := func(size float32) *ui.TextLayout {
-		return p.ShapeText(text, s.Of(s.FontSize(size), s.FontWeight(font.Weight), s.LineHeight(font.LineHeight)), 0)
+		st := s.Of(s.FontSize(size), s.FontWeight(font.Weight), s.LineHeight(font.LineHeight))
+		if len(l.Lines) > 1 && (align == s.Center || align == s.End) {
+			return ui.ShapeRichTextWith([]ui.Span{{Text: text}}, st, ui.TextShape{Align: align})
+		}
+		return p.ShapeText(text, st, 0)
 	}
 	size := font.Size * scale
 	out := shape(size)
@@ -121,56 +152,93 @@ func previewText(p *ui.Painter, l *ui.TextLayout, scale float32) *ui.TextLayout 
 	return out
 }
 
+// A source line can straddle several translated rows. Erase it once from
+// the current snapshot so cached patches need no references to old regions.
+func (l *Layout) erase(fill func(image.Rectangle, color.RGBA)) {
+	for i, p := range l.patches {
+		if p.text == nil {
+			continue
+		}
+		r := l.Regions[i]
+		for b := range r.Fragments {
+			if !p.flowed {
+				// Two OCR boxes can share a sliver of leading. Honor the
+				// boundary chosen by separate even when a neighbor stayed put.
+				b = b.Intersect(p.box)
+			}
+			if !b.Empty() {
+				fill(b, r.Bg)
+			}
+		}
+	}
+}
+
 func (l *Layout) paint(p *ui.Painter, i int, box ui.Rect) {
 	t, r := l.patches[i], l.Regions[i]
 	sx, sy := box.W/float32(t.box.Dx()), box.H/float32(t.box.Dy())
 	scale := min(sx, sy)
-	p.Fill(box, ink(r.Bg), 0)
 	p.Clip(box, 0, func() {
 		if t.marker != nil {
-			marker := previewText(p, t.marker, scale)
+			marker := previewText(p, t.marker, scale, s.Start)
 			p.Text(marker, box.X+t.markerX*sx, box.Y+t.y*sy, ink(r.Fg))
 		}
-		text := previewText(p, t.text, scale)
+		text := previewText(p, t.text, scale, t.align)
 		y := box.Y + t.y*sy + (t.text.Height*sy-text.Height)/2
-		p.Text(text, box.X+t.x*sx, y, ink(r.Fg))
+		x := box.X + t.x*sx
+		if t.align == s.Center {
+			x += (t.text.Width*sx - text.Width) / 2
+		} else if t.align == s.End {
+			x += t.text.Width*sx - text.Width
+		}
+		p.Text(text, x, y, ink(r.Fg))
 	})
 }
 
 func (l *Layout) Draw(p *ui.Painter, area ui.Rect, size image.Point) {
 	sx, sy := area.W/float32(size.X), area.H/float32(size.Y)
-	for i, t := range l.patches {
-		if t.text == nil {
-			continue
+	project := func(b image.Rectangle) ui.Rect {
+		return ui.Rect{
+			X: area.X + float32(b.Min.X)*sx, Y: area.Y + float32(b.Min.Y)*sy,
+			W: float32(b.Dx()) * sx, H: float32(b.Dy()) * sy,
 		}
-		l.paint(p, i, ui.Rect{
-			X: area.X + float32(t.box.Min.X)*sx, Y: area.Y + float32(t.box.Min.Y)*sy,
-			W: float32(t.box.Dx()) * sx, H: float32(t.box.Dy()) * sy,
-		})
+	}
+	l.erase(func(b image.Rectangle, bg color.RGBA) { p.Fill(project(b), ink(bg), 0) })
+	for i, t := range l.patches {
+		if t.text != nil {
+			l.paint(p, i, project(t.box))
+		}
 	}
 }
 
 // UnplacedAt limits hover hints to the underlined source regions.
 func (l *Layout) UnplacedAt(pt image.Point) (Region, bool) {
 	for _, r := range l.Unplaced {
-		if pt.In(r.Box) {
-			return r, true
+		for b := range r.Fragments {
+			if pt.In(b) {
+				return r, true
+			}
 		}
 	}
 	return Region{}, false
 }
 
-// Composite only the opaque patches so transparent PNGs and untouched
+// Composite only the painted pixels so transparent PNGs and untouched
 // screenshot pixels survive a round trip without resampling.
 func (l *Layout) Render(src image.Image) *image.RGBA {
 	dst := image.NewRGBA(image.Rectangle{Max: src.Bounds().Size()})
 	draw.Draw(dst, dst.Bounds(), src, src.Bounds().Min, draw.Src)
+	l.erase(func(b image.Rectangle, bg color.RGBA) {
+		draw.Draw(dst, b, &image.Uniform{C: bg}, image.Point{}, draw.Src)
+	})
+	background := ui.NewBitmap(dst)
 	for i, t := range l.patches {
 		if t.text == nil {
 			continue
 		}
-		tile := ui.RenderDraw(t.box.Dx(), t.box.Dy(), 1, func(p *ui.Painter, r ui.Rect) { l.paint(p, i, r) })
-		draw.Draw(dst, t.box, tile, image.Point{}, draw.Src)
+		tile := dst.SubImage(t.box).(*image.RGBA)
+		composite.Tile(tile, background, func(p *ui.Painter) {
+			l.paint(p, i, ui.Rect{W: float32(t.box.Dx()), H: float32(t.box.Dy())})
+		})
 	}
 	return dst
 }

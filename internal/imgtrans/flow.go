@@ -10,23 +10,24 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func bodyRow(r Region) bool {
-	return !r.IsHeading && !r.IsLiteral && r.Translation != r.Text && r.LineHeight > 0 && !r.Box.Empty() &&
+func bodyRow(r Region, style blockStyle) bool {
+	return !style.fixed && style.align == s.Start && !r.IsHeading && !r.IsLiteral &&
+		r.Translation != r.Text && r.LineHeight > 0 && !r.Box.Empty() &&
 		(r.IsList || float64(r.Box.Dx()) >= 6*r.LineHeight)
 }
 
 // Keep short UI labels, headings and neighboring columns anchored. Long
 // aligned rows can share a line measure even when OCR missed a list marker.
-func bodyRun(rows []Region) int {
+func bodyRun(rows []Region, styles []blockStyle) int {
 	first := rows[0]
 	h := first.LineHeight
-	if !bodyRow(first) {
+	if !bodyRow(first, styles[0]) {
 		return 1
 	}
 	for i := 1; i < len(rows); i++ {
 		r := rows[i]
 		gap := float64(r.Box.Min.Y - rows[i-1].Box.Max.Y)
-		if !bodyRow(r) || r.LineHeight < .75*h || r.LineHeight > 1.32*h ||
+		if !bodyRow(r, styles[i]) || r.LineHeight < .75*h || r.LineHeight > 1.32*h ||
 			gap < -.15*h || gap > h || math.Abs(float64(r.Box.Min.X-first.Box.Min.X)) > .55*h ||
 			distanceSquared(r.Bg, first.Bg) > 18*18 || distanceSquared(r.Fg, first.Fg) > 85*85 {
 			return i
@@ -80,7 +81,7 @@ func (l *Layout) flow(src image.Image, start, end int, obstacles []image.Rectang
 			continue
 		}
 		b := r.Box
-		if i < start && !l.patches[i].box.Empty() {
+		if !l.patches[i].box.Empty() {
 			b = l.patches[i].box
 		}
 		if area.Overlaps(b) {

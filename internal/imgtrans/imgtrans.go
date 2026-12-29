@@ -28,148 +28,126 @@ type Region struct {
 	IsHeading   bool
 	IsList      bool
 	IsLiteral   bool
+	geometry    *sourceGeometry
 }
 
-// ExtractRegions converts OCR output into positioned text regions ready for
-// batch translation and in-place rendering.
+func (r Region) needsText() bool {
+	return r.Translation != "" && r.Translation != r.Text
+}
+
+// Geometry stays immutable across translation snapshots. A paragraph can
+// be one translation unit without losing the location of each source run.
+type sourceGeometry struct {
+	rows      []image.Rectangle
+	fragments []image.Rectangle
+}
+
+// Fragments visits the OCR boxes in crop pixels without exposing mutable
+// slices to the preview. Gaps between them can contain unrelated artwork.
+func (r Region) Fragments(yield func(image.Rectangle) bool) {
+	if r.geometry == nil {
+		yield(r.Box)
+		return
+	}
+	for _, b := range r.geometry.fragments {
+		if !yield(b) {
+			return
+		}
+	}
+}
+
+// ExtractRegions preserves OCR reading order, including column gutters.
 func ExtractRegions(img image.Image, recognized ocr.Text) []Region {
-	if img == nil {
+	lines := recognized.Lines
+	if img == nil || img.Bounds().Empty() || len(lines) == 0 {
 		return nil
 	}
 	bounds := img.Bounds()
-	if bounds.Empty() {
-		return nil
-	}
-
 	var regions []Region
-	switch {
-	case len(recognized.Blocks) > 0 && len(recognized.Lines) > 0:
-		regions = extractFromBlocks(img, bounds, recognized.Lines, recognized.Blocks)
-	case len(recognized.Lines) > 0:
-		regions = extractFromLines(img, bounds, recognized.Lines)
-	}
-
-	// Preserve the reading order of the layout engine, including column gutters.
-	return regions
-}
-
-func extractFromBlocks(img image.Image, bounds image.Rectangle, lines []pipeline.Line, blocks []pipeline.Block) []Region {
-	var regions []Region
-	for _, block := range blocks {
-		if len(block.Rows) == 0 {
-			continue
-		}
-		// Keep literal multi-row blocks split by row so table cells and code
-		// lines stay aligned with surrounding UI elements.
-		if block.Kind == "lines" && len(block.Rows) > 1 {
-			for _, row := range block.Rows {
-				if r, ok := regionFromIndices(img, bounds, lines, row); ok {
-					r.IsLiteral = true
-					regions = append(regions, r)
-				}
-			}
-			continue
-		}
-		text := normalizeRegionText(block.Text)
+	add := func(text, kind string, rows [][]int) {
+		text = normalizeRegionText(text)
 		if text == "" {
-			continue
+			return
 		}
-		box, lineHeight, ok := blockGeometry(bounds, lines, block.Rows)
-		if !ok {
-			continue
-		}
-		bg, fg := sampleColors(img, box)
-		regions = append(regions, Region{
-			Box:        box.Sub(bounds.Min),
-			Text:       text,
-			Bg:         bg,
-			Fg:         fg,
-			LineCount:  len(block.Rows),
-			LineHeight: lineHeight,
-			IsHeading:  block.Kind == "heading",
-			IsList:     block.Kind == "list",
-			IsLiteral:  block.Kind == "lines",
-		})
-	}
-	return regions
-}
-
-func extractFromLines(img image.Image, bounds image.Rectangle, lines []pipeline.Line) []Region {
-	var regions []Region
-	for i := range lines {
-		if r, ok := regionFromIndices(img, bounds, lines, []int{i}); ok {
+		r := Region{Text: text, IsHeading: kind == "heading", IsList: kind == "list", IsLiteral: kind == "lines"}
+		if r.locate(img, bounds, lines, rows) {
 			regions = append(regions, r)
 		}
 	}
+	if len(recognized.Blocks) == 0 {
+		for i, line := range lines {
+			add(line.Text, "", [][]int{{i}})
+		}
+		return regions
+	}
+	for _, block := range recognized.Blocks {
+		if block.Kind != "lines" || len(block.Rows) <= 1 {
+			add(block.Text, block.Kind, block.Rows)
+			continue
+		}
+		// A code line or table row must keep its own baseline.
+		for _, row := range block.Rows {
+			var parts []string
+			for _, idx := range row {
+				if idx >= 0 && idx < len(lines) {
+					if text := strings.TrimSpace(lines[idx].Text); text != "" {
+						parts = append(parts, text)
+					}
+				}
+			}
+			add(strings.Join(parts, " "), block.Kind, [][]int{row})
+		}
+	}
 	return regions
 }
 
-func regionFromIndices(img image.Image, bounds image.Rectangle, lines []pipeline.Line, indices []int) (Region, bool) {
-	var box image.Rectangle
-	var parts []string
-	for _, idx := range indices {
+func (r *Region) locate(img image.Image, bounds image.Rectangle, lines []pipeline.Line, rows [][]int) bool {
+	// Most controls are a single box. The region itself stores all of its
+	// geometry, so it needs no extra slices in every streamed screenshot.
+	if len(rows) == 1 && len(rows[0]) == 1 {
+		idx := rows[0][0]
 		if idx < 0 || idx >= len(lines) {
-			continue
+			return false
 		}
-		line := lines[idx]
-		if t := strings.TrimSpace(line.Text); t != "" {
-			parts = append(parts, t)
+		b, ok := quadRect(lines[idx].Quad, bounds)
+		if !ok {
+			return false
 		}
-		if r, ok := quadRect(line.Quad, bounds); ok {
-			if box.Empty() {
-				box = r
-			} else {
-				box = box.Union(r)
-			}
-		}
+		r.Box, r.LineCount, r.LineHeight = b.Sub(bounds.Min), 1, float64(b.Dy())
+		r.Bg, r.Fg = sampleColors(img, b)
+		return true
 	}
-	text := normalizeRegionText(strings.Join(parts, " "))
-	if text == "" || box.Dx() < 2 || box.Dy() < 2 {
-		return Region{}, false
-	}
-	bg, fg := sampleColors(img, box)
-	return Region{
-		Box:        box.Sub(bounds.Min),
-		Text:       text,
-		Bg:         bg,
-		Fg:         fg,
-		LineCount:  1,
-		LineHeight: float64(box.Dy()),
-	}, true
-}
-
-func blockGeometry(bounds image.Rectangle, lines []pipeline.Line, rows [][]int) (image.Rectangle, float64, bool) {
-	var union image.Rectangle
-	heights := make([]float64, 0, len(rows))
+	g := &sourceGeometry{}
+	heights := make([]int, 0, len(rows))
+	var box image.Rectangle
 	for _, row := range rows {
-		var rowBox image.Rectangle
+		var line image.Rectangle
 		for _, idx := range row {
 			if idx < 0 || idx >= len(lines) {
 				continue
 			}
-			if r, ok := quadRect(lines[idx].Quad, bounds); ok {
-				if rowBox.Empty() {
-					rowBox = r
-				} else {
-					rowBox = rowBox.Union(r)
-				}
+			if b, ok := quadRect(lines[idx].Quad, bounds); ok {
+				line = line.Union(b)
+				g.fragments = append(g.fragments, b)
 			}
 		}
-		if rowBox.Empty() {
-			continue
-		}
-		heights = append(heights, float64(rowBox.Dy()))
-		if union.Empty() {
-			union = rowBox
-		} else {
-			union = union.Union(rowBox)
+		if !line.Empty() {
+			g.rows = append(g.rows, line.Sub(bounds.Min))
+			heights = append(heights, line.Dy())
+			box = box.Union(line)
 		}
 	}
-	if union.Dx() < 2 || union.Dy() < 2 || len(heights) == 0 {
-		return image.Rectangle{}, 0, false
+	if box.Empty() {
+		return false
 	}
 	slices.Sort(heights)
-	return union, heights[len(heights)/2], true
+	r.Box, r.LineCount, r.LineHeight = box.Sub(bounds.Min), len(heights), float64(heights[len(heights)/2])
+	r.Bg, r.Fg = sampleColors(img, box, g.fragments...)
+	for i, b := range g.fragments {
+		g.fragments[i] = b.Sub(bounds.Min)
+	}
+	r.geometry = g
+	return true
 }
 
 func quadRect(q pipeline.Quad, bounds image.Rectangle) (image.Rectangle, bool) {
@@ -197,6 +175,9 @@ func quadRect(q pipeline.Quad, bounds image.Rectangle) (image.Rectangle, bool) {
 }
 
 func normalizeRegionText(text string) string {
+	if !strings.ContainsAny(text, "\r\n") {
+		return strings.TrimSpace(text)
+	}
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	text = strings.ReplaceAll(text, "\r", "\n")
 	lines := strings.Split(text, "\n")

@@ -187,9 +187,10 @@ func (r *snipRound) hoverTranslation(x, y float32) {
 func drawHints(p *ui.Painter, r ui.Rect, size image.Point, l *imgtrans.Layout) {
 	sx, sy := r.W/float32(size.X), r.H/float32(size.Y)
 	for _, region := range l.Unplaced {
-		b := region.Box
-		line := ui.Rect{X: r.X + float32(b.Min.X)*sx, Y: r.Y + float32(b.Max.Y)*sy - 1.5, W: float32(b.Dx()) * sx, H: 1.5}
-		p.Fill(line, s.Hex(design.AccentLight), 1)
+		for b := range region.Fragments {
+			line := ui.Rect{X: r.X + float32(b.Min.X)*sx, Y: r.Y + float32(b.Max.Y)*sy - 1.5, W: float32(b.Dx()) * sx, H: 1.5}
+			p.Fill(line, s.Hex(design.AccentLight), 1)
+		}
 	}
 }
 
