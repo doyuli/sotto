@@ -318,6 +318,7 @@ func (s *snipScreen) complete(r *snipRound, action string) {
 		}
 		if action == "imageTranslate" {
 			e.selected, e.tool = -1, selectTool
+			e.undo, e.redo = nil, nil
 			e.translation = &imagePreview{}
 			s.refreshEffects(r)
 			return

@@ -302,10 +302,6 @@ type minimalRequest struct {
 	tried       map[string]error
 }
 
-func (a *application) prepareMinimalRequest(ctx context.Context, text string) (minimalRequest, error) {
-	return a.prepareMinimalLanguages(ctx, text, "", "")
-}
-
 func (a *application) prepareMinimalLanguages(ctx context.Context, text, source, target string) (minimalRequest, error) {
 	cfg := a.settings()
 	if err := ctx.Err(); err != nil {

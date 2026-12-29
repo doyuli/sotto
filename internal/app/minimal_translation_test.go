@@ -341,6 +341,10 @@ func TestStoppedMinimalJobsRejectLateResults(t *testing.T) {
 	}
 }
 
+func (a *application) prepareMinimalRequest(ctx context.Context, text string) (minimalRequest, error) {
+	return a.prepareMinimalLanguages(ctx, text, "", "")
+}
+
 func TestMinimalTranslationOnlyReadsFirstEnabledProvider(t *testing.T) {
 	cfg := config.Default()
 	cfg.Services = cfg.Services.WithEnabled("azure", "openai", "dictionary")

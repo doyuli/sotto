@@ -124,6 +124,42 @@ func TestImagePreview(t *testing.T) {
 	}
 }
 
+// Entering translation used to retain undo and redo snapshots even though
+// only the current annotations can appear in the preview and export.
+func TestImagePreviewReleasesAnnotationHistory(t *testing.T) {
+	v := imageTestScreen(t, false)
+	v.selectCrop()
+	v.click(t, "直线")
+	for _, y := range []float32{350, 390} {
+		v.Press(ui.Point{X: 300, Y: y}, 0)
+		v.Release(ui.Point{X: 400, Y: y})
+	}
+	v.click(t, "撤销")
+	v.click(t, "图片翻译")
+	v.flush(t, 3)
+	e := v.s.round.editor
+	if e.undo != nil || e.redo != nil {
+		t.Error("translation retained annotation history")
+	}
+	v.Advance(300 * time.Millisecond)
+	frame := v.Image()
+	if frame.At(350, 350) == frame.At(350, 330) || frame.At(350, 390) != frame.At(350, 330) {
+		t.Fatal("preview lost the current line or restored the undone line")
+	}
+	v.click(t, "复制图片")
+	if v.output == nil {
+		t.Fatal("copy did not submit")
+	}
+	img, err := v.output.Grab()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The crop starts at (100, 270) on a 1.5x display.
+	if img.At(375, 120) == img.At(375, 90) || img.At(375, 180) != img.At(375, 90) {
+		t.Fatal("export lost the current line or restored the undone line")
+	}
+}
+
 func TestImagePreviewRetry(t *testing.T) {
 	// A streamed preview is not a finished image. Neither shortcuts nor
 	// context-independent pinning may submit it after the service fails.
