@@ -95,6 +95,13 @@ func preferredSize(height float64) float32 {
 	return max(float32(8), min(72, float32(height)*.76))
 }
 
+// The inset belongs to the whole crop. Keep the original OCR rectangles
+// for erasing source pixels, including those inside the margin.
+func textBounds(size image.Point) image.Rectangle {
+	inset := min(12, min(size.X, size.Y)/12)
+	return image.Rectangle{Max: size}.Inset(inset)
+}
+
 func place(src image.Image, regions []Region, i int, placed []patch, obstacles []image.Rectangle) patch {
 	r := regions[i]
 	b := r.Box.Intersect(image.Rectangle{Max: src.Bounds().Size()})
@@ -121,6 +128,23 @@ func place(src image.Image, regions []Region, i int, placed []patch, obstacles [
 		}
 		obstacles = append(obstacles, other)
 	}
+	size := src.Bounds().Size()
+	bounds := textBounds(size)
+	p := fitLabel(src, r, b, bounds, margin, obstacles)
+	// Even an interior label can need the outer margin when a nearby
+	// divider blocks expansion on the opposite side.
+	full := image.Rectangle{Max: size}
+	if p.text == nil && bounds != full {
+		return fitLabel(src, r, b, full, margin, obstacles)
+	}
+	return p
+}
+
+func fitLabel(src image.Image, r Region, b, bounds image.Rectangle, margin int, obstacles []image.Rectangle) patch {
+	anchor := b.Intersect(bounds)
+	if anchor.Empty() {
+		return patch{}
+	}
 	weight := 400
 	if r.IsHeading {
 		weight = 600
@@ -144,33 +168,35 @@ func place(src image.Image, regions []Region, i int, placed []patch, obstacles [
 	// Keep the original alignment if possible. Only cover the extra
 	// background occupied by the final layout.
 	finish := func(area image.Rectangle, l *ui.TextLayout) patch {
-		w, h := max(b.Dx(), int(math.Ceil(float64(l.Width)))), max(b.Dy(), int(math.Ceil(float64(l.Height))))
-		x := min(b.Min.X, area.Max.X-w)
-		y := max(area.Min.Y, min(area.Max.Y-h, b.Min.Y-(h-b.Dy())/2))
-		return patch{box: image.Rect(x, y, x+w, y+h), text: l, y: (float32(h) - l.Height) / 2}
+		w, h := max(anchor.Dx(), int(math.Ceil(float64(l.Width)))), max(anchor.Dy(), int(math.Ceil(float64(l.Height))))
+		x := min(anchor.Min.X, area.Max.X-w)
+		y := max(area.Min.Y, min(area.Max.Y-h, anchor.Min.Y-(h-anchor.Dy())/2))
+		box := b.Union(image.Rect(x, y, x+w, y+h))
+		return patch{box: box, text: l, x: float32(x - box.Min.X), y: float32(y-box.Min.Y) + (float32(h)-l.Height)/2}
 	}
-	if fits(b, text) {
-		return finish(b, text)
+	if fits(anchor, text) {
+		return finish(anchor, text)
 	}
 	if r.LineCount > 1 {
-		if wrapped := shape(size, float32(b.Dx())); fits(b, wrapped) {
-			return finish(b, wrapped)
+		if wrapped := shape(size, float32(anchor.Dx())); fits(anchor, wrapped) {
+			return finish(anchor, wrapped)
 		}
 	}
 	// Try horizontal space first, including the free leading inset of a
 	// centered button. Then allow up to two more lines on a uniform surface.
-	extra := min(int(math.Ceil(float64(text.Width)))-b.Dx(), max(b.Dx(), int(18*r.LineHeight)))
+	extra := min(int(math.Ceil(float64(text.Width)))-anchor.Dx(), max(b.Dx(), int(18*r.LineHeight)))
 	wide := b
 	if extra > 0 {
-		wide = extend(src, r, b, image.Pt(1, 0), extra, obstacles)
+		wide = extend(src, r, b, image.Pt(1, 0), min(extra, bounds.Max.X-anchor.Max.X), obstacles)
 		if left := extra - (wide.Dx() - b.Dx()); left > 0 {
 			wide = extend(src, r, wide, image.Pt(-1, 0), left, obstacles)
 		}
 	}
-	if fits(wide, text) {
-		return finish(wide, text)
+	available := wide.Intersect(bounds)
+	if fits(available, text) {
+		return finish(available, text)
 	}
-	candidates := []image.Rectangle{wide}
+	candidates := []image.Rectangle{available}
 	for _, area := range []image.Rectangle{wide, b} {
 		h := max(2, int(r.LineHeight*2.2))
 		if singleWord {
@@ -179,7 +205,7 @@ func place(src image.Image, regions []Region, i int, placed []patch, obstacles [
 		tall := extend(src, r, area, image.Pt(0, 1), h, obstacles)
 		tall = extend(src, r, tall, image.Pt(0, -1), min(h-(tall.Dy()-area.Dy()), max(margin, int(r.LineHeight))), obstacles)
 		if tall != area {
-			candidates = append(candidates, tall)
+			candidates = append(candidates, tall.Intersect(bounds))
 		}
 		if wide == b || singleWord {
 			break
@@ -189,9 +215,9 @@ func place(src image.Image, regions []Region, i int, placed []patch, obstacles [
 		for _, area := range candidates {
 			// Prefer a wrapped paragraph aligned with the other labels
 			// over reclaiming a few pixels of its left inset.
-			if !singleWord && area.Min.X < b.Min.X {
+			if !singleWord && area.Min.X < anchor.Min.X {
 				aligned := area
-				aligned.Min.X = b.Min.X
+				aligned.Min.X = anchor.Min.X
 				if l := shape(size, float32(aligned.Dx())); fits(aligned, l) {
 					return finish(aligned, l)
 				}

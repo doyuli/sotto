@@ -100,16 +100,26 @@ func (l *Layout) flow(src image.Image, start, end int, obstacles []image.Rectang
 	h := heights[len(rows)/2]
 	// Keep the left edge fixed and leave a gutter on the right.
 	wide := extend(src, rows[0], area, image.Pt(1, 0), min(area.Dx(), int(18*h)), obstacles)
-	width := max(area.Dx(), wide.Dx()-int(h*.4))
+	wide.Max.X = max(area.Max.X, wide.Max.X-int(h*.4))
+	content := wide.Intersect(textBounds(src.Bounds().Size()))
 	size := preferredSize(h)
+	out := l.patches[start:end]
+	if !content.Empty() && fitBodySize(rows, area, content, size, out) {
+		return true
+	}
+	// A wrapped item may need space from its neighbors. Give up the crop
+	// inset before giving up the shared layout, keeping the checked gutter.
+	return content != wide && fitBodySize(rows, area, wide, size, out)
+}
+
+func fitBodySize(rows []Region, area, content image.Rectangle, size float32, out []patch) bool {
 	// Whole source pixels suffice for a shared type size. Keep the last
 	// successful trial, so a failed measurement never leaks into a preview.
 	high := int(size)
 	low := min(high, max(10, int(math.Ceil(float64(size)*.7))))
 	trial := make([]patch, len(rows))
-	out := l.patches[start:end]
 	fit := func(px int) bool {
-		if !fitBody(rows, area, width, float32(px), trial) {
+		if !fitBody(rows, area, content, float32(px), trial) {
 			return false
 		}
 		copy(out, trial)
@@ -129,22 +139,24 @@ func (l *Layout) flow(src image.Image, start, end int, obstacles []image.Rectang
 	return out[0].text != nil
 }
 
-func fitBody(rows []Region, area image.Rectangle, maxWidth int, size float32, trial []patch) bool {
+func fitBody(rows []Region, area, content image.Rectangle, size float32, trial []patch) bool {
 	style := s.Of(s.FontSize(size), s.FontWeight(400), s.LineHeight(1.22))
 	used := 0
 	gap := max(1, int(math.Ceil(float64(size)*.25)))
 	for i, r := range rows {
 		text := strings.TrimSpace(r.Translation)
 		p := &trial[i]
+		p.x = float32(content.Min.X - area.Min.X)
 		for _, marker := range []string{"•", "●", "▪", "- "} {
 			if rest, ok := strings.CutPrefix(text, marker); ok && strings.TrimSpace(rest) != "" {
+				p.markerX = p.x
 				p.marker = ui.ShapeText(strings.TrimSpace(marker), style, 0)
-				p.x = max(size*.85, p.marker.Width+size*.25)
+				p.x += max(size*.85, p.marker.Width+size*.25)
 				text = strings.TrimSpace(rest)
 				break
 			}
 		}
-		width := float32(maxWidth) - p.x
+		width := float32(content.Max.X-area.Min.X) - p.x
 		if width <= 0 {
 			return false
 		}
@@ -162,12 +174,12 @@ func fitBody(rows []Region, area image.Rectangle, maxWidth int, size float32, tr
 		// margin as the new glyphs actually need.
 		area.Max.X = max(area.Max.X, area.Min.X+int(math.Ceil(float64(p.x+p.text.Width))))
 		used += int(math.Ceil(float64(p.text.Height)))
-		if used+(len(rows)-1)*gap > area.Dy() {
+		if used+(len(rows)-1)*gap > content.Dy() {
 			return false
 		}
 	}
-	gap = min(int(size*.85), (area.Dy()-used)/(len(rows)-1))
-	y := area.Min.Y + (area.Dy()-used-gap*(len(rows)-1))/2
+	gap = min(int(size*.85), (content.Dy()-used)/(len(rows)-1))
+	y := content.Min.Y + (content.Dy()-used-gap*(len(rows)-1))/2
 	top := area.Min.Y
 	for i := range trial {
 		p := &trial[i]

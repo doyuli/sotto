@@ -137,9 +137,13 @@ func (s *snipScreen) toolbar(r *snipRound, state toolbarState, w, h float32, dar
 	e := r.editor
 	colors := toolbarTheme(dark)
 	bar, cell, above := toolbarBounds(state.anchor, w, h)
+	iconSize := float32(18)
 	if v := state.preview; v.enabled {
 		bar = previewGeometry(state.anchor, w, h, v.mode == comparison && v.ready).bar
-		cell = toolStride
+		cell, iconSize = toolStride, 16
+		if !dark {
+			colors.accent = style.Hex(design.AccentTextLight)
+		}
 	}
 	x, y, width, height := bar.X, bar.Y, bar.W, bar.H
 	compact := w < toolbarWidth()+10
@@ -183,11 +187,11 @@ func (s *snipScreen) toolbar(r *snipRound, state toolbarState, w, h float32, dar
 			b.Style(style.Pressed(style.Opacity(.7)))
 		}
 		b.OnClick(onClick(fn)).Children(func() {
-			ui.Icon(item.icon).Style(style.Width(18), style.Height(18), style.TextColor(fg))
+			ui.Icon(item.icon).Style(style.Width(iconSize), style.Height(iconSize), style.TextColor(fg))
 		})
 	}
 	if state.preview.enabled {
-		surface("translation", x, y, width, height).Children(func() {
+		surface("translation", x, y, width, height).Style(style.Gap(groupGap)).Children(func() {
 			s.translationToolbar(r, state.preview, colors, bar, sep, button, onClick)
 		})
 		return

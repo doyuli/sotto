@@ -63,6 +63,33 @@ func TestListTypography(t *testing.T) {
 	}
 }
 
+// The top inset left too little room to reflow a list. Fitting each item
+// separately then lost the first translation, which needs a second line.
+func TestListReclaimsCropMargin(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 360, 180))
+	bg := color.RGBA{255, 255, 255, 255}
+	fillRect(img, img.Bounds(), bg)
+	rows := []Region{
+		{Text: "• 切换显示方式", Translation: "• Change the translation language and switch between the original image and the translation."},
+		{Text: "• 设置翻译语言", Translation: "• Set your preferred language"},
+		{Text: "• 保存图片", Translation: "• Save this image"},
+	}
+	for i := range rows {
+		r := &rows[i]
+		r.Box = image.Rect(0, 24*i, 320, 24*i+20)
+		r.Bg, r.Fg = bg, color.RGBA{A: 255}
+		r.IsList, r.LineCount, r.LineHeight = true, 1, 20
+	}
+	l := Prepare(img, rows, nil)
+	if len(l.Unplaced) != 0 {
+		t.Fatal(l.Unplaced)
+	}
+	first := l.patches[0].text
+	if len(first.Lines) < 2 || first.Params.Style.Size != l.patches[1].text.Params.Style.Size {
+		t.Fatal("lost list wrapping or shared font size")
+	}
+}
+
 func TestListPreservesSeparators(t *testing.T) {
 	// Even a one-pixel divider missed by OCR must survive in the exported image.
 	img, rows := listFixture()

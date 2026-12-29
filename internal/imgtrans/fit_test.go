@@ -5,6 +5,9 @@ import (
 	"image"
 	"image/color"
 	"testing"
+
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 // A tall fallback font on Windows made even a short translation expand
@@ -114,5 +117,110 @@ func TestStreamingReclaimsSpace(t *testing.T) {
 	got, want := Prepare(img, final, partial), Prepare(img, final, nil)
 	if !bytes.Equal(got.Render(img).Pix, want.Render(img).Pix) {
 		t.Fatal("streaming retained an obsolete layout")
+	}
+}
+
+// A tight crop must erase the entire source but leave breathing room
+// for translated text only along the outer edges, including list markers.
+func TestTranslationCropMargin(t *testing.T) {
+	src := image.NewRGBA(image.Rect(0, 0, 360, 180))
+	bg, fg := color.RGBA{245, 245, 245, 255}, color.RGBA{A: 255}
+	fillRect(src, src.Bounds(), bg)
+	rows := []Region{
+		{Box: image.Rect(0, 0, 210, 40), Text: "Title", Translation: "标题", IsHeading: true},
+		{Box: image.Rect(0, 52, 305, 80), Text: "One", Translation: "• First item", IsList: true},
+		{Box: image.Rect(0, 89, 305, 117), Text: "Two", Translation: "• Second item", IsList: true},
+		{Box: image.Rect(70, 135, 148, 165), Text: "Save", Translation: "保存"},
+		{Box: image.Rect(230, 140, 360, 180), Text: "Alerts", Translation: "Notifications"},
+	}
+	for i := range rows {
+		r := &rows[i]
+		r.Bg, r.Fg, r.LineCount, r.LineHeight = bg, fg, 1, 25
+		fillRect(src, r.Box, fg)
+	}
+	l := Prepare(src, rows, nil)
+	if len(l.Unplaced) > 0 {
+		t.Fatal(l.Unplaced)
+	}
+	if p := l.patches[3]; p.x != 0 || p.box != rows[3].Box {
+		t.Fatal("inset moved interior text", p)
+	}
+	check := func(img *image.RGBA, scale float32) {
+		t.Helper()
+		inset := int(10 * scale)
+		inner := img.Bounds().Inset(inset)
+		var inkBounds image.Rectangle
+		for y := range img.Bounds().Dy() {
+			for x := range img.Bounds().Dx() {
+				if img.RGBAAt(x, y).R < 150 {
+					inkBounds = inkBounds.Union(image.Rect(x, y, x+1, y+1))
+				}
+			}
+		}
+		if inkBounds.Empty() || !inkBounds.In(inner) || inkBounds.Dx() < img.Bounds().Dx()*3/4 || inkBounds.Dy() < img.Bounds().Dy()*3/4 {
+			t.Fatalf("scale %.2f: expected translated text across %v, got %v", scale, inner, inkBounds)
+		}
+	}
+	check(l.Render(src), 1)
+	for _, dpi := range []float32{1.25, 1.5, 2} {
+		img := ui.RenderDraw(180, 90, dpi, func(p *ui.Painter, r ui.Rect) {
+			p.Fill(r, ink(bg), 0)
+			l.Draw(p, r, src.Bounds().Size())
+		})
+		check(img, dpi/2)
+	}
+}
+
+// One proportional font correction still clipped the final period on
+// Retina displays. Keep the original line breaks and the entire last line.
+func TestPreviewTextFitsScaledBounds(t *testing.T) {
+	const text = "This is an example with a long line of letters for testing the layout."
+	ui.RenderDraw(360, 100, 2, func(p *ui.Painter, _ ui.Rect) {
+		for _, width := range []float32{0, 280} {
+			src := ui.ShapeText(text, style.FontSize(19), width)
+			for _, scale := range []float32{.25, .5, 2.0 / 3} {
+				got := previewText(p, src, scale)
+				if got.Width > src.Width*scale+.01 || got.Height > src.Height*scale+.01 {
+					t.Errorf("scale %.3f: %.2f×%.2f exceeds %.2f×%.2f", scale, got.Width, got.Height, src.Width*scale, src.Height*scale)
+				}
+				if len(got.Lines) != len(src.Lines) {
+					t.Fatalf("scale %.3f: changed line count", scale)
+				}
+				for i, line := range src.Lines {
+					preview := got.Lines[i]
+					if string(got.Runes[preview.Start:preview.End]) != string(src.Runes[line.Start:line.End]) {
+						t.Errorf("scale %.3f: changed line %d", scale, i)
+					}
+				}
+			}
+		}
+	})
+}
+
+// The full crop margin would consume most of a thin first row, and
+// literal table rows cannot expand vertically to compensate.
+func TestEdgeRowKeepsTranslation(t *testing.T) {
+	src := image.NewRGBA(image.Rect(0, 0, 360, 180))
+	r := Region{Box: image.Rect(0, 0, 90, 18), Text: "打开", Translation: "Open", LineHeight: 18, LineCount: 1, IsLiteral: true, Bg: color.RGBA{A: 255}, Fg: color.RGBA{255, 255, 255, 255}}
+	l := Prepare(src, []Region{r}, nil)
+	if len(l.Unplaced) > 0 || l.patches[0].box != r.Box {
+		t.Fatal("edge row lost or moved")
+	}
+}
+
+// An inset OCR box can still need the outer margin when a divider blocks
+// expansion on the other side. Size the column for the platform font.
+func TestInteriorLabelCanReclaimCropMargin(t *testing.T) {
+	src := image.NewRGBA(image.Rect(0, 0, 360, 180))
+	bg, fg := color.RGBA{255, 255, 255, 255}, color.RGBA{A: 255}
+	fillRect(src, src.Bounds(), bg)
+	const text = "Preferences"
+	right := int(ui.ShapeText(text, style.FontSize(10), 0).Width) + 5
+	divider := image.Rect(right, 0, right+1, 180)
+	fillRect(src, divider, fg)
+	r := Region{Box: image.Rect(20, 40, right, 64), Text: "偏好", Translation: text, LineHeight: 20, LineCount: 1, IsLiteral: true, Bg: bg, Fg: fg}
+	l := Prepare(src, []Region{r}, nil)
+	if len(l.Unplaced) != 0 || l.patches[0].box.Overlaps(divider) {
+		t.Fatal("translation must fit without erasing the divider")
 	}
 }

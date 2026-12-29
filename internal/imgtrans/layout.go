@@ -5,13 +5,14 @@ import (
 	"image/color"
 	"image/draw"
 	"slices"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Layout is an immutable snapshot. Unchanged patches share text layouts with
-// the previous preview, and export uses the very same glyph positions.
+// the previous preview, with positions and wrapping in source pixels.
 type Layout struct {
 	Regions  []Region
 	patches  []patch
@@ -19,10 +20,10 @@ type Layout struct {
 }
 
 type patch struct {
-	box          image.Rectangle
-	text, marker *ui.TextLayout
-	x, y         float32
-	flowed       bool
+	box           image.Rectangle
+	text, marker  *ui.TextLayout
+	x, y, markerX float32
+	flowed        bool
 }
 
 func Prepare(src image.Image, regions []Region, previous *Layout) *Layout {
@@ -75,26 +76,78 @@ func Prepare(src image.Image, regions []Region, previous *Layout) *Layout {
 
 func ink(c color.RGBA) s.Color { return s.RGB(c.R, c.G, c.B) }
 
+// A painter transform disables glyph grid fitting at non-unit scales on
+// Windows. Shape directly in display DIPs, keeping the source line breaks
+// even when font metrics change at the smaller comparison size.
+func previewText(p *ui.Painter, l *ui.TextLayout, scale float32) *ui.TextLayout {
+	if scale == 1 {
+		return l
+	}
+	text := l.Params.Text
+	if len(l.Lines) > 1 {
+		var b strings.Builder
+		for i, line := range l.Lines {
+			if i > 0 {
+				b.WriteByte('\n')
+			}
+			b.WriteString(string(l.Runes[line.Start:line.End]))
+		}
+		text = b.String()
+	}
+	font := l.Params.Style
+	shape := func(size float32) *ui.TextLayout {
+		return p.ShapeText(text, s.Of(s.FontSize(size), s.FontWeight(font.Weight), s.LineHeight(font.LineHeight)), 0)
+	}
+	size := font.Size * scale
+	out := shape(size)
+	// Optical sizing can change advances nonlinearly. Remeasure after
+	// each correction and bound the work done during a paint.
+	width, height := l.Width*scale, l.Height*scale
+	for range 4 {
+		ratio := float32(1)
+		if width > 0 && out.Width > width+.01 {
+			ratio = width / out.Width
+		}
+		if height > 0 && out.Height > height+.01 {
+			ratio = min(ratio, height/out.Height)
+		}
+		if ratio == 1 {
+			break
+		}
+		// Make progress even if a tiny change rounds to the same metrics.
+		size *= min(ratio, .995)
+		out = shape(size)
+	}
+	return out
+}
+
 func (l *Layout) paint(p *ui.Painter, i int, box ui.Rect) {
 	t, r := l.patches[i], l.Regions[i]
+	sx, sy := box.W/float32(t.box.Dx()), box.H/float32(t.box.Dy())
+	scale := min(sx, sy)
 	p.Fill(box, ink(r.Bg), 0)
 	p.Clip(box, 0, func() {
 		if t.marker != nil {
-			p.Text(t.marker, box.X, box.Y+t.y, ink(r.Fg))
+			marker := previewText(p, t.marker, scale)
+			p.Text(marker, box.X+t.markerX*sx, box.Y+t.y*sy, ink(r.Fg))
 		}
-		p.Text(t.text, box.X+t.x, box.Y+t.y, ink(r.Fg))
+		text := previewText(p, t.text, scale)
+		y := box.Y + t.y*sy + (t.text.Height*sy-text.Height)/2
+		p.Text(text, box.X+t.x*sx, y, ink(r.Fg))
 	})
 }
 
 func (l *Layout) Draw(p *ui.Painter, area ui.Rect, size image.Point) {
-	p.Transform(ui.Scaling(area.W/float32(size.X), area.H/float32(size.Y)).Around(area.X, area.Y), func() {
-		for i, t := range l.patches {
-			if t.text == nil {
-				continue
-			}
-			l.paint(p, i, ui.Rect{X: area.X + float32(t.box.Min.X), Y: area.Y + float32(t.box.Min.Y), W: float32(t.box.Dx()), H: float32(t.box.Dy())})
+	sx, sy := area.W/float32(size.X), area.H/float32(size.Y)
+	for i, t := range l.patches {
+		if t.text == nil {
+			continue
 		}
-	})
+		l.paint(p, i, ui.Rect{
+			X: area.X + float32(t.box.Min.X)*sx, Y: area.Y + float32(t.box.Min.Y)*sy,
+			W: float32(t.box.Dx()) * sx, H: float32(t.box.Dy()) * sy,
+		})
+	}
 }
 
 // UnplacedAt limits hover hints to the underlined source regions.

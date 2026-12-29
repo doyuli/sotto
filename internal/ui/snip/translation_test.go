@@ -414,3 +414,30 @@ func TestImagePreviewEmptyResult(t *testing.T) {
 		t.Fatal("empty translation did not recover with existing OCR")
 	}
 }
+
+// On narrow screens the language controls, view switch and output actions
+// have to stay clickable when they no longer fit on the same row.
+func TestImagePreviewCompactToolbar(t *testing.T) {
+	for _, width := range []float32{460, 290} {
+		v := imageTestScreen(t, true)
+		v.SetScale(1.25)
+		v.SetSystemMenus(true)
+		v.selectCrop()
+		v.flush(t, 3)
+		v.Resize(width, 600)
+		v.Frame()
+		v.click(t, "目标语言")
+		if err := v.ChooseMenuItem("日语"); err != nil {
+			t.Fatal(err)
+		}
+		v.flush(t, 2)
+		v.click(t, "对照")
+		if v.s.round.editor.translation.mode != comparison {
+			t.Fatal("unreachable comparison", width)
+		}
+		v.click(t, "复制文字")
+		if v.output == nil || v.output.Text != "お知らせ" {
+			t.Fatal("failed to copy translation", width)
+		}
+	}
+}
