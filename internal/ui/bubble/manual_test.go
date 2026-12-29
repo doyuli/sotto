@@ -125,6 +125,42 @@ func TestManualOnlyBubble(t *testing.T) {
 	}
 }
 
+// Returning to the submitted text must re-enable manual translation without
+// restoring permission to replace the previously selected text in another app.
+func TestManualCardAfterRestoringDraft(t *testing.T) {
+	cfg := testBubbleConfig()
+	cfg.Services.Find("baidu").Manual = true
+	var run RunReq
+	v := newBubbleView(1, cfg, bubbleViewActions{
+		run:         func(req RunReq) { run = req },
+		replaceText: func(string, int64, string) { t.Fatal("replaced a revoked selection") },
+	})
+	v.applyState(BubbleState{SessionID: "edit", ReqID: "full", Trigger: "selection", Text: "hello", CanReplace: true, Settings: cfg}, true)
+	v.applyMeta(RunMetaMsg{ReqID: "full", Services: []string{"google"}, Manual: []string{"baidu"}})
+	v.applyResult(TranslationUpdateMsg{ReqID: "full", Service: "google", Text: "你好"})
+	tt := ui.NewTester(v.render, 480, 600)
+	defer tt.Close()
+	const replace = "替换原文（Google）"
+	const manual = "执行 百度翻译"
+	if _, ok := tt.Find(replace); !ok {
+		t.Fatal("missing initial replacement action")
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("hello!")
+	tt.Type("!")
+	if btn, ok := tt.AccessByRole(ui.RoleButton, manual); !ok || !btn.Disabled {
+		t.Fatal("manual action enabled for an edited draft")
+	}
+	tt.Key(0, ui.KeyBackspace)
+	tt.Key(0, ui.KeyBackspace)
+	if _, ok := tt.Find(replace); ok {
+		t.Fatal("restoring the draft restored the old replacement target")
+	}
+	if err := tt.Click(manual); err != nil || run.Text != "hello" || run.Service != "baidu" {
+		t.Fatalf("manual run after restoring draft: %+v, err=%v", run, err)
+	}
+}
+
 func TestManualDictionarySurvivesLanguageDetection(t *testing.T) {
 	// Automatic detection used to hide even a dictionary entry explicitly requested by the user.
 	cfg := testBubbleConfig()

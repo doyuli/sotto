@@ -501,6 +501,34 @@ func TestHistoryClearConfirmation(t *testing.T) {
 	}
 }
 
+// A pending detail read could retarget a held Delete button to the next entry.
+func TestHistoryDeletePressDuringNavigation(t *testing.T) {
+	h := newHarness(t)
+	h.put("first", "第一条")
+	h.put("second", "第二条")
+	h.open()
+	defer h.ui.Close()
+	h.ui.Key(0, ui.KeyDown)
+	button, ok := h.ui.Find("删除此条历史")
+	if !ok || !h.ui.HasText("第二条") {
+		t.Fatal("previous detail missing while navigation is pending")
+	}
+	h.ui.Press(button.Center(), 0)
+	h.settle()
+	if !h.ui.HasText("第一条") {
+		t.Fatal("new detail did not arrive during the press")
+	}
+	h.ui.Release(button.Center())
+	h.settle()
+	if n, err := h.store.Count(t.Context()); err != nil || n != 2 {
+		t.Fatalf("stale release left %d entries, err=%v", n, err)
+	}
+	h.click("删除此条历史")
+	if n, err := h.store.Count(t.Context()); err != nil || n != 1 || !h.ui.HasText("第二条") {
+		t.Fatalf("fresh click left %d entries, err=%v, detail=%v", n, err, h.ui.Texts())
+	}
+}
+
 func TestHistoryDeletionDropsQueuedRetryFeedback(t *testing.T) {
 	for _, clearAll := range []bool{false, true} {
 		h := newHarness(t)

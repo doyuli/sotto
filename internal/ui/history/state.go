@@ -114,16 +114,17 @@ type preferences struct {
 	formats  []string
 }
 type pageSummary struct {
-	status, query                                             string
-	count, total                                              int
-	ready, failed, loading, more, counted, deleting, hasEntry bool
+	status, query                                   string
+	count, total                                    int
+	entryID                                         int64
+	ready, failed, loading, more, counted, deleting bool
 }
 
 func (v *View) publishSummary() {
 	v.summary.Set(pageSummary{
 		status: v.status, query: v.query, count: len(v.entries), total: v.totalCount(),
 		ready: v.ready, failed: v.loadError, loading: v.loading, more: v.more,
-		counted: v.hasGroupCounts, deleting: v.deleting, hasEntry: v.entry.ID != 0,
+		counted: v.hasGroupCounts, deleting: v.deleting, entryID: v.entry.ID,
 	})
 }
 
@@ -557,7 +558,7 @@ func (v *View) speak(id int64, key, text, lang string) {
 }
 
 func (v *View) delete(id int64) {
-	if v.deleting || id != 0 && !v.detailUsable() {
+	if v.deleting || id != 0 && (id != v.entry.ID || !v.detailUsable()) {
 		return
 	}
 	v.deleting, v.status = true, ""

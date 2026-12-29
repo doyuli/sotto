@@ -1691,3 +1691,24 @@ func TestBubbleStreamPreservesResultSelection(t *testing.T) {
 		t.Fatalf("full result = %q, err = %v", tt.Clipboard(), err)
 	}
 }
+
+// Measure the work done by the composer change handler while results stay visible.
+func BenchmarkBubbleEditDraft(b *testing.B) {
+	cfg := testBubbleConfig()
+	cfg.Services = cfg.Services.WithEnabled("google", "baidu", "deepl", "openai", "zhipu")
+	cfg.Services.Find("openai").Manual = true
+	v := newBubbleView(1, cfg, bubbleViewActions{})
+	v.applyState(BubbleState{SessionID: "draft", ReqID: "r", Text: "original", TargetLang: "en", Settings: cfg}, true)
+	running, manual := cfg.Services.RunIDs("")
+	v.applyMeta(RunMetaMsg{ReqID: "r", Services: running, Manual: manual})
+	for _, id := range running {
+		v.applyResult(TranslationUpdateMsg{ReqID: "r", Service: id, Text: "result"})
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		v.composerText.Set("draft")
+		v.edited()
+		v.composerText.Set("draft!")
+		v.edited()
+	}
+}

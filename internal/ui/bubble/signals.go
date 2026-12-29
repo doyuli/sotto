@@ -81,7 +81,7 @@ func newBubbleSignals(cfg config.Settings) bubbleSignals {
 	}
 }
 
-func (v *bubbleView) publish() {
+func (v *bubbleView) publishComposer() {
 	u := &v.ui
 	text := v.composerText.Peek()
 	status := v.statusMessage()
@@ -89,15 +89,20 @@ func (v *bubbleView) publish() {
 	if v.editHintInHeader() {
 		hint = status
 	}
-	u.session.Set(v.sessionID)
 	u.header.Set(headerState{hint, v.pinned, v.isRecognizing()})
 	u.banner.Set(bannerState{status, v.phase, v.trigger, v.isDirty(), hint != ""})
-	u.languages.Set(languageState{v.sourceLang, v.targetLang, v.detected, v.autoTargetLang, v.isRecognizing()})
 	u.actions.Set(composerActions{
 		hasText:  strings.TrimSpace(text) != "",
 		canClear: text != "" && !v.isRecognizing(),
 		draft:    text != v.submittedText,
 	})
+}
+
+func (v *bubbleView) publish() {
+	u := &v.ui
+	u.session.Set(v.sessionID)
+	v.publishComposer()
+	u.languages.Set(languageState{v.sourceLang, v.targetLang, v.detected, v.autoTargetLang, v.isRecognizing()})
 	u.fontSize.Set(float32(config.NormalizeBodyFontSize(v.settings.Appearance.BodyFontSize)))
 	u.maxHeight.Set(v.maxHeight)
 	if v.pendingScrollTop {
@@ -127,21 +132,28 @@ func (v *bubbleView) publishServices() {
 		}
 	}
 	u.empty.Set(message)
-	for id, row := range u.service {
-		if !slices.Contains(showing, id) {
-			row.text.Set("")
-			row.layout.Set(cardLayout{})
+	if previous := u.services.Peek(); !slices.Equal(previous, showing) {
+		for _, id := range previous {
+			if !slices.Contains(showing, id) {
+				row := u.service[id]
+				row.text.Set("")
+				row.layout.Set(cardLayout{})
+			}
 		}
 	}
+	var formats string
+	if len(showing) > 0 && v.resultTargetLang() == "en" {
+		formats = strings.Join(v.settings.Translation.CopyFormats, "\x00")
+	}
 	for _, id := range showing {
-		v.publishCard(id)
+		v.publishCard(id, formats)
 	}
 	u.services.Set(showing)
 }
 
 // Text has its own binding. A chunk neither remounts the selectable text
 // nor changes the list's item identity or the other services' callbacks.
-func (v *bubbleView) publishCard(id string) {
+func (v *bubbleView) publishCard(id, formats string) {
 	c := v.cards[id]
 	row := v.ui.service[id]
 	if row == nil {
@@ -173,7 +185,7 @@ func (v *bubbleView) publishCard(id string) {
 	if !c.Streaming && !c.Loading && !c.Waiting {
 		l.replace = v.canReplaceOriginal()
 		l.target = v.resultTargetLang()
-		l.formats = strings.Join(v.settings.Translation.CopyFormats, "\x00")
+		l.formats = formats
 	}
 	row.layout.Set(l)
 }

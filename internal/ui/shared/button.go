@@ -22,7 +22,7 @@ type ButtonStyle struct {
 
 // TextButton keeps the pointer target and keyboard focus treatment consistent
 // and lets callers override the accessible name with Label.
-func TextButton[V ui.BoolValue](caption string, style ButtonStyle, disabled V, pad float32, onClick func()) ui.Element {
+func TextButton[V ui.BoolValue, C ui.StringValue](caption C, style ButtonStyle, disabled V, pad float32, onClick func()) ui.Element {
 	btn := ui.ButtonBase().Label(caption).Disabled(disabled).FocusRing(true).
 		Style(s.MinHeight(30), s.Padding(0, pad), s.Radius(6), s.BorderWidth(1), s.BorderColor(style.Border), s.Align(s.Center), s.Justify(s.Center)).OnClick(onClick)
 	btn.Style(s.Cursor(s.CursorPointer), s.Background(style.Background),

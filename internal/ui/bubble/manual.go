@@ -11,12 +11,12 @@ import (
 
 var executeIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24"><path d="M7 4.5 19 12 7 19.5Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>`))
 
-func (v *bubbleView) renderManualCard(p bubblePalette, svc string, mode config.PromptMode) {
-	name := shared.ServiceDisplayName(v.settings.Services, svc)
+func (v *bubbleView) renderManualCard(p bubblePalette, svc string, layout cardLayout) {
+	name, mode := layout.name, layout.mode
 	title := shared.ResultTitle(name, mode)
 	// Wait for the full request to claim its revision. Never turn a click
 	// on a stale card into a full submission of an edited draft.
-	disabled := v.runServices == nil || v.isDirty()
+	disabled := layout.manualDisabled
 	ui.Row().Style(s.Width(s.Fill), s.Padding(5, 8, 5, 12), s.Align(s.Center), s.Gap(6), s.Radius(design.BubbleCardRadius), s.Background(p.cardBody)).Children(func() {
 		label := ui.Text(name).Style(s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"), s.FontSize(13), s.FontWeight(500), s.TextColor(p.fg))
 		truncated := label.Truncated()
@@ -39,7 +39,7 @@ func (v *bubbleView) renderManualCard(p bubblePalette, svc string, mode config.P
 		ink := p.accentText
 		if disabled {
 			ink = p.muted
-			if v.isDirty() {
+			if layout.dirty {
 				btn.Tooltip("按 Enter 提交修改后的原文")
 			}
 		} else {

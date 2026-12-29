@@ -109,7 +109,7 @@ func (v *View) renderVoiceField(p settingsPalette, f voiceFields, lang, label, i
 		ui.Dynamic(func() {
 			current := previewTarget{lang: lang, voice: f.current(lang, strings.TrimSpace(value.Get()))}
 			disabled := f.busy || (!f.ready.Get() && current.voice.ID == "")
-			voicePreviewButton(p, label, f.sampleState(current), disabled, func() { f.play(current) })
+			v.voicePreviewButton(p, label, f.sampleState(current), disabled, func() { f.play(current) })
 		})
 		return
 	} else {
@@ -137,13 +137,12 @@ func (v *View) renderVoiceField(p settingsPalette, f voiceFields, lang, label, i
 	if disabled {
 		ui.Box().Key("play").Style(style.Width(26), style.Height(26))
 	} else {
-		voicePreviewButton(p, label, f.sampleState(target), false, func() { f.play(target) })
+		v.voicePreviewButton(p, label, f.sampleState(target), false, func() { f.play(target) })
 	}
 }
 
 type voiceMenu struct {
 	options    []synthesis.Voice
-	search     string
 	searchText []string
 }
 
@@ -203,14 +202,12 @@ func (v *View) renderSpeechVoices(p settingsPalette, editor *speechEditor, draft
 		automatic: local || s.Provider == config.SpeechAzure || s.Provider == config.SpeechYoudao || s.Provider == plugin.Provider,
 		manual:    !local && (len(voices.list) == 0 || draft.manual),
 		busy:      busy,
-		play:      func(target previewTarget) { v.togglePreview(editor, SpeechEdit{}, target) },
+		play:      func(target previewTarget) { v.startPreview(editor, SpeechEdit{}, target) },
 	}
 	fields.sample = setting(v, func() voiceSample {
 		state := voiceSample{failed: editor.failed, message: editor.message}
 		if current := v.preview; current != nil && current.id == editor.edit.Service.ID && v.speechEditor == editor {
-			state.active = true
-			state.waiting = current.waiting.Load()
-			state.target = current.target
+			state.sampleState = sampleState{current, current.waiting.Load()}
 		}
 		return state
 	})
@@ -387,7 +384,7 @@ func (v *View) renderVoiceOption(p settingsPalette, item ui.Element, f voiceFiel
 			ui.Box().Style(style.Width(14), style.Height(14))
 		}
 		ink := func() style.Color {
-			if state.Get().active {
+			if state.Get().request != nil {
 				return p.accentText
 			}
 			return p.fg
@@ -417,8 +414,8 @@ func (v *View) renderVoiceOption(p settingsPalette, item ui.Element, f voiceFiel
 				return
 			}
 		}
-		ui.Show(func() bool { a := state.Get(); return a.active && !a.waiting && !c.Preferences().ReduceMotion }, func() { renderVoiceActivity(p) })
-		voicePreviewButton(p, voice.Name, state, false, func() { f.play(target) })
+		ui.Show(func() bool { a := state.Get(); return a.request != nil && !a.waiting && !c.Preferences().ReduceMotion }, func() { renderVoiceActivity(p) })
+		v.voicePreviewButton(p, voice.Name, state, false, func() { f.play(target) })
 	})
 }
 
@@ -433,57 +430,55 @@ func renderVoiceActivity(p settingsPalette) {
 	})
 }
 
-type sampleState struct{ active, waiting bool }
+type sampleState struct {
+	request *speechPreview
+	waiting bool
+}
 
 // Share a single readback across all the rows of a potentially large catalog.
 type voiceSample struct {
-	active, waiting bool
-	target, failed  previewTarget
-	message         string
+	sampleState
+	failed  previewTarget
+	message string
 }
 
 func (f voiceFields) sampleState(target previewTarget) *ui.Memo[sampleState] {
 	return ui.NewMemo(func() sampleState {
 		s := f.sample.Get()
-		active := s.active && target == s.target
-		return sampleState{active, active && s.waiting}
+		if s.request.matching(target) == nil {
+			return sampleState{}
+		}
+		return s.sampleState
 	})
 }
 
-func voicePreviewButton(p settingsPalette, name string, state ui.Reader[sampleState], disabled bool, play func()) {
-	ui.DynamicOn(state.Get, func(sample sampleState) {
-		active, waiting := sample.active, sample.waiting
-		label := "试听 " + name
-		if waiting {
-			label = "取消合成 " + name
-		} else if active {
-			label = "停止试听 " + name
-		}
-		button := ui.ButtonBase().Style(style.Width(26), style.Height(26), style.Align(style.Center), style.Justify(style.Center), style.Radius(13)).KeepFocus().FocusRing(true).
-			Label(label).Disabled(disabled)
-		if !disabled {
-			button.Tooltip(label).Style(style.Cursor(style.CursorPointer))
-		}
-		ink := p.muted
-
+func (v *View) voicePreviewButton(p settingsPalette, name string, state ui.Reader[sampleState], disabled bool, play func()) {
+	ui.DynamicOn(func() *speechPreview { return state.Get().request }, func(request *speechPreview) {
+		button := ui.ButtonBase().Style(style.Width(26), style.Height(26), style.Align(style.Center), style.Justify(style.Center), style.Radius(13),
+			style.Cursor(style.CursorPointer), style.Disabled(style.Cursor(style.CursorDefault))).KeepFocus().FocusRing(true)
 		button.Group().Style(style.Pressed(style.Background(p.accent.Alpha(.24))), style.Hover(style.Background(p.accentSoft)), style.Focused(style.Background(p.accentSoft)))
-		if active {
-			button.Style(style.Background(p.accentSoft))
-			ink = p.accentText
-		}
-		button.OnClick(play)
-		button.Children(func() {
-			switch {
-			case waiting:
-
-				ui.Spinner().Style(style.Width(14), style.Height(14), style.TextColor(p.accentText)).Role(ui.RoleNone)
-			case active:
-
-				ui.Box().Style(style.Width(10), style.Height(10), style.Radius(2), style.Background(p.accentText))
-			default:
-
-				ui.Icon(shared.PlayIcon).Style(style.Width(15), style.Height(15), style.TextColor(ink))
+		if request == nil {
+			label := "试听 " + name
+			if !disabled {
+				button.Tooltip(label)
 			}
+			button.Label(label).Disabled(disabled).OnClick(play).Children(func() {
+				ui.Icon(shared.PlayIcon).Style(style.Width(15), style.Height(15), style.TextColor(p.muted))
+			})
+			return
+		}
+		label := func() string {
+			if state.Get().waiting {
+				return "取消合成 " + name
+			}
+			return "停止试听 " + name
+		}
+		button.Label(label).Tooltip(label).Style(style.Background(p.accentSoft)).OnClick(func() { v.stopPreview(request) }).Children(func() {
+			ui.Show(func() bool { return state.Get().waiting }, func() {
+				ui.Spinner().Style(style.Width(14), style.Height(14), style.TextColor(p.accentText)).Role(ui.RoleNone)
+			}, func() {
+				ui.Box().Style(style.Width(10), style.Height(10), style.Radius(2), style.Background(p.accentText))
+			})
 		})
 	})
 }

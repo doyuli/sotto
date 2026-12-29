@@ -1142,7 +1142,13 @@ func (v *bubbleView) edited() {
 		v.StartRun("", "")
 		return
 	}
-	v.publish()
+	// Cards depend on whether the draft still matches the submitted text,
+	// not on each subsequent keystroke.
+	wasDirty := v.ui.banner.Peek().dirty
+	v.publishComposer()
+	if wasDirty != v.isDirty() {
+		v.publishServices()
+	}
 }
 
 func (v *bubbleView) renderComposerTools(palette *ui.Memo[*bubblePalette]) {
@@ -1345,7 +1351,7 @@ func (v *bubbleView) renderService(palette *ui.Memo[*bubblePalette], id string, 
 			}
 			switch {
 			case card.Waiting:
-				v.renderManualCard(p, id, layout.mode)
+				v.renderManualCard(p, id, layout)
 			case len(card.MDict) > 0:
 				for i := range card.MDict {
 					v.renderCard(p, id, card, &card.MDict[i])

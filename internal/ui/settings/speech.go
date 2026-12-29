@@ -167,7 +167,17 @@ var speechSamples = map[string]string{
 	"it":      "Oggi è una bella giornata. Facciamo una passeggiata?",
 }
 
-func (v *View) togglePreview(editor *speechEditor, edit SpeechEdit, target previewTarget) {
+// A completed sample may still be visible until the next UI readback.
+// A stop press must never start a new sample or cancel a replacement.
+func (v *View) stopPreview(request *speechPreview) {
+	v.mu.Lock()
+	defer v.unlockAndPublish()
+	if v.preview == request {
+		v.stopPreviewLocked()
+	}
+}
+
+func (v *View) startPreview(editor *speechEditor, edit SpeechEdit, target previewTarget) {
 	defer v.postReadback()
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -177,11 +187,7 @@ func (v *View) togglePreview(editor *speechEditor, edit SpeechEdit, target previ
 	if editor != nil {
 		edit = editor.edit
 	}
-	active := v.preview.matching(target)
 	v.stopPreviewLocked()
-	if active != nil && active.id == edit.Service.ID {
-		return
-	}
 	lang := target.lang
 	preview := &speechPreview{id: edit.Service.ID, target: target}
 	v.preview = preview
@@ -272,15 +278,11 @@ func (v *View) renderSpeech(p settingsPalette, goos string) {
 		cfg    config.SpeechSettings
 		issues map[string]EngineCredentialStatus
 	}
-	type playback struct {
-		id      string
-		waiting bool
-	}
-	playing := setting(v, func() playback {
+	playing := setting(v, func() sampleState {
 		if sample := v.preview; sample != nil && v.speechEditor == nil {
-			return playback{sample.id, sample.waiting.Load()}
+			return sampleState{sample, sample.waiting.Load()}
 		}
-		return playback{}
+		return sampleState{}
 	})
 	selected := setting(v, func() string { return v.settings.Speech.Engine })
 	lang := setting(v, func() string { return cmp.Or(v.speechLanguage, "zh-HANS") })
@@ -314,25 +316,32 @@ func (v *View) renderSpeech(p settingsPalette, goos string) {
 			renderEngineOption(p, selected, s.ID, name, cmp.Or(issue, detail), issue == "", func() {
 				v.changeSetting(func(next *config.Settings) { next.Speech.Engine = s.ID })
 			}, func() {
-				ui.DynamicOn(func() sampleState {
-					current := playing.Get()
-					active := s.ID == current.id
-					return sampleState{active, current.waiting && active}
-				}, func(state sampleState) {
-					active := state.active
-					caption, label := "试听", "试听"
-					if active && state.waiting {
-						caption, label = "取消", "取消合成"
-					} else if active {
-						caption, label = "停止", "停止"
+				ui.DynamicOn(func() *speechPreview {
+					if request := playing.Get().request; request != nil && request.id == s.ID {
+						return request
 					}
-
-					button := p.button(caption, issue != "" && !active, func() {
-						v.togglePreview(nil, SpeechEdit{Service: s}, previewTarget{lang: lang.Peek()})
-					}).Label(label + " " + name)
-					if caption != label {
-						button.Tooltip(label)
+					return nil
+				}, func(request *speechPreview) {
+					if request == nil {
+						p.button("试听", issue != "", func() {
+							v.startPreview(nil, SpeechEdit{Service: s}, previewTarget{lang: lang.Peek()})
+						}).Label("试听 " + name)
+						return
 					}
+					caption := func() string {
+						if playing.Get().waiting {
+							return "取消"
+						}
+						return "停止"
+					}
+					tip := func() string {
+						if playing.Get().waiting {
+							return "取消合成"
+						}
+						return ""
+					}
+					p.button(caption, false, func() { v.stopPreview(request) }).
+						Label(func() string { return cmp.Or(tip(), "停止") + " " + name }).Tooltip(tip)
 				})
 			}, func() { v.editSpeech(s) })
 		}

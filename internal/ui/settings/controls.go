@@ -84,7 +84,7 @@ func (p settingsPalette) buttonStyle() shared.ButtonStyle {
 	return shared.ButtonStyle{Background: p.btnFace, Hover: p.btnHover, Pressed: p.pill, Border: p.btnBorder, Text: p.fg, Shadow: p.btnShadow}
 }
 
-func (p settingsPalette) button(caption string, disabled bool, onClick func()) ui.Element {
+func (p settingsPalette) button[C ui.StringValue](caption C, disabled bool, onClick func()) ui.Element {
 	return shared.TextButton(caption, p.buttonStyle(), disabled, 11, onClick)
 }
 

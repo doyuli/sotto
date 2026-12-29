@@ -1,18 +1,20 @@
 package snip
 
 import (
+	"slices"
+
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/design"
 )
 
-// Retain only the endpoints, even when the native capture takes seconds.
-// They stay in overlay DIPs until the actual snapshot scale is known.
+// Keep a bounded gesture in overlay DIPs until the snapshot scale is known.
 type pendingGesture struct {
-	down, move, up *ui.PointerEvent
-	selectAll      bool
-	output         string
+	down, move, up, hover    *ui.PointerEvent
+	left, right, top, bottom *ui.PointerEvent
+	selectAll                bool
+	output                   string
 }
 
 func (g *pendingGesture) pointer(selection *snipSelection, ev ui.PointerEvent) {
@@ -25,9 +27,26 @@ func (g *pendingGesture) pointer(selection *snipSelection, ev ui.PointerEvent) {
 		selection.dragging = false
 		selection.begin(ev.X, ev.Y)
 	case ui.PointerMove:
-		if g.up == nil {
-			g.move = &ev
-			selection.move(ev.X, ev.Y)
+		if g.up != nil {
+			g.hover = &ev
+			return
+		}
+		g.move = &ev
+		if selection.move(ev.X, ev.Y) {
+			// Pixel rounding and display edges can make a shorter move in
+			// DIPs cross the click threshold. Keep both ends of each axis.
+			if g.left == nil || ev.X < g.left.X {
+				g.left = &ev
+			}
+			if g.right == nil || ev.X > g.right.X {
+				g.right = &ev
+			}
+			if g.top == nil || ev.Y < g.top.Y {
+				g.top = &ev
+			}
+			if g.bottom == nil || ev.Y > g.bottom.Y {
+				g.bottom = &ev
+			}
 		}
 	case ui.PointerRelease:
 		if g.down != nil {
@@ -51,7 +70,7 @@ func (g *pendingGesture) command(action string) bool {
 		if g.move != nil || g.up != nil {
 			g.output = action
 		}
-	case "copy", "save":
+	case "copy", "save", "pin":
 		if g.selectAll || g.up != nil {
 			g.output = action
 		}
@@ -102,11 +121,25 @@ func (s *snipScreen) attachFrame(f *snapshotFrame) {
 		return
 	}
 
-	for _, ev := range []*ui.PointerEvent{g.down, g.move, g.up} {
+	replay := func(ev *ui.PointerEvent) {
 		if ev != nil && s.round == r && !r.selection.submitted {
 			s.pointer(r, *ev)
 		}
 	}
+	replay(g.down)
+	// Only window snapping depends on intermediate moves. The final move
+	// still determines the visible crop if the drag is in progress.
+	if e := r.editor; e != nil && e.drag == framing && !e.hover.Empty() {
+		extremes := [...]*ui.PointerEvent{g.left, g.right, g.top, g.bottom}
+		for i, ev := range extremes {
+			if ev != g.move && !slices.Contains(extremes[:i], ev) {
+				replay(ev)
+			}
+		}
+	}
+	replay(g.move)
+	replay(g.up)
+	replay(g.hover)
 	if r.editor == nil || s.round != r || r.selection.submitted {
 		return
 	}

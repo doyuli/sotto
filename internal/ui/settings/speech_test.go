@@ -85,6 +85,66 @@ func TestSpeechSettingsPlayback(t *testing.T) {
 	}
 }
 
+// Rebuilding the cancel button when synthesis finished lost the release
+// and left the sample playing after the user clicked to stop it.
+func TestSpeechPreviewStopDuringSynthesis(t *testing.T) {
+	for _, menu := range []bool{false, true} {
+		name := "有道智云"
+		if menu {
+			name = "有小美 · 美式英语"
+		}
+		t.Run(name, func(t *testing.T) {
+			cfg := config.Default()
+			cfg.Speech.Services = []config.SpeechService{config.NewProviderSpeech(config.SpeechYoudao)}
+			var progress func(bool)
+			var finish func(error)
+			var starts, stops int
+			v := NewView(TabSpeech, cfg, Actions{
+				PreviewSpeech: func(_ SpeechEdit, _, _ string, _ float64, waiting func(bool), done func(error)) func() {
+					starts++
+					progress, finish = waiting, done
+					return func() { stops++ }
+				},
+			})
+			defer v.Dispose()
+			tt := ui.NewTester(v.Render, 820, 660)
+			defer tt.Close()
+			if menu {
+				settingsClick(t, tt, "编辑 有道智云")
+				settingsClick(t, tt, "自动匹配语言")
+			}
+			settingsClick(t, tt, "试听 "+name)
+			progress(true)
+			tt.Frame()
+			button, ok := tt.Find("取消合成 " + name)
+			if !ok {
+				t.Fatal("missing cancel button")
+			}
+			tt.Press(button.Center(), 0)
+			progress(false)
+			tt.Frame()
+			tt.Release(button.Center())
+			tt.Frame()
+			if starts != 1 || stops != 1 {
+				t.Fatalf("starts %d, stops %d", starts, stops)
+			}
+			// A release after natural completion must not start another preview.
+			settingsClick(t, tt, "试听 "+name)
+			tt.Press(button.Center(), 0)
+			synctest.Test(t, func(t *testing.T) {
+				finish(nil)
+				synctest.Wait()
+			})
+			tt.Release(button.Center())
+			tt.Frame()
+			if starts != 2 || stops != 1 {
+				t.Fatalf("release after completion: starts %d, stops %d", starts, stops)
+			}
+			checkSettingsBindings(t, tt)
+		})
+	}
+}
+
 func TestSpeechVoicePreviewFailure(t *testing.T) {
 	// The popup covered the dialog error, leaving failed previews indistinguishable from silence.
 	complete := func(done func(error), message string) {

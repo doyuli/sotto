@@ -898,9 +898,9 @@ func (v *View) renderFooter(p palette, page pageSummary) {
 				ui.Text("· "+hint).Style(s.FontSize(12), s.TextColor(p.muted.Alpha(0.75)), s.SingleLine(true), s.Ellipsis("…"))
 			}
 		})
-		hasEntry := page.hasEntry
+		hasEntry := page.entryID != 0
 		if hasEntry {
-			quietButton(p, "删除此条", "删除此条历史", page.deleting, func() { v.delete(v.entry.ID) })
+			quietButton(p, "删除此条", "删除此条历史", page.deleting, func() { v.delete(page.entryID) })
 		}
 		showClear := page.failed || !page.ready || page.count != 0 || page.query != ""
 		if showClear {

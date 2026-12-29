@@ -60,9 +60,7 @@ func (s *Manager) PinSelection() {
 		return
 	}
 	if g := r.pending; g != nil {
-		if g.output == "" && (g.up != nil || g.selectAll) {
-			g.output = "pin"
-		}
+		g.command("pin")
 		return
 	}
 	if r.editor.drag == idle && !r.editor.box.Empty() {
