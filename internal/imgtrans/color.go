@@ -103,45 +103,61 @@ func sampleBackground(img image.Image, bounds, box image.Rectangle) color.RGBA {
 }
 
 func sampleForeground(img image.Image, box image.Rectangle, bg color.RGBA) color.RGBA {
-	const columns, rows = 32, 20
-	stepX, stepY := max(1, box.Dx()/columns), max(1, box.Dy()/rows)
-	// Integer strides can yield up to twice the nominal sample count per
-	// axis. Bound scratch space instead of growing a slice for every label.
+	// Stagger the grid so repeated glyphs don't always contribute the same
+	// subpixel edge. Limit work even for full-screen paragraph boxes.
+	const columns, rows = 128, 32
+	stepX, stepY := (box.Dx()+columns-1)/columns, (box.Dy()+rows-1)/rows
+	// Bin zero contains near-background noise. The channel weights in
+	// distanceSquared sum to 9, so the histogram covers black through white.
+	const binWidth = 32 * 32
+	var counts [9*255*255/binWidth + 1]int
 	type sample struct {
-		c        color.RGBA
-		distance int32
+		c   color.RGBA
+		bin int32
 	}
-	samples := make([]sample, 0, (2*columns-1)*(2*rows-1))
-	var peak int32
-	for y := box.Min.Y; y < box.Max.Y; y += stepY {
-		for x := box.Min.X; x < box.Max.X; x += stepX {
+	samples := make([]sample, 0, columns*rows)
+	for y, offset := box.Min.Y, 0; y < box.Max.Y; y, offset = y+stepY, (offset+1)%stepX {
+		for x := box.Min.X + offset; x < box.Max.X; x += stepX {
 			c := readPixel(img, x, y)
-			d := distanceSquared(c, bg)
-			peak = max(peak, d)
-			samples = append(samples, sample{c, d})
+			bin := distanceSquared(c, bg) / binWidth
+			if bin > 0 {
+				counts[bin]++
+				samples = append(samples, sample{c, bin})
+			}
 		}
 	}
-	// Work in squared distances to avoid a square root for each pixel.
-	cutoff := max(32*32, float64(peak)*0.55*0.55)
-	var sumR, sumG, sumB, count int
-	for _, sample := range samples {
-		if float64(sample.distance) >= cutoff {
-			sumR += int(sample.c.R)
-			sumG += int(sample.c.G)
-			sumB += int(sample.c.B)
-			count++
-		}
-	}
-	if count == 0 {
+	if len(samples) == 0 {
 		return fallbackInk(bg)
 	}
-	fg := color.RGBA{
-		R: uint8(sumR / count),
-		G: uint8(sumG / count),
-		B: uint8(sumB / count),
-		A: 255,
+
+	// The strongest 5% of non-background pixels usually cover the stroke
+	// cores. Take their median so a stray high-contrast pixel cannot tint
+	// the row, even when the original ink is colored.
+	cutoff, n := len(counts), 0
+	target := min(len(samples), max(3, len(samples)/20))
+	for n < target {
+		cutoff--
+		n += counts[cutoff]
 	}
-	return ensureContrast(fg, bg)
+	var red, green, blue [256]int
+	for _, s := range samples {
+		if int(s.bin) >= cutoff {
+			red[s.c.R]++
+			green[s.c.G]++
+			blue[s.c.B]++
+		}
+	}
+	median := func(hist *[256]int) uint8 {
+		rank := n / 2
+		for c, count := range hist {
+			rank -= count
+			if rank < 0 {
+				return uint8(c)
+			}
+		}
+		return 0
+	}
+	return ensureContrast(color.RGBA{median(&red), median(&green), median(&blue), 255}, bg)
 }
 
 func distanceSquared(a, b color.RGBA) int32 {
