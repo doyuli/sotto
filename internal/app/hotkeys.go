@@ -14,7 +14,7 @@ import (
 	"sotto/internal/usermessage"
 )
 
-var hotkeyActions = []string{"panel", "selection", "translateReplace", "ocr", "ocrText", "minimalTranslation", "history", "screenshot", "pin"}
+var hotkeyActions = []string{"panel", "selection", "translateReplace", "ocr", "imageTranslate", "ocrText", "minimalTranslation", "history", "screenshot", "pin"}
 var hotkeyLabels = map[string]string{
 	"screenshot":         "截图",
 	"pin":                "贴图",
@@ -22,6 +22,7 @@ var hotkeyLabels = map[string]string{
 	"selection":          "划词翻译",
 	"translateReplace":   "翻译并替换",
 	"ocr":                "截图翻译",
+	"imageTranslate":     "图片翻译",
 	"ocrText":            "截图识字",
 	"minimalTranslation": "简约翻译模式",
 	"history":            "翻译历史",
@@ -68,7 +69,7 @@ func (a *application) onShortcut(accel string) func() {
 				return
 			}
 			a.pinClipboard()
-		case "selection", "translateReplace", "ocr", "ocrText", "screenshot":
+		case "selection", "translateReplace", "ocr", "imageTranslate", "ocrText", "screenshot":
 			a.startEntry(action)
 		}
 	}

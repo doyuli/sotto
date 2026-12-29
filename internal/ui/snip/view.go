@@ -46,6 +46,9 @@ func (s *snipScreen) clearRound() {
 		if e := s.round.editor; e != nil && e.cancelFilter != nil {
 			e.cancelFilter()
 		}
+		if e := s.round.editor; e != nil && e.translation != nil {
+			e.translation.stop()
+		}
 		s.round.frame = nil
 		s.setRound(nil)
 	}
@@ -91,7 +94,13 @@ func (s *snipScreen) mountRound(r *snipRound) {
 	r.canvas = ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Cursor(r.cursor)).Focusable().AutoFocus().Label(label)
 	r.canvas.OnPointer(func(ev ui.PointerEvent) { s.pointer(r, ev) }).
 		OnPointerMove(func(x, y float32) { s.pointer(r, ui.PointerEvent{Kind: ui.PointerMove, X: x, Y: y}) }).
-		OnHover(func(in bool) { r.hovered = in; s.publish(r) }).
+		OnHover(func(in bool) {
+			r.hovered = in
+			if !in && r.editor != nil && r.editor.translation != nil {
+				r.editor.translation.clearHint()
+			}
+			s.publish(r)
+		}).
 		OnKey(func(ev ui.KeyEvent) bool { return s.key(r, ev) }).
 		OnKeyUp(func(ev ui.KeyEvent) bool {
 			if s.live(r) && ev.Key == ui.KeySpace && r.editor != nil && r.editor.hideTools {
@@ -123,6 +132,9 @@ func (s *snipScreen) live(r *snipRound) bool {
 
 func (s *snipScreen) finishInput(r *snipRound) {
 	s.syncSelection(r)
+	if e := r.editor; s.live(r) && e != nil && e.translation != nil && r.frame != nil && !s.blocked() {
+		s.syncPreview(r)
+	}
 	s.publish(r)
 }
 

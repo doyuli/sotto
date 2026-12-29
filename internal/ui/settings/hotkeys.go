@@ -18,6 +18,7 @@ var translationHotkeys = []hotkeyItem{
 	{"panel", "翻译面板", "手动输入或粘贴文本"},
 	{"ocr", "截图翻译", "框选屏幕区域并翻译"},
 	{"selection", "划词翻译", "翻译选中的文本"},
+	{"imageTranslate", "图片翻译", "在截图原位置显示译文，按住空格看原图"},
 	{"translateReplace", "翻译并替换", "用译文替换选中文字"},
 	{"minimalTranslation", "简约翻译模式", "开启后仅显示译文"},
 	{"history", "翻译历史", "查看和搜索翻译记录"},

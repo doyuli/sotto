@@ -29,6 +29,7 @@ func (s *snipScreen) cursorShape(r *snipRound) style.CursorShape {
 }
 
 type toolbarState struct {
+	preview             previewState
 	anchor              ui.Rect
 	active, palette     tool // The selected mark can have a different palette than the active tool.
 	ink                 style.Color
@@ -40,6 +41,9 @@ func (s *snipScreen) toolbarState(r *snipRound) toolbarState {
 	e := r.editor
 	if s.blocked() || e == nil || r.pending != nil || e.hideTools {
 		return toolbarState{}
+	}
+	if t := e.translation; t != nil {
+		return toolbarState{anchor: e.toolbarAnchor(), preview: t.state()}
 	}
 	changed := e.hasTextEdit()
 	state := toolbarState{
@@ -60,6 +64,7 @@ func (s *snipScreen) toolbarState(r *snipRound) toolbarState {
 
 func (s *snipScreen) editorControls(r *snipRound) {
 	c := ui.Current()
+	r.scan()
 	type toolbarLayout struct {
 		toolbarState
 		size ui.Size
@@ -101,20 +106,18 @@ func (e *editor) paint(p *ui.Painter, b ui.Rect, f *snapshotFrame, dark bool) {
 	if rect.Empty() {
 		p.Fill(b, veil, 0)
 	} else {
-		shadeOutside(p, b, box, veil)
-		if !e.box.Empty() {
-			p.Clip(box, 0, func() {
-				for i, m := range e.marks {
-					if e.draft != nil && i == e.selected {
-						continue
-					}
-					m.paint(p, e.view, e.box, e.filters)
-				}
-				if e.selected >= 0 && e.draft == nil && !e.hideTools {
-					e.drawSelection(p, e.marks[e.selected])
-				}
-			})
+		if e.translation != nil && !e.box.Empty() && !e.hideTools && (e.drag == idle || e.drag == pendingMove) {
+			g := e.previewAt(b.W, b.H)
+			if g.split {
+				// Both scaled images include the marks. Dim the original frame once.
+				p.Fill(b, veil, 0)
+			} else {
+				e.paintCrop(p, b, box, veil)
+			}
+			e.paintPreview(p, b, g, dark)
+			return
 		}
+		e.paintCrop(p, b, box, veil)
 		drawCropBorder(p, b, box, e.box.Empty())
 		if !e.box.Empty() && !e.hideTools && e.drag != framing && e.drag != moving && e.drag != resizing {
 			drawGrips(p, b, box)
@@ -151,6 +154,24 @@ func (e *editor) paint(p *ui.Painter, b ui.Rect, f *snapshotFrame, dark bool) {
 	if e.hasCursor && (e.box.Empty() || e.drag == framing || e.drag == resizing) {
 		e.loupe(p, b, f, toolbarTheme(dark))
 	}
+}
+
+func (e *editor) paintCrop(p *ui.Painter, b, box ui.Rect, veil style.Color) {
+	shadeOutside(p, b, box, veil)
+	if e.box.Empty() || len(e.marks) == 0 {
+		return
+	}
+	p.Clip(box, 0, func() {
+		for i, m := range e.marks {
+			if e.draft != nil && i == e.selected {
+				continue
+			}
+			m.paint(p, e.view, e.box, e.filters)
+		}
+		if e.selected >= 0 && e.draft == nil && !e.hideTools {
+			e.drawSelection(p, e.marks[e.selected])
+		}
+	})
 }
 
 const (

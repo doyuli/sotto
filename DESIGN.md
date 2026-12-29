@@ -98,6 +98,10 @@ History shares the settings window's base panel, primary text, accent and feedba
 - The crosshair cursor accompanies a selection outlined with `SnipBorder` and tinted with `SnipFill`. The rounded size badge uses `AccentLight` and `SnipLabelText`, explicitly labels DIPs, and stays within the screen.
 - Selection borders and size labels use the same colors in light and dark appearance; no instruction pill is shown.
 - Minimum region is 8×8 DIPs. Esc, right-click and pointer-capture loss cancel; gestures do not continue across displays.
+- Image Translation keeps the screenshot overlay open after selection. Dragging a handle or moving the crop restarts recognition on release. The persistent toolbar contains language menus, original/translation/compare, text and image copy, open in bubble, pin, save and cancel. Recognition and translation status replace the view switch without moving the actions. Only failures offer retry.
+- Compare favors vertical placement for wide crops and horizontal placement for tall ones. Preserve the selection anchor when space permits and fit both previews together otherwise. Hold Space for the original. Copy follows the selected view and defaults to translation in Compare. Pin and Save always use the translated image. A pin is an ordinary static image.
+- Consecutive list items and aligned body text on a clean background share a font size and wrap within their combined area. Keep headings and short controls anchored. Preserve dividers and icons between rows. Individual translations may use nearby clean space, wrap and shrink within a readability limit. Underline the original if the translation still cannot fit. Only underlined text shows a hint with its full translation after 250 ms of hover. Position hints near the underlined text and keep them transparent to input.
+- A blue sweep runs only while recognition or translation is pending (1.8 s travel, 350 ms rest, 150 ms fade). Reduced motion uses a static veil. Comparison text, the sweep and window controls never enter exported pixels.
 
 ## Motion
 

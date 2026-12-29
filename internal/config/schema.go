@@ -252,6 +252,7 @@ type hotkeySettingsJSON struct {
 	Ocr                *string `json:"ocr"`
 	Screenshot         *string `json:"screenshot"`
 	Pin                *string `json:"pin"`
+	ImageTranslate     *string `json:"imageTranslate"`
 	OcrText            *string `json:"ocrText"`
 	Selection          *string `json:"selection"`
 	TranslateReplace   *string `json:"translateReplace"`
@@ -271,6 +272,7 @@ func (h HotkeySettings) jsonValues() hotkeySettingsJSON {
 		Ocr:                encode(h.Ocr),
 		Screenshot:         encode(h.Screenshot),
 		Pin:                encode(h.Pin),
+		ImageTranslate:     encode(h.ImageTranslate),
 		OcrText:            encode(h.OcrText),
 		Selection:          encode(h.Selection),
 		TranslateReplace:   encode(h.TranslateReplace),
@@ -306,6 +308,7 @@ func (stored hotkeySettingsJSON) bindings() HotkeySettings {
 		Ocr:                decode(stored.Ocr),
 		Screenshot:         decode(stored.Screenshot),
 		Pin:                decode(stored.Pin),
+		ImageTranslate:     decode(stored.ImageTranslate),
 		OcrText:            decode(stored.OcrText),
 		Selection:          decode(stored.Selection),
 		TranslateReplace:   decode(stored.TranslateReplace),

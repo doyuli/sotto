@@ -22,6 +22,10 @@ import (
 )
 
 func (a *application) showSnip(task *entryTask) {
+	if task.action == "imageTranslate" {
+		a.snip.ShowImageTranslation(task)
+		return
+	}
 	if task.action == "screenshot" {
 		a.snip.ShowEditor(task)
 		return
@@ -38,13 +42,18 @@ func (a *application) imageStatus(message string) {
 }
 
 func (a *application) finishImage(shot *snip.Capture) {
-	if shot.Action == "color" {
-		if shot.Task.Valid() {
-			if err := mygo.Clipboard.Write(transfer.New(transfer.NewItem(transfer.Bytes(transfer.Text, []byte(shot.Color))))); err != nil {
-				a.imageStatus("复制颜色失败")
-				return
-			}
-			a.imageStatus("已复制 " + shot.Color)
+	if !shot.Task.Valid() {
+		return
+	}
+	if shot.Action == "copyText" || shot.Action == "color" {
+		text, kind := shot.Text, "文字"
+		if shot.Action == "color" {
+			text, kind = shot.Color, "颜色"
+		}
+		if err := mygo.Clipboard.Write(transfer.TextData(text)); err != nil {
+			a.imageStatus("复制" + kind + "失败")
+		} else if shot.Action == "color" {
+			a.imageStatus("已复制 " + text)
 		}
 		return
 	}

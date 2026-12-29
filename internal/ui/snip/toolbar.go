@@ -58,6 +58,7 @@ var commands = []struct {
 	{"redo", toolButton{"重做", shortcutHint("重做", "Shift+Z"), glyph("M14.5 4.5 21 11 14.5 17.5M21 11H10Q3 11 3 19.5")}},
 	{"ocrText", toolButton{"识字", "提取选区文字", glyph("M3.5 8V3.5H8M16 3.5H20.5V8M20.5 16V20.5H16M8 20.5H3.5V16M8 8.5H16M12 8.5V16")}},
 	{"ocr", toolButton{"翻译", "识别并翻译选区", glyph("M3 6H14M8.5 3.5V6M12 6Q10.5 13 3.5 16M5.5 9Q7.5 13 10.5 14M12 20.5 16.5 9.5 21 20.5M13.5 17H19.5")}},
+	{"imageTranslate", toolButton{"图片翻译", "在截图原位置显示译文", glyph("M10 4H5Q3 4 3 6V18Q3 20 5 20H11M3 16L8 11L11 14M13 20L17 10L21 20M14.5 17H19.5M7 8H8M14 4H21M17.5 4V7")}},
 	{"pin", toolButton{"贴图", "贴到屏幕并置顶", glyph("M14 3.5 20.5 10M15 4.5 8.5 10H5.5L4.5 11 13 19.5 14 18.5V15.5L19.5 9M9 15 3.5 20.5")}},
 	{"save", toolButton{"保存", shortcutHint("保存 PNG", "S"), glyph("M12 3.5V14.5M7 9.5 12 14.5 17 9.5M3.5 15V18.5Q3.5 20.5 5.5 20.5H18.5Q20.5 20.5 20.5 18.5V15")}},
 	{"cancel", toolButton{"取消", "取消 · Esc", glyph("M5 5 19 19M19 5 5 19")}},
@@ -136,6 +137,10 @@ func (s *snipScreen) toolbar(r *snipRound, state toolbarState, w, h float32, dar
 	e := r.editor
 	colors := toolbarTheme(dark)
 	bar, cell, above := toolbarBounds(state.anchor, w, h)
+	if v := state.preview; v.enabled {
+		bar = previewGeometry(state.anchor, w, h, v.mode == comparison && v.ready).bar
+		cell = toolStride
+	}
 	x, y, width, height := bar.X, bar.Y, bar.W, bar.H
 	compact := w < toolbarWidth()+10
 	kind, ink, stroke := state.palette, state.ink, state.stroke
@@ -180,6 +185,12 @@ func (s *snipScreen) toolbar(r *snipRound, state toolbarState, w, h float32, dar
 		b.OnClick(onClick(fn)).Children(func() {
 			ui.Icon(item.icon).Style(style.Width(18), style.Height(18), style.TextColor(fg))
 		})
+	}
+	if state.preview.enabled {
+		surface("translation", x, y, width, height).Children(func() {
+			s.translationToolbar(r, state.preview, colors, bar, sep, button, onClick)
+		})
+		return
 	}
 	tools := func() {
 		for _, item := range drawingTools {

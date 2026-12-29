@@ -33,6 +33,7 @@ var widths = []int{2, 4, 7}
 
 type editor struct {
 	markStyle
+	translation                  *imagePreview
 	view                         projection
 	limits, box, hover, original image.Rectangle
 	cursor, anchor               image.Point
@@ -315,6 +316,15 @@ func (s *snipScreen) complete(r *snipRound, action string) {
 		if action != "color" && e.box.Empty() {
 			return
 		}
+		if action == "imageTranslate" {
+			e.selected, e.tool = -1, selectTool
+			e.translation = &imagePreview{}
+			s.refreshEffects(r)
+			return
+		}
+		if t := e.translation; t != nil && !t.canSubmit(action, e.box) {
+			return
+		}
 		b := e.logical(e.box, r.content)
 		rect = &b
 	}
@@ -366,6 +376,16 @@ func (s *snipScreen) editPointer(r *snipRound, ev ui.PointerEvent) {
 	}
 	q := e.pixel(ev.X, ev.Y)
 	e.cursor, e.hasCursor = q, true
+	if t := e.translation; t != nil && e.drag == idle {
+		r.hoverTranslation(ev.X, ev.Y)
+		if ev.Kind == ui.PointerPress && t.ready() && t.mode == comparison && !e.hideTools {
+			g := e.previewAt(r.selection.width, r.selection.height)
+			point := ui.Point{X: ev.X, Y: ev.Y}
+			if g.result.Contains(point) || g.split && g.source.Contains(point) {
+				return
+			}
+		}
+	}
 	if ev.Kind == ui.PointerPress {
 		if ev.Button != 0 || e.drag != idle {
 			return
@@ -391,6 +411,9 @@ func (s *snipScreen) editPointer(r *snipRound, ev ui.PointerEvent) {
 func (s *snipScreen) editKey(r *snipRound, ev ui.KeyEvent) bool {
 	e := r.editor
 	if ev.Key == ui.KeySpace && ev.Mods == 0 && !e.box.Empty() {
+		if e.translation != nil {
+			e.translation.clearHint()
+		}
 		e.hideTools = true
 		return true
 	}
@@ -427,6 +450,9 @@ func (s *snipScreen) editKey(r *snipRound, ev ui.KeyEvent) bool {
 		} else {
 			e.box = e.box.Add(boundedDelta(e.box, e.limits, direction))
 		}
+		if t := e.translation; t != nil && (t.delay != nil || t.box != e.box) {
+			s.deferPreview(r)
+		}
 		s.refreshEffects(r)
 		return true
 	}
@@ -452,6 +478,9 @@ func (s *snipScreen) command(r *snipRound, action string) bool {
 	case "copy", "save":
 		s.complete(r, action)
 	case "undo", "redo":
+		if e.translation != nil {
+			return true
+		}
 		e.history(action == "redo")
 		s.refreshEffects(r)
 	case "delete":

@@ -175,6 +175,8 @@ func (a *application) ready() {
 	a.snip.Failed = a.snipFailed
 	a.pins.Changed = a.refreshTrayMenu
 	a.pins.Export = a.exportPin
+	a.snip.Recognize = a.recognizeImage
+	a.snip.Translate = a.runImageTranslation
 	a.snip.SuspendResults = func() func() {
 		restore, resume := a.overlays.Suspend(), a.pins.Suspend()
 		return func() { restore(); resume() }
@@ -401,7 +403,7 @@ func (a *application) broadcastSettings(s config.Settings) {
 }
 
 func screenshotAction(action string) bool {
-	return action == "screenshot" || action == "ocr" || action == bubble.TriggerOCRText
+	return action == "imageTranslate" || action == "screenshot" || action == "ocr" || action == bubble.TriggerOCRText
 }
 
 func (a *application) startEntry(action string) {
@@ -444,7 +446,7 @@ func (a *application) startEntryWithSelection(action string, grab func(context.C
 		a.snip.Hide()
 		a.bubbles.HideTransient()
 		go a.grabSelection(task, grab)
-	case "ocr", bubble.TriggerOCRText, "screenshot":
+	case "imageTranslate", "ocr", bubble.TriggerOCRText, "screenshot":
 		a.snip.HideStale()
 		a.bubbles.HideTransient()
 		a.startScreenshot(task)

@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"sotto/internal/capture"
+	"sotto/internal/imgtrans"
 	"sotto/internal/ocr"
 )
 
@@ -43,14 +44,17 @@ func (f *snapshotFrame) pixels(content mygo.Rectangle, selection Rect) image.Rec
 
 // Capture retains only the selected display's pixels until the output worker receives its crop.
 type Capture struct {
-	Action string
-	Color  string
-	marks  []mark
-	Task   Task
-	Region mygo.Rectangle // global logical bounds for placing the translation
-	OCR    *ocr.Screenshot
-	image  image.Image
-	pixels image.Rectangle
+	Action                       string
+	Text, SourceLang, TargetLang string
+	layout                       *imgtrans.Layout
+	prepared                     bool
+	Color                        string
+	marks                        []mark
+	Task                         Task
+	Region                       mygo.Rectangle // global logical bounds for placing the translation
+	OCR                          *ocr.Screenshot
+	image                        image.Image
+	pixels                       image.Rectangle
 }
 
 func (s *Manager) finish(win *mygo.Window, sessionID int64, rect *Rect) {
@@ -77,6 +81,9 @@ func (s *Manager) finish(win *mygo.Window, sessionID int64, rect *Rect) {
 	}
 	if e := round.editor; e != nil {
 		shot.Action, shot.marks, shot.pixels = e.action, e.marks, e.box
+		if e.translation != nil {
+			e.previewOutput(shot)
+		}
 	}
 	s.ocr = nil
 	s.Hide()
@@ -99,9 +106,15 @@ func (c *Capture) Crop(ctx context.Context) (image.Image, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if c.prepared {
+		if c.layout != nil {
+			return c.layout.Render(source), nil
+		}
+		return source, nil
+	}
 	width, height := c.pixels.Dx(), c.pixels.Dy()
 	validate := capture.ValidateSelection
-	if c.Action != "" && c.Action != "ocr" && c.Action != "ocrText" {
+	if c.Action != "" && c.Action != "ocr" && c.Action != "ocrText" && c.Action != "imageTranslate" {
 		validate = capture.ValidateImage
 	}
 	if err := validate(width, height); err != nil {

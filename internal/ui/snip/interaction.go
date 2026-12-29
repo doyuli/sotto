@@ -85,7 +85,7 @@ func resizeCursor(edge image.Point) style.CursorShape {
 // drawn around them. Keep interiors free for nested drawings until the
 // user turns the tool off.
 func (e *editor) draggableMarkAt(q image.Point) int {
-	if e.tool.freehand() {
+	if e.translation != nil || e.tool.freehand() {
 		return -1
 	}
 	inside := -1

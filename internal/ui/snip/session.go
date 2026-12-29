@@ -3,6 +3,7 @@ package snip
 import (
 	"context"
 	"fmt"
+	"image"
 	"log"
 	"runtime"
 	"slices"
@@ -13,6 +14,7 @@ import (
 
 	"sotto/internal/capture"
 	"sotto/internal/design"
+	"sotto/internal/imgtrans"
 	"sotto/internal/ocr"
 	"sotto/internal/platform"
 )
@@ -34,6 +36,8 @@ type Manager struct {
 	releaseEscape  func()
 	shownAt        time.Time
 	Done           func(*Capture)
+	Recognize      func(context.Context, Task, image.Image) (Recognition, error)
+	Translate      func(context.Context, []imgtrans.Region, string, string, func([]imgtrans.Region)) error
 	Failed         func(Task, error)
 	RegisterEscape func(func()) (func(), error)
 	SuspendResults func() func()
@@ -46,7 +50,7 @@ type Manager struct {
 var snapshotAdmission = make(chan struct{}, 1)
 
 func (s *Manager) Show(task Task, engine *ocr.Screenshot) {
-	s.show(task, engine, false)
+	s.show(task, engine, selectMode)
 }
 
 // PinSelection follows the crop even if another panel received focus.
@@ -98,9 +102,18 @@ func (s *snipScreen) syncSelection(r *snipRound) {
 	}
 }
 
-func (s *Manager) ShowEditor(task Task) { s.show(task, nil, true) }
+type captureMode int
 
-func (s *Manager) show(task Task, engine *ocr.Screenshot, edit bool) {
+const (
+	selectMode captureMode = iota
+	editorMode
+	translationMode
+)
+
+func (s *Manager) ShowEditor(task Task)           { s.show(task, nil, editorMode) }
+func (s *Manager) ShowImageTranslation(task Task) { s.show(task, nil, translationMode) }
+
+func (s *Manager) show(task Task, engine *ocr.Screenshot, mode captureMode) {
 	s.Hide()
 	displays := mygo.Screen.Displays()
 	if len(displays) == 0 {
@@ -125,7 +138,7 @@ func (s *Manager) show(task Task, engine *ocr.Screenshot, edit bool) {
 	}
 	// ScreenCaptureKit can exclude our panels. GDI sees the composed desktop,
 	// so Windows builds the same panels hidden while the worker takes its snapshot.
-	if runtime.GOOS == "darwin" && !s.preparePanels(task, displays, cursorDisplay.ID, edit) {
+	if runtime.GOOS == "darwin" && !s.preparePanels(task, displays, cursorDisplay.ID, mode) {
 		return
 	}
 	go func() {
@@ -136,7 +149,7 @@ func (s *Manager) show(task Task, engine *ocr.Screenshot, edit bool) {
 		case <-ctx.Done():
 			return
 		}
-		frames, err := snapshotDisplays(ctx, displays, ids, edit)
+		frames, err := snapshotDisplays(ctx, displays, ids, mode != selectMode)
 		mygo.RunOnMain(func() {
 			if s.acceptSnapshot(task, source, platform.ScreenshotSource()) {
 				s.snapshotReady(task, displays, frames, err)
@@ -144,11 +157,11 @@ func (s *Manager) show(task Task, engine *ocr.Screenshot, edit bool) {
 		})
 	}()
 	if runtime.GOOS != "darwin" {
-		s.preparePanels(task, displays, cursorDisplay.ID, edit)
+		s.preparePanels(task, displays, cursorDisplay.ID, mode)
 	}
 }
 
-func (s *Manager) preparePanels(task Task, displays []mygo.Display, preferred int64, edit bool) bool {
+func (s *Manager) preparePanels(task Task, displays []mygo.Display, preferred int64, mode captureMode) bool {
 	s.screens = make(map[int64]*snipScreen, len(displays))
 	ordered := slices.Clone(displays)
 	if i := slices.IndexFunc(ordered, func(d mygo.Display) bool { return d.ID == preferred }); i > 0 {
@@ -157,8 +170,11 @@ func (s *Manager) preparePanels(task Task, displays []mygo.Display, preferred in
 	for _, d := range ordered {
 		id := d.ID
 		round := &snipRound{task: task, content: d.Bounds, pending: &pendingGesture{}}
-		if edit {
+		if mode != selectMode {
 			round.editor = &editor{markStyle: s.style, selected: -1}
+			if mode == translationMode {
+				round.editor.translation = &imagePreview{}
+			}
 		}
 		screen, err := s.newScreen(d, round)
 		if err != nil {

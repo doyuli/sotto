@@ -45,7 +45,7 @@
 - Speech uses system voices by default. In Settings → 语音合成 (Speech Synthesis), adjust the speed, assign voices by language, or use **添加服务** to add Azure Speech, Volcengine Doubao, Youdao, SiliconFlow, an OpenAI-compatible service or an installed speech plugin. Azure and Youdao can select voices by language. For OpenAI-compatible endpoints, enter the base URL, model and voice ID. Sotto appends `/audio/speech` and requests MP3 audio.
 - Online previews send a built-in sentence. Once you select an online service, it receives the text you choose to hear from the selection toolbar, bubble and history. Charges may apply. Dictionary recordings retain their original voices.
 - Screen OCR runs locally by default. Windows defaults to the bundled PP-OCR and falls back to Windows OCR if initialization fails. You can also select Windows OCR directly in Settings → 文字识别 (Text Recognition). macOS defaults to Apple Vision.
-- Under Settings → 文字识别 (Text Recognition), add an OpenAI-compatible vision model, Baidu OCR, Tencent Cloud OCR, or Volcengine OCR. OCR credentials are separate from translation credentials. Testing sends a bundled sample. Once you select an online service, both Screen OCR and Screenshot Translation send the confirmed crop to that service. Charges may apply.
+- Under Settings → 文字识别 (Text Recognition), add an OpenAI-compatible vision model, Baidu OCR, Tencent Cloud OCR, or Volcengine OCR. OCR credentials are separate from translation credentials. Testing sends a bundled sample. Once you select an online service, Screen OCR, Screenshot Translation and Image Translation send the selected region to that service. Adjusting the selection in Image Translation sends a new crop. Charges may apply.
 - Editing an OCR or speech endpoint keeps the current selection. Blank credential fields reuse saved values. Check the new address before testing OCR, fetching voices or previewing speech, since these actions use the draft address before you save.
 - Use **清除** (Clear) to omit a saved credential from tests and previews immediately. You can undo the change with **撤销清除** before saving. Saving deletes the credential from the system keyring. Removing an optional key keeps the service selected. Removing a required key from the active service switches to local OCR or system speech.
 - A bundled offline dictionary gives instant phonetics and Chinese definitions for single English words, and you can import local MDX/MDD dictionaries under Settings → Translation Services → Dictionary to render full entries with companion styles and audio.
@@ -97,6 +97,7 @@ Set or clear individual global shortcuts in **Settings → Shortcuts**.
 | Translation Panel | `Ctrl + Alt + A` | `⌥ Option + A` | Toggle the input bubble (`Enter` to translate, `Shift + Enter` for newline) |
 | Screenshot Translation | `Ctrl + Alt + S` | `⌥ Option + S` | Capture any screen region for OCR and instant translation |
 | Selection Translation | `Ctrl + Alt + D` | `⌥ Option + D` | Read highlighted text in the active app and pop up results beside it |
+| Image Translation | Unassigned | Unassigned | Translate a capture in place, compare it with the original, and copy or save the image |
 | Translate and Replace | Unassigned | Unassigned | Select editable text and press the shortcut to replace it with its translation in the same app |
 | Minimal Translation Mode | `Ctrl + Alt + F` | `⌥ Option + F` | Switch future selection/snip results between full Bubble and text-only Overlay |
 | Translation History | `Ctrl + Alt + H` | `⌥ Option + H` | Toggle Translation History to search, copy, or retranslate with another service |
@@ -114,8 +115,9 @@ Choose **Screenshot** from the tray menu. Drag to select a region or click a win
 - **Annotate** — Drag annotations to move them, drag handles to adjust shapes, or double-click text to edit it. Choose from three **Mosaic** brush sizes and undo each stroke separately.
 - **Copy or save** — Press `Enter` to copy the image, `Ctrl/Cmd + S` to save a PNG, or `Esc` to cancel.
 - **Pin** — Click **Pin** in the toolbar to keep the selection on top. Drag to move, scroll to zoom, or double-click to reset the size. Right-click to adjust opacity or enable click-through. Choose **关闭鼠标穿透** (Disable Click-Through) in the tray to restore mouse input for all pins.
+- **Image Translation** — Choose 图片翻译 in the screenshot toolbar to translate the selection in place. Hold `Space` to see the original or choose 对照 to compare both versions. Pin and Save always use the translated image.
 
-Sotto processes screenshots locally. Only **OCR** and **Translate** pass the annotated selection to your configured OCR engine.
+Sotto processes ordinary screenshots locally. Only **OCR**, **Translate** and **Image Translation** pass the annotated selection to your configured OCR engine.
 
 ### Text selection and translation windows
 

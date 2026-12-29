@@ -28,7 +28,7 @@ func (a *application) showScreenshotFailure(task snip.Task, status bubble.TaskSt
 	if entry == nil {
 		return
 	}
-	if entry.action == "screenshot" {
+	if entry.action == "screenshot" || entry.action == "imageTranslate" {
 		if entry.Valid() {
 			a.imageStatus(status.Message)
 		}
@@ -64,16 +64,23 @@ func (a *application) snipDone(shot *snip.Capture) {
 		return
 	}
 	trigger := entry.action
-	if shot.Action != "" {
-		if shot.Action != "ocr" && shot.Action != bubble.TriggerOCRText {
-			a.finishImage(shot)
-			return
-		}
+	switch shot.Action {
+	case "":
+	case "ocr", bubble.TriggerOCRText:
 		if !entry.Valid() {
 			return
 		}
 		trigger = shot.Action
 		shot.OCR = a.screenshotEngine(entry.ocr)
+	case "bubble":
+		a.openImageBubble(entry, shot)
+		return
+	case "textFallback":
+		a.imageTextFallback(entry, shot)
+		return
+	default:
+		a.finishImage(shot)
+		return
 	}
 	if entry.minimal {
 		ctx, ok := a.beginMinimalJob(entry)

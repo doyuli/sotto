@@ -102,7 +102,16 @@ func (t *entryTask) runMinimalJob(ctx context.Context, run minimalRunner, progre
 // Acquisition is exclusive. Once it hands off its input on the main thread,
 // OCR and translation can outlive that entry without canceling other results.
 func (a *application) beginMinimalJob(task *entryTask) (context.Context, bool) {
-	if !task.Valid() || !task.minimal || a.isQuitting() {
+	if !task.minimal {
+		return nil, false
+	}
+	return a.beginOverlayJob(task)
+}
+
+// A text-only OCR response also needs the single-service overlay, even
+// when the original capture was started outside minimal mode.
+func (a *application) beginOverlayJob(task *entryTask) (context.Context, bool) {
+	if !task.Valid() || a.isQuitting() {
 		return nil, false
 	}
 	if _, exists := a.minimalJobs[task.id]; exists {
@@ -219,7 +228,11 @@ func (t *entryTask) applyTranslation(original, translated string, apply func(con
 }
 
 func (a *application) minimalTranslation(ctx context.Context, text string, progress func(string)) translate.Result {
-	prepared, err := a.prepareMinimalRequest(ctx, text)
+	return a.translateMinimalLanguages(ctx, text, "", "", progress)
+}
+
+func (a *application) translateMinimalLanguages(ctx context.Context, text, source, target string, progress func(string)) translate.Result {
+	prepared, err := a.prepareMinimalLanguages(ctx, text, source, target)
 	record := prepared.history
 	if ctx.Err() != nil {
 		record.Done()
@@ -290,11 +303,15 @@ type minimalRequest struct {
 }
 
 func (a *application) prepareMinimalRequest(ctx context.Context, text string) (minimalRequest, error) {
+	return a.prepareMinimalLanguages(ctx, text, "", "")
+}
+
+func (a *application) prepareMinimalLanguages(ctx context.Context, text, source, target string) (minimalRequest, error) {
 	cfg := a.settings()
 	if err := ctx.Err(); err != nil {
 		return minimalRequest{}, err
 	}
-	request, err := prepareTranslationRequest(text, "", "", cfg)
+	request, err := prepareTranslationRequest(text, source, target, cfg)
 	if err != nil {
 		return minimalRequest{}, err
 	}

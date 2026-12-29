@@ -263,6 +263,7 @@ const (
 type HotkeySettings struct {
 	Panel              string
 	Ocr                string
+	ImageTranslate     string
 	OcrText            string
 	Screenshot, Pin    string
 	Selection          string
@@ -285,6 +286,8 @@ func (h *HotkeySettings) binding(id string) *string {
 		return &h.Screenshot
 	case "pin":
 		return &h.Pin
+	case "imageTranslate":
+		return &h.ImageTranslate
 	case "ocrText":
 		return &h.OcrText
 	case "minimalTranslation":
