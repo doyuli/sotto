@@ -1,9 +1,9 @@
 const shortcuts = [
   {
-    name: "划词翻译",
-    description: "选中文字，在原文旁查看译文",
-    windows: "Ctrl + Alt + D",
-    mac: "⌥ D",
+    name: "输入翻译",
+    description: "输入文字，按回车查看译文",
+    windows: "Ctrl + Alt + A",
+    mac: "⌥ A",
   },
   {
     name: "截图翻译",
@@ -12,10 +12,16 @@ const shortcuts = [
     mac: "⌥ S",
   },
   {
-    name: "输入翻译",
-    description: "输入文字，按回车查看译文",
-    windows: "Ctrl + Alt + A",
-    mac: "⌥ A",
+    name: "划词翻译",
+    description: "选中文字，在原文旁查看译文",
+    windows: "Ctrl + Alt + D",
+    mac: "⌥ D",
+  },
+  {
+    name: "图片翻译",
+    description: "在原图上查看译文，支持原文和译文对照",
+    windows: "未绑定",
+    mac: "未绑定",
   },
   {
     name: "翻译替换",
