@@ -15,7 +15,6 @@ const (
 	wpsWriter
 	wpsSpreadsheet
 	wpsUnknown
-	mottyTerminal
 )
 
 func resolveMacEditor(ctx context.Context, appID string, window uintptr) macEditor {
@@ -77,29 +76,21 @@ func (editor macEditor) copyRange(node uintptr) (uintptr, axTextRange) {
 	return value, span
 }
 
-// Motty also uses AXTextField for editable controls. Only its localized
-// terminal labels identify read-only output.
-func isMottyTerminal(appID string, focus uintptr) bool {
-	if !strings.EqualFold(appID, "dev.motty.app") {
-		return false
-	}
-	if role, _ := axStringAttribute(focus, "AXRole"); role != "AXTextField" {
-		return false
-	}
-	label, _ := axStringAttribute(focus, "AXDescription")
-	return strings.HasPrefix(label, "终端 ") || strings.HasPrefix(label, "終端機 ") || strings.HasPrefix(label, "Terminal ")
-}
-
-// WPS and Motty can expose the backing string without AXStringForRange.
 // Clone only the selected text so the result cannot retain the document.
-func (editor macEditor) rangeFallback(node uintptr, span axTextRange) string {
-	if editor != wpsWriter && editor != wpsUnknown && editor != mottyTerminal {
-		return ""
-	}
+func (editor macEditor) rangeFallback(node uintptr, span axTextRange) (text string, readOnly bool) {
 	contents, code := axStringAttribute(node, "AXValue")
 	if code != 0 {
-		return ""
+		return "", false
 	}
-	selected, _ := macAXValueRange(contents, span)
-	return strings.Clone(selected)
+	selected, ok := macAXValueRange(contents, span)
+	if !ok {
+		return "", false
+	}
+	// A selectable value can be terminal output. Preserve the existing Writer
+	// document policy and require positive editability for other value reads.
+	if editor != wpsWriter && editor != wpsUnknown {
+		editable, status := macAXBoolean(node, "AXEditable")
+		readOnly = status != 0 || !editable
+	}
+	return strings.Clone(selected), readOnly
 }

@@ -442,9 +442,13 @@ func (target *macReplacementTarget) selectionAtFocus(ctx context.Context, node u
 	}
 	// Range-only editors need the same native text probe used at acquisition.
 	if target.editor.requiresSource(ctx) && selected == "" && span.length > 0 {
-		selected, err = target.editor.textForSelection(ctx, node, value, span)
+		var readOnly bool
+		selected, readOnly, err = target.editor.textForSelection(ctx, node, value, span)
 		if err != nil {
 			return macAXSelection{}, err
+		}
+		if readOnly && !target.readOnly {
+			return macAXSelection{}, ErrSourceChanged
 		}
 	}
 	current := macAXSelection{text: selected, span: span, hasSpan: value != 0}

@@ -26,9 +26,13 @@ func TestMacRangeFallback(t *testing.T) {
 	attribute, parameter := axAttribute, axParameter
 	t.Cleanup(func() { axAttribute, axParameter = attribute, parameter })
 	for _, tc := range []struct {
-		name, role, label       string
+		name, role              string
 		length                  int64
 		text, direct            string
+		rangeError              int32
+		editable, readOnly      bool
+		disabledEditing         bool
+		passive                 bool
 		move, disappear, secure bool
 		parent, automatic       bool
 		editor                  macEditor
@@ -46,12 +50,16 @@ func TestMacRangeFallback(t *testing.T) {
 		{name: "parent caret with empty text", parent: true, automatic: true, emptyText: true, wantErr: ErrNoSelection},
 		{name: "parent range unavailable", parent: true, automatic: true, noRange: true, want: "copy"},
 		{name: "parent caret in ordinary translation", parent: true, want: "copy"},
-		// Motty exposes only AXValue and the selected UTF-16 range.
-		{name: "Motty terminal", role: "AXTextField", label: "终端 Mac.local", length: 3, want: "🙂字"},
-		{name: "Motty moved", role: "AXTextField", label: "终端 Mac.local", length: 3, move: true, wantErr: ErrSourceChanged},
-		{name: "Motty caret", role: "AXTextField", label: "Terminal Mac.local", automatic: true, wantErr: ErrNoSelection},
-		{name: "Motty search field", role: "AXTextField", label: "搜索", length: 3, want: "copy"},
-		{name: "unsupported", length: 3, want: "copy"},
+		// Some providers expose only AXValue and the selected UTF-16 range.
+		{name: "unsupported range query", passive: true, rangeError: axParameterizedAttributeUnsupported, length: 3, want: "🙂字", readOnly: true},
+		{name: "editable value", passive: true, rangeError: axAttributeUnsupported, editable: true, length: 3, want: "🙂字"},
+		{name: "read-only value", disabledEditing: true, length: 3, want: "🙂字", readOnly: true},
+		{name: "empty selected text", emptyText: true, rangeError: axNoValue, length: 3, want: "🙂字", readOnly: true},
+		{name: "value moved", rangeError: axParameterizedAttributeUnsupported, length: 3, move: true, wantErr: ErrSourceChanged},
+		{name: "value disappeared", rangeError: axParameterizedAttributeUnsupported, length: 3, disappear: true, wantErr: ErrSourceChanged},
+		{name: "value splits surrogate", length: 1, want: "copy"},
+		{name: "value out of bounds", length: 7, want: "copy"},
+		{name: "range query failed", rangeError: axCannotComplete, length: 3, want: "copy"},
 		// Writer reports an empty split-container range even during a real text drag.
 		{name: "Writer split container", role: "AXSplitGroup", editor: wpsWriter, automatic: true, want: "copy"},
 		{name: "Writer split container native range", role: "AXSplitGroup", editor: wpsWriter, length: 3, text: "abc", want: "abc"},
@@ -86,10 +94,15 @@ func TestMacRangeFallback(t *testing.T) {
 				case "AXRole":
 					*value = cfRetainAX(uintptr(macnative.String(tc.role)))
 					return 0
-				case "AXDescription":
-					*value = cfRetainAX(uintptr(macnative.String(tc.label)))
-					return 0
+				case "AXEditable":
+					if tc.editable || tc.disabledEditing {
+						*value = cfRetainAX(uintptr(macnative.Class("NSNumber").Send(macnative.Sel("numberWithBool:"), tc.editable)))
+						return 0
+					}
 				case "AXValue":
+					if tc.secure || tc.length == 0 || tc.direct != "" || tc.rangeError == axCannotComplete {
+						t.Fatal("unexpected AXValue read")
+					}
 					*value = cfRetainAX(uintptr(macnative.String("12345🙂字abc")))
 					return 0
 				case "AXSelectedText":
@@ -120,8 +133,8 @@ func TestMacRangeFallback(t *testing.T) {
 					if tc.move {
 						r.location++
 					}
-					if tc.label != "" {
-						return axParameterizedAttributeUnsupported
+					if tc.rangeError != 0 {
+						return tc.rangeError
 					}
 					if tc.text != "" {
 						*value = cfRetainAX(uintptr(macnative.String(tc.text)))
@@ -144,11 +157,7 @@ func TestMacRangeFallback(t *testing.T) {
 				var err error
 				macnative.Pool(func() {
 					var outcome string
-					editor := tc.editor
-					if tc.label != "" && isMottyTerminal("dev.motty.app", 1) {
-						editor = mottyTerminal
-					}
-					sel, err = editor.readSelection(ctx, 1, &outcome, span)
+					sel, err = tc.editor.readSelection(ctx, 1, &outcome, span)
 				})
 				if tc.role == "AXTextArea" && tc.length == 0 && sel.surface != surfaceCaret {
 					t.Fatal("editor caret would offer deferred actions")
@@ -158,11 +167,36 @@ func TestMacRangeFallback(t *testing.T) {
 				}
 				return sel, err
 			}
-			sel, err := readMacSelection(ctx, explicitSelection, nil, func(ctx context.Context) error { return ctx.Err() }, func() error { return nil }, read, func(context.Context) (Selection, error) {
+			policy := explicitSelection
+			var gesture *pointerGesture
+			if tc.passive {
+				policy = normalSelection
+				gesture = &pointerGesture{downCursor: cursorArrow, upCursor: cursorArrow}
+			}
+			sel, err := readMacSelection(ctx, policy, gesture, func(ctx context.Context) error { return ctx.Err() }, func() error { return nil }, read, func(context.Context) (Selection, error) {
+				if tc.passive {
+					t.Fatal("passive read issued Copy")
+				}
 				return Selection{Text: "copy"}, nil
 			})
 			if sel.Text != tc.want || !errors.Is(err, tc.wantErr) {
 				t.Fatalf("selected %q, err=%v", sel.Text, err)
+			}
+			if sel.EditBlocked != tc.readOnly {
+				t.Fatalf("edit blocked = %t, want %t", sel.EditBlocked, tc.readOnly)
+			}
+			if tc.passive && (sel.Via != "ax" || sel.CanPaste() != tc.editable) {
+				t.Fatalf("unexpected toolbar selection: %+v", sel)
+			}
+			if tc.editable {
+				// Rechecking a writable selection must reject lost editability.
+				tc.editable = false
+				macnative.Pool(func() {
+					target := macReplacementTarget{}
+					if _, err := target.selectionAtFocus(WithAutomaticReplacement(ctx), 1); !errors.Is(err, ErrSourceChanged) {
+						t.Fatalf("accepted read-only value for replacement: %v", err)
+					}
+				})
 			}
 			if sel.Via == "ax" && selected.span != r {
 				t.Fatalf("replacement range = %+v, want %+v", selected, r)
