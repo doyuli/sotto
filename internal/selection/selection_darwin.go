@@ -230,10 +230,11 @@ func grabClipboard(ctx context.Context) (Selection, error) {
 }
 
 const (
-	axSelectionTimeout     = 250 * time.Millisecond
-	axCannotComplete       = -25204
-	axAttributeUnsupported = -25205
-	axNoValue              = -25212
+	axSelectionTimeout                  = 250 * time.Millisecond
+	axCannotComplete                    = -25204
+	axAttributeUnsupported              = -25205
+	axParameterizedAttributeUnsupported = -25213
+	axNoValue                           = -25212
 )
 
 var axAdmission = make(nativeSlot, 1)
@@ -322,6 +323,10 @@ func readAX(ctx context.Context, s macSource, target *macReplacementTarget, pass
 			return
 		}
 		if target != nil {
+			if isMottyTerminal(appID, focus) {
+				editor = mottyTerminal
+				target.editor = editor
+			}
 			target.focus = cfRetainAX(focus)
 			enabled, known := macAXEnabled(focus)
 			target.disabled = known && !enabled
@@ -340,7 +345,7 @@ func readAX(ctx context.Context, s macSource, target *macReplacementTarget, pass
 			sel, err = readAXParents(ctx, focus, s.pid, &outcome)
 		}
 		if target != nil && !target.disabled && ctx.Err() == nil {
-			target.readOnly = (!focusedText && err == nil) || !target.toolbarEditable(focus)
+			target.readOnly = editor == mottyTerminal || (!focusedText && err == nil) || !target.toolbarEditable(focus)
 		}
 		if err == nil && outcome == "range" {
 			hit = "range"
@@ -735,7 +740,8 @@ func (editor macEditor) textForSelection(ctx context.Context, node, span uintptr
 	var text string
 	if code == 0 && value != 0 && cfTypeID(value) == cfStringID() {
 		text = macnative.GoString(objc.ID(value))
-	} else if axAttributeMissing(code) {
+	} else if axAttributeMissing(code) || (editor == mottyTerminal && code == axParameterizedAttributeUnsupported) {
+		// Motty 0.5.14 exposes the range but rejects AXStringForRange.
 		text = editor.rangeFallback(node, expected)
 	}
 	current, ok := axSelectedRange(node)

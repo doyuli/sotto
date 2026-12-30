@@ -26,7 +26,7 @@ func TestMacRangeFallback(t *testing.T) {
 	attribute, parameter := axAttribute, axParameter
 	t.Cleanup(func() { axAttribute, axParameter = attribute, parameter })
 	for _, tc := range []struct {
-		name, role              string
+		name, role, label       string
 		length                  int64
 		text, direct            string
 		move, disappear, secure bool
@@ -46,6 +46,11 @@ func TestMacRangeFallback(t *testing.T) {
 		{name: "parent caret with empty text", parent: true, automatic: true, emptyText: true, wantErr: ErrNoSelection},
 		{name: "parent range unavailable", parent: true, automatic: true, noRange: true, want: "copy"},
 		{name: "parent caret in ordinary translation", parent: true, want: "copy"},
+		// Motty exposes only AXValue and the selected UTF-16 range.
+		{name: "Motty terminal", role: "AXTextField", label: "终端 Mac.local", length: 3, want: "🙂字"},
+		{name: "Motty moved", role: "AXTextField", label: "终端 Mac.local", length: 3, move: true, wantErr: ErrSourceChanged},
+		{name: "Motty caret", role: "AXTextField", label: "Terminal Mac.local", automatic: true, wantErr: ErrNoSelection},
+		{name: "Motty search field", role: "AXTextField", label: "搜索", length: 3, want: "copy"},
 		{name: "unsupported", length: 3, want: "copy"},
 		// Writer reports an empty split-container range even during a real text drag.
 		{name: "Writer split container", role: "AXSplitGroup", editor: wpsWriter, automatic: true, want: "copy"},
@@ -81,6 +86,9 @@ func TestMacRangeFallback(t *testing.T) {
 				case "AXRole":
 					*value = cfRetainAX(uintptr(macnative.String(tc.role)))
 					return 0
+				case "AXDescription":
+					*value = cfRetainAX(uintptr(macnative.String(tc.label)))
+					return 0
 				case "AXValue":
 					*value = cfRetainAX(uintptr(macnative.String("12345🙂字abc")))
 					return 0
@@ -112,6 +120,9 @@ func TestMacRangeFallback(t *testing.T) {
 					if tc.move {
 						r.location++
 					}
+					if tc.label != "" {
+						return axParameterizedAttributeUnsupported
+					}
 					if tc.text != "" {
 						*value = cfRetainAX(uintptr(macnative.String(tc.text)))
 						return 0
@@ -133,7 +144,11 @@ func TestMacRangeFallback(t *testing.T) {
 				var err error
 				macnative.Pool(func() {
 					var outcome string
-					sel, err = tc.editor.readSelection(ctx, 1, &outcome, span)
+					editor := tc.editor
+					if tc.label != "" && isMottyTerminal("dev.motty.app", 1) {
+						editor = mottyTerminal
+					}
+					sel, err = editor.readSelection(ctx, 1, &outcome, span)
 				})
 				if tc.role == "AXTextArea" && tc.length == 0 && sel.surface != surfaceCaret {
 					t.Fatal("editor caret would offer deferred actions")
