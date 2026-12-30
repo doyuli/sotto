@@ -62,7 +62,6 @@ func extend(src image.Image, r Region, box image.Rectangle, delta image.Point, l
 			reach.Min.Y = max(reach.Min.Y, min(box.Min.Y, other.Max.Y+1))
 		}
 	}
-	origin := src.Bounds().Min
 	for step := 0; step < limit && box != reach; step++ {
 		strip := box
 		switch {
@@ -79,20 +78,18 @@ func extend(src image.Image, r Region, box image.Rectangle, delta image.Point, l
 			strip.Max.Y = box.Min.Y
 			strip.Min.Y--
 		}
-		for y := strip.Min.Y; y < strip.Max.Y; y++ {
-			for x := strip.Min.X; x < strip.Max.X; x++ {
-				if distanceSquared(readPixel(src, x+origin.X, y+origin.Y), r.Bg) > 28*28 {
-					return box
-				}
-			}
+		if !cleanBackground(src, strip, r.Bg) {
+			return box
 		}
 		box = box.Union(strip)
 	}
 	return box
 }
 
+const maxFontSize = 72
+
 func preferredSize(height float64) float32 {
-	return max(float32(8), min(72, float32(height)*.76))
+	return max(float32(8), min(maxFontSize, float32(height)*.76))
 }
 
 // The inset belongs to the whole crop. Keep the original OCR rectangles
@@ -140,10 +137,43 @@ func (layout *Layout) place(src image.Image, i int, obstacles []image.Rectangle)
 	return p
 }
 
+func fits(area image.Rectangle, l *ui.TextLayout) bool {
+	return l.Width <= float32(area.Dx()) && l.Height <= float32(area.Dy())
+}
+
+// Restore alignment after wrapping, keeping the original fit if an indent
+// or a change in shaping would push text outside the available area.
+func labelLines(r Region, align s.Alignment, area image.Rectangle, l *ui.TextLayout) patch {
+	p := patch{text: l, align: align}
+	if len(l.Lines) <= 1 || (align == s.Start && !r.IsList) {
+		return p
+	}
+	size := l.Params.Style.Size
+	font := s.Of(s.FontSize(size), s.FontWeight(weight(r)))
+	if align == s.Start {
+		var indented patch
+		if indented.shapeBody(r.Translation, font, size, image.Rectangle{Max: area.Size()}, false) && indented.marker != nil {
+			indented.align = align
+			return indented
+		}
+	} else {
+		aligned := ui.ShapeRichTextWith([]ui.Span{{Text: lineText(l)}}, font, ui.TextShape{Align: align})
+		if fits(area, aligned) {
+			p.text = aligned
+		}
+	}
+	return p
+}
+
 func fitLabel(src image.Image, r Region, style blockStyle, b, bounds image.Rectangle, margin int, obstacles []image.Rectangle) patch {
 	anchor := b.Intersect(bounds)
 	if anchor.Empty() {
 		return patch{}
+	}
+	if r.geometry != nil && len(r.geometry.rows) > 1 && bodyRow(r, style) {
+		if p := fitParagraph(r, b, anchor, style.size); p.text != nil {
+			return p
+		}
 	}
 	// A label such as "Notifications" must not break mid-word just
 	// because there is vertical room below a two-character source.
@@ -162,23 +192,17 @@ func fitLabel(src image.Image, r Region, style blockStyle, b, bounds image.Recta
 	}
 	size := style.size
 	text := shape(size, 0)
-	fits := func(area image.Rectangle, l *ui.TextLayout) bool {
-		return l.Width <= float32(area.Dx()) && l.Height <= float32(area.Dy())
-	}
 	// Keep the original alignment if possible. Only cover the extra
 	// background occupied by the final layout.
 	finish := func(area image.Rectangle, l *ui.TextLayout) patch {
-		if len(l.Lines) > 1 && style.align != s.Start {
-			font := s.Of(s.FontSize(l.Params.Style.Size), s.FontWeight(weight(r)))
-			aligned := ui.ShapeRichTextWith([]ui.Span{{Text: lineText(l)}}, font, ui.TextShape{Align: style.align})
-			if fits(area, aligned) {
-				l = aligned
-			}
-		}
-		x := max(float32(area.Min.X), min(float32(area.Max.X)-l.Width, anchorX(b, l.Width, style.align)))
-		y := max(float32(area.Min.Y), min(float32(area.Max.Y)-l.Height, float32(anchor.Min.Y)+(float32(anchor.Dy())-l.Height)/2))
-		box := b.Union(image.Rect(int(x), int(y), int(math.Ceil(float64(x+l.Width))), int(math.Ceil(float64(y+l.Height)))))
-		return patch{box: box, text: l, x: x - float32(box.Min.X), y: y - float32(box.Min.Y), align: style.align}
+		p := labelLines(r, style.align, area, l)
+		width, height := p.x+p.text.Width, p.text.Height
+		x := max(float32(area.Min.X), min(float32(area.Max.X)-width, anchorX(b, width, style.align)))
+		y := max(float32(area.Min.Y), min(float32(area.Max.Y)-height, float32(anchor.Min.Y)+(float32(anchor.Dy())-height)/2))
+		p.box = b.Union(image.Rect(int(x), int(y), int(math.Ceil(float64(x+width))), int(math.Ceil(float64(y+height)))))
+		p.markerX = x - float32(p.box.Min.X)
+		p.x, p.y = p.markerX+p.x, y-float32(p.box.Min.Y)
+		return p
 	}
 	if fits(anchor, text) {
 		return finish(anchor, text)

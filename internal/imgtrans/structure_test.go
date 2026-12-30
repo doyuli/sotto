@@ -55,6 +55,110 @@ func TestAlignedSettingsColumn(t *testing.T) {
 	}
 }
 
+// A nearly full table cell looked like a centered button. Inline tags
+// inflated its OCR height, but pixels outside the fragment may be highlights.
+func TestStripedTableColumn(t *testing.T) {
+	src := image.NewRGBA(image.Rect(12, 9, 592, 157))
+	bg := []color.RGBA{{15, 17, 23, 255}, {22, 27, 34, 255}}
+	rule := color.RGBA{63, 68, 76, 255}
+	tag := color.RGBA{32, 35, 41, 255}
+	ink := color.RGBA{240, 244, 250, 255}
+	fill := func(b image.Rectangle, c color.RGBA) { fillRect(src, b.Add(src.Bounds().Min), c) }
+	fill(image.Rect(0, 0, 580, 74), bg[0])
+	fill(image.Rect(0, 74, 580, 148), bg[1])
+	fill(image.Rect(0, 73, 580, 75), rule)
+	fill(image.Rect(172, 0, 174, 148), rule)
+	fill(image.Rect(570, 0, 572, 148), rule)
+	fill(image.Rect(325, 18, 389, 21), tag) // A thin rule touching the OCR box.
+	fill(image.Rect(420, 16, 500, 58), tag)
+	fill(image.Rect(434, 25, 486, 49), ink)
+	fill(image.Rect(194, 23, 388, 49), ink)
+	fill(image.Rect(194, 101, 320, 121), ink)
+	// OCR may report a column at a time. The first column is untranslated.
+	rows := ExtractRegions(src, ocr.Text{Lines: []pipeline.Line{
+		{Text: "app://open", Quad: quad(18, 26, 111, 49)},
+		{Text: "app://close", Quad: quad(18, 99, 136, 124)},
+		{Text: "Open with an optional argument", Quad: quad(194, 20, 550, 54)},
+		{Text: "Close window", Quad: quad(194, 99, 328, 123)},
+	}})
+	rows[2].Translation = "打开窗口（可以传入参数）"
+	partial := Prepare(src, slices.Clone(rows), nil)
+	rows[3].Translation = "关闭窗口"
+	l := Prepare(src, rows, partial)
+	for i, p := range l.patches[2:] {
+		if p.text == nil || float32(p.box.Min.X)+p.x != 194 || p.text.Params.Style.Size != l.patches[2].text.Params.Style.Size {
+			t.Fatalf("row %d lost its column alignment or size: %+v", i, p)
+		}
+	}
+	out := l.Render(src)
+	if out.RGBAAt(450, 17) != tag || out.RGBAAt(450, 57) != tag || out.RGBAAt(450, 110) != bg[1] ||
+		out.RGBAAt(172, 37) != rule || out.RGBAAt(450, 74) != rule || out.RGBAAt(340, 19) != tag {
+		t.Fatal("damaged the table outside the translated fragments")
+	}
+	// The provider may retract a translated cell in the final response.
+	final := slices.Clone(rows)
+	final[2].Translation = final[2].Text
+	if restored := Prepare(src, final, l).Render(src); restored.RGBAAt(450, 30) != ink {
+		t.Fatal("erased an untranslated cell")
+	}
+}
+
+// A divider alone made button labels snap to the left, and an unmarked
+// header lost its larger font when every row shared the same type size.
+func TestDividedRowsPreserveControlsAndHeaders(t *testing.T) {
+	src := image.NewRGBA(image.Rect(0, 0, 540, 210))
+	bg, ink := color.RGBA{248, 249, 252, 255}, color.RGBA{22, 30, 44, 255}
+	fillRect(src, src.Bounds(), bg)
+	fillRect(src, image.Rect(230, 0, 232, 210), ink)
+	var rows []Region
+	for j, width := range []int{180, 140, 72} {
+		y, h := 35+j*70, 24
+		if j == 0 {
+			h = 34
+		}
+		left := image.Rect(16, y-h/2, 150, y+h/2)
+		right := image.Rect(280, y-h/2, 280+width, y+h/2)
+		fillRect(src, right.Inset(-16), ink)
+		rows = append(rows,
+			Region{Box: left, Text: "Files", Translation: "文件", LineHeight: float64(h), Bg: bg, Fg: ink},
+			Region{Box: right, Text: "Open", Translation: "打开", LineHeight: float64(h), Bg: ink, Fg: bg})
+	}
+	l := Prepare(src, rows, nil)
+	for i, p := range l.patches {
+		if p.text == nil {
+			t.Fatalf("missing translation %d", i)
+		}
+		if i%2 == 1 && math.Abs(float64(float32(p.box.Min.X)+p.x+p.text.Width/2)-float64(centerX(rows[i].Box))) > 1 {
+			t.Errorf("button %d lost its center", i)
+		}
+	}
+	if l.patches[0].text.Params.Style.Size <= l.patches[2].text.Params.Style.Size {
+		t.Error("header shrank to body size")
+	}
+}
+
+// A taller neighbor raised the minimum font size and hid a word that
+// previously fit in the column. Size the gap for the platform's font.
+func TestNarrowColumnKeepsTranslation(t *testing.T) {
+	const word = "Notifications"
+	width := int(math.Ceil(float64(ui.ShapeText(word, s.FontSize(11), 0).Width)))
+	src := image.NewRGBA(image.Rect(0, 0, 182+width, 140))
+	bg, ink := color.RGBA{248, 249, 252, 255}, color.RGBA{22, 30, 44, 255}
+	fillRect(src, src.Bounds(), bg)
+	fillRect(src, image.Rect(160, 0, 162, 140), ink)
+	fillRect(src, image.Rect(162+width, 0, 164+width, 140), ink)
+	rows := []Region{
+		{Box: image.Rect(15, 23, 110, 47), Text: "Today", LineHeight: 24, Bg: bg, Fg: ink},
+		{Box: image.Rect(164, 25, 196, 45), Text: "通知", Translation: word, LineHeight: 20, Bg: bg, Fg: ink},
+		{Box: image.Rect(15, 93, 110, 117), Text: "Yesterday", LineHeight: 24, Bg: bg, Fg: ink},
+		{Box: image.Rect(164, 89, 214, 121), Text: "完成", Translation: "Done", LineHeight: 32, Bg: bg, Fg: ink},
+	}
+	p := Prepare(src, rows, nil).patches[1]
+	if p.text == nil || lineText(p.text) != word || p.box.Min.X < 162 || p.box.Max.X > 162+width {
+		t.Fatal("word disappeared or crossed a divider", p)
+	}
+}
+
 // A greedy first label could consume the shared gap and force its neighbor
 // into a much smaller font or a hover hint. Size the test for the system font.
 func TestSharedRowSpace(t *testing.T) {

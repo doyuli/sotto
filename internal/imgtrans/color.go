@@ -31,6 +31,37 @@ func readPixel(img image.Image, x, y int) color.RGBA {
 	return color.RGBA{uint8(r >> 8), uint8(g >> 8), uint8(b >> 8), 255}
 }
 
+const backgroundTolerance = 28 * 28
+
+// Layout probes crop-local strips as well as large gaps between rows.
+// Walk screenshot pixels directly, respecting the stride of subimages.
+func cleanBackground(src image.Image, area image.Rectangle, bg color.RGBA) bool {
+	if area.Empty() {
+		return true
+	}
+	area = area.Add(src.Bounds().Min)
+	rgba, _ := src.(*image.RGBA)
+	for y := area.Min.Y; y < area.Max.Y; y++ {
+		if rgba != nil {
+			i := rgba.PixOffset(area.Min.X, y)
+			row := rgba.Pix[i : i+4*area.Dx()]
+			for len(row) >= 4 {
+				if distanceSquared(color.RGBA{row[0], row[1], row[2], 255}, bg) > backgroundTolerance {
+					return false
+				}
+				row = row[4:]
+			}
+			continue
+		}
+		for x := area.Min.X; x < area.Max.X; x++ {
+			if distanceSquared(readPixel(src, x, y), bg) > backgroundTolerance {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 type colorBucket struct {
 	count   int
 	r, g, b int

@@ -38,7 +38,7 @@ func measureRows(rows []layoutRow, lines []Line, preserve bool) rowMetrics {
 		case preserve || literal(r.text) || math.Abs(q[1].Y-q[0].Y) > .3*r.box.height():
 			r.kind = "lines"
 			continue
-		case listItem(r.text) || missingBulletSpace(rows, i):
+		case ListMarker(r.text) != "" || missingBulletSpace(rows, i):
 			r.kind = "list"
 		case isHeading(rows, i, m.height):
 			r.kind = "heading"
@@ -144,7 +144,14 @@ func (m rowMetrics) breakBefore(block []layoutRow, next layoutRow) rowBreak {
 		if a.x0-block[0].box.x0 > .6*h {
 			return wrap
 		}
-		if ended || n < 20 && !cjk(last) {
+		// Once a flush list item has wrapped, a full stop at the margin
+		// can be followed by another line of prose. Check the remaining
+		// space below as for ordinary paragraphs.
+		if ended {
+			if len(block) == 1 || gap > .5*h || b.width() < .75*a.width() {
+				return paragraphBreak
+			}
+		} else if n < 20 && !cjk(last) {
 			return paragraphBreak
 		}
 	} else if math.Abs(dx) > .6*m.height {
@@ -228,29 +235,44 @@ func (m rowMetrics) breakBefore(block []layoutRow, next layoutRow) rowBreak {
 // writeWrap returns false without writing if a hyphen could belong to a
 // path, flag or identifier. Keep those lines separate even in flowing prose.
 func writeWrap(out *strings.Builder, prev, next string, knownWord func(string) bool) bool {
-	if !strings.HasSuffix(prev, "-") && !strings.HasSuffix(prev, "‐") {
+	last, size := utf8.DecodeLastRuneInString(prev)
+	if last != '-' && last != '‐' {
 		out.WriteString(prev)
 		out.WriteString(joinSeparator(prev, next))
 		return true
 	}
-	if knownWord == nil || !strings.HasSuffix(prev, "-") {
-		return false
-	}
-	left := prev[:len(prev)-1]
+	left := prev[:len(prev)-size]
 	left = left[strings.LastIndexByte(left, ' ')+1:]
 	right, _, _ := strings.Cut(next, " ")
 	right = strings.TrimRight(right, ",.;:!?)")
 	if len(left) < 2 || len(right) < 2 || len(left)+len(right) > 45 {
 		return false
 	}
-	word := left + right
-	for i, c := range word {
-		if i == 0 && c >= 'A' && c <= 'Z' {
-			continue
-		}
-		if c < 'a' || c > 'z' {
+	// Another internal hyphen is evidence for a compound such as
+	// drag-to-reposition. Retain every hyphen, but reject empty segments
+	// and nonletters so command flags and paths keep their line breaks.
+	hyphens := 0
+	letter := false
+	for i, c := range left + "-" + right {
+		switch {
+		case c >= 'a' && c <= 'z' || i == 0 && c >= 'A' && c <= 'Z':
+			letter = true
+		case letter && (c == '-' || c == '‐'):
+			hyphens++
+			letter = false
+		default:
 			return false
 		}
+	}
+	if !letter {
+		return false
+	}
+	if hyphens > 1 {
+		out.WriteString(prev)
+		return true
+	}
+	if knownWord == nil || last != '-' {
+		return false
 	}
 	// The index omits some productive prefixes. Treat them like standalone
 	// words before a known base, without protecting arbitrary splits like mes-sage.
@@ -260,7 +282,7 @@ func writeWrap(out *strings.Builder, prev, next string, knownWord func(string) b
 	known := func(s string) bool {
 		return knownWord(s) || strings.HasSuffix(s, "s") && knownWord(strings.TrimSuffix(s, "s"))
 	}
-	if known(word) && !(known(right) && (prefix || knownWord(left))) {
+	if known(left+right) && !(known(right) && (prefix || knownWord(left))) {
 		prev = prev[:len(prev)-1]
 	}
 	out.WriteString(prev)

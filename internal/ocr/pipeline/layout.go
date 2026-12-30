@@ -345,21 +345,26 @@ func joinSeparator(a, b string) string {
 	return " "
 }
 
-func listItem(text string) bool {
+// ListMarker returns the bullet or ordinal without surrounding whitespace.
+// Use the same boundary for OCR grouping and hanging indents in translations.
+func ListMarker(text string) string {
 	s := strings.TrimSpace(text)
 	for _, prefix := range []string{"- ", "* ", "+ ", "•", "●", "▪", "☐", "☑"} {
 		if strings.HasPrefix(s, prefix) {
-			return true
+			return strings.TrimSpace(prefix)
 		}
 	}
 	// The same numbered list can contain both ASCII and full-width markers.
 	rest := strings.TrimLeftFunc(s, unicode.IsDigit)
 	if rest == s || rest == "" {
-		return false
+		return ""
 	}
 	marker, size := utf8.DecodeRuneInString(rest)
 	next, _ := utf8.DecodeRuneInString(rest[size:])
-	return strings.ContainsRune(")）、", marker) || (marker == '.' || marker == '．') && !unicode.IsDigit(next)
+	if strings.ContainsRune(")）、", marker) || (marker == '.' || marker == '．') && !unicode.IsDigit(next) {
+		return s[:len(s)-len(rest)+size]
+	}
+	return ""
 }
 
 func literal(text string) bool {

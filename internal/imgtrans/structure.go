@@ -27,9 +27,13 @@ type blockStyle struct {
 func centerX(b image.Rectangle) int { return (b.Min.X + b.Max.X) / 2 }
 func centerY(b image.Rectangle) int { return (b.Min.Y + b.Max.Y) / 2 }
 
+func similarHeight(a, b Region) bool {
+	return max(a.LineHeight, b.LineHeight) <= min(a.LineHeight, b.LineHeight)*1.24
+}
+
 func sameStyle(a, b Region) bool {
 	return a.IsHeading == b.IsHeading && a.IsLiteral == b.IsLiteral && a.IsList == b.IsList &&
-		max(a.LineHeight, b.LineHeight) <= min(a.LineHeight, b.LineHeight)*1.24 &&
+		similarHeight(a, b) &&
 		distanceSquared(a.Bg, b.Bg) <= 18*18 && distanceSquared(a.Fg, b.Fg) <= 85*85
 }
 
@@ -192,6 +196,7 @@ func (doc *structure) groupRows(regions []Region, labels []int) {
 		a, b := regions[i].Box, regions[j].Box
 		return cmp.Or(cmp.Compare(centerY(a), centerY(b)), cmp.Compare(a.Min.X, b.Min.X))
 	})
+	var table [][]int
 	for len(labels) > 0 {
 		first := regions[labels[0]]
 		k := 1
@@ -201,6 +206,13 @@ func (doc *structure) groupRows(regions []Region, labels []int) {
 		row := labels[:k]
 		labels = labels[k:]
 		slices.SortFunc(row, func(i, j int) int { return cmp.Compare(regions[i].Box.Min.X, regions[j].Box.Min.X) })
+		if len(table) > 0 && !doc.sameGrid(regions, table[len(table)-1], row) {
+			doc.alignColumns(regions, table)
+			table = table[:0]
+		}
+		if len(row) > 1 {
+			table = append(table, row)
+		}
 		for len(row) > 0 {
 			k = 1
 			for k < len(row) {
@@ -214,6 +226,71 @@ func (doc *structure) groupRows(regions []Region, labels []int) {
 				doc.rows = append(doc.rows, row[:k])
 			}
 			row = row[k:]
+		}
+	}
+	doc.alignColumns(regions, table)
+}
+
+// A shared gutter and repeated text edges distinguish columns from loose
+// labels. At least one column must keep its scale across the two rows.
+func (doc *structure) sameGrid(regions []Region, prev, row []int) bool {
+	if len(prev) != len(row) {
+		return false
+	}
+	divided, similar := false, false
+	for k, i := range row {
+		a, b := regions[prev[k]], regions[i]
+		h := min(a.LineHeight, b.LineHeight)
+		if a.IsHeading || b.IsHeading || a.Box.Max.Y > b.Box.Min.Y ||
+			float64(centerY(b.Box)-centerY(a.Box)) > 4*h || max(a.LineHeight, b.LineHeight) > 1.6*h ||
+			alignment(a.Box, b.Box, max(1, int(h/5))) == 0 {
+			return false
+		}
+		similar = similar || similarHeight(a, b)
+		if k > 0 && doc.styles[prev[k-1]].lane.Max.X < doc.styles[prev[k]].lane.Min.X &&
+			doc.styles[row[k-1]].lane.Max.X < doc.styles[i].lane.Min.X {
+			divided = true
+		}
+	}
+	return divided && similar
+}
+
+func (doc *structure) alignColumns(regions []Region, table [][]int) {
+	if len(table) < 2 {
+		return
+	}
+	heights := make([]float64, len(table))
+	for k, first := range table[0] {
+		short, long := regions[first].Box, regions[first].Box
+		allCentered := true
+		for j, row := range table {
+			i := row[k]
+			b := regions[i].Box
+			heights[j] = regions[i].LineHeight
+			allCentered = allCentered && doc.styles[i].align == s.Center
+			if b.Dx() < short.Dx() {
+				short = b
+			}
+			if b.Dx() > long.Dx() {
+				long = b
+			}
+		}
+		if allCentered {
+			continue
+		}
+		// Cap outliers at the lower median. Increasing the starting size
+		// also raises the shrink limit and can hide a narrow translation.
+		slices.Sort(heights)
+		h := heights[(len(heights)-1)/2]
+		size := preferredSize(h)
+		tol := max(1, int(h/5))
+		align := alignment(short, long, tol)
+		for _, row := range table {
+			style := &doc.styles[row[k]]
+			style.size = min(size, style.size)
+			if align != 0 && long.Dx()-short.Dx() > 2*tol {
+				style.align = align
+			}
 		}
 	}
 }
@@ -230,7 +307,7 @@ func centered(src image.Image, r Region, lane image.Rectangle, tol int) bool {
 			return false
 		}
 		for _, y := range []int{centerY(lane) - tol, centerY(lane), centerY(lane) + tol} {
-			if y < 0 || y >= src.Bounds().Dy() || distanceSquared(readPixel(src, x+origin.X, y+origin.Y), r.Bg) <= 28*28 {
+			if y < 0 || y >= src.Bounds().Dy() || distanceSquared(readPixel(src, x+origin.X, y+origin.Y), r.Bg) <= backgroundTolerance {
 				return false
 			}
 		}

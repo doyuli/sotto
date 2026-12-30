@@ -426,6 +426,32 @@ func TestLayoutNumberedListWithWrappedLink(t *testing.T) {
 	}
 }
 
+// In a narrow editor a full stop may land at the right edge of a wrapped
+// list item. The next sentence still belongs to the same translation block.
+func TestLayoutFlushListSentence(t *testing.T) {
+	lines := []Line{
+		line("- Hold Space to view the", 0, 0, 232, 18),
+		line("original selected image.", 0, 24, 230, 18),
+		line("Copy follows your choice.", 0, 48, 236, 18),
+		line("- Save the translation.", 0, 72, 215, 18),
+	}
+	doc, err := Layout(lines, LayoutOptions{})
+	want := "- Hold Space to view the original selected image. Copy follows your choice.\n- Save the translation."
+	if err != nil || doc.Text != want || len(doc.Blocks) != 2 || len(doc.Blocks[0].Rows) != 3 {
+		t.Fatalf("got %+v, err %v", doc, err)
+	}
+	for _, next := range []Line{
+		line("Next section", 0, 48, 116, 18),
+		line("Copy follows your choice.", 0, 54, 236, 18),
+	} {
+		lines[2] = next
+		doc, err := Layout(lines[:3], LayoutOptions{})
+		if err != nil || len(doc.Blocks) != 2 || doc.Blocks[1].Text != next.Text {
+			t.Fatalf("absorbed a separate paragraph: %+v, err %v", doc, err)
+		}
+	}
+}
+
 func TestLayoutFlushListContinuation(t *testing.T) {
 	// A soft wrap in a plain-text editor can start under the marker itself.
 	// The last word may be capitalized and occupy just a fraction of the row.
@@ -546,13 +572,35 @@ func TestLayoutShortcutGrid(t *testing.T) {
 	}
 }
 
+// A soft wrap inside a compound used to turn the tail of a list item
+// into a separate paragraph, translated and sized independently.
+func TestLayoutWrappedCompound(t *testing.T) {
+	for _, tc := range []struct{ left, right, word string }{
+		{"drag-to-", "reposition,", "drag-to-reposition,"},
+		{"side-", "by-side", "side-by-side"},
+		{"end-to‐", "end", "end-to‐end"},
+	} {
+		lines := []Line{
+			line("• Display translated text", 0, 0, 243, 20),
+			line("with support for "+tc.left, 18, 28, 231, 20),
+			line(tc.right+" while reading.", 18, 56, 210, 20),
+			line("• Save the image.", 0, 84, 160, 20),
+		}
+		doc, err := Layout(lines, LayoutOptions{})
+		want := "• Display translated text with support for " + tc.word + " while reading.\n• Save the image."
+		if err != nil || doc.Text != want || len(doc.Blocks) != 2 || len(doc.Blocks[0].Rows) != 3 {
+			t.Errorf("%s: got %+v, err %v", tc.word, doc, err)
+		}
+	}
+}
+
 func TestLayoutLiteralHyphens(t *testing.T) {
 	// Never let a possible dictionary hit rewrite a command, path or code sample.
 	options := LayoutOptions{KnownWord: func(word string) bool {
 		t.Fatalf("unexpected lookup %q", word)
 		return false
 	}}
-	for _, first := range []string{"https://notes.test/navi-", "~/Library/navi-", "const navi-", "item_navi-", "sotto --navi-"} {
+	for _, first := range []string{"https://notes.test/navi-", "~/Library/navi-", "const navi-", "item_navi-", "sotto --navi-", "sotto --go-to-", "See /path/go-to-", "Use drag--to-"} {
 		lines := []Line{line(first, 6, 3, 193, 21), line("gation", 6, 32, 69, 21)}
 		doc, err := Layout(lines, options)
 		if err != nil || len(doc.Blocks) != 2 || doc.Blocks[0].Text != first || doc.Blocks[1].Text != "gation" {
