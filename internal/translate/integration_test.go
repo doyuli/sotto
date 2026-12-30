@@ -2,6 +2,7 @@ package translate
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -40,6 +41,51 @@ func TestConnectionProbeDoesNotRequireStreaming(t *testing.T) {
 	cfg.Services.Find("openai").BaseURL = server.URL
 	if err := Test(context.Background(), "openai", cfg, fakeKeys{keys.OpenAIKey: "test"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestOpenAIProbeAndStreamUseModelDefaults(t *testing.T) {
+	// A fixed temperature caused HTTP 400 on models that reject sampling overrides.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		for _, param := range []string{"temperature", "top_p", "reasoning_effort"} {
+			if _, sent := body[param]; sent {
+				t.Errorf("stream=%v: unexpected %s", body["stream"], param)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+		}
+		if body["stream"] == true {
+			fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"你好"}}]}`+"\n\ndata: [DONE]\n\n")
+			return
+		}
+		fmt.Fprint(w, `{"choices":[{"message":{"content":"你好"}}]}`)
+	}))
+	defer server.Close()
+
+	cfg := config.Default()
+	cfg.Services = cfg.Services.WithEnabled("openai")
+	s := cfg.Services.Find("openai")
+	s.BaseURL, s.Model = server.URL+"/v1", "custom-model"
+	creds := fakeKeys{keys.OpenAIKey: "test"}
+	if err := Test(t.Context(), s.ID, cfg, creds); err != nil {
+		t.Errorf("probe: %v", err)
+	}
+	var partial, final Result
+	Run(t.Context(), cfg, creds, nil, Request{Text: "hello", TargetLang: "zh-HANS"}, func(res Result) {
+		if res.Streaming {
+			partial = res
+		} else {
+			final = res
+		}
+	})
+	if partial.Text != "你好" || final.Text != "你好" || final.Err != "" {
+		t.Errorf("partial = %+v, final = %+v", partial, final)
 	}
 }
 

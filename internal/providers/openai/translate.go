@@ -63,11 +63,8 @@ func (o Provider) translate(ctx context.Context, req service.Request, conn servi
 	}
 	prompt.TrimQuotes = true
 	prompt.MapError = mapError
-	model := conn.Model
-	payload := map[string]any{
-		"model":       model,
-		"temperature": 0.1,
-	}
+	// Some compatible models reject sampling overrides such as temperature.
+	payload := map[string]any{"model": conn.Model}
 	client := o.Client
 	if key == "" {
 		// A 307 can replay the source at another destination. Keep the
