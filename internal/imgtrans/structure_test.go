@@ -85,9 +85,26 @@ func TestStripedTableColumn(t *testing.T) {
 	partial := Prepare(src, slices.Clone(rows), nil)
 	rows[3].Translation = "关闭窗口"
 	l := Prepare(src, rows, partial)
-	for i, p := range l.patches[2:] {
-		if p.text == nil || float32(p.box.Min.X)+p.x != 194 || p.text.Params.Style.Size != l.patches[2].text.Params.Style.Size {
-			t.Fatalf("row %d lost its column alignment or size: %+v", i, p)
+	// Windows font metrics can exceed the shorter OCR box. Share the
+	// preferred size, but allow a cell to shrink only when it needs to.
+	preferred := l.doc.styles[2].size
+	if other := l.doc.styles[3].size; other != preferred {
+		t.Fatalf("column preferred sizes differ: %v and %v", preferred, other)
+	}
+	for i, r := range rows[2:] {
+		p := l.patches[i+2]
+		if p.text == nil || lineText(p.text) != r.Translation {
+			t.Fatalf("row %d lost its translation", i)
+		}
+		if x := float32(p.box.Min.X) + p.x; x != 194 || !p.box.In(r.Box) {
+			t.Fatalf("row %d misplaced: x=%v box=%v source=%v", i, x, p.box, r.Box)
+		}
+		size := p.text.Params.Style.Size
+		if size > preferred {
+			t.Fatalf("row %d exceeded the column size: %v > %v", i, size, preferred)
+		}
+		if larger := min(size+1, preferred); larger > size && fits(r.Box, ui.ShapeText(r.Translation, s.FontSize(larger), 0)) {
+			t.Fatalf("row %d shrank to %v even though %v fits in %v", i, size, larger, r.Box)
 		}
 	}
 	out := l.Render(src)
