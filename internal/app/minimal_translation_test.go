@@ -137,7 +137,7 @@ func TestNewEntryDismissesAutoHidingMinimalResults(t *testing.T) {
 	for _, action := range []string{"panel", "selection", "translateReplace", "ocr", "ocrText"} {
 		t.Run(action, func(t *testing.T) {
 			for _, autoHide := range []bool{true, false} {
-				a := &application{cfg: config.Settings{Translation: config.TranslationSettings{DisplayMode: config.ModeMinimal, Minimal: config.BubbleSettings{AutoHide: autoHide}}}}
+				a := &application{cfg: config.Settings{Translation: config.TranslationSettings{DisplayMode: config.ModeMinimal, Minimal: config.MinimalSettings{AutoHide: autoHide}}}}
 				task := a.beginEntry("selection")
 				ctx, ok := a.beginMinimalJob(task)
 				if !ok {

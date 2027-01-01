@@ -21,9 +21,23 @@ func targetLanguageLabel(code string) string {
 	return shared.LanguageName(code)
 }
 
+func bubblePositionLabel(position string) string {
+	switch position {
+	case config.BubblePositionMouse:
+		return "跟随鼠标"
+	case config.BubblePositionLast:
+		return "记住上次位置"
+	case config.BubblePositionCenter:
+		return "屏幕居中"
+	default:
+		return "自动"
+	}
+}
+
 func (v *View) renderBehavior(p settingsPalette) {
 	target := setting(v, func() string { return v.settings.Translation.TargetLanguage })
 	size := setting(v, func() float64 { return float64(config.NormalizeBodyFontSize(v.settings.Appearance.BodyFontSize)) })
+	position := setting(v, func() string { return v.settings.Translation.Bubble.Position })
 	autoHide := setting(v, func() bool { return v.settings.Translation.Bubble.AutoHide })
 	minimal := setting(v, func() bool { return v.settings.Translation.IsMinimal() })
 	hideMinimal := setting(v, func() bool { return v.settings.Translation.Minimal.AutoHide })
@@ -51,6 +65,14 @@ func (v *View) renderBehavior(p settingsPalette) {
 				ui.StepSlider(size, config.MinBodyFontSize, config.MaxBodyFontSize, 1).Key("body-font-size").
 					Style(s.Width(s.Fill), s.Cursor(s.CursorPointer)).Label("调整正文字号").
 					OnChange(func() { v.setBodyFontSize(int(size.Peek())) })
+			})
+		})
+
+		renderSettingRow(p, "气泡位置", "自动时靠近选区或截图，输入翻译时在屏幕中上方打开", true, func() {
+			renderBoundSelect(p, position, config.BubblePositions, bubblePositionLabel, selectOptions{
+				label: "选择气泡位置", popup: "气泡位置选项", width: 176,
+			}, func(value string) {
+				v.changeSetting(func(next *config.Settings) { next.Translation.Bubble.Position = value })
 			})
 		})
 

@@ -326,8 +326,22 @@ type HistorySettings struct {
 // BubbleSettings control bubble behavior.
 type BubbleSettings struct {
 	// AutoHide hides an unpinned bubble when it loses focus.
+	AutoHide bool   `json:"autoHide"`
+	Position string `json:"position"`
+}
+
+type MinimalSettings struct {
 	AutoHide bool `json:"autoHide"`
 }
+
+const (
+	BubblePositionAuto   = "auto"
+	BubblePositionMouse  = "mouse"
+	BubblePositionLast   = "last"
+	BubblePositionCenter = "center"
+)
+
+var BubblePositions = []string{BubblePositionAuto, BubblePositionMouse, BubblePositionLast, BubblePositionCenter}
 
 const (
 	ThemeSystem = "system"
@@ -408,13 +422,13 @@ func ocrEngineFor(goos, engine string) string {
 const DefaultTargetLanguage = "auto"
 
 type TranslationSettings struct {
-	TargetLanguage string         `json:"targetLanguage"`
-	DisplayMode    string         `json:"displayMode"`
-	Instructions   string         `json:"instructions"`
-	Input          InputSettings  `json:"input"`
-	CopyFormats    []string       `json:"copyFormats"`
-	Bubble         BubbleSettings `json:"bubble"`
-	Minimal        BubbleSettings `json:"minimal"`
+	TargetLanguage string          `json:"targetLanguage"`
+	DisplayMode    string          `json:"displayMode"`
+	Instructions   string          `json:"instructions"`
+	Input          InputSettings   `json:"input"`
+	CopyFormats    []string        `json:"copyFormats"`
+	Bubble         BubbleSettings  `json:"bubble"`
+	Minimal        MinimalSettings `json:"minimal"`
 }
 
 type InputSettings struct {
@@ -485,7 +499,7 @@ func Default() Settings {
 		OCR:           OCRSettings{Engine: ocrEngineFor(runtime.GOOS, "")},
 		Translation: TranslationSettings{
 			TargetLanguage: DefaultTargetLanguage, DisplayMode: ModeBubble, Input: InputSettings{SplitIdentifiers: true},
-			CopyFormats: slices.Clone(naming.Styles), Bubble: BubbleSettings{AutoHide: true},
+			CopyFormats: slices.Clone(naming.Styles), Bubble: BubbleSettings{AutoHide: true, Position: BubblePositionAuto},
 		},
 		Services: services,
 		Hotkeys:  defaultHotkeys(runtime.GOOS),
@@ -630,6 +644,9 @@ func (s *Settings) normalizePreferences() {
 	s.Appearance.BodyFontSize = NormalizeBodyFontSize(s.Appearance.BodyFontSize)
 	t := &s.Translation
 	t.Instructions = strings.TrimSpace(t.Instructions)
+	if !slices.Contains(BubblePositions, t.Bubble.Position) {
+		t.Bubble.Position = BubblePositionAuto
+	}
 	if t.DisplayMode != ModeMinimal {
 		t.DisplayMode = ModeBubble
 	}

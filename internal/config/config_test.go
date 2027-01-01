@@ -631,3 +631,20 @@ func TestTemplateAndSavedEndpointValidation(t *testing.T) {
 		t.Fatal("accepted malformed optional endpoint")
 	}
 }
+
+func TestBubblePositionCompatibility(t *testing.T) {
+	// Existing settings omit position. Unknown future values should also
+	// preserve the entry-specific defaults and the user's auto-hide choice.
+	for _, raw := range []string{
+		`{"schemaVersion":2,"translation":{"bubble":{"autoHide":false}}}`,
+		`{"schemaVersion":2,"translation":{"bubble":{"autoHide":false,"position":"unknown"}}}`,
+	} {
+		var cfg Settings
+		if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Translation.Bubble.Position != BubblePositionAuto || cfg.Translation.Bubble.AutoHide {
+			t.Fatalf("loaded bubble settings = %+v", cfg.Translation.Bubble)
+		}
+	}
+}

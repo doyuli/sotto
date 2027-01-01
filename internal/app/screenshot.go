@@ -7,6 +7,8 @@ import (
 	"log"
 	"strings"
 
+	"github.com/egoist/mygo"
+
 	"sotto/internal/capture"
 	"sotto/internal/ocr"
 	"sotto/internal/platform"
@@ -38,7 +40,8 @@ func (a *application) showScreenshotFailure(task snip.Task, status bubble.TaskSt
 		a.showMinimalEntryError(entry, entry.source(), status.Message)
 		return
 	}
-	a.bubbles.ShowTask(a.settings(), entry.action, "", nil, status, entry.Valid, entry.Cancel)
+	anchor := &bubble.Anchor{Source: entry.source(), Cursor: entry.cursor}
+	a.bubbles.ShowTask(a.settings(), entry.action, "", anchor, status, entry.Valid, entry.Cancel)
 }
 
 func (a *application) snipFailed(task snip.Task, err error) {
@@ -54,6 +57,13 @@ func snapshotFailureStatus(err error) bubble.TaskStatus {
 		return bubble.TaskStatus{Phase: "error", Message: "屏幕截图过大，请降低显示分辨率或减少启用的显示器后重试"}
 	}
 	return bubble.TaskStatus{Phase: bubble.PhaseScreenshotRetry, Message: "截屏失败，请重试"}
+}
+
+func screenshotAnchor(shot *snip.Capture) *bubble.Anchor {
+	return &bubble.Anchor{
+		Source: shot.Region,
+		Cursor: mygo.Screen.CursorScreenPoint(),
+	}
 }
 
 // snipDone dispatches the selected output after the overlays close.
@@ -93,7 +103,7 @@ func (a *application) snipDone(shot *snip.Capture) {
 		})
 		return
 	}
-	anchor := &bubble.Anchor{X: shot.Region.X, Y: shot.Region.Y + shot.Region.Height}
+	anchor := screenshotAnchor(shot)
 	autoTranslate := trigger == "ocr"
 	go func() {
 		defer shot.OCR.Cancel()

@@ -1447,7 +1447,7 @@ func TestBubbleViewStreamKeepsReadingPosition(t *testing.T) {
 	firstHeight := heights[len(heights)-1]
 	firstCount := len(heights)
 	work := mygo.Rectangle{X: -1200, Y: -100, Width: 1200, Height: 900}
-	p := newBubblePlacement(mygo.Display{WorkArea: work}, mygo.Point{X: -600, Y: 700}, false, 480)
+	p := newBubblePlacement(mygo.Display{WorkArea: work}, mygo.Point{X: -600, Y: 700}, besidePoint, 480)
 	frame := fitBubbleFrame(mygo.Rectangle{Width: 480, Height: bubbleLayoutHeight(firstHeight, bubbleMaxHeight)}, work, &p, false)
 	if frame.Y+frame.Height != p.point.Y-bubbleGap {
 		t.Fatalf("first result did not open above the anchor: %+v", frame)

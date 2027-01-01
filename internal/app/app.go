@@ -166,6 +166,9 @@ func (a *application) ready() {
 		OnInputAutoHide:     func(press selection.PrimaryPress) { a.recordTrayAutoDismiss(config.TrayActionPanel, press) },
 		ReplacementFeedback: a.overlays.ShowStatus,
 	})
+	if pathErr == nil {
+		a.bubbles.EnablePositionMemory()
+	}
 	mygo.Screen.OnDisplaysChanged(a.bubbles.RefreshDisplays)
 	a.overlays.AdjustBodyFontSize = a.adjustBodyFontSize
 	a.overlays.SetBodyFontSize(cfg.Appearance.BodyFontSize)
@@ -424,9 +427,7 @@ func (a *application) startEntryWithSelection(action string, grab func(context.C
 	}
 	// A mode switch applies to the next entry, even while this one is acquiring input.
 	task := a.beginEntry(action)
-	if action == "selection" || task.minimal {
-		task.cursor = mygo.Screen.CursorScreenPoint()
-	}
+	task.cursor = mygo.Screen.CursorScreenPoint()
 	if action != "selection" {
 		log.Printf("entry: start id=%d action=%s", task.ID(), action)
 	}
@@ -434,7 +435,8 @@ func (a *application) startEntryWithSelection(action string, grab func(context.C
 	case "panel":
 		a.snip.Hide()
 		a.bubbles.HideTransient()
-		go a.bubbles.ShowTask(a.settings(), "input", "", nil, bubble.TaskStatus{}, task.Valid, nil)
+		anchor := &bubble.Anchor{Source: task.source(), Cursor: task.cursor}
+		go a.bubbles.ShowTask(a.settings(), "input", "", anchor, bubble.TaskStatus{}, task.Valid, nil)
 	case "selection", "translateReplace":
 		if action == "translateReplace" {
 			task.watchReplacement(a.selectionButton.watch)
@@ -535,7 +537,7 @@ func (a *application) grabSelection(task *entryTask, grab func(context.Context) 
 			status.ReplacementContext = task.Context()
 		}
 	}
-	anchor := &bubble.Anchor{X: source.X + source.Width, Y: source.Y + source.Height}
+	anchor := &bubble.Anchor{Source: source, Cursor: task.cursor}
 	shown := a.bubbles.ShowTask(cfg, "selection", text, anchor, status, task.Valid, nil)
 	if shown.Win != nil && text != "" && task.Valid() {
 		a.runTranslation(shown.Win, bubble.RunReq{ReqID: shown.ReqID, SessionID: shown.ReqID, Revision: 0, Text: text})

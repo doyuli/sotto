@@ -10,6 +10,15 @@ For subsystem architectures and platform integration details, see [Windows Archi
 
 Tester does not create native windows; symbol loading does not prove actual selection capture or screen capture. Cross-compilation is not platform test execution. Default tests do not synthesize input, modify the general pasteboard, or capture the actual screen.
 
+## Translation bubble position
+
+On Windows and macOS, open **翻译偏好 → 气泡与浮层 → 气泡位置**. Use two displays with different scales when available.
+
+1. With **自动**, check that selection and screenshot results appear near the source. Input should open horizontally centered in the upper part of the screen.
+2. With **跟随鼠标**, select text, move the pointer away from the selection and trigger translation. Move again during acquisition. The bubble should appear near the trigger point. For screenshots, check the pointer position at the end of the capture.
+3. With **记住上次位置**, drag an unpinned bubble onto the second display, dismiss it and reopen immediately. Restart the app and repeat. Move a pinned bubble, then open a new translation. The last unpinned location should still apply. Disconnect the second display and verify the next bubble is fully visible.
+4. With **屏幕居中**, check the first result on each display. Stream a long translation and verify that the header stays still. Drag the bubble and confirm that subsequent updates respect the move. Check that minimal overlays still appear by the source.
+
 ## Screenshot editor and pins
 
 Run on Windows and macOS with non-sensitive sample content.

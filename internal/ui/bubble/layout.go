@@ -25,21 +25,30 @@ func bubbleOpeningHeight(trigger, text string, status TaskStatus) int {
 	return 200
 }
 
-// bubblePlacement anchors the initial layout beside the selection. Its work
-// area also constrains the reading viewport after the first result arrives.
+type placementKind uint8
+
+const (
+	besidePoint placementKind = iota
+	inputDefault
+	screenCenter
+	remembered
+)
+
+// The opening placement also constrains the reading viewport after the first result.
 type bubblePlacement struct {
-	displayID          int64
-	work               mygo.Rectangle
-	point              mygo.Point
-	input, above, left bool
+	displayID   int64
+	work        mygo.Rectangle
+	point       mygo.Point
+	kind        placementKind
+	above, left bool
 }
 
-func newBubblePlacement(display mygo.Display, point mygo.Point, input bool, width int) bubblePlacement {
+func newBubblePlacement(display mygo.Display, point mygo.Point, kind placementKind, width int) bubblePlacement {
 	work := display.WorkArea
 	below := work.Y + work.Height - bubbleMargin - point.Y - bubbleGap
 	above := point.Y - bubbleGap - work.Y - bubbleMargin
 	return bubblePlacement{
-		displayID: display.ID, work: work, point: point, input: input,
+		displayID: display.ID, work: work, point: point, kind: kind,
 		above: below < min(480, bubbleHeightLimit(work)) && above > below,
 		left:  point.X+bubbleGap+width > work.X+work.Width-bubbleMargin,
 	}
@@ -64,7 +73,11 @@ func (p *bubblePlacement) refresh(displays []mygo.Display, fallback mygo.Display
 		X: min(max(p.point.X, work.X), work.X+max(work.Width-1, 0)),
 		Y: min(max(p.point.Y, work.Y), work.Y+max(work.Height-1, 0)),
 	}
-	*p = newBubblePlacement(display, point, p.input, width)
+	if p.kind == remembered {
+		point.X = work.X + (p.point.X - p.work.X)
+		point.Y = work.Y + (p.point.Y - p.work.Y)
+	}
+	*p = newBubblePlacement(display, point, p.kind, width)
 }
 
 func bubbleHeightLimit(work mygo.Rectangle) int {
@@ -72,16 +85,23 @@ func bubbleHeightLimit(work mygo.Rectangle) int {
 }
 
 func (p bubblePlacement) position(width, height int) (int, int) {
-	x, y := p.point.X+bubbleGap, p.point.Y+bubbleGap
-	if p.left {
-		x = p.point.X - bubbleGap - width
-	}
-	if p.above {
-		y = p.point.Y - bubbleGap - height
-	}
-	if p.input {
+	x, y := p.point.X, p.point.Y
+	switch p.kind {
+	case besidePoint:
+		x += bubbleGap
+		y += bubbleGap
+		if p.left {
+			x = p.point.X - bubbleGap - width
+		}
+		if p.above {
+			y = p.point.Y - bubbleGap - height
+		}
+	case inputDefault:
 		x = p.work.X + (p.work.Width-width)/2
 		y = p.work.Y + p.work.Height/4
+	case screenCenter:
+		x = p.work.X + (p.work.Width-width)/2
+		y = p.work.Y + (p.work.Height-height)/2
 	}
 	return clampBubblePosition(p.work, x, y, width, height)
 }
@@ -166,14 +186,18 @@ func (m *Manager) reflow(b *bubble, fitFrame bool, contentHeight int) {
 	defer func() { b.adjustingLayout = false }()
 	bounds := b.win.Bounds()
 	displays := mygo.Screen.Displays()
-	if b.positionState.moved(bounds, displays) {
-		b.placement = nil
-	}
 	display := bubbleDisplay(bounds)
 	work := display.WorkArea
 	m.mu.Lock()
 	pinned := b.pinned
+	active := m.transient == b && b.presentationShown && !b.closeClaimed && !pinned
 	m.mu.Unlock()
+	if b.positionState.moved(bounds, displays) {
+		b.placement = nil
+		if b.rememberPosition && active && b.win.IsVisible() {
+			m.positions.record(display, bounds)
+		}
+	}
 	if !pinned && b.placement != nil {
 		b.placement.refresh(displays, display, bounds.Width)
 		work = b.placement.work

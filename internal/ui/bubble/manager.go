@@ -49,6 +49,7 @@ type Manager struct {
 	transient  *bubble
 	byID       map[int64]*bubble
 	actions    Actions
+	positions  positionMemory
 	// Suppress late replacement feedback while settings drain before exit.
 	isQuitting func() bool
 }
@@ -91,16 +92,13 @@ type bubble struct {
 	// Placement, observed geometry and its reentrancy guard belong to the main thread.
 	placement         *bubblePlacement
 	positionState     bubblePosition
+	rememberPosition  bool
 	adjustingLayout   bool
 	keepTop           bool
 	revealAfterLayout bool
 	heightAnimation   *bubbleHeightAnimation
 	maxHeight         float64 // native logical units; guarded by the manager mutex
 }
-
-// Anchor is a DIP screen point to open a bubble beside — a selection's
-// corner, when the grab could see one.
-type Anchor struct{ X, Y int }
 
 // Shown identifies an accepted presentation; a new page may still be loading.
 // Win is nil when entry ownership expired or UI dispatch stopped during quit.
@@ -265,7 +263,7 @@ func (m *Manager) ShowTask(cfg config.Settings, trigger, text string, anchor *An
 		}
 		b.keepTop = false
 		b.setContentSize(bubbleWidth, bubbleOpeningHeight(trigger, text, status))
-		m.position(b, trigger, anchor)
+		m.position(b, cfg.Translation.Bubble.Position, trigger, anchor)
 		m.reflow(b, true, 0)
 		m.mu.Lock()
 		state := m.state(b, cfg)
@@ -718,22 +716,6 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 	m.transient = b
 	m.mu.Unlock()
 	return b
-}
-
-// position puts the bubble near where the user is: beside an anchor
-// when the grab could see the selection, beside the pointer for an OCR
-// shot, and an input bubble a quarter of the way down its display.
-func (m *Manager) position(b *bubble, trigger string, anchor *Anchor) {
-	point := mygo.Screen.CursorScreenPoint()
-	if anchor != nil {
-		point = mygo.Point{X: anchor.X, Y: anchor.Y}
-	}
-	display := mygo.Screen.DisplayNearestPoint(point)
-	width, height := b.win.Size()
-	placement := newBubblePlacement(display, point, trigger == "input", width)
-	b.placement = &placement
-	x, y := placement.position(width, height)
-	b.setPosition(x, y)
 }
 
 func (m *Manager) HideTransient() {

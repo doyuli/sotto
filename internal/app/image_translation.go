@@ -70,7 +70,7 @@ func (a *application) openImageBubble(task *entryTask, shot *snip.Capture) {
 	if shot.TargetLang != "" {
 		cfg.Translation.TargetLanguage = shot.TargetLang
 	}
-	anchor := &bubble.Anchor{X: shot.Region.X, Y: shot.Region.Y + shot.Region.Height}
+	anchor := screenshotAnchor(shot)
 	go func() {
 		shown := a.bubbles.ShowTask(cfg, "ocr", shot.Text, anchor, bubble.TaskStatus{KeepSourceFocus: true}, task.Valid, task.Cancel)
 		if shown.Win != nil && task.Valid() {

@@ -557,6 +557,33 @@ func TestSettingsGlobalTranslationInstructions(t *testing.T) {
 	}
 }
 
+func TestSettingsBubblePosition(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	cfg := testSettingsConfig()
+	v := NewView(TabBehavior, cfg, Actions{
+		SaveSettings: func(next config.Settings) error { return config.Save(path, next) },
+	})
+	defer v.Dispose()
+	tt := ui.NewTester(v.Render, 660, 600)
+	for _, tc := range []struct{ label, want string }{
+		{"跟随鼠标", config.BubblePositionMouse},
+		{"记住上次位置", config.BubblePositionLast},
+		{"屏幕居中", config.BubblePositionCenter},
+		{"自动", config.BubblePositionAuto},
+	} {
+		settingsScrollClick(t, tt, "选择气泡位置", 660, 600)
+		settingsClick(t, tt, tc.label)
+		waitSettingsIdle(t, v)
+		saved, err := config.Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if saved.Translation.Bubble.Position != tc.want || saved.Translation.Minimal != cfg.Translation.Minimal {
+			t.Fatalf("after %s: bubble=%+v minimal=%+v", tc.label, saved.Translation.Bubble, saved.Translation.Minimal)
+		}
+	}
+}
+
 func TestSettingsMinimalOverlayAutoHide(t *testing.T) {
 	// The overlay preference must save independently of the bubble and mode.
 	path := filepath.Join(t.TempDir(), "settings.json")

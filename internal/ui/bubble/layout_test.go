@@ -11,16 +11,16 @@ func TestBubblePlacement(t *testing.T) {
 	for _, tt := range []struct {
 		name         string
 		point        mygo.Point
-		input        bool
+		kind         placementKind
 		wantX, wantY int
 	}{
-		{"selection near top", mygo.Point{X: 100, Y: 100}, false, 116, 116},
-		{"bottom right flips both axes", mygo.Point{X: 1900, Y: 1000}, false, 1404, 384},
-		{"top left keeps margin", mygo.Point{X: 0, Y: 0}, false, 16, 16},
-		{"input centered", mygo.Point{X: 1900, Y: 1000}, true, 720, 260},
+		{"selection near top", mygo.Point{X: 100, Y: 100}, besidePoint, 116, 116},
+		{"bottom right flips both axes", mygo.Point{X: 1900, Y: 1000}, besidePoint, 1404, 384},
+		{"top left keeps margin", mygo.Point{X: 0, Y: 0}, besidePoint, 16, 16},
+		{"input centered", mygo.Point{X: 1900, Y: 1000}, inputDefault, 720, 260},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			p := newBubblePlacement(mygo.Display{ID: 1, WorkArea: work}, tt.point, tt.input, 480)
+			p := newBubblePlacement(mygo.Display{ID: 1, WorkArea: work}, tt.point, tt.kind, 480)
 			x, y := p.position(480, 600)
 			if x != tt.wantX || y != tt.wantY {
 				t.Fatalf("position = %d,%d; want %d,%d", x, y, tt.wantX, tt.wantY)
@@ -31,7 +31,7 @@ func TestBubblePlacement(t *testing.T) {
 
 func TestBubbleFitsFirstResultAwayFromBottomAnchor(t *testing.T) {
 	work := mygo.Rectangle{Width: 1920, Height: 1040}
-	p := newBubblePlacement(mygo.Display{ID: 1, WorkArea: work}, mygo.Point{X: 1000, Y: 980}, false, 480)
+	p := newBubblePlacement(mygo.Display{ID: 1, WorkArea: work}, mygo.Point{X: 1000, Y: 980}, besidePoint, 480)
 	short := fitBubbleFrame(mygo.Rectangle{Width: 480, Height: 240}, work, &p, false)
 	next := short
 	next.Height = 760
@@ -74,7 +74,7 @@ func TestBubbleWorkAreas(t *testing.T) {
 			{X: work.X + work.Width - 1, Y: work.Y + work.Height - 1},
 			{X: work.X + work.Width/2, Y: work.Y + work.Height/2},
 		} {
-			p := newBubblePlacement(mygo.Display{ID: 1, WorkArea: work}, point, false, 480)
+			p := newBubblePlacement(mygo.Display{ID: 1, WorkArea: work}, point, besidePoint, 480)
 			for _, h := range []int{bubbleMinHeight, 240, height} {
 				x, y := p.position(480, h)
 				if x < work.X || x+480 > work.X+work.Width || y < work.Y+12 || y+h > work.Y+work.Height-12 {
@@ -90,23 +90,23 @@ func TestBubblePlacementRefreshAfterDisplayChanges(t *testing.T) {
 	primary := mygo.Display{ID: 1, WorkArea: mygo.Rectangle{Width: 1920, Height: 680}}
 	for _, tt := range []struct {
 		name     string
-		input    bool
+		kind     placementKind
 		displays []mygo.Display
 		fallback mygo.Display
 		want     mygo.Display
 	}{
-		{"hidden input draft after unplug", true, []mygo.Display{primary}, primary, primary},
-		{"selection after unplug", false, []mygo.Display{primary}, primary, primary},
-		{"work area shrinks", false, []mygo.Display{{ID: 2, WorkArea: mygo.Rectangle{X: 1920, Y: 40, Width: 1280, Height: 600}}}, primary,
+		{"hidden input draft after unplug", inputDefault, []mygo.Display{primary}, primary, primary},
+		{"selection after unplug", besidePoint, []mygo.Display{primary}, primary, primary},
+		{"work area shrinks", besidePoint, []mygo.Display{{ID: 2, WorkArea: mygo.Rectangle{X: 1920, Y: 40, Width: 1280, Height: 600}}}, primary,
 			mygo.Display{ID: 2, WorkArea: mygo.Rectangle{X: 1920, Y: 40, Width: 1280, Height: 600}}},
-		{"display moves to negative coordinates", true, []mygo.Display{{ID: 2, WorkArea: mygo.Rectangle{X: -1600, Y: -200, Width: 1600, Height: 860}}}, primary,
+		{"display moves to negative coordinates", inputDefault, []mygo.Display{{ID: 2, WorkArea: mygo.Rectangle{X: -1600, Y: -200, Width: 1600, Height: 860}}}, primary,
 			mygo.Display{ID: 2, WorkArea: mygo.Rectangle{X: -1600, Y: -200, Width: 1600, Height: 860}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			p := newBubblePlacement(secondary, mygo.Point{X: 3700, Y: 1000}, tt.input, 480)
+			p := newBubblePlacement(secondary, mygo.Point{X: 3700, Y: 1000}, tt.kind, 480)
 			p.refresh(tt.displays, tt.fallback, 480)
-			if p.displayID != tt.want.ID || p.work != tt.want.WorkArea || p.input != tt.input {
-				t.Fatalf("refreshed placement = %+v; want display %+v, input %t", p, tt.want, tt.input)
+			if p.displayID != tt.want.ID || p.work != tt.want.WorkArea || p.kind != tt.kind {
+				t.Fatalf("refreshed placement = %+v; want display %+v, kind %d", p, tt.want, tt.kind)
 			}
 			work := tt.want.WorkArea
 			if p.point.X < work.X || p.point.X >= work.X+work.Width || p.point.Y < work.Y || p.point.Y >= work.Y+work.Height {
@@ -118,7 +118,7 @@ func TestBubblePlacementRefreshAfterDisplayChanges(t *testing.T) {
 					t.Fatalf("refreshed bubble %d,%d 480x%d outside %+v", x, y, height, work)
 				}
 			}
-			if tt.input {
+			if tt.kind == inputDefault {
 				x, _ := p.position(480, bubbleMinHeight)
 				if wantX := work.X + (work.Width-480)/2; x != wantX {
 					t.Fatalf("draft x = %d; want centered at %d", x, wantX)
@@ -136,7 +136,7 @@ func TestBubblePlacementRefreshAfterDisplayChanges(t *testing.T) {
 func TestBubblePlacementKeepsLiveAnchorDisplayDuringGrowth(t *testing.T) {
 	anchorDisplay := mygo.Display{ID: 1, WorkArea: mygo.Rectangle{Width: 1920, Height: 1040}}
 	below := mygo.Display{ID: 2, WorkArea: mygo.Rectangle{Y: 1040, Width: 1920, Height: 1040}}
-	p := newBubblePlacement(anchorDisplay, mygo.Point{X: 1000, Y: 1000}, false, 480)
+	p := newBubblePlacement(anchorDisplay, mygo.Point{X: 1000, Y: 1000}, besidePoint, 480)
 	before := p
 	// The window center can temporarily cross into the display below before
 	// the resize callback moves a growing bubble up around its bottom anchor.
