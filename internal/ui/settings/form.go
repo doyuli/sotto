@@ -43,13 +43,13 @@ func renderSettingsCard(rows func()) {
 	ui.Column().Style(settingsCardStyle, s.Overflow(s.Clip)).Children(rows)
 }
 
-func renderSettingRow(p settingsPalette, title, sub string, divider bool, control func()) ui.Element {
+func renderSettingRow[T ui.StringValue](p settingsPalette, title string, sub T, divider bool, control func()) ui.Element {
 	var row ui.Element
 	ui.Column().Style(s.Width(s.Fill)).Children(func() {
 		row = ui.Row().Style(s.Width(s.Fill), s.Padding(10, 16), s.Align(s.Center), s.Gap(16)).Children(func() {
 			ui.Column().Style(s.Grow(1), s.Gap(3)).Children(func() {
 				ui.Text(title).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(p.fg))
-				if sub != "" {
+				if any(sub) != "" {
 					ui.Text(sub).Style(s.FontSize(12), s.LineHeight(1.5), s.TextColor(p.muted))
 				}
 			})

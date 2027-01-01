@@ -262,8 +262,7 @@ func (m *Manager) ShowTask(cfg config.Settings, trigger, text string, anchor *An
 			b.revealAfterLayout = true
 		}
 		b.keepTop = false
-		b.setContentSize(bubbleWidth, bubbleOpeningHeight(trigger, text, status))
-		m.position(b, cfg.Translation.Bubble.Position, trigger, anchor)
+		m.placeOpening(b, cfg.Translation.Bubble.Position, trigger, anchor, bubbleOpeningHeight(trigger, text, status))
 		m.reflow(b, true, 0)
 		m.mu.Lock()
 		state := m.state(b, cfg)

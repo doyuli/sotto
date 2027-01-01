@@ -64,13 +64,15 @@ func (p *positionMemory) record(display mygo.Display, bounds mygo.Rectangle) {
 func (p *positionMemory) flush() {
 	p.writeMu.Lock()
 	defer p.writeMu.Unlock()
-	if pos := p.last.Load(); pos != nil && pos != p.written && p.save != nil {
-		if err := p.save(*pos); err != nil {
-			log.Printf("save bubble position: %v", err)
-			return
-		}
-		p.written = pos
+	pos := p.last.Load()
+	if pos == nil || p.save == nil || (p.written != nil && *pos == *p.written) {
+		return
 	}
+	if err := p.save(*pos); err != nil {
+		log.Printf("save bubble position: %v", err)
+		return
+	}
+	p.written = pos
 }
 
 // Anchor captures both positions before acquisition or OCR can delay showing the window.
@@ -79,35 +81,44 @@ type Anchor struct {
 	Cursor mygo.Point
 }
 
-func (a Anchor) target(mode, trigger string) (mygo.Point, placementKind) {
+// Choose the screen from inside the source. The corner used to place
+// the bubble can belong to the next display when a selection ends at an edge.
+func (a Anchor) placement(mode, trigger string, displays []mygo.Display, last *savedPosition, width int) bubblePlacement {
 	if mode == config.BubblePositionMouse {
-		return a.Cursor, besidePoint
+		return newBubblePlacement(displayAt(displays, a.Cursor), a.Cursor, besidePoint, width)
 	}
 	r := a.Source
-	if mode == config.BubblePositionCenter {
-		// An edge of the selection can fall exactly on a neighboring screen.
-		return mygo.Point{X: r.X + r.Width/2, Y: r.Y + r.Height/2}, screenCenter
+	origin := rectCenter(r)
+	if trigger == "input" {
+		origin = a.Cursor
+	}
+	display := displayAt(displays, origin)
+	switch mode {
+	case config.BubblePositionCenter:
+		return newBubblePlacement(display, origin, screenCenter, width)
+	case config.BubblePositionLast:
+		if last != nil {
+			return last.placement(displays, display, width)
+		}
 	}
 	if trigger == "input" {
-		return a.Cursor, inputDefault
+		return newBubblePlacement(display, origin, inputDefault, width)
 	}
 	point := mygo.Point{X: r.X, Y: r.Y + r.Height}
 	if trigger == "selection" {
 		point.X += r.Width
 	}
-	return point, besidePoint
+	return newBubblePlacement(display, point, besidePoint, width)
 }
 
-func (pos savedPosition) placement(displays []mygo.Display, fallback mygo.Display, width int) bubblePlacement {
+func (pos savedPosition) display(displays []mygo.Display, fallback mygo.Display) mygo.Display {
 	// Windows monitor handles can change across restarts. Only trust a
 	// label alone when it names exactly one currently connected display.
-	display := fallback
 	var named mygo.Display
-	var matches int
+	matches := 0
 	for _, d := range displays {
 		if d.ID == pos.DisplayID && (pos.DisplayLabel == "" || d.Label == pos.DisplayLabel) {
-			named, matches = d, 1
-			break
+			return d
 		}
 		if pos.DisplayLabel != "" && d.Label == pos.DisplayLabel {
 			named = d
@@ -115,26 +126,31 @@ func (pos savedPosition) placement(displays []mygo.Display, fallback mygo.Displa
 		}
 	}
 	if matches == 1 {
-		display = named
+		return named
 	}
+	return fallback
+}
+
+func (pos savedPosition) placement(displays []mygo.Display, fallback mygo.Display, width int) bubblePlacement {
+	display := pos.display(displays, fallback)
 	point := mygo.Point{X: display.WorkArea.X + pos.Offset.X, Y: display.WorkArea.Y + pos.Offset.Y}
 	return newBubblePlacement(display, point, remembered, width)
 }
 
-func (m *Manager) position(b *bubble, mode, trigger string, anchor *Anchor) {
+func (m *Manager) placeOpening(b *bubble, mode, trigger string, anchor *Anchor, openingHeight int) {
 	if anchor == nil {
 		cursor := mygo.Screen.CursorScreenPoint()
 		anchor = &Anchor{Source: mygo.Rectangle{X: cursor.X, Y: cursor.Y}, Cursor: cursor}
 	}
-	point, kind := anchor.target(mode, trigger)
-	display := mygo.Screen.DisplayNearestPoint(point)
-	width, height := b.win.Size()
-	placement := newBubblePlacement(display, point, kind, width)
+	displays := mygo.Screen.Displays()
 	b.rememberPosition = mode == config.BubblePositionLast
-	if last := m.positions.last.Load(); b.rememberPosition && last != nil {
-		placement = last.placement(mygo.Screen.Displays(), display, width)
-	}
-	b.placement = &placement
-	x, y := placement.position(width, height)
-	b.setPosition(x, y)
+	// Treat both native changes as one programmatic move. Only the final
+	// geometry should become the baseline for detecting a drag.
+	b.changeGeometry(displays, func() {
+		b.win.SetContentSize(bubbleWidth, openingHeight)
+		width, height := b.win.Size()
+		placement := anchor.placement(mode, trigger, displays, m.positions.last.Load(), width)
+		b.placement = &placement
+		b.win.SetPosition(placement.position(width, height))
+	})
 }

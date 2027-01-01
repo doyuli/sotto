@@ -21,17 +21,15 @@ func targetLanguageLabel(code string) string {
 	return shared.LanguageName(code)
 }
 
+var bubblePositionOptions = map[string]struct{ label, help string }{
+	config.BubblePositionAuto:   {"自动", "靠近选区或截图显示，输入翻译时在屏幕中上方打开"},
+	config.BubblePositionMouse:  {"跟随鼠标", "在触发翻译时的鼠标位置附近打开"},
+	config.BubblePositionLast:   {"记住上次位置", "拖动未钉住的气泡，下次在同一位置打开"},
+	config.BubblePositionCenter: {"屏幕居中", "在当前屏幕中央打开，译文变长时保持顶边不动"},
+}
+
 func bubblePositionLabel(position string) string {
-	switch position {
-	case config.BubblePositionMouse:
-		return "跟随鼠标"
-	case config.BubblePositionLast:
-		return "记住上次位置"
-	case config.BubblePositionCenter:
-		return "屏幕居中"
-	default:
-		return "自动"
-	}
+	return bubblePositionOptions[position].label
 }
 
 func (v *View) renderBehavior(p settingsPalette) {
@@ -68,7 +66,7 @@ func (v *View) renderBehavior(p settingsPalette) {
 			})
 		})
 
-		renderSettingRow(p, "气泡位置", "自动时靠近选区或截图，输入翻译时在屏幕中上方打开", true, func() {
+		renderSettingRow(p, "气泡位置", func() string { return bubblePositionOptions[position.Get()].help }, true, func() {
 			renderBoundSelect(p, position, config.BubblePositions, bubblePositionLabel, selectOptions{
 				label: "选择气泡位置", popup: "气泡位置选项", width: 176,
 			}, func(value string) {

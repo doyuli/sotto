@@ -11,7 +11,8 @@ import (
 )
 
 func TestBubbleOpeningPosition(t *testing.T) {
-	display := mygo.Display{ID: 1, WorkArea: mygo.Rectangle{X: -1600, Y: 30, Width: 1600, Height: 1000}}
+	work := mygo.Rectangle{X: -1600, Y: 30, Width: 1600, Height: 1000}
+	displays := []mygo.Display{{ID: 1, Bounds: work, WorkArea: work}}
 	anchor := Anchor{Source: mygo.Rectangle{X: -1250, Y: 130, Width: 50, Height: 20}, Cursor: mygo.Point{X: -700, Y: 250}}
 	for _, tc := range []struct {
 		mode, trigger string
@@ -28,10 +29,39 @@ func TestBubbleOpeningPosition(t *testing.T) {
 		{config.BubblePositionCenter, "input", -1040, 410},
 		{config.BubblePositionCenter, "ocr", -1040, 410},
 	} {
-		point, kind := anchor.target(tc.mode, tc.trigger)
-		p := newBubblePlacement(display, point, kind, 480)
+		p := anchor.placement(tc.mode, tc.trigger, displays, nil, 480)
 		if x, y := p.position(480, 240); x != tc.x || y != tc.y {
 			t.Errorf("%s/%s opened at %d,%d, want %d,%d", tc.mode, tc.trigger, x, y, tc.x, tc.y)
+		}
+	}
+}
+
+func TestBubbleAtSharedDisplayEdges(t *testing.T) {
+	// The source ends exactly on two screen boundaries. Only mouse mode
+	// should follow the pointer onto the right-hand display.
+	left := mygo.Rectangle{X: -1200, Width: 1200, Height: 900}
+	right := mygo.Rectangle{Width: 1200, Height: 900}
+	below := mygo.Rectangle{X: -1200, Y: 900, Width: 1200, Height: 900}
+	displays := []mygo.Display{
+		{ID: 1, Bounds: left, WorkArea: left},
+		{ID: 2, Bounds: right, WorkArea: right},
+		{ID: 3, Bounds: below, WorkArea: below},
+	}
+	a := Anchor{Source: mygo.Rectangle{X: -200, Y: 850, Width: 200, Height: 50}, Cursor: mygo.Point{X: 0, Y: 880}}
+	for _, tc := range []struct {
+		mode, trigger string
+		want          int64
+	}{
+		{config.BubblePositionAuto, "selection", 1},
+		{config.BubblePositionAuto, "ocr", 1},
+		{config.BubblePositionCenter, "selection", 1},
+		{config.BubblePositionCenter, "input", 2},
+		{config.BubblePositionMouse, "ocr", 2},
+		{config.BubblePositionLast, "selection", 1},
+	} {
+		p := a.placement(tc.mode, tc.trigger, displays, nil, bubbleWidth)
+		if p.displayID != tc.want {
+			t.Errorf("%s/%s: display %d, want %d", tc.mode, tc.trigger, p.displayID, tc.want)
 		}
 	}
 }
@@ -94,6 +124,11 @@ func TestBubblePositionWritesOnlyLatestDrag(t *testing.T) {
 		if len(saved) != 1 || saved[0].Offset.X != 150 {
 			t.Fatalf("drag writes = %+v", saved)
 		}
+		// A drag back to the same location should not rewrite preferences.
+		memory.record(display, mygo.Rectangle{X: 180, Y: 100})
+		memory.record(display, mygo.Rectangle{X: 150, Y: 100})
+		time.Sleep(time.Second)
+		synctest.Wait()
 		memory.record(display, mygo.Rectangle{X: 200, Y: 100})
 		memory.flush() // quit before the timer fires
 		time.Sleep(time.Second)
