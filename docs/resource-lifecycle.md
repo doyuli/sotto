@@ -53,7 +53,9 @@ macOS bridge calls use `macnative.Pool` to drain autoreleased objects. The code 
 
 Closing the last window keeps the tray app resident through `OnWindowAllClosed`. On an ordinary quit, `OnBeforeQuit` blocks new work. Bubble and snip close handlers allow destruction when `CloseEvent.Quitting` is set. An unfinished settings task defers quit until the queue drains. The plugin catalog stays available for submitted permission edits until then.
 
-An idle queue allows the original quit or relaunch to proceed. As in v0.11.1, canceling a quit also cancels MyGo’s pending relaunch. The queue retries once with `App.Quit`, so an installed update takes effect on the next launch in this case. When the OS ends the session, `QuitEvent.SessionEnding` prevents deferral. Sotto stops accepting settings work without scheduling a retry, and pending asynchronous writes may be interrupted.
+An idle queue allows the original quit or relaunch to proceed. Canceling a quit also cancels MyGo’s pending relaunch. The queue retries once with `App.Quit`, so an installed update takes effect on the next launch in this case.
+
+When the OS ends the session, `QuitEvent.SessionEnding` prevents deferral. The Windows installer also takes this path when it sends `WM_ENDSESSION` to a running tray instance before replacing its files. Sotto stops accepting settings work without scheduling a retry, and pending asynchronous writes may be interrupted.
 
 App quit cancels active entry work, dismisses selection UI, and closes result windows. The settings controller stops accepting tasks and drains queued writes while the main thread continues processing native calls. The app closes speech, unregisters global hotkeys and listeners, and closes the history store after the app loop returns. [Quit handlers](../internal/app/app.go) · [Settings shutdown](../internal/ui/settings/state.go) · [History shutdown](../internal/app/run.go)
 
@@ -64,5 +66,7 @@ The history store reuses its SQLite connection from successful initialization un
 ## Framework-managed idle resources
 
 MyGo schedules idle cleanup two seconds after the last presented frame (`frameIdle` in the pinned module’s `ui/window.go`). It releases idle rendering and shaping resources and asks surfaces with idle support to release their own buffers. Further presentations can rearm the deadline. A quiescent Tester checks for extra frame requests and timers. Native memory release requires measurement on the target OS. When a window closes, MyGo also releases its renderer and drops the last frame. Go's shared HTTP transport and the cloned chat transport manage their idle connections, with a 90-second default keep-alive idle timeout. [Chat transport](../internal/providers/internal/chat/client.go)
+
+On Windows, MyGo releases a window's GPU renderer after 30 seconds hidden (`hiddenIdle` in `ui/window.go`). Once all windows have released their renderers and none needs the prepared device, MyGo can release the shared D3D11 device. Reopening an unpinned bubble between 30 and 90 seconds reuses its window and recreates the renderer. macOS keeps the Metal renderer and trims its drawables.
 
 Use the [shared idle acceptance checks](../e2e/README.md#idle-resource-acceptance) and [Windows OCR memory and latency comparisons](../resources/windows/ocr/README.md#windows-memory-and-latency-comparisons) to verify behavior on the target OS.

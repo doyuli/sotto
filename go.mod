@@ -5,7 +5,7 @@ go 1.27.3
 require (
 	github.com/MoeForge/moejs v0.1.1
 	github.com/ebitengine/purego v0.11.1
-	github.com/egoist/mygo v1.0.0-beta.17
+	github.com/egoist/mygo v1.0.0-beta.20
 	github.com/go-ole/go-ole v1.3.0
 	golang.org/x/sys v0.50.0
 	golang.org/x/time v0.16.0

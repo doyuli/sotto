@@ -36,6 +36,11 @@ Hotkey combinations are parsed from the app startup log's "hotkeys in force" lin
 
 Run the [Translation History checklist](README.md#translation-history) with a built app, a Chinese input method, and an external editor. Check that focus returns to the editor before pasting.
 
+## Tray residency and upgrades
+
+- Close other Sotto windows and dismiss an unpinned bubble. Reopen it after 45 seconds, between [renderer release and window destruction](../docs/resource-lifecycle.md#framework-managed-idle-resources). Check for a blank or stale first frame, compare latency with an immediate reopen, and type Chinese text to check that the first character appears exactly once.
+- On a test installation, save a preference and leave Sotto running only in the tray. Run the new installer over that installation. Cancel the exit prompt and verify the old instance still responds. Repeat and accept the prompt. Verify the old process exits, the installation completes, and the saved preference survives relaunch.
+
 ## Application and Taskbar Icons
 
 - Install Sotto and verify that `Sotto.exe` in Explorer and the Sotto entry in Start show the transparent bubble.

@@ -21,7 +21,7 @@ The commit order in `internal/app/hotkeys.go` is validate in-app duplicates → 
 
 Windows continues to use MyGo's `RegisterHotKey` wrapper. On macOS, the project bridges Carbon directly through purego, uses `kEventHotKeyExclusive`, and calls `CopySymbolicHotKeys` before registration to check enabled system hotkeys. All Carbon operations run on the main thread. See [application shutdown](resource-lifecycle.md#application-quit) for registration cleanup. No event tap or Input Monitoring permission is added.
 
-MyGo v1.0.0-beta.17 passes `0` for `HotKeyOptions` in `internal/darwin/hotkey.go`. The local Apple SDK's `CarbonEvents.h` documents that a nonexclusive registration can succeed even when an exclusive owner suppresses event delivery. Sotto checks the enabled system shortcuts and the result of its own exclusive registration.
+MyGo v1.0.0-beta.20 passes `0` for `HotKeyOptions` in `internal/darwin/hotkey.go`. The local Apple SDK's `CarbonEvents.h` documents that a nonexclusive registration can succeed even when an exclusive owner suppresses event delivery. Sotto checks the enabled system shortcuts and the result of its own exclusive registration.
 
 The system list does not include individual apps' menu shortcuts and cannot cover every third-party interception mechanism. Unexplained missing events must not be labeled as conflicts.
 
