@@ -481,11 +481,14 @@ func (m *Manager) showWin(b *bubble) {
 	if !show {
 		return
 	}
-	b.returnFocus = nil
-	if focusWindowOnShow(trigger, source, platform.ForegroundSource()) {
-		b.returnFocus = platform.CaptureFocusReturn()
+	// Restore the same window we checked, even if the foreground changes
+	// between deciding to show and asking the OS for focus.
+	foreground := platform.ForegroundSource()
+	if focusWindowOnShow(trigger, source, foreground) {
+		b.returnFocus = platform.FocusReturnTo(foreground)
 		b.win.Show()
 	} else {
+		b.returnFocus = nil
 		b.win.ShowInactive()
 	}
 	log.Printf("bubble: show id=%d show=%d visible=%t focused=%t", b.id, b.showID, b.win.IsVisible(), b.win.IsFocused())

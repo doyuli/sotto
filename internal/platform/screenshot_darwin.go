@@ -26,9 +26,6 @@ var screenshotWindowLevel = sync.OnceValues(func() (int64, error) {
 	return int64(levelForKey(cgScreenSaverLevelKey)), nil
 })
 
-// ForegroundSource identifies the frontmost application while an entry is pending.
-func ForegroundSource() uintptr { return uintptr(macnative.FrontmostPID()) }
-
 // ConfigureScreenshotWindow runs on the UI thread before showing the panel.
 func ConfigureScreenshotWindow(w *mygo.Window, bounds mygo.Rectangle) error {
 	level, err := screenshotWindowLevel()

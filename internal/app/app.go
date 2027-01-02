@@ -441,9 +441,12 @@ func (a *application) startEntryWithSelection(action string, grab func(context.C
 		if action == "translateReplace" {
 			task.watchReplacement(a.selectionButton.watch)
 		}
-		// Toolbar and extension readers leave focus in the source application.
 		if grab == nil {
-			task.focusSource = platform.ForegroundSource()
+			// Only the full hotkey result can take focus. Toolbar and
+			// extension readers always leave focus in the source application.
+			if !task.minimal {
+				task.focusSource = platform.ForegroundSource()
+			}
 			cfg := a.settings()
 			grab = selection.Prepare(cfg.Hotkeys.Get(action), cfg.Selection.ProtectClipboard)
 		}
@@ -453,7 +456,9 @@ func (a *application) startEntryWithSelection(action string, grab func(context.C
 	case "imageTranslate", "ocr", bubble.TriggerOCRText, "screenshot":
 		a.snip.HideStale()
 		a.bubbles.HideTransient()
-		task.focusSource = platform.ForegroundSource()
+		if !task.minimal {
+			task.focusSource = platform.ForegroundSource()
+		}
 		a.startScreenshot(task)
 	}
 }

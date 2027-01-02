@@ -2,6 +2,7 @@ package bubble
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -49,6 +50,9 @@ func TestBubbleCopyAndClose(t *testing.T) {
 			tt.Key(ui.Cmd, ui.KeyEnter)
 			if closed != 1 || copied != want {
 				t.Fatalf("closed=%d, clipboard at close=%q", closed, copied)
+			}
+			if issues := slices.Concat(tt.Untracked(), tt.StaticEffects(), tt.OwnedWrites(), tt.StoreWrites()); len(issues) != 0 {
+				t.Fatalf("unexpected UI diagnostics: %v", issues)
 			}
 		})
 	}
@@ -133,5 +137,57 @@ func TestBubbleResultReleasesDraftFocus(t *testing.T) {
 	tt.Type("!")
 	if tt.Focused("要翻译的原文") || v.composerText.Peek() != "original" {
 		t.Fatal("selection inherited draft focus")
+	}
+}
+
+func TestBubbleCopyRequiresNewKeypress(t *testing.T) {
+	// Holding the shortcut while a translation finishes must not silently
+	// retry the copy and close the window after the initial warning.
+	cfg := testBubbleConfig()
+	closed := 0
+	v := newBubbleView(1, cfg, bubbleViewActions{
+		close: func(string, int64, int64) bool { closed++; return true },
+	})
+	v.applyState(BubbleState{SessionID: "result", Trigger: "input", ReqID: "run", Text: "hello", Settings: cfg}, true)
+	tt := ui.NewTester(v.render, 480, 460)
+	tt.SetClipboard("before")
+	tt.KeyPress(ui.Cmd, ui.KeyEnter)
+	v.applyResult(TranslationUpdateMsg{ReqID: "run", Service: "google", Text: "你好"})
+	tt.KeyRepeat(ui.Cmd, ui.KeyEnter)
+	tt.KeyRelease(ui.Cmd, ui.KeyEnter)
+	if closed != 0 || tt.Clipboard() != "before" {
+		t.Fatalf("held shortcut closed=%d, clipboard=%q", closed, tt.Clipboard())
+	}
+	// A new press uses the current display order, even if it changed mid-run.
+	v.applyResult(TranslationUpdateMsg{ReqID: "run", Service: "baidu", Text: "您好"})
+	cfg.Services = cfg.Services.Reorder("baidu", "google")
+	v.ApplySettings(cfg)
+	tt.Frame()
+	tt.Key(ui.Cmd, ui.KeyEnter)
+	if closed != 1 || tt.Clipboard() != "您好" {
+		t.Fatalf("new press closed=%d, clipboard=%q", closed, tt.Clipboard())
+	}
+}
+
+func TestBubbleCopyDoesNotCloseReopenedPanel(t *testing.T) {
+	// A clipboard callback can hand the panel to a new presentation before
+	// the old copy handler returns. Only the original presentation may close.
+	cfg := testBubbleConfig()
+	var v *bubbleView
+	var copied string
+	v = newBubbleView(1, cfg, bubbleViewActions{
+		copyText: func(text string) error {
+			copied = text
+			v.onPresented(BubblePresentedMsg{SessionID: "draft", ShowID: 2, Focus: true})
+			return nil
+		},
+		close: func(string, int64, int64) bool { t.Fatal("closed reopened panel"); return false },
+	})
+	v.applyState(BubbleState{SessionID: "draft", ShowID: 1, Trigger: "input", ReqID: "run", Text: "hello", Settings: cfg}, true)
+	v.applyResult(TranslationUpdateMsg{ReqID: "run", Service: "google", Text: "你好"})
+	tt := ui.NewTester(v.render, 480, 460)
+	tt.Key(ui.Cmd, ui.KeyEnter)
+	if copied != "你好" || !tt.Focused("要翻译的原文") {
+		t.Fatalf("copied=%q, lost reopened input", copied)
 	}
 }

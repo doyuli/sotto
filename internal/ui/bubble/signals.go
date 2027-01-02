@@ -162,7 +162,7 @@ func (v *bubbleView) publishCard(id, formats string) {
 	}
 	row.text.Set(c.Text)
 	l := cardLayout{result: c, collapsed: v.collapsed[id], name: shared.ServiceDisplayName(v.settings.Services, id), mode: c.Mode}
-	if c.Dictionary == nil && len(c.MDict) == 0 && c.Text != "" {
+	if c.hasPlainText() {
 		l.textKey = textCardKey{plain: true, request: cmp.Or(v.serviceReqIDs[id], v.reqID)}
 		if c.Streaming {
 			l.streaming = true

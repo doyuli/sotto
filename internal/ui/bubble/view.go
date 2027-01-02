@@ -858,36 +858,44 @@ func (v *bubbleView) copyText(text string) bool {
 	return true
 }
 
-func (v *bubbleView) copyAndClose() {
-	if v.isRecognizing() {
-		return
+// Use the same order as the mounted rows, including live settings changes.
+func (v *bubbleView) firstTranslation() string {
+	for _, id := range v.ui.services.Peek() {
+		card := v.cards[id]
+		if card == nil || !card.ready() || card.Mode != config.Translate || !card.hasPlainText() {
+			continue
+		}
+		if strings.TrimSpace(card.Text) != "" {
+			return card.Text
+		}
 	}
+	return ""
+}
+
+func (v *bubbleView) copyAndClose() {
 	var text string
 	switch {
+	case v.isRecognizing():
+		return
+	case v.isDirty():
+		ui.Current().Toast(v.statusMessage())
+		return
 	case v.isOCRDraft():
 		text = v.composerText.Peek()
 		if strings.TrimSpace(text) == "" {
 			return
 		}
-	case v.isDirty():
-		ui.Current().Toast("原文已修改，按 Enter 重新翻译")
-		return
 	default:
-		// Choose at keypress time in display order, independent of stream order.
-		for _, id := range v.showingServices() {
-			card := v.cards[id]
-			if card.ready() && !card.Waiting && card.Mode == config.Translate &&
-				card.Dictionary == nil && len(card.MDict) == 0 && strings.TrimSpace(card.Text) != "" {
-				text = card.Text
-				break
-			}
-		}
+		text = v.firstTranslation()
 		if text == "" {
 			ui.Current().Toast("暂无可复制的译文")
 			return
 		}
 	}
-	if v.copyText(text) {
+
+	// A native clipboard write can dispatch another presentation or request.
+	session, show, revision := v.sessionID, v.showID, v.revision
+	if v.copyText(text) && session == v.sessionID && show == v.showID && revision == v.revision {
 		v.closeBubble()
 	}
 }
@@ -1141,7 +1149,7 @@ func (v *bubbleView) renderComposer(palette *ui.Memo[*bubblePalette], theme *ui.
 				})
 			// The window shortcut also works when a result has keyboard focus.
 			ui.Shortcut(ui.Cmd, ui.KeyEnter, func() {
-				if !editor.Composing() {
+				if !ui.Current().ShortcutRepeated() && !editor.Composing() {
 					v.copyAndClose()
 				}
 			})
@@ -1471,7 +1479,11 @@ func (v *bubbleView) renderCardError(p bubblePalette, svc string, card *bubbleCa
 }
 
 func (c *bubbleCard) ready() bool {
-	return !c.Loading && !c.Streaming && c.Err == ""
+	return !c.Waiting && !c.Loading && !c.Streaming && c.Err == ""
+}
+
+func (c *bubbleCard) hasPlainText() bool {
+	return c.Text != "" && c.Dictionary == nil && len(c.MDict) == 0
 }
 
 func (v *bubbleView) renderCard(p bubblePalette, svc string, card *bubbleCard, hit *translate.MDictHit) {

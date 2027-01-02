@@ -168,7 +168,7 @@ Platform-specific checks are documented in the [Windows clipboard fallback](wind
 
 Selection and screenshot translation hotkeys record the foreground window on Windows or frontmost application on macOS. Only an unchanged source may give a full result bubble focus on first presentation. Toolbar and extension results have no focus source. Input and Screen OCR explicitly focus the composer. A new result session clears inherited editor focus, and recognition and streaming updates leave the user's focus alone.
 
-`Ctrl/Cmd+Enter` copies the full Screen OCR draft until submission. Otherwise it chooses the first complete, nonempty plain translation in display order at keypress time. A changed draft, composition, missing result or clipboard failure leaves the bubble open. A successful write follows the ordinary session-checked close path.
+`Ctrl/Cmd+Enter` copies the full Screen OCR draft until submission. Otherwise it chooses the first complete, nonempty plain translation in display order at keypress time. A changed draft, composition, missing result or clipboard failure leaves the bubble open. Holding the shortcut does not retry the copy as results arrive. After a successful write, the original session, showID and revision must still match before closing the bubble.
 
 ## macOS Application and Workspace Events
 
