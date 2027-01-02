@@ -294,9 +294,6 @@ func cropQuad(ctx context.Context, src pixels, q Quad, c Config) (crop, error) {
 	if rotate {
 		cw, ch = h, w
 	}
-	if _, err := recognitionWidth(cw, ch, c.MaxRecWidth); err != nil {
-		return crop{}, err
-	}
 	out := crop{make([]byte, w*h*3), cw, ch}
 	for y := 0; y < h; y++ {
 		if err := ctx.Err(); err != nil {
@@ -332,6 +329,19 @@ func cropQuad(ctx context.Context, src pixels, q Quad, c Config) (crop, error) {
 	return out, nil
 }
 
+// Work in the rectified crop's pixels, after any rotation. Keep the original
+// single pass for lines that fit with at most 10% horizontal compression.
+func recognitionParts(width, height, limit int) (count, margin int) {
+	if 48*width <= (limit+limit/10)*height {
+		return 1, 0
+	}
+	// Include several glyphs on both sides of each seam for context.
+	span := limit * height / 48
+	margin = min(3*height, span/8)
+	body := span - 2*margin
+	return (width + body - 1) / body, margin
+}
+
 func recognitionWidth(width, height, limit int) (int, error) {
 	if width <= 0 || height <= 0 {
 		return 0, fmt.Errorf("empty recognition crop")
@@ -342,12 +352,13 @@ func recognitionWidth(width, height, limit int) (int, error) {
 	return min(limit, max(320, 48*width/height)), nil
 }
 
-func recognitionInput(ctx context.Context, img crop, c Config) (Tensor, error) {
-	w, err := recognitionWidth(img.w, img.h, c.MaxRecWidth)
+func recognitionInput(ctx context.Context, img crop, left, right int, c Config) (Tensor, error) {
+	width := right - left
+	w, err := recognitionWidth(width, img.h, c.MaxRecWidth)
 	if err != nil {
 		return Tensor{}, err
 	}
-	resized := min(w, (48*img.w+img.h-1)/img.h)
+	resized := min(w, (48*width+img.h-1)/img.h)
 	shape := []int64{1, 3, 48, int64(w)}
 	n, err := elements(shape, c.MaxTensorElements)
 	if err != nil {
@@ -359,7 +370,7 @@ func recognitionInput(ctx context.Context, img crop, c Config) (Tensor, error) {
 			return Tensor{}, err
 		}
 		for x := 0; x < resized; x++ {
-			p := bilinear(img.at, (float64(x)+.5)*float64(img.w)/float64(resized)-.5, (float64(y)+.5)*float64(img.h)/48-.5)
+			p := bilinear(img.at, float64(left)+(float64(x)+.5)*float64(width)/float64(resized)-.5, (float64(y)+.5)*float64(img.h)/48-.5)
 			for k := range p {
 				data[k*48*w+y*w+x] = (float32(p[k])/255 - .5) / .5
 			}

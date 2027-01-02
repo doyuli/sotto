@@ -77,8 +77,8 @@ type Result struct {
 }
 
 // Config is explicit: start with DefaultConfig and change individual fields.
-// Detection resizes the full image to its budget. Recognition fits a line up
-// to 10% over the width budget without clipping; longer lines are rejected.
+// Detection resizes the full image to its budget. Recognition splits long
+// lines across bounded inputs, sharing the candidate budget across calls.
 type Config struct {
 	DetectorSide      int  // Minimum short-side target before resource caps.
 	KeepStripScale    bool // Skip enlargement for sufficiently tall horizontal strips.

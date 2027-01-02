@@ -151,14 +151,22 @@ func TestAreaDownsamplePaddedStrip(t *testing.T) {
 	}
 }
 
-func TestCropRejectsOverwideGeometryBeforeSampling(t *testing.T) {
-	// A normalized width just above 3520 was rounded down and accepted.
+func TestOverwideCropAfterRotation(t *testing.T) {
+	// Even a fraction over 3520 normalized pixels needs a second pass.
 	config := DefaultConfig()
 	for _, size := range []image.Point{{3594, 49}, {49, 3594}} {
 		width, height := float64(size.X), float64(size.Y)
 		box := Quad{{0, 0}, {width, 0}, {width, height}, {0, height}}
-		if _, err := cropQuad(t.Context(), pixels{}, box, config); !errors.Is(err, ErrLimit) {
-			t.Fatalf("expected width rejection before pixel access for %v: %v", size, err)
+		src, err := source(image.NewRGBA(image.Rectangle{Max: size}), config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		img, err := cropQuad(t.Context(), src, box, config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if count, _ := recognitionParts(img.w, img.h, config.MaxRecWidth); count != 2 {
+			t.Fatalf("%v: got %d passes", size, count)
 		}
 	}
 }
@@ -337,7 +345,7 @@ func TestRecognitionPaddingAndLongLine(t *testing.T) {
 	for i := range img.data {
 		img.data[i] = 255
 	}
-	tensor, err := recognitionInput(context.Background(), img, c)
+	tensor, err := recognitionInput(context.Background(), img, 0, img.w, c)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -352,7 +360,7 @@ func TestRecognitionPaddingAndLongLine(t *testing.T) {
 		}
 	}
 	img = crop{make([]byte, 3*1000), 1000, 1}
-	if _, err := recognitionInput(context.Background(), img, c); !errors.Is(err, ErrLimit) {
+	if _, err := recognitionInput(context.Background(), img, 0, img.w, c); !errors.Is(err, ErrLimit) {
 		t.Fatalf("long line squeezed: %v", err)
 	}
 }
@@ -367,7 +375,7 @@ func TestRecognitionFitsSlightlyOverwideLineWithoutClipping(t *testing.T) {
 				line.data[offset] = 255
 			}
 		}
-		input, err := recognitionInput(t.Context(), line, config)
+		input, err := recognitionInput(t.Context(), line, 0, line.w, config)
 		if width == 3521 {
 			if !errors.Is(err, ErrLimit) {
 				t.Fatalf("width %d: %v", width, err)

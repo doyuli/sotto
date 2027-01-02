@@ -170,12 +170,13 @@ func TestCancellationAndFailureNeverPublishPartialText(t *testing.T) {
 func TestRecognizeWideLineWithoutDiscardingOtherText(t *testing.T) {
 	// One long line in a real documentation crop was enough to discard even the short lines.
 	for _, tc := range []struct {
-		name    string
-		lastX   int
-		limited bool
+		name                 string
+		lastX, budget, calls int
+		want                 string
 	}{
-		{"within width budget", 690, false},
-		{"beyond width budget", 990, true},
+		{"within width budget", 690, 2, 2, "中"},
+		{"split long line", 990, 3, 3, "中字"},
+		{"exhausted call budget", 990, 2, 1, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const width, height = 1024, 256
@@ -187,26 +188,35 @@ func TestRecognizeWideLineWithoutDiscardingOtherText(t *testing.T) {
 					return 0
 				}), nil
 			})
+			calls := 0
+			config := smallConfig()
+			config.MaxCandidates = tc.budget
 			rec := runnerFunc(func(_ context.Context, input Tensor) (Tensor, error) {
-				label := 1
-				if input.Shape[3] > 2252 {
-					label = 2
+				calls++
+				if input.Shape[3] > int64(config.MaxRecWidth) {
+					t.Fatalf("oversized recognition tensor: %v", input.Shape)
 				}
-				return ctcTensor(Classes, []int{label}, []float32{1}), nil
+				return ctcTensor(Classes, []int{0, calls, 0}, []float32{1, 1, 1}), nil
 			})
-			r, err := New(det, rec, testDictionary(), smallConfig())
+			r, err := New(det, rec, testDictionary(), config)
 			if err != nil {
 				t.Fatal(err)
 			}
 			result, err := r.Recognize(t.Context(), image.NewRGBA(image.Rect(0, 0, width, height)))
-			if tc.limited {
-				if !errors.Is(err, ErrLimit) || len(result.Lines) != 0 || result.Diagnostics.RecognitionCalls != 1 {
-					t.Fatalf("extreme line returned partial text: lines=%v, calls=%d, err=%v", result.Lines, result.Diagnostics.RecognitionCalls, err)
+			if calls != tc.calls || result.Diagnostics.RecognitionCalls != calls {
+				t.Fatalf("calls=%d, diagnostics=%+v, err=%v", calls, result.Diagnostics, err)
+			}
+			if tc.want == "" {
+				if !errors.Is(err, ErrLimit) || len(result.Lines) != 0 {
+					t.Fatalf("over-budget line returned partial text: lines=%v, err=%v", result.Lines, err)
 				}
 				return
 			}
-			if err != nil || len(result.Lines) != 2 || result.Lines[0].Text != "A" || result.Lines[1].Text != "中" {
+			if err != nil || len(result.Lines) != 2 || result.Lines[0].Text != "A" || result.Lines[1].Text != tc.want {
 				t.Fatalf("expected both lines, got %v, err=%v", result.Lines, err)
+			}
+			if q := result.Lines[1].Quad; q[0].X > 20 || q[1].X < float64(tc.lastX) {
+				t.Fatalf("lost full line geometry: %v", q)
 			}
 		})
 	}
@@ -233,5 +243,76 @@ func TestEmptyDetectionAndConfig(t *testing.T) {
 	}
 	if _, err := New(nil, rec, testDictionary(), smallConfig()); err == nil {
 		t.Fatal("nil runner accepted")
+	}
+}
+
+func TestRecognizeSingleWideStrip(t *testing.T) {
+	// A thin line on a 2560-wide display could exceed the recognition limit
+	// even though the original selection used very few pixels.
+	const width, height = 2400, 16
+	img := crop{make([]byte, width*height*3), width, height}
+	for y := range height {
+		for x := range width {
+			img.data[(y*width+x)*3] = byte(x * 255 / (width - 1))
+		}
+	}
+	labels := []string{"", "A", "中", "字"}
+	calls := 0
+	rec := runnerFunc(func(_ context.Context, in Tensor) (Tensor, error) {
+		w := int(in.Shape[3])
+		steps := w / 8
+		ids, scores := make([]int, steps), make([]float32, steps)
+		put := func(step, label int) { ids[step], scores[step] = label, 1 }
+		switch calls {
+		case 0:
+			if in.Data[0] != -1 {
+				t.Fatal("lost left edge")
+			}
+			put(0, 1)
+			put(steps-19, 2)
+			put(steps-1, 3)
+		case 1:
+			// The same character straddles the seam with a one-step shift.
+			put(18, 2)
+			put(21, 2)
+			put(steps-22, 1)
+		case 2:
+			if in.Data[w-1] != 1 {
+				t.Fatal("lost right edge")
+			}
+			// No shared token near the second seam. Ignore the edge artifact.
+			put(0, 3)
+			put(24, 2)
+			put(steps-1, 1)
+		default:
+			t.Fatal("unexpected extra inference")
+		}
+		calls++
+		return ctcTensor(len(labels), ids, scores), nil
+	})
+	r := Recognizer{rec: rec, labels: labels, config: DefaultConfig()}
+	var result Result
+	d, err := r.recognizeLine(t.Context(), img, &result)
+	if err != nil || d.text != "A中中A中A" || d.score != 1 || len(d.tokens) != 6 || calls != 3 {
+		t.Fatalf("merged line: %+v calls=%d error=%v", d, calls, err)
+	}
+	for i := 1; i < len(d.tokens); i++ {
+		if d.tokens[i].Step <= d.tokens[i-1].Step {
+			t.Fatalf("unordered tokens: %v", d.tokens)
+		}
+	}
+
+	// A failed later part must never publish the prefix as a complete line.
+	calls = 0
+	failure := errors.New("second part failed")
+	r.rec = runnerFunc(func(ctx context.Context, in Tensor) (Tensor, error) {
+		if calls == 1 {
+			return Tensor{}, failure
+		}
+		return rec(ctx, in)
+	})
+	d, err = r.recognizeLine(t.Context(), img, &Result{})
+	if !errors.Is(err, failure) || d.text != "" || len(d.tokens) != 0 {
+		t.Fatalf("partial recognition: %+v, err=%v", d, err)
 	}
 }
