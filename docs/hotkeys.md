@@ -13,6 +13,10 @@
 - Translation History defaults to `Option+H` on macOS and `Ctrl+Alt+H` on Windows. Its tray/menu-bar command also works with the shortcut cleared.
 - Pressing the global `panel` or `history` shortcut while its transient window is visible closes/dismisses it instead of refocusing or reopening; tray/menu-bar actions and `--panel` still open or focus.
 
+## Window shortcuts
+
+In a [focused translation bubble](translation-state.md#keyboard-focus-and-copying), `Ctrl+Enter` on Windows or `⌘+Enter` on macOS copies the first available translation and closes on success. An unsubmitted Screen OCR draft copies its full text. This shortcut has no global registration.
+
 In the History search field, Up and Down move the selected original, Enter copies its first full translation and closes only after a successful clipboard write, and Escape closes without copying. Composition keys remain with the input method.
 
 ## Registration Transaction

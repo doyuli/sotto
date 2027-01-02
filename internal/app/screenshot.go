@@ -41,6 +41,7 @@ func (a *application) showScreenshotFailure(task snip.Task, status bubble.TaskSt
 		return
 	}
 	anchor := &bubble.Anchor{Source: entry.source(), Cursor: entry.cursor}
+	status.FocusSource = entry.focusSource
 	a.bubbles.ShowTask(a.settings(), entry.action, "", anchor, status, entry.Valid, entry.Cancel)
 }
 
@@ -116,6 +117,7 @@ func (a *application) snipDone(shot *snip.Capture) {
 			status = bubble.TaskStatus{Phase: bubble.PhaseScreenshotRetry, Message: capture.UserMessage(err)}
 			log.Printf("capture: %v", err)
 		}
+		status.FocusSource = entry.focusSource
 		shown := a.bubbles.ShowTask(a.settings(), trigger, "", anchor, status, entry.Valid, entry.Cancel)
 		if shown.Win == nil || err != nil || !entry.Valid() {
 			return

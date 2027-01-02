@@ -83,7 +83,8 @@ type bubble struct {
 	// Native readiness gates first presentation; the view owns content measurement.
 	ready             bool
 	presentationShown bool
-	showInactive      bool
+	focusSource       uintptr
+	returnFocus       func() // UI thread only, dropped on blur
 	offBlur           func() // unregisters focus hiding; Pin calls it
 	// offWindowLeave belongs to the main thread, like the window it watches.
 	offWindowLeave func()
@@ -202,7 +203,7 @@ const TriggerOCRText = "ocrText"
 // TaskStatus describes the banner for an entry or a completed capture.
 type TaskStatus struct {
 	Phase, Message     string
-	KeepSourceFocus    bool // An external toolbar returns focus to the source app.
+	FocusSource        uintptr // Foreground at invocation. Zero leaves results passive.
 	Replacement        *selection.Replacement
 	ReplacementContext context.Context
 }
@@ -212,10 +213,10 @@ func focusComposerOnShow(trigger string) bool {
 	return trigger == "input" || trigger == TriggerOCRText
 }
 
-// Windows normally activates the result, while macOS only takes focus
-// for explicit input. Toolbar results leave the source app active on both.
-func (s TaskStatus) showInactive(goos string, focus bool) bool {
-	return !focus && (goos == "darwin" || s.KeepSourceFocus)
+// Selection and capture can finish after the user switches applications.
+// Only a result from the still-current foreground may take keyboard focus.
+func focusWindowOnShow(trigger string, source, foreground uintptr) bool {
+	return focusComposerOnShow(trigger) || source != 0 && source == foreground
 }
 
 // ShowTask starts a fresh session in the shared transient window.
@@ -250,7 +251,7 @@ func (m *Manager) ShowTask(cfg config.Settings, trigger, text string, anchor *An
 		b.canShow = valid
 		b.workspace = platform.WorkspaceGeneration()
 		focus := focusComposerOnShow(trigger)
-		b.showInactive = status.showInactive(runtime.GOOS, focus)
+		b.focusSource = status.FocusSource
 		m.mu.Unlock()
 		// Reset geometry and native view state before presenting the reused window.
 		b.stopHeightAnimation()
@@ -322,6 +323,7 @@ func (m *Manager) changePin(cfg config.Settings, win *mygo.Window, id int64, ses
 	}
 	b.pinned = pinned
 	if pinned {
+		b.returnFocus = nil
 		b.discardReplacement()
 		m.transient = nil
 		b.placement = nil // User-dragged windows keep their position after unpinning.
@@ -350,6 +352,9 @@ func (m *Manager) Close(id int64, sessionID string, showID, revision int64) bool
 		}
 		m.mu.Unlock()
 		if ok {
+			if b.returnFocus != nil && b.win.IsFocused() {
+				b.returnFocus()
+			}
 			b.win.Close()
 			accepted = true
 		}
@@ -471,15 +476,17 @@ func (m *Manager) showWin(b *bubble) {
 	}
 	m.mu.Lock()
 	show := b.claimShow()
-	inactive := b.showInactive
+	trigger, source := b.trigger, b.focusSource
 	m.mu.Unlock()
 	if !show {
 		return
 	}
-	if inactive {
-		b.win.ShowInactive()
-	} else {
+	b.returnFocus = nil
+	if focusWindowOnShow(trigger, source, platform.ForegroundSource()) {
+		b.returnFocus = platform.CaptureFocusReturn()
 		b.win.Show()
+	} else {
+		b.win.ShowInactive()
 	}
 	log.Printf("bubble: show id=%d show=%d visible=%t focused=%t", b.id, b.showID, b.win.IsVisible(), b.win.IsFocused())
 	m.refreshWindowLeave(b)
@@ -697,7 +704,9 @@ func (m *Manager) createTransient(cfg config.Settings) *bubble {
 			m.transient = nil
 		}
 	})
+	b.win.OnBlur(func() { b.returnFocus = nil })
 	b.win.OnHide(func() {
+		b.returnFocus = nil
 		b.view.onHidden()
 		if animation := b.heightAnimation; animation != nil {
 			b.stopHeightAnimation()

@@ -72,7 +72,7 @@ func (a *application) openImageBubble(task *entryTask, shot *snip.Capture) {
 	}
 	anchor := screenshotAnchor(shot)
 	go func() {
-		shown := a.bubbles.ShowTask(cfg, "ocr", shot.Text, anchor, bubble.TaskStatus{KeepSourceFocus: true}, task.Valid, task.Cancel)
+		shown := a.bubbles.ShowTask(cfg, "ocr", shot.Text, anchor, bubble.TaskStatus{}, task.Valid, task.Cancel)
 		if shown.Win != nil && task.Valid() {
 			a.runTranslation(shown.Win, bubble.RunReq{ReqID: shown.ReqID, SessionID: shown.ReqID, Text: shot.Text, SourceLang: shot.SourceLang, TargetLang: shot.TargetLang})
 		}

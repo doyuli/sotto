@@ -28,7 +28,7 @@ activate the app.
 
 Explicitly saved shortcuts remain unchanged, including earlier Alt+A/S/D combinations. Missing values use platform defaults; defaults are not inferred from saved values for migration.
 
-Passive Mac results do not request focus. Explicit input/settings/screenshot actions request keyboard focus without activating the app. Application switches honor auto-hide; workspace changes end transient work and hide fixed bubbles while preserving their independent jobs for explicit restoration. Native focus and multi-display regression checks are documented in `e2e/macos.md`.
+Selection and screenshot translation hotkeys focus the full bubble on both platforms, leaving the source editor unfocused. Input and Screen OCR focus the editor. Minimal overlays and toolbar results preserve source focus. On macOS keyboard focus leaves the external application active. Application switches honor auto-hide; workspace changes end transient work and hide fixed bubbles while preserving their independent jobs for explicit restoration. Native focus and multi-display regression checks are documented in `e2e/macos.md`.
 
 ## Users
 
@@ -47,7 +47,7 @@ A local Windows and macOS utility that combines selection capture, OCR, and mult
 - The global shortcuts use `Ctrl+Alt` on Windows and `⌥` on Mac. The default keys are `A` for typed input, `S` for OCR, `D` for selection, `F` to toggle Minimal Translation Mode, and `H` for Translation History.
 - The bubble opens near the selection or screen region, hides on blur, and can be pinned.
 - Settings live in a separate window. Credential fields use the OS keyring. URLs and prompts remain ordinary settings and can appear in unencrypted backups.
-- `Enter` translates; `Shift+Enter` inserts a newline.
+- `Enter` translates and `Shift+Enter` inserts a newline. In a focused bubble, `Ctrl/Cmd+Enter` copies the first complete translation in display order and closes on success. Before Screen OCR submission it copies the full draft.
 - Theme follows the operating system by default. General settings can force light or dark appearance.
 
 ## Capabilities and Constraints

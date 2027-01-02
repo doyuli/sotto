@@ -187,8 +187,13 @@ func TestPanelAndSelectionShareBubble(t *testing.T) {
 	// An empty selection opens the editable fallback in the hidden panel's HWND.
 	allowForeground(pid)
 	tapAccel(hotkeys["selection"])
-	if current := waitVisible(t, pid, true, false); !slices.Equal(current, handles) {
+	if current := waitVisible(t, pid, true, true); !slices.Equal(current, handles) {
 		t.Fatalf("selection did not reuse the input bubble: got %v, want %v", current, handles)
+	}
+	tapAccel("Escape")
+	waitVisible(t, pid, false, false)
+	if got := foregroundPID(); got != uint32(os.Getpid()) {
+		t.Fatalf("closing the selection bubble did not return focus: foreground pid = %d", got)
 	}
 }
 

@@ -2,4 +2,4 @@
 
 package platform
 
-func ScreenshotSource() uintptr { return 0 }
+func ForegroundSource() uintptr { return 0 }

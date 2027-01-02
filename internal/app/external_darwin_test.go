@@ -97,7 +97,15 @@ func TestMain(m *testing.M) {
 		var off func()
 		off = w.OnShow(func() {
 			off()
-			w.Update(reopen)
+			w.Update(func() {
+				// SnipDo and PopClip return to the editor after dispatch.
+				if w.IsFocused() {
+					fmt.Fprintln(os.Stderr, "extension result took keyboard focus")
+					mygo.App.Quit()
+					return
+				}
+				reopen()
+			})
 		})
 		w.OnFocus(func() {
 			w.Update(func() {

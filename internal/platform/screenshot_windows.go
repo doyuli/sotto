@@ -6,8 +6,8 @@ import "golang.org/x/sys/windows"
 
 var getScreenshotForegroundWindow = windows.NewLazySystemDLL("user32.dll").NewProc("GetForegroundWindow")
 
-// ScreenshotSource identifies the foreground window while a snapshot is pending.
-func ScreenshotSource() uintptr {
+// ForegroundSource identifies the foreground window while an entry is pending.
+func ForegroundSource() uintptr {
 	hwnd, _, _ := getScreenshotForegroundWindow.Call()
 	return hwnd
 }

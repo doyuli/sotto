@@ -125,7 +125,7 @@ func (s *Manager) show(task Task, engine *ocr.Screenshot, mode captureMode) {
 	if s.SuspendResults != nil {
 		s.resumeResults = s.SuspendResults()
 	}
-	source := platform.ScreenshotSource()
+	source := platform.ForegroundSource()
 	cursorDisplay := mygo.Screen.DisplayNearestPoint(mygo.Screen.CursorScreenPoint())
 	ids := make([]int64, 0, len(displays))
 	for _, display := range displays {
@@ -151,7 +151,7 @@ func (s *Manager) show(task Task, engine *ocr.Screenshot, mode captureMode) {
 		}
 		frames, err := snapshotDisplays(ctx, displays, ids, mode != selectMode)
 		mygo.RunOnMain(func() {
-			if s.acceptSnapshot(task, source, platform.ScreenshotSource()) {
+			if s.acceptSnapshot(task, source, platform.ForegroundSource()) {
 				s.snapshotReady(task, displays, frames, err)
 			}
 		})

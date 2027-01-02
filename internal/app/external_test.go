@@ -44,7 +44,7 @@ func TestTranslationLaunch(t *testing.T) {
 				}
 				sel, err := stdinSelection(launch)(t.Context())
 				text, status := selectionContent(sel, err, false, nil)
-				if text != tc.want || status.Message != "" || !status.KeepSourceFocus || sel.Replacement != nil {
+				if text != tc.want || status.Message != "" || sel.Replacement != nil {
 					t.Fatalf("unexpected toolbar result: length=%d, status=%+v", len(text), status)
 				}
 			}

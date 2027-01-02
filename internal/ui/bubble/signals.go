@@ -111,7 +111,7 @@ func (v *bubbleView) publish() {
 		v.readingScroll = 0
 		v.bodyScrollbar.reset()
 	}
-	if v.pendingFocus && v.mounted {
+	if v.pendingFocus && v.context != nil {
 		v.pendingFocus = false
 		v.composerHandle.Focus()
 	}

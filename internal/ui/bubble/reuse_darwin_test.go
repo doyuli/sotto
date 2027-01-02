@@ -45,6 +45,7 @@ func TestMain(m *testing.M) {
 	mygo.App.WhenReady(func() {
 		cfg := config.Default()
 		cfg.Translation.Bubble.AutoHide = false
+		source := platform.ForegroundSource()
 		manager := NewManager(nil, Actions{})
 		b := manager.createTransient(cfg)
 		// AppKit used to expose the previous result scaled to the new opening
@@ -67,6 +68,20 @@ func TestMain(m *testing.M) {
 				}
 			})
 		}
+		// A full OCR result should accept shortcuts while the original
+		// application stays frontmost, including on a reused panel.
+		focused := make(chan struct{}, 1)
+		b.win.OnFocus(func() {
+			if b.trigger == "ocr" && b.focusSource != 0 && b.win.IsFocused() {
+				if platform.ForegroundSource() != source {
+					failure = fmt.Errorf("OCR panel activated the application")
+				}
+				select {
+				case focused <- struct{}{}:
+				default:
+				}
+			}
+		})
 		go func() {
 			defer mygo.App.Quit()
 			waitForFrame := func(shown Shown) {
@@ -75,11 +90,14 @@ func TestMain(m *testing.M) {
 						break
 					}
 				}
-				manager.HideTransient()
 			}
 			waitForFrame(manager.ShowTask(cfg, "ocr", strings.Repeat("Previous result ", 40), nil, TaskStatus{}, nil, nil))
-			waitForFrame(manager.ShowTask(cfg, "ocr", "", nil, TaskStatus{Phase: "recognizing"}, nil, nil))
+			manager.HideTransient()
+			waitForFrame(manager.ShowTask(cfg, "ocr", "", nil, TaskStatus{Phase: "recognizing", FocusSource: source}, nil, nil))
+			<-focused
+			manager.HideTransient()
 			waitForFrame(manager.ShowTask(cfg, TriggerOCRText, "", nil, TaskStatus{Phase: "recognizing"}, nil, nil))
+			manager.HideTransient()
 		}()
 	})
 	if err := mygo.App.Run(); err != nil {

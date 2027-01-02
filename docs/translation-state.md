@@ -164,6 +164,12 @@ Platform-specific checks are documented in the [Windows clipboard fallback](wind
 - OCR completion updates only an unclosed presentation still belonging to that sessionID with revision still -1. It does not replace generation or showID, or reopen the window. Asynchronous snapshots return to the UI thread through `Window.Update`; the view's session/request identity checks reject stale work.
 - MyGo runs native UI callbacks on the main thread. Capture `ui.Current()` there before starting a worker. Use `Context.Post` to publish to the mounted view, or `Window.Update` to dispatch through the window. Both are asynchronous. The scroll range is committed after `AfterFrame`, so reading-position restoration runs in a posted callback.
 
+## Keyboard focus and copying
+
+Selection and screenshot translation hotkeys record the foreground window on Windows or frontmost application on macOS. Only an unchanged source may give a full result bubble focus on first presentation. Toolbar and extension results have no focus source. Input and Screen OCR explicitly focus the composer. A new result session clears inherited editor focus, and recognition and streaming updates leave the user's focus alone.
+
+`Ctrl/Cmd+Enter` copies the full Screen OCR draft until submission. Otherwise it chooses the first complete, nonempty plain translation in display order at keypress time. A changed draft, composition, missing result or clipboard failure leaves the bubble open. A successful write follows the ordinary session-checked close path.
+
 ## macOS Application and Workspace Events
 
 Passive results do not receive focus, so blur alone cannot dismiss them. Outside clicks and NSWorkspace application-activation notifications jointly detect departure. Listeners belong to the current presentation; the target app must still be in the foreground, and old listeners or showIDs must not close a new presentation. Ordinary app switches do not advance workspace generation; pinned bubbles and disabled auto-hide retain their existing semantics.

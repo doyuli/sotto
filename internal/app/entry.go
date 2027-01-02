@@ -30,6 +30,7 @@ type entryTask struct {
 	action         string
 	ocr            config.OCRSettings
 	cursor         mygo.Point
+	focusSource    uintptr
 	writeValid     func() bool
 	stopWriteWatch func()
 }

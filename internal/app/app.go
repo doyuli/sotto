@@ -441,7 +441,9 @@ func (a *application) startEntryWithSelection(action string, grab func(context.C
 		if action == "translateReplace" {
 			task.watchReplacement(a.selectionButton.watch)
 		}
+		// Toolbar and extension readers leave focus in the source application.
 		if grab == nil {
+			task.focusSource = platform.ForegroundSource()
 			cfg := a.settings()
 			grab = selection.Prepare(cfg.Hotkeys.Get(action), cfg.Selection.ProtectClipboard)
 		}
@@ -451,6 +453,7 @@ func (a *application) startEntryWithSelection(action string, grab func(context.C
 	case "imageTranslate", "ocr", bubble.TriggerOCRText, "screenshot":
 		a.snip.HideStale()
 		a.bubbles.HideTransient()
+		task.focusSource = platform.ForegroundSource()
 		a.startScreenshot(task)
 	}
 }
@@ -537,6 +540,7 @@ func (a *application) grabSelection(task *entryTask, grab func(context.Context) 
 			status.ReplacementContext = task.Context()
 		}
 	}
+	status.FocusSource = task.focusSource
 	anchor := &bubble.Anchor{Source: source, Cursor: task.cursor}
 	shown := a.bubbles.ShowTask(cfg, "selection", text, anchor, status, task.Valid, nil)
 	if shown.Win != nil && text != "" && task.Valid() {
@@ -562,9 +566,6 @@ func selectionContent(sel selection.Selection, err error, minimal bool, services
 	if err != nil {
 		status = selectionFeedback(err, minimal)
 	}
-	// SnipDo returns focus to the source app when its action exits. Taking
-	// focus here could immediately dismiss the result on that transition.
-	status.KeepSourceFocus = sel.Via == "stdin"
 	if status.Message != "" {
 		text = ""
 		if !minimal && sel.ClipboardRestore != selection.ClipboardRestoreOK {

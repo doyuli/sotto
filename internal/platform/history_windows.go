@@ -24,10 +24,10 @@ var (
 	historyReturnForeground = historyUser32.NewProc("SetForegroundWindow")
 )
 
-// HistoryFocusReturn captures the source while it is still the foreground
-// window. The caller restores it only while the history window owns focus.
-func HistoryFocusReturn() func() {
-	hwnd := ScreenshotSource()
+// CaptureFocusReturn captures the source while it is still the foreground
+// window. The caller restores it only while its own window still has focus.
+func CaptureFocusReturn() func() {
+	hwnd := ForegroundSource()
 	pid := historyWindowPID(hwnd)
 	if pid == 0 || pid == uint32(os.Getpid()) {
 		return nil

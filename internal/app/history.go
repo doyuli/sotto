@@ -261,7 +261,7 @@ func (a *application) showHistory() {
 	var returnFocus func()
 	a.focusHistory = func(work mygo.Rectangle) {
 		if !w.IsFocused() {
-			returnFocus = platform.HistoryFocusReturn()
+			returnFocus = platform.CaptureFocusReturn()
 		}
 		fitWindowToWorkArea(w, work, historyMinWidth, historyMinHeight)
 		view.Open()

@@ -10,17 +10,19 @@ import (
 )
 
 func TestBubblePresentationFocus(t *testing.T) {
-	// Taking focus before SnipDo restores it can immediately hide the bubble.
-	for _, goos := range []string{"windows", "darwin"} {
-		toolbar := TaskStatus{KeepSourceFocus: true}
-		if !toolbar.showInactive(goos, focusComposerOnShow("selection")) {
-			t.Errorf("%s: toolbar result would take focus", goos)
+	// A toolbar may restore the editor after dispatch. Taking focus there
+	// would immediately dismiss the result, while hotkeys need a key window.
+	for _, trigger := range []string{"selection", "ocr"} {
+		if !focusWindowOnShow(trigger, 11, 11) || focusComposerOnShow(trigger) {
+			t.Errorf("%s should focus the window without editing the source", trigger)
 		}
-		ordinary := TaskStatus{}
-		if ordinary.showInactive(goos, focusComposerOnShow("ocr")) != (goos == "darwin") ||
-			ordinary.showInactive(goos, focusComposerOnShow(TriggerOCRText)) ||
-			ordinary.showInactive(goos, focusComposerOnShow("input")) {
-			t.Errorf("%s: changed hotkey or input focus", goos)
+		if focusWindowOnShow(trigger, 0, 11) || focusWindowOnShow(trigger, 0, 0) || focusWindowOnShow(trigger, 11, 12) {
+			t.Errorf("%s took focus for a passive or superseded result", trigger)
+		}
+	}
+	for _, trigger := range []string{"input", TriggerOCRText} {
+		if !focusWindowOnShow(trigger, 0, 11) || !focusComposerOnShow(trigger) {
+			t.Errorf("%s should focus both the window and editor", trigger)
 		}
 	}
 }

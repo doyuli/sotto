@@ -40,7 +40,7 @@
 - Search local history by original text or translation. Use the arrow keys to select an entry and press `Enter` to copy the first translation. You can also listen to it or translate the original with another service.
 
 ### 3. Native, Lightweight & Private by Default
-- Pure-Go Native UI: Built with `CGO_ENABLED=0` with no bundled browser runtime—the system WebView (WebView2 on Windows) is loaded only on demand when viewing an imported MDict entry. Runs as a menu-bar accessory with no Dock icon on macOS; non-activating result overlays stay out of your focus and dismiss automatically on blur.
+- Pure-Go Native UI: Built with `CGO_ENABLED=0` with no bundled browser runtime—the system WebView (WebView2 on Windows) is loaded only on demand when viewing an imported MDict entry. Runs as a menu-bar accessory with no Dock icon on macOS; minimal translations and the selection toolbar keep keyboard focus in the source app.
 - Clipboard-Friendly Selection: Sotto prefers Windows UIA or macOS AX and tries to restore the clipboard after simulated copy or paste. Enable clipboard protection in selection settings to skip clipboard-based selection and replacement when backup fails. By default, these operations can continue and leave the source text or translation on the clipboard.
 - Speech uses system voices by default. In Settings → 语音合成 (Speech Synthesis), adjust the speed, assign voices by language, or use **添加服务** to add Azure Speech, Volcengine Doubao, Youdao, SiliconFlow, an OpenAI-compatible service or an installed speech plugin. Azure and Youdao can select voices by language. For OpenAI-compatible endpoints, enter the base URL, model and voice ID. Sotto appends `/audio/speech` and requests MP3 audio.
 - Online previews send a built-in sentence. Once you select an online service, it receives the text you choose to hear from the selection toolbar, bubble and history. Charges may apply. Dictionary recordings retain their original voices.
@@ -105,7 +105,11 @@ Set or clear individual global shortcuts in **Settings → Shortcuts**.
 | Pin | Unassigned | Unassigned | Pin the selected region during capture. Otherwise, pin the clipboard image |
 | Screen OCR | Unassigned | Unassigned | Extract text without automatic translation. Click **Copy Original** or press `Enter` to translate |
 
-In the Screen OCR editor, press `Ctrl/Cmd + C` to copy the selection or the full text if nothing is selected. Press `Ctrl/Cmd + Enter` to copy the full text and close the bubble.
+In a full bubble, press `Ctrl + Enter` (Windows) or `⌘ + Enter` (macOS) to copy the first completed translation in service order. The bubble closes after a successful copy. The shortcut skips dictionary entries, polished text, summaries and custom prompts. If you edit the source, press `Enter` to translate it again first.
+
+Selection and Screenshot Translation hotkeys give the full bubble keyboard focus, so you can also close it with `Esc`. The selection toolbar, PopClip and SnipDo leave focus in the source app.
+
+In the Screen OCR editor, press `Ctrl/Cmd + C` to copy the selection or the full text if nothing is selected. Before submitting a translation, `Ctrl/Cmd + Enter` copies the full source and closes the bubble. After submission, it copies the translation.
 
 ### Screenshots and pins
 

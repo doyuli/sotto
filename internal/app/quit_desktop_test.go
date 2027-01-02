@@ -106,7 +106,7 @@ func runQuitProbe() error {
 			a.configWriteMu.Lock()
 			defer a.configWriteMu.Unlock()
 			a.bubbles.ShowTask(a.settings(), "selection", "Sotto", nil,
-				bubble.TaskStatus{KeepSourceFocus: true}, nil, nil)
+				bubble.TaskStatus{}, nil, nil)
 			<-release
 		}()
 	})

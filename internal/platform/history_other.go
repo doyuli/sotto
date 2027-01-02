@@ -9,4 +9,4 @@ func HistoryWindow(o mygo.WindowOptions) mygo.WindowOptions {
 }
 
 // A nonactivating Mac panel releases keyboard focus when it closes.
-func HistoryFocusReturn() func() { return nil }
+func CaptureFocusReturn() func() { return nil }

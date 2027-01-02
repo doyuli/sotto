@@ -18,6 +18,12 @@ const shortcuts = [
     mac: "⌥ D",
   },
   {
+    name: "复制并关闭",
+    description: "在翻译气泡中复制首条可用译文，截图识字未提交翻译时复制原文",
+    windows: "Ctrl + Enter",
+    mac: "⌘ Enter",
+  },
+  {
     name: "图片翻译",
     description: "在原图上查看译文，支持原文和译文对照",
     windows: "未绑定",

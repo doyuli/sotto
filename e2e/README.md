@@ -10,6 +10,13 @@ For subsystem architectures and platform integration details, see [Windows Archi
 
 Tester does not create native windows; symbol loading does not prove actual selection capture or screen capture. Cross-compilation is not platform test execution. Default tests do not synthesize input, modify the general pasteboard, or capture the actual screen.
 
+## Translation bubble keyboard focus
+
+1. In an external editor, invoke selection translation and screenshot translation with their hotkeys in full mode. Without clicking the bubble, press `Esc` and verify focus returns to the editor. Repeat after using the input panel. Typing should not change the result's source. On macOS also check a full-screen Space and confirm the original app remains active.
+2. Repeat with two services and press `Ctrl+Enter` on Windows or `⌘+Enter` on macOS. Immediately paste in the editor. Verify the first completed translation in display order, including whitespace. Repeat with the first result still streaming. Pin a bubble, then copy from another one and verify only the focused bubble closes.
+3. In Screen OCR, copy and close before submission, then repeat after pressing Enter to translate. Verify the first copy contains the draft and the second the translation. Try an edited source and an active IME composition. Both must leave the clipboard unchanged and the bubble open.
+4. Switch apps during acquisition or streaming. Verify late results leave keyboard focus alone. Repeat with auto-hide off. Verify the selection toolbar, PopClip, SnipDo and minimal results preserve source focus. Repeat selection translation and **替换原文** from the same editor.
+
 ## Translation bubble position
 
 On Windows and macOS, open **翻译偏好 → 气泡与浮层 → 气泡位置**. Use two displays with different scales when available.
