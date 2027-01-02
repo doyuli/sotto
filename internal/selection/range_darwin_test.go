@@ -32,6 +32,7 @@ func TestMacRangeFallback(t *testing.T) {
 		rangeError              int32
 		editable, readOnly      bool
 		disabledEditing         bool
+		editableError           int32
 		passive                 bool
 		move, disappear, secure bool
 		parent, automatic       bool
@@ -51,10 +52,13 @@ func TestMacRangeFallback(t *testing.T) {
 		{name: "parent range unavailable", parent: true, automatic: true, noRange: true, want: "copy"},
 		{name: "parent caret in ordinary translation", parent: true, want: "copy"},
 		// Some providers expose only AXValue and the selected UTF-16 range.
-		{name: "unsupported range query", passive: true, rangeError: axParameterizedAttributeUnsupported, length: 3, want: "🙂字", readOnly: true},
+		{name: "paste-only editor", role: "AXTextArea", passive: true, rangeError: axParameterizedAttributeUnsupported, length: 3, want: "🙂字"},
 		{name: "editable value", passive: true, rangeError: axAttributeUnsupported, editable: true, length: 3, want: "🙂字"},
+		// Missing AX attributes do not rule out Paste in custom editors.
+		{name: "no editable value", passive: true, editableError: axNoValue, length: 3, want: "🙂字"},
+		{name: "editability timed out", editableError: axCannotComplete, length: 3, want: "🙂字", readOnly: true},
 		{name: "read-only value", disabledEditing: true, length: 3, want: "🙂字", readOnly: true},
-		{name: "empty selected text", emptyText: true, rangeError: axNoValue, length: 3, want: "🙂字", readOnly: true},
+		{name: "empty selected text", emptyText: true, rangeError: axNoValue, length: 3, want: "🙂字"},
 		{name: "value moved", rangeError: axParameterizedAttributeUnsupported, length: 3, move: true, wantErr: ErrSourceChanged},
 		{name: "value disappeared", rangeError: axParameterizedAttributeUnsupported, length: 3, disappear: true, wantErr: ErrSourceChanged},
 		{name: "value splits surrogate", length: 1, want: "copy"},
@@ -95,6 +99,9 @@ func TestMacRangeFallback(t *testing.T) {
 					*value = cfRetainAX(uintptr(macnative.String(tc.role)))
 					return 0
 				case "AXEditable":
+					if tc.editableError != 0 {
+						return tc.editableError
+					}
 					if tc.editable || tc.disabledEditing {
 						*value = cfRetainAX(uintptr(macnative.Class("NSNumber").Send(macnative.Sel("numberWithBool:"), tc.editable)))
 						return 0
@@ -185,16 +192,22 @@ func TestMacRangeFallback(t *testing.T) {
 			if sel.EditBlocked != tc.readOnly {
 				t.Fatalf("edit blocked = %t, want %t", sel.EditBlocked, tc.readOnly)
 			}
-			if tc.passive && (sel.Via != "ax" || sel.CanPaste() != tc.editable) {
+			if tc.passive && (sel.Via != "ax" || sel.CanPaste() == tc.readOnly) {
 				t.Fatalf("unexpected toolbar selection: %+v", sel)
 			}
 			if tc.editable {
 				// Rechecking a writable selection must reject lost editability.
 				tc.editable = false
 				macnative.Pool(func() {
-					target := macReplacementTarget{}
-					if _, err := target.selectionAtFocus(WithAutomaticReplacement(ctx), 1); !errors.Is(err, ErrSourceChanged) {
+					target := macReplacementTarget{valueRange: selected.valueRead == valueSelected}
+					tc.disabledEditing = true
+					if _, err := target.selectionAtFocus(WithAutomaticReplacement(ctx), 1); !errors.Is(err, ErrPasteUnavailable) {
 						t.Fatalf("accepted read-only value for replacement: %v", err)
+					}
+					tc.disabledEditing = false
+					current, err := target.selectionAtFocus(WithAutomaticReplacement(ctx), 1)
+					if err != nil || current.text != sel.Text {
+						t.Fatalf("lost writable selection without AXEditable: %+v, %v", current, err)
 					}
 				})
 			}
@@ -203,6 +216,110 @@ func TestMacRangeFallback(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMacValueRangeReplacement(t *testing.T) {
+	// An editor can stop exposing its backing string during translation.
+	// Copy may verify the text, but cannot establish that the target is editable.
+	if err := loadAXReplacement(); err != nil {
+		t.Fatal(err)
+	}
+	attribute, parameter := axAttribute, axParameter
+	t.Cleanup(func() { axAttribute, axParameter = attribute, parameter })
+	original := axTextRange{location: 1, length: 3}
+	span := original
+	contents, writable := "xabcy", true
+	var transient, missingRange bool
+	var valueError int32
+	axAttribute = func(_ uintptr, key objc.ID, value *uintptr) int32 {
+		switch macnative.GoString(key) {
+		case "AXSelectedTextRange":
+			if missingRange {
+				return axNoValue
+			}
+			*value = axCreateValue(axRangeValueType, unsafe.Pointer(&span))
+		case "AXEditable":
+			if writable {
+				return axAttributeUnsupported
+			}
+			*value = cfRetainAX(uintptr(macnative.Class("NSNumber").Send(macnative.Sel("numberWithBool:"), false)))
+		case "AXValue":
+			if transient {
+				transient = false
+				return axCannotComplete
+			}
+			if valueError != 0 {
+				return valueError
+			}
+			if contents == "" {
+				return axNoValue
+			}
+			*value = cfRetainAX(uintptr(macnative.String(contents)))
+		default:
+			return axAttributeUnsupported
+		}
+		return 0
+	}
+	axParameter = func(uintptr, objc.ID, uintptr, *uintptr) int32 { return axParameterizedAttributeUnsupported }
+	macnative.Pool(func() {
+		var initial macAXSelection
+		var outcome string
+		sel, err := standardEditor.readSelection(t.Context(), 1, &outcome, &initial)
+		if err != nil || sel.Text != "abc" || !sel.CanPaste() {
+			t.Fatalf("selection: %+v, %v", sel, err)
+		}
+		for _, ctx := range []context.Context{WithReplacement(t.Context()), WithAutomaticReplacement(t.Context())} {
+			target := macReplacementTarget{focus: 1, window: 2, span: initial.span, valueRange: initial.valueRead == valueSelected}
+			if target.matchesWindow(ctx, 0, axNoValue) || target.matchesFocus(ctx, 0, axNoValue) {
+				t.Fatal("lost the original window or control")
+			}
+			check := func() (bool, error) {
+				current, err := target.selectionAtFocus(ctx, 1)
+				if err != nil {
+					return false, err
+				}
+				return target.confirm(ctx, current, sel.Text, target.span)
+			}
+			for _, tc := range []struct {
+				name, value, copied                              string
+				valueError                                       int32
+				moved, locked, noWindow, transient, missingRange bool
+				wantCopy                                         bool
+				wantErr                                          error
+			}{
+				{name: "native match", value: "xabcy"},
+				{name: "transient value timeout", value: "xabcy", transient: true},
+				{name: "invalid range", value: "x", wantErr: errReplacementUnreadable},
+				{name: "value timed out", valueError: axCannotComplete, wantErr: errReplacementUnreadable},
+				{name: "changed text", value: "xdefy", wantErr: ErrSourceChanged},
+				{name: "missing value", copied: "abc", wantCopy: true},
+				{name: "different copy", copied: "def", wantCopy: true, wantErr: ErrSourceChanged},
+				{name: "moved", moved: true, wantErr: ErrSourceChanged},
+				{name: "range unavailable", missingRange: true, wantErr: errReplacementUnreadable},
+				{name: "no captured window", noWindow: true, wantErr: errReplacementUnreadable},
+				{name: "became read-only", locked: true, wantErr: ErrPasteUnavailable},
+				{name: "became read-only with text", value: "xabcy", locked: true, wantErr: ErrPasteUnavailable},
+			} {
+				span, contents, writable = original, tc.value, !tc.locked
+				valueError, transient, missingRange = tc.valueError, tc.transient, tc.missingRange
+				if tc.moved {
+					span.location++
+				}
+				target.window = 2
+				if tc.noWindow {
+					target.window = 0
+				}
+				called := false
+				_, err := confirmMacPasteText(sel.Text, check, func() (string, error) {
+					called = true
+					return tc.copied, nil
+				})
+				if called != tc.wantCopy || !errors.Is(err, tc.wantErr) {
+					t.Errorf("%s (automatic=%t): copied=%t, err=%v", tc.name, automatic(ctx), called, err)
+				}
+			}
+		}
+	})
 }
 
 func TestMacPassiveObjectSelection(t *testing.T) {
@@ -527,7 +644,7 @@ func TestMacDeferredContainer(t *testing.T) {
 				if _, err := standardEditor.readSelection(t.Context(), 1, &outcome, &initial); err != errTrySelectionParent {
 					t.Fatal(err)
 				}
-				target := macReplacementTarget{focus: 1, window: 3, toolbar: true}
+				target := macReplacementTarget{focus: 1, window: 3, toolbar: true, copied: true}
 				surface := target.deferredSurface(t.Context(), 1, initial, hit, gesture)
 				if !normalSelection.canDefer(surface, cursorText, cursorText) {
 					t.Fatal("blocked a text drag")
@@ -540,7 +657,7 @@ func TestMacDeferredContainer(t *testing.T) {
 					if err != nil || !current.matchesRange(target.span) {
 						t.Fatalf("deferred read blocked: %+v, %v", current, err)
 					}
-					if copy, err := current.confirm(ctx, "original", target.span, true); err != nil || !copy {
+					if copy, err := target.confirm(ctx, current, "original", target.span); err != nil || !copy {
 						t.Fatalf("lost copy verification: %t, %v", copy, err)
 					}
 				}
@@ -612,6 +729,132 @@ func TestMacResizeWithFocusedEditor(t *testing.T) {
 			if normalSelection.canDefer(surface, gesture.downCursor, gesture.upCursor) != (current.span.length > 0) {
 				t.Fatalf("unexpected resize decision for %+v", current)
 			}
+		}
+	})
+}
+
+func TestMacPasteOnlyEditorAndTerminal(t *testing.T) {
+	// Selectable terminal output may send Paste to a separate prompt. An
+	// ordinary control with the same missing AX attributes can accept Paste.
+	if err := loadAX(); err != nil {
+		t.Fatal(err)
+	}
+	attribute := axAttribute
+	t.Cleanup(func() { axAttribute = attribute })
+	for _, tc := range []struct {
+		app, role, class string
+		want             bool
+	}{
+		{"editor", "AXTextArea", "", true},
+		{"editor", "AXTextArea", "editor-input", true},
+		{"editor", "AXTextArea", "xterm-helper-textarea", false},
+		{"com.apple.Terminal", "AXTextArea", "", false},
+		{"com.mitchellh.ghostty", "AXGroup", "", false},
+		{"com.googlecode.iterm2", "AXTextField", "", true},
+	} {
+		macnative.Pool(func() {
+			axAttribute = func(_ uintptr, key objc.ID, out *uintptr) int32 {
+				switch macnative.GoString(key) {
+				case "AXRole":
+					*out = cfRetainAX(uintptr(macnative.String(tc.role)))
+				case "AXDOMClassList":
+					if tc.class == "" {
+						return axAttributeUnsupported
+					}
+					list := macnative.Array()
+					list.Send(macnative.Sel("addObject:"), macnative.String(tc.class))
+					*out = cfRetainAX(uintptr(list))
+				default:
+					return axAttributeUnsupported
+				}
+				return 0
+			}
+			for _, valueRange := range []bool{true, false} {
+				target := macReplacementTarget{focus: 1, window: 2, terminal: macTerminalApp(tc.app), valueRange: valueRange}
+				// Only the newly supported value fallback needs terminal filtering.
+				if target.toolbarEditable(1) != (!valueRange || tc.want) {
+					t.Fatalf("%+v valueRange=%t", tc, valueRange)
+				}
+			}
+		})
+	}
+}
+
+func TestMacReplacementReadbackWithSelectedValue(t *testing.T) {
+	// A successful write was unconfirmed when the translation remained
+	// selected in an editor that omitted AXSelectedText.
+	if err := loadAXReplacement(); err != nil {
+		t.Fatal(err)
+	}
+	attribute, parameter := axAttribute, axParameter
+	t.Cleanup(func() { axAttribute, axParameter = attribute, parameter })
+	original, inserted := axTextRange{1, 5}, axTextRange{1, 2}
+	axParameter = func(uintptr, objc.ID, uintptr, *uintptr) int32 { return axParameterizedAttributeUnsupported }
+	for _, tc := range []struct {
+		span             axTextRange
+		value, direct    string
+		written, pending bool
+	}{
+		{inserted, "x你好y", "", true, false},
+		{axTextRange{3, 0}, "x你好y", "", true, false},
+		{inserted, "x再见y", "", false, false},
+		{inserted, "x你好y", "再见", false, false},
+		{axTextRange{4, 2}, "x你好y你好", "", false, false},
+		{original, "xhelloy", "", false, true},
+		{original, "xothery", "", false, false},
+	} {
+		macnative.Pool(func() {
+			axAttribute = func(_ uintptr, key objc.ID, out *uintptr) int32 {
+				switch macnative.GoString(key) {
+				case "AXSelectedTextRange":
+					*out = axCreateValue(axRangeValueType, unsafe.Pointer(&tc.span))
+				case "AXSelectedText":
+					if tc.direct == "" {
+						return axAttributeUnsupported
+					}
+					*out = cfRetainAX(uintptr(macnative.String(tc.direct)))
+				case "AXValue":
+					*out = cfRetainAX(uintptr(macnative.String(tc.value)))
+				default:
+					return axAttributeUnsupported
+				}
+				return 0
+			}
+			ok, err := verifyMacAXReplacement(1, original, "hello", inserted, "你好")
+			if ok != tc.written || (err == nil) != (tc.written || tc.pending) {
+				t.Errorf("%+v: confirmed=%t, err=%v", tc, ok, err)
+			}
+		})
+	}
+}
+
+func TestMacValueWindowRecheck(t *testing.T) {
+	// An app can omit its focused window while the original control
+	// still identifies it. A conflicting app window must always win.
+	if err := loadAX(); err != nil {
+		t.Fatal(err)
+	}
+	attr, elementID := axAttribute, axElementID
+	t.Cleanup(func() { axAttribute, axElementID = attr, elementID })
+	axElementID = cfStringID
+	macnative.Pool(func() {
+		first, second := uintptr(macnative.String("first")), uintptr(macnative.String("second"))
+		target := macReplacementTarget{focus: 1, window: first, valueRange: true}
+		owner := first
+		axAttribute = func(node uintptr, key objc.ID, out *uintptr) int32 {
+			if node != target.focus || macnative.GoString(key) != "AXWindow" {
+				return axAttributeUnsupported
+			}
+			*out = cfRetainAX(owner)
+			return 0
+		}
+		ctx := WithAutomaticReplacement(t.Context())
+		if !target.matchesWindow(ctx, 0, axNoValue) || target.matchesWindow(ctx, second, 0) || target.matchesWindow(ctx, 0, axCannotComplete) {
+			t.Fatal("did not distinguish missing and conflicting window information")
+		}
+		owner = second
+		if target.matchesWindow(ctx, 0, axNoValue) {
+			t.Fatal("accepted a different owner window")
 		}
 	})
 }

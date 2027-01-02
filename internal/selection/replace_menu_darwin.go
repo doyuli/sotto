@@ -14,15 +14,16 @@ import (
 
 var (
 	axPerformAction    func(uintptr, objc.ID) int32
-	cfArrayMenuTypeID  func() uint64
 	cfNumberMenuTypeID func() uint64
 )
 
 const axActionUnsupported = -25206
 
 var loadMacPasteMenu = sync.OnceValue(func() error {
+	if err := loadCoreFoundation(); err != nil {
+		return err
+	}
 	if err := macnative.Bind("CoreFoundation",
-		macnative.Symbol{Target: &cfArrayMenuTypeID, Name: "CFArrayGetTypeID"},
 		macnative.Symbol{Target: &cfNumberMenuTypeID, Name: "CFNumberGetTypeID"}); err != nil {
 		return err
 	}
@@ -72,7 +73,7 @@ func searchMacPasteMenu(ctx context.Context, node uintptr, depth int) uintptr {
 		return 0
 	}
 	defer cfRelease(children)
-	if code != 0 || cfTypeID(children) != cfArrayMenuTypeID() ||
+	if code != 0 || cfTypeID(children) != cfArrayAXID() ||
 		objc.Send[uint64](objc.ID(children), macnative.Sel("count")) > 128 {
 		return 0
 	}

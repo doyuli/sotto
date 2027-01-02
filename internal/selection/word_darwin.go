@@ -76,21 +76,27 @@ func (editor macEditor) copyRange(node uintptr) (uintptr, axTextRange) {
 	return value, span
 }
 
-// Clone only the selected text so the result cannot retain the document.
-func (editor macEditor) rangeFallback(node uintptr, span axTextRange) (text string, readOnly bool) {
-	contents, code := axStringAttribute(node, "AXValue")
-	if code != 0 {
-		return "", false
+// Only a missing attribute can justify a fresh Copy during replacement.
+// A malformed value, a partial range or an AX failure cannot.
+type macValueRead uint8
+
+const (
+	noValueRead macValueRead = iota
+	valueSelected
+	valueMissing
+)
+
+func (editor macEditor) rangeFallback(ctx context.Context, node uintptr, span axTextRange) (string, macValueRead) {
+	selected, code := axSelectionString(ctx, node, "AXValue", &span)
+	if axAttributeMissing(code) {
+		return "", valueMissing
 	}
-	selected, ok := macAXValueRange(contents, span)
-	if !ok {
-		return "", false
+	if code != 0 || selected == "" {
+		return "", noValueRead
 	}
-	// A selectable value can be terminal output. Preserve the existing Writer
-	// document policy and require positive editability for other value reads.
-	if editor != wpsWriter && editor != wpsUnknown {
-		editable, status := macAXBoolean(node, "AXEditable")
-		readOnly = status != 0 || !editable
+	// Writer already pins the document and has its own range policy.
+	if editor == wpsWriter || editor == wpsUnknown {
+		return selected, noValueRead
 	}
-	return strings.Clone(selected), readOnly
+	return selected, valueSelected
 }

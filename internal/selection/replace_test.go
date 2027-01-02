@@ -401,7 +401,7 @@ func TestAutomaticReplacementFeedback(t *testing.T) {
 			t.Errorf("unexpected overlay for %v: %q", err, got)
 		}
 	}
-	for _, err := range []error{ErrSourceChanged, ErrPasteUnavailable, ErrClipboardBackupRequired, ErrClipboardVerification} {
+	for _, err := range []error{ErrSourceChanged, ErrPasteUnavailable, ErrClipboardBackupRequired, ErrClipboardVerification, errReplacementUnreadable} {
 		if got := AutomaticReplacementMessage(err); got == "" || got != ReplacementErrorMessage(err) {
 			t.Errorf("lost actionable feedback for %v: %q", err, got)
 		}

@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+
+	"sotto/internal/macnative"
 )
 
 func TestMacPasteRechecksTextWhenAXCannotReadIt(t *testing.T) {
@@ -84,25 +86,31 @@ func TestMacPasteMenuSymbolsLoad(t *testing.T) {
 func TestMacReplacementMatchesExactUTF16Range(t *testing.T) {
 	// AX offsets count UTF-16 units. A preceding emoji must not shift
 	// verification to another occurrence or accept half a surrogate pair.
-	const value = "🙂你好🙂你好"
+	if err := loadAX(); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name string
 		span axTextRange
-		text string
-		want bool
+		want string
 	}{
-		{name: "first occurrence", span: axTextRange{2, 2}, text: "你好", want: true},
-		{name: "last occurrence", span: axTextRange{6, 2}, text: "你好", want: true},
-		{name: "whole surrogate", span: axTextRange{4, 2}, text: "🙂", want: true},
-		{name: "split start", span: axTextRange{1, 3}, text: "你好"},
-		{name: "split end", span: axTextRange{2, 3}, text: "你好"},
-		{name: "wrong range", span: axTextRange{3, 2}, text: "你好"},
-		{name: "past end", span: axTextRange{6, 3}, text: "你好"},
+		{"first occurrence", axTextRange{2, 2}, "你好"},
+		{"last occurrence", axTextRange{6, 2}, "你好"},
+		{"whole surrogate", axTextRange{4, 2}, "🙂"},
+		{"split start", axTextRange{1, 3}, ""},
+		{"split end", axTextRange{2, 3}, ""},
+		{"different offset", axTextRange{3, 3}, "好🙂"},
+		{"past end", axTextRange{6, 3}, ""},
+		{"negative start", axTextRange{-1, 2}, ""},
+		{"overflow", axTextRange{1<<63 - 1, 2}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := macAXValueMatches(value, tc.span, tc.text); got != tc.want {
-				t.Fatalf("matched %t, want %t", got, tc.want)
-			}
+			macnative.Pool(func() {
+				value := macnative.String("🙂你好🙂你好")
+				if got := macAXValueRange(uintptr(value), tc.span); got != tc.want {
+					t.Fatalf("range text = %q, want %q", got, tc.want)
+				}
+			})
 		})
 	}
 }

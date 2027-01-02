@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"sync"
 	"time"
-	"unicode/utf16"
 	"unsafe"
 
 	"github.com/ebitengine/purego/objc"
@@ -44,7 +43,9 @@ type macReplacementTarget struct {
 	disabled        bool
 	readOnly        bool
 	copied          bool
+	valueRange      bool // A non-Writer selection sliced from AXValue.
 	toolbar         bool
+	terminal        bool
 	editor          macEditor
 	placeholderRole string
 }
@@ -77,9 +78,10 @@ func (target *macReplacementTarget) replacement(source macSource, original strin
 }
 
 type macAXSelection struct {
-	text    string
-	span    axTextRange
-	hasSpan bool
+	text      string
+	span      axTextRange
+	hasSpan   bool
+	valueRead macValueRead
 }
 
 func (current macAXSelection) matchesRange(original axTextRange) bool {
@@ -91,27 +93,38 @@ func (current macAXSelection) matchesRange(original axTextRange) bool {
 
 // Missing AX attributes leave the copy path available. A known caret or a
 // changed range is evidence that the original selection should not be edited.
-func (current macAXSelection) confirm(ctx context.Context, original string, span axTextRange, copied bool) (needsCopy bool, err error) {
-	if !current.matchesRange(span) || (!copied && current.text == "" && !current.hasSpan) {
+func (target macReplacementTarget) confirm(ctx context.Context, current macAXSelection, original string, span axTextRange) (needsCopy bool, err error) {
+	if target.valueRange && !current.hasSpan {
+		return false, errReplacementUnreadable
+	}
+	if !current.matchesRange(span) {
 		return false, ErrSourceChanged
 	}
-	return current.confirmText(original, copied || !automatic(ctx))
-}
-
-func (current macAXSelection) confirmText(original string, allowMissing bool) (bool, error) {
-	if current.text == "" && allowMissing {
+	if current.text != "" {
+		if current.text != original {
+			return false, ErrSourceChanged
+		}
+		return false, nil
+	}
+	// AXValue may disappear between capture and dispatch. Only verify by
+	// Copy when readFocus and selectionAtFocus can pin the editable range.
+	if target.valueRange {
+		if current.valueRead != valueMissing || target.window == 0 || target.focus == 0 || span.length == 0 {
+			return false, errReplacementUnreadable
+		}
+		logSelection(ctx, "replacement=verify_copy reason=value_missing")
 		return true, nil
 	}
-	if current.text == "" || current.text != original {
-		return false, ErrSourceChanged
+	if target.copied || (!automatic(ctx) && current.hasSpan) {
+		return true, nil
 	}
-	return false, nil
+	return false, ErrSourceChanged
 }
 
 // A placeholder range identifies no text on its own. Like a WPS document,
 // it depends on the original window and control even for a manual read.
 func (target *macReplacementTarget) pinsDocument() bool {
-	return target.placeholderRole != "" || target.editor.pinsDocument()
+	return target.valueRange || target.placeholderRole != "" || target.editor.pinsDocument()
 }
 
 // A window-only editor may accept keyboard paste. If a control appears or
@@ -129,6 +142,15 @@ func (target *macReplacementTarget) matchesFocus(ctx context.Context, focus uint
 func (target *macReplacementTarget) matchesWindow(ctx context.Context, window uintptr, code int32) bool {
 	if window != 0 {
 		return cfEqualAX(target.window, window)
+	}
+	// The original control can identify the window if the app omits
+	// AXFocusedWindow. readFocus still compares the focused control.
+	if target.valueRange && target.focus != 0 && axAttributeMissing(code) {
+		owner, _ := copyAXElementAttribute(target.focus, "AXWindow")
+		if owner != 0 {
+			defer cfRelease(owner)
+			return cfEqualAX(target.window, owner)
+		}
 	}
 	// Toolbar actions must retain the window identified at capture.
 	if target.pinsDocument() {
@@ -224,7 +246,7 @@ func (target *macReplacementTarget) replaceSelection(ctx context.Context, source
 	if err != nil {
 		return err
 	}
-	needsCopy, err := current.confirm(ctx, original, target.span, target.copied)
+	needsCopy, err := target.confirm(ctx, current, original, target.span)
 	if err != nil || original == replacement {
 		return err
 	}
@@ -243,7 +265,7 @@ func (target *macReplacementTarget) replaceSelection(ctx context.Context, source
 		if focus != 0 && node != 0 && !cfEqualAX(focus, node) {
 			return false, ErrSourceChanged
 		}
-		return next.confirm(ctx, original, span, target.copied)
+		return target.confirm(ctx, next, original, span)
 	}
 	if needsCopy || !current.hasSpan {
 		return pasteMacReplacement(ctx, source, 0, original, replacement, protectClipboard, checkSelection, nil)
@@ -266,7 +288,7 @@ func (target *macReplacementTarget) replaceSelection(ctx context.Context, source
 		if !cfEqualAX(focus, node) {
 			return false, ErrSourceChanged
 		}
-		return verifyMacAXReplacement(node, span, original, inserted, replacement, value)
+		return verifyMacAXReplacement(node, span, original, inserted, replacement)
 	}
 	paste := func() error {
 		return pasteMacReplacement(ctx, source, 0, original, replacement, protectClipboard, checkSelection, verify)
@@ -285,26 +307,27 @@ func (target *macReplacementTarget) replaceSelection(ctx context.Context, source
 	if axIsSettable(focus, macnative.String("AXSelectedText"), &writable) != 0 || !writable {
 		return paste()
 	}
-	next, node, readErr := readSelection()
-	if node != 0 {
-		defer cfRelease(node)
-	}
-	if readErr != nil {
-		return readErr
-	}
-	if node == 0 || !cfEqualAX(focus, node) || !next.hasSpan || next.span != span || next.text != original {
-		return ErrSourceChanged
-	}
-	return applyMacAXReplacement(ctx, func() int32 {
+	return applyMacAXReplacement(ctx, checkSelection, func() int32 {
 		return axSetAttribute(focus, macnative.String("AXSelectedText"), value)
 	}, verify, paste)
 }
 
 // A successful or ambiguous setter reply may have queued an edit. Readback
 // can confirm a write, but a second action is only safe after explicit rejection.
-func applyMacAXReplacement(ctx context.Context, write func() int32, verify func(context.Context) (bool, error), paste func() error) error {
+func applyMacAXReplacement(ctx context.Context, checkSelection func() (bool, error), write func() int32,
+	verify func(context.Context) (bool, error), paste func() error,
+) error {
+	// If the backing value disappeared during menu lookup, only the paste
+	// path can verify the original text by Copy before dispatch.
+	needsCopy, err := checkSelection()
+	if err != nil {
+		return err
+	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if needsCopy {
+		return paste()
 	}
 	switch code := write(); code {
 	case 0:
@@ -336,27 +359,30 @@ func applyMacAXReplacement(ctx context.Context, write func() int32, verify func(
 }
 
 // A false result with no error explicitly confirms the original selection.
-func verifyMacAXReplacement(node uintptr, original axTextRange, text string, inserted axTextRange, replacement string, value objc.ID) (bool, error) {
+func verifyMacAXReplacement(node uintptr, original axTextRange, text string, inserted axTextRange, replacement string) (bool, error) {
 	current, ok := axSelectedRange(node)
 	if ok && (current == original || current == inserted) {
 		selected, code := axStringAttribute(node, "AXSelectedText")
-		if code == 0 {
-			if current == inserted && selected == replacement {
-				return true, nil
-			}
-			if current == original && selected == text {
-				return false, nil
-			}
+		if axAttributeMissing(code) || code == 0 && selected == "" {
+			// A range-only editor may still expose the original text while the
+			// write is pending. Let the caller wait without dispatching twice.
+			selected = macAXRangeText(node, current)
+		}
+		if current == inserted && selected != "" && selected == replacement {
+			return true, nil
+		}
+		if current == original && selected == text {
+			return false, nil
 		}
 	}
-	if ok && current.length == 0 && current.location == inserted.location+inserted.length &&
-		macAXRangeMatches(node, inserted, value, replacement) {
+	if ok && current.length == 0 && inserted.length > 0 && current.location == inserted.location+inserted.length &&
+		macAXRangeText(node, inserted) == replacement {
 		return true, nil
 	}
 	return false, fmt.Errorf("could not verify replacement or original selected text")
 }
 
-func macAXRangeMatches(node uintptr, span axTextRange, expected objc.ID, text string) bool {
+func macAXRangeText(node uintptr, span axTextRange) string {
 	query := axCreateValue(axRangeValueType, unsafe.Pointer(&span))
 	if query != 0 {
 		defer cfRelease(query)
@@ -365,39 +391,12 @@ func macAXRangeMatches(node uintptr, span axTextRange, expected objc.ID, text st
 		if value != 0 {
 			defer cfRelease(value)
 			if code == 0 && cfTypeID(value) == cfStringID() {
-				return cfEqualAX(value, uintptr(expected))
+				return macnative.GoString(objc.ID(value))
 			}
 		}
 	}
-	// Some editable controls expose their value but omit AXStringForRange.
-	contents, code := axStringAttribute(node, "AXValue")
-	return code == 0 && macAXValueMatches(contents, span, text)
-}
-
-func macAXValueMatches(contents string, span axTextRange, text string) bool {
-	selected, ok := macAXValueRange(contents, span)
-	return ok && selected == text
-}
-
-func macAXValueRange(contents string, span axTextRange) (string, bool) {
-	start, end := -1, span.location+span.length
-	var offset int64
-	for i, r := range contents {
-		if offset == span.location {
-			start = i
-		}
-		if offset >= end {
-			if offset == end && start >= 0 {
-				return contents[start:i], true
-			}
-			return "", false
-		}
-		offset += int64(utf16.RuneLen(r))
-	}
-	if offset == end && start >= 0 {
-		return contents[start:], true
-	}
-	return "", false
+	text, _ := axStringSlice(node, "AXValue", &span)
+	return text
 }
 
 func (target *macReplacementTarget) readSelection(ctx context.Context, source macSource, app uintptr) (macAXSelection, uintptr, error) {
@@ -405,11 +404,10 @@ func (target *macReplacementTarget) readSelection(ctx context.Context, source ma
 	if err != nil {
 		return macAXSelection{}, node, err
 	}
-	// Reject a newly read-only target for both Paste and delayed translation.
-	if automatic(ctx) && !target.toolbarEditable(node) {
-		return macAXSelection{}, node, ErrSourceChanged
-	}
 	if node == 0 {
+		if automatic(ctx) && !target.toolbarEditable(0) {
+			return macAXSelection{}, 0, ErrPasteUnavailable
+		}
 		return macAXSelection{}, 0, nil
 	}
 	current, err := target.selectionAtFocus(ctx, node)
@@ -425,11 +423,16 @@ func (target *macReplacementTarget) matchesPlaceholder(ctx context.Context, node
 }
 
 func (target *macReplacementTarget) selectionAtFocus(ctx context.Context, node uintptr) (macAXSelection, error) {
+	// Probe editability before the final range check, even if the provider
+	// now exposes AXSelectedText or has stopped returning its value.
+	if (automatic(ctx) || target.valueRange && !target.readOnly) && !target.toolbarEditable(node) {
+		return macAXSelection{}, ErrPasteUnavailable
+	}
 	var err error
-	selected, code := axStringAttribute(node, "AXSelectedText")
+	selected, code := axSelectionString(ctx, node, "AXSelectedText", nil)
 	if code != 0 {
-		if automatic(ctx) && !axAttributeMissing(code) {
-			return macAXSelection{}, ErrSourceChanged
+		if (automatic(ctx) || target.valueRange) && !axAttributeMissing(code) {
+			return macAXSelection{}, fmt.Errorf("read AXSelectedText (%d): %w", code, errReplacementUnreadable)
 		}
 		selected = ""
 	}
@@ -441,17 +444,20 @@ func (target *macReplacementTarget) selectionAtFocus(ctx context.Context, node u
 		defer cfRelease(value)
 	}
 	// Range-only editors need the same native text probe used at acquisition.
-	if target.editor.requiresSource(ctx) && selected == "" && span.length > 0 {
-		var readOnly bool
-		selected, readOnly, err = target.editor.textForSelection(ctx, node, value, span)
+	var valueRead macValueRead
+	if (target.valueRange || target.editor.requiresSource(ctx)) && selected == "" && span.length > 0 {
+		selected, valueRead, err = target.editor.textForSelection(ctx, node, value, span)
 		if err != nil {
 			return macAXSelection{}, err
 		}
-		if readOnly && !target.readOnly {
-			return macAXSelection{}, ErrSourceChanged
+		// A deferred read may be the first to expose an AXValue range.
+		if valueRead == valueSelected && !target.valueRange && !target.readOnly {
+			if !target.matchesControl(node, true) || !macAXValueEditable(node) {
+				return macAXSelection{}, ErrPasteUnavailable
+			}
 		}
 	}
-	current := macAXSelection{text: selected, span: span, hasSpan: value != 0}
+	current := macAXSelection{text: selected, span: span, hasSpan: value != 0, valueRead: valueRead}
 	if target.placeholderRole != "" && span == (axTextRange{}) && target.span.length == 0 {
 		current.hasSpan = false
 	}

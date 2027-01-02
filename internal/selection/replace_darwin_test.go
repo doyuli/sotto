@@ -29,7 +29,7 @@ func TestMacReplacementChecksAvailableSelectionEvidence(t *testing.T) {
 		{name: "changed text", current: macAXSelection{text: "edit", span: original, hasSpan: true}, wantErr: ErrSourceChanged},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			needsCopy, err := tc.current.confirm(WithReplacement(t.Context()), "text", original, false)
+			needsCopy, err := (macReplacementTarget{}).confirm(WithReplacement(t.Context()), tc.current, "text", original)
 			if needsCopy != tc.needsCopy || !errors.Is(err, tc.wantErr) {
 				t.Fatalf("needs copy = %t, error = %v, want %t, %v", needsCopy, err, tc.needsCopy, tc.wantErr)
 			}
@@ -37,7 +37,7 @@ func TestMacReplacementChecksAvailableSelectionEvidence(t *testing.T) {
 	}
 }
 
-func TestMacReplacementFallsBackOnlyWhenAXRejectsWrite(t *testing.T) {
+func TestMacReplacementNeverRepeatsAmbiguousWrite(t *testing.T) {
 	// Some editors acknowledge AXSelectedText without updating the document.
 	// A paste after a delayed or uncertain write can modify the text again.
 	type readback struct {
@@ -49,6 +49,8 @@ func TestMacReplacementFallsBackOnlyWhenAXRejectsWrite(t *testing.T) {
 	unavailable := readback{err: errors.New("cannot read selected range")}
 	for _, tc := range []struct {
 		name      string
+		checkErr  error
+		needsCopy bool
 		axCode    int32
 		readbacks []readback
 		wantPaste bool
@@ -56,6 +58,11 @@ func TestMacReplacementFallsBackOnlyWhenAXRejectsWrite(t *testing.T) {
 		wantAXErr string
 		cancel    bool
 	}{
+		// The backing value may disappear after the initial check but before
+		// the setter. Only a verifiable selection can proceed to guarded Paste.
+		{name: "copy required before write", needsCopy: true, wantPaste: true},
+		{name: "range moved before write", checkErr: ErrSourceChanged, wantErr: ErrSourceChanged},
+		{name: "range unreadable before write", checkErr: errReplacementUnreadable, wantErr: errReplacementUnreadable},
 		{name: "verified write", readbacks: []readback{replaced}},
 		{name: "delayed write", readbacks: []readback{original, replaced}},
 		{name: "acknowledged no-op", readbacks: []readback{original, original}, wantErr: ErrReplacementUnconfirmed},
@@ -70,8 +77,12 @@ func TestMacReplacementFallsBackOnlyWhenAXRejectsWrite(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
-				pastes := 0
-				err := applyMacAXReplacement(ctx, func() int32 { return tc.axCode }, func(context.Context) (bool, error) {
+				writes, pastes := 0, 0
+				check := func() (bool, error) { return tc.needsCopy, tc.checkErr }
+				err := applyMacAXReplacement(ctx, check, func() int32 {
+					writes++
+					return tc.axCode
+				}, func(context.Context) (bool, error) {
 					if len(tc.readbacks) == 0 {
 						t.Fatal("unexpected AX readback")
 					}
@@ -92,6 +103,9 @@ func TestMacReplacementFallsBackOnlyWhenAXRejectsWrite(t *testing.T) {
 				} else if !errors.Is(err, tc.wantErr) {
 					t.Fatalf("error = %v, want %v", err, tc.wantErr)
 				}
+				if writes > 1 || (writes == 1) != (tc.checkErr == nil && !tc.needsCopy) {
+					t.Fatalf("unexpected setter calls: %d", writes)
+				}
 				if pastes > 1 || (pastes == 1) != tc.wantPaste {
 					t.Fatalf("pasted %d times, want paste = %t", pastes, tc.wantPaste)
 				}
@@ -103,11 +117,12 @@ func TestMacReplacementFallsBackOnlyWhenAXRejectsWrite(t *testing.T) {
 func TestMacAutomaticReplacementRejectsLostSelection(t *testing.T) {
 	// A matching line from Copy cannot prove that an AX selection still exists.
 	span := axTextRange{location: 2, length: 4}
-	if copy, err := (macAXSelection{}).confirm(WithAutomaticReplacement(t.Context()), "line", axTextRange{}, false); copy || !errors.Is(err, ErrSourceChanged) {
+	target := macReplacementTarget{}
+	if copy, err := target.confirm(WithAutomaticReplacement(t.Context()), macAXSelection{}, "line", axTextRange{}); copy || !errors.Is(err, ErrSourceChanged) {
 		t.Fatal("lost native text fell back to copying a possible current line")
 	}
 	for _, current := range []macAXSelection{{}, {text: "line"}, {span: span, hasSpan: true}} {
-		if copy, err := current.confirm(WithAutomaticReplacement(t.Context()), "line", span, false); copy || !errors.Is(err, ErrSourceChanged) {
+		if copy, err := target.confirm(WithAutomaticReplacement(t.Context()), current, "line", span); copy || !errors.Is(err, ErrSourceChanged) {
 			t.Errorf("lost AX evidence %+v: copy=%t, err=%v", current, copy, err)
 		}
 	}
@@ -117,9 +132,10 @@ func TestMacAutomaticClipboardReplacement(t *testing.T) {
 	// Sublime and Writer can expose neither AX text nor a range. Require a
 	// fresh matching copy when the original text came from the clipboard.
 	ctx := WithAutomaticReplacement(t.Context())
+	target := macReplacementTarget{copied: true}
 	span := axTextRange{location: 2, length: 4}
 	for _, current := range []macAXSelection{{}, {span: span, hasSpan: true}} {
-		check := func() (bool, error) { return current.confirm(ctx, "line", current.span, true) }
+		check := func() (bool, error) { return target.confirm(ctx, current, "line", current.span) }
 		if copied, err := confirmMacPasteText("line", check, func() (string, error) { return "line", nil }); !copied || err != nil {
 			t.Fatalf("matching copy: copied=%t err=%v", copied, err)
 		}
@@ -128,12 +144,12 @@ func TestMacAutomaticClipboardReplacement(t *testing.T) {
 		}
 	}
 	for _, current := range []macAXSelection{{hasSpan: true}, {text: "changed"}} {
-		if copy, err := current.confirm(ctx, "line", axTextRange{}, true); copy || !errors.Is(err, ErrSourceChanged) {
+		if copy, err := target.confirm(ctx, current, "line", axTextRange{}); copy || !errors.Is(err, ErrSourceChanged) {
 			t.Fatalf("conflicting AX evidence: copy=%t err=%v", copy, err)
 		}
 	}
 	for _, current := range []macAXSelection{{}, {hasSpan: true}} {
-		if copy, err := current.confirm(ctx, "line", span, true); copy || !errors.Is(err, ErrSourceChanged) {
+		if copy, err := target.confirm(ctx, current, "line", span); copy || !errors.Is(err, ErrSourceChanged) {
 			t.Fatalf("lost range: copy=%t err=%v", copy, err)
 		}
 	}

@@ -45,7 +45,7 @@ func (target *macReplacementTarget) readDeferredSelection(ctx context.Context, s
 		return Selection{}, err
 	}
 	if current.hasSpan {
-		target.span = current.span
+		target.span, target.valueRange = current.span, current.valueRead == valueSelected
 	}
 	if current.text != "" {
 		return Selection{Text: current.text, Via: "ax"}, nil

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"strings"
 	"sync"
 	"time"
 	"unsafe"
@@ -36,7 +37,10 @@ var (
 	cfEqualAX              func(uintptr, uintptr) bool
 	cfTypeID               func(uintptr) uint64
 	cfStringID             func() uint64
+	cfStringLength         func(uintptr) int64
+	cfStringSubstring      func(uintptr, uintptr, axTextRange) uintptr
 	cfBooleanAXID          func() uint64
+	cfArrayAXID            func() uint64
 )
 
 var loadCoreFoundation = sync.OnceValue(func() error {
@@ -46,7 +50,10 @@ var loadCoreFoundation = sync.OnceValue(func() error {
 		macnative.Symbol{Target: &cfEqualAX, Name: "CFEqual"},
 		macnative.Symbol{Target: &cfTypeID, Name: "CFGetTypeID"},
 		macnative.Symbol{Target: &cfStringID, Name: "CFStringGetTypeID"},
-		macnative.Symbol{Target: &cfBooleanAXID, Name: "CFBooleanGetTypeID"})
+		macnative.Symbol{Target: &cfStringLength, Name: "CFStringGetLength"},
+		macnative.Symbol{Target: &cfStringSubstring, Name: "CFStringCreateWithSubstring"},
+		macnative.Symbol{Target: &cfBooleanAXID, Name: "CFBooleanGetTypeID"},
+		macnative.Symbol{Target: &cfArrayAXID, Name: "CFArrayGetTypeID"})
 })
 
 var loadAX = sync.OnceValue(func() error {
@@ -130,7 +137,8 @@ func prepare(shortcut string, protectClipboard bool, gesture *pointerGesture) (f
 		var target *macReplacementTarget
 		if wantsReplacement(ctx) || gesture != nil {
 			target = &macReplacementTarget{
-				toolbar: gesture != nil,
+				toolbar:  gesture != nil,
+				terminal: macTerminalApp(appID),
 			}
 		}
 		permission := func() error {
@@ -331,7 +339,7 @@ func readAX(ctx context.Context, s macSource, target *macReplacementTarget, pass
 		sel, err = editor.readSelection(ctx, focus, &outcome, &focused)
 		// A subsequent clipboard read must not authorize editing a different range.
 		if target != nil && (err == nil || target.toolbar || editor.requiresSource(ctx)) {
-			target.span = focused.span
+			target.span, target.valueRange = focused.span, focused.valueRead == valueSelected
 		}
 		// Ancestor text can be translated but does not identify the focused
 		// edit target. A native miss can still lead to a successful Copy.
@@ -341,7 +349,12 @@ func readAX(ctx context.Context, s macSource, target *macReplacementTarget, pass
 			sel, err = readAXParents(ctx, focus, s.pid, &outcome)
 		}
 		if target != nil && !target.disabled && ctx.Err() == nil {
-			target.readOnly = sel.EditBlocked || (!focusedText && err == nil) || !target.toolbarEditable(focus)
+			if target.valueRange {
+				// The value reader already checked the control's editability.
+				target.readOnly = sel.EditBlocked || !target.matchesControl(focus, true)
+			} else {
+				target.readOnly = sel.EditBlocked || (!focusedText && err == nil) || !target.toolbarEditable(focus)
+			}
 		}
 		if err == nil && outcome == "range" {
 			hit = "range"
@@ -612,17 +625,50 @@ func sameAXWindow(node, parent uintptr) bool {
 	return cfEqualAX(window, other)
 }
 
+// Retry only a transient text read. The caller still verifies the range and
+// source before using the result. Never retry a write with an ambiguous reply.
+func axSelectionString(ctx context.Context, node uintptr, attribute string, span *axTextRange) (string, int32) {
+	text, code := axStringSlice(node, attribute, span)
+	if code == axCannotComplete && ctx.Err() == nil {
+		if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) >= axSelectionTimeout {
+			return axStringSlice(node, attribute, span)
+		}
+	}
+	return text, code
+}
+
 func axStringAttribute(node uintptr, attribute string) (string, int32) {
+	return axStringSlice(node, attribute, nil)
+}
+
+func axStringSlice(node uintptr, attribute string, span *axTextRange) (string, int32) {
 	var value uintptr
 	code := axAttribute(node, macnative.String(attribute), &value)
-	if code != 0 || value == 0 {
+	if value == 0 {
 		return "", code
 	}
 	defer cfRelease(value)
-	if cfTypeID(value) != cfStringID() {
+	if code != 0 || cfTypeID(value) != cfStringID() {
 		return "", code
 	}
+	if span != nil {
+		return macAXValueRange(value, *span), code
+	}
 	return macnative.GoString(objc.ID(value)), code
+}
+
+// AX and CFString both use UTF-16 offsets. Slice before converting to UTF-8
+// so a short selection never copies or scans the entire document in Go.
+func macAXValueRange(value uintptr, span axTextRange) string {
+	if span.location < 0 || span.length <= 0 || span.location > cfStringLength(value)-span.length {
+		return ""
+	}
+	part := cfStringSubstring(0, value, span)
+	if part == 0 {
+		return ""
+	}
+	defer cfRelease(part)
+	return macnative.GoString(objc.ID(part))
 }
 
 type axTextRange struct {
@@ -664,7 +710,7 @@ func (editor macEditor) readSelection(ctx context.Context, node uintptr, outcome
 	if err := ctx.Err(); err != nil {
 		return Selection{}, err
 	}
-	text, code := axStringAttribute(node, "AXSelectedText")
+	text, code := axSelectionString(ctx, node, "AXSelectedText", nil)
 	if err := ctx.Err(); err != nil {
 		return Selection{}, err
 	}
@@ -689,10 +735,10 @@ func (editor macEditor) readSelection(ctx context.Context, node uintptr, outcome
 			}
 		}
 	}
-	var readOnly bool
+	var valueRead macValueRead
 	if text == "" && r.length > 0 {
 		var err error
-		text, readOnly, err = editor.textForSelection(ctx, node, value, r)
+		text, valueRead, err = editor.textForSelection(ctx, node, value, r)
 		if err != nil {
 			return Selection{}, err
 		}
@@ -701,10 +747,10 @@ func (editor macEditor) readSelection(ctx context.Context, node uintptr, outcome
 		}
 	}
 	if focused != nil {
-		*focused = macAXSelection{span: r, hasSpan: value != 0, text: text}
+		*focused = macAXSelection{span: r, hasSpan: value != 0, text: text, valueRead: valueRead}
 	}
 	if text != "" {
-		sel := Selection{Text: text, Via: "ax", EditBlocked: readOnly}
+		sel := Selection{Text: text, Via: "ax", EditBlocked: valueRead == valueSelected && !macAXValueEditable(node)}
 		if r.length > 0 {
 			sel.Rect, sel.HasRect = axSelectionBounds(node, value)
 		}
@@ -722,9 +768,9 @@ func (editor macEditor) readSelection(ctx context.Context, node uintptr, outcome
 
 // AXStringForRange reads the requested offsets even if they are no longer
 // selected. Check for a changed range before accepting text or trying copy.
-func (editor macEditor) textForSelection(ctx context.Context, node, span uintptr, expected axTextRange) (text string, readOnly bool, err error) {
+func (editor macEditor) textForSelection(ctx context.Context, node, span uintptr, expected axTextRange) (text string, valueRead macValueRead, err error) {
 	if err := ctx.Err(); err != nil {
-		return "", false, err
+		return "", noValueRead, err
 	}
 	var value uintptr
 	code := axParameter(node, macnative.String("AXStringForRange"), span, &value)
@@ -732,25 +778,25 @@ func (editor macEditor) textForSelection(ctx context.Context, node, span uintptr
 		defer cfRelease(value)
 	}
 	if err := ctx.Err(); err != nil {
-		return "", false, err
+		return "", noValueRead, err
 	}
 	if code == 0 && value != 0 && cfTypeID(value) == cfStringID() {
 		text = macnative.GoString(objc.ID(value))
 	} else if axAttributeMissing(code) || code == axParameterizedAttributeUnsupported {
-		text, readOnly = editor.rangeFallback(node, expected)
+		text, valueRead = editor.rangeFallback(ctx, node, expected)
 	}
 	current, ok := axSelectedRange(node)
 	if err := ctx.Err(); err != nil {
-		return "", false, err
+		return "", noValueRead, err
 	}
 	// Losing the range must not trigger Copy on a newly focused control.
 	if !ok || current != expected {
-		return "", false, ErrSourceChanged
+		return "", noValueRead, ErrSourceChanged
 	}
-	if int64(utf16Length(text)) != expected.length {
-		return "", false, nil
+	if valueRead != valueMissing && int64(utf16Length(text)) != expected.length {
+		return "", noValueRead, nil
 	}
-	return text, readOnly, nil
+	return text, valueRead, nil
 }
 
 func axSelectionBounds(node, span uintptr) (Rect, bool) {
@@ -829,8 +875,47 @@ func WindowOwnsForeground(handle uintptr) bool {
 	return owns
 }
 
-// Like Windows UIA, only an explicit read-only result rules out editing.
-// Neither the role nor a missing AX setter tells us whether Paste works.
+// A terminal can paste at a prompt unrelated to the selected output.
+func macTerminalApp(id string) bool {
+	switch strings.ToLower(id) {
+	case "com.apple.terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty",
+		"com.github.wez.wezterm", "org.alacritty", "net.kovidgoyal.kitty",
+		"dev.warp.warp-stable", "co.zeit.hyper", "org.tabby":
+		return true
+	}
+	return false
+}
+
+// An IDE can host both a normal editor and a terminal. Scope the exception
+// to the focused xterm.js control when the web view exposes its DOM classes.
+func macEmbeddedTerminal(node uintptr) bool {
+	var classes uintptr
+	code := axAttribute(node, macnative.String("AXDOMClassList"), &classes)
+	if classes == 0 {
+		return false
+	}
+	defer cfRelease(classes)
+	if code != 0 || cfTypeID(classes) != cfArrayAXID() {
+		return false
+	}
+	for _, item := range macnative.Items(objc.ID(classes)) {
+		if cfTypeID(uintptr(item)) == cfStringID() {
+			switch macnative.GoString(item) {
+			case "xterm", "xterm-helper-textarea", "xterm-accessibility", "xterm-screen":
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// An editor can accept Paste even if neither text attribute has an AX setter.
+// Missing metadata is different from a failed request or explicit read-only text.
+func macAXValueEditable(node uintptr) bool {
+	editable, code := macAXBoolean(node, "AXEditable")
+	return axAttributeMissing(code) || code == 0 && editable
+}
+
 func (target *macReplacementTarget) toolbarEditable(focus uintptr) bool {
 	if focus == 0 {
 		if target.focus != 0 || target.window == 0 {
@@ -840,12 +925,34 @@ func (target *macReplacementTarget) toolbarEditable(focus uintptr) bool {
 		if enabled, known := macAXEnabled(focus); known && !enabled {
 			return false
 		}
-	} else if role, _ := axStringAttribute(focus, "AXRole"); role == "AXWindow" {
-		// A window standing in for a control must be the captured window.
-		if target.window == 0 || !cfEqualAX(target.window, focus) {
-			return false
-		}
+	} else if !target.matchesControl(focus, target.valueRange) {
+		return false
 	}
+	if target.valueRange {
+		return macAXValueEditable(focus)
+	}
+	// Custom editors can accept Paste without exposing a writable AX attribute.
 	editable, code := macAXBoolean(focus, "AXEditable")
 	return code != 0 || editable
+}
+
+func (target *macReplacementTarget) matchesControl(focus uintptr, valueRange bool) bool {
+	role, _ := axStringAttribute(focus, "AXRole")
+	if role == "AXWindow" && (target.window == 0 || !cfEqualAX(target.window, focus)) {
+		return false
+	}
+	// Only the AXValue fallback newly admits controls without AXEditable.
+	// Leave native text and clipboard-only selections on their existing path.
+	if !valueRange {
+		return true
+	}
+	// Keep search fields usable in terminal apps.
+	if target.terminal && role != "AXTextField" {
+		return false
+	}
+	switch role {
+	case "AXTextArea", "AXTextField", "AXWebArea":
+		return !macEmbeddedTerminal(focus)
+	}
+	return true
 }

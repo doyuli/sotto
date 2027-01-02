@@ -74,7 +74,10 @@ func (r *Replacement) Apply(ctx context.Context, text string, protectClipboard b
 	return apply(ctx, text, protectClipboard)
 }
 
-var errReplacementUnavailable = errors.New("replacement unavailable")
+var (
+	errReplacementUnavailable = errors.New("replacement unavailable")
+	errReplacementUnreadable  = errors.New("cannot verify original selection")
+)
 
 // A failed restore cannot undo a dispatched paste. Avoid prompting a second edit.
 func logPasteRestore(ctx context.Context, err error) {
@@ -103,6 +106,8 @@ func AutomaticReplacementMessage(err error) string {
 		return "当前位置无法粘贴译文"
 	case errors.Is(err, ErrClipboardBackupRequired):
 		return "无法安全备份剪贴板，已取消操作"
+	case errors.Is(err, errReplacementUnreadable):
+		return "暂时无法确认原选区，未替换原文"
 	case errors.Is(err, ErrClipboardVerification):
 		return "无法替换原文，请重新划词"
 	case errors.Is(err, ErrSourceChanged), errors.Is(err, ErrNoSelection):
@@ -151,8 +156,8 @@ func WithReplacement(ctx context.Context) context.Context {
 	return context.WithValue(ctx, replacementKey{}, manualReplacement)
 }
 
-// WithAutomaticReplacement keeps native selections pinned to their reader.
-// Only a clipboard grab may fall back to a fresh copy before editing.
+// WithAutomaticReplacement requires native evidence before editing.
+// A clipboard grab or a pinned macOS value range can use a fresh copy.
 func WithAutomaticReplacement(ctx context.Context) context.Context {
 	return context.WithValue(ctx, replacementKey{}, automaticReplacement)
 }
