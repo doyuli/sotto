@@ -35,7 +35,7 @@ func baiduOCR(ctx context.Context, req recognition.Request, conn recognition.Con
 	c, encoded := conn.Credentials, req.PNG
 	image := []byte(url.Values{"image": {encoded}, "probability": {"true"}}.Encode())
 	if len(image) > baiduLimit {
-		return recognition.Result{}, pipeline.ErrLimit
+		return recognition.Result{}, pipeline.ErrImageLimit
 	}
 	const host = "https://aip.baidubce.com"
 	auth := url.Values{"grant_type": {"client_credentials"}, "client_id": {c[recognition.OCRAccess]}, "client_secret": {c[recognition.OCRSecret]}}
@@ -75,7 +75,7 @@ func baiduOCR(ctx context.Context, req recognition.Request, conn recognition.Con
 	case 18:
 		return recognition.Result{}, recognition.ErrRate
 	case 216202:
-		return recognition.Result{}, pipeline.ErrLimit
+		return recognition.Result{}, pipeline.ErrImageLimit
 	default:
 		return recognition.Result{}, recognition.ErrResponse
 	}

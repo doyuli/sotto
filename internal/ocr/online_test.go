@@ -46,7 +46,7 @@ func TestOversizedCloudCrop(t *testing.T) {
 		t.Fatal("oversized crop reached credential lookup")
 		return Credentials{}, nil
 	})
-	if _, err := shot.Recognize(t.Context(), img); !errors.Is(err, pipeline.ErrLimit) {
+	if _, err := shot.Recognize(t.Context(), img); !errors.Is(err, pipeline.ErrImageLimit) {
 		t.Fatalf("expected size feedback, got %v", err)
 	}
 }
@@ -187,6 +187,25 @@ func TestVisionLimitFeedback(t *testing.T) {
 				t.Fatalf("feedback = %q, retry = %v, want %q without retry", message, retry, tc.want)
 			}
 		})
+	}
+}
+
+func TestVisionInputAndOutputLimits(t *testing.T) {
+	// A truncated transcript must not be shown as a successful partial result.
+	for _, tc := range []struct {
+		status int
+		want   error
+	}{
+		{http.StatusRequestEntityTooLarge, pipeline.ErrImageLimit},
+		{http.StatusOK, pipeline.ErrTextLimit},
+	} {
+		fakeOnline(t, func(*http.Request) (*http.Response, error) {
+			return response(tc.status, `{"choices":[{"message":{"content":"partial"},"finish_reason":"length"}]}`), nil
+		})
+		got, err := requestOnline(t.Context(), visionService(), Credentials{config.OCRSecret: "secret"}, "data")
+		if !errors.Is(err, tc.want) || got.Text != "" {
+			t.Fatalf("status %d: text=%q err=%v", tc.status, got.Text, err)
+		}
 	}
 }
 

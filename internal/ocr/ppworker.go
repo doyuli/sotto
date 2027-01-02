@@ -20,7 +20,7 @@ type ppReply struct {
 	Result           pipeline.Result
 	InitializationUS int64
 	Error            string
-	Limited          bool
+	Limit            pipeline.LimitError
 	InitFailed       bool
 }
 
@@ -79,8 +79,8 @@ func decodeWorkerReply(text Text, output []byte) (Text, error) {
 		if reply.InitFailed {
 			return text, fmt.Errorf("%w: %s", errLocalUnavailable, reply.Error)
 		}
-		if reply.Limited {
-			return text, fmt.Errorf("%w: %s", pipeline.ErrLimit, reply.Error)
+		if reply.Limit != "" {
+			return text, fmt.Errorf("%w: %s", reply.Limit, reply.Error)
 		}
 		return text, errors.New(reply.Error)
 	}
@@ -91,7 +91,7 @@ func decodeWorkerReply(text Text, output []byte) (Text, error) {
 func writeWorkerReply(out io.Writer, reply ppReply, err error) error {
 	if err != nil {
 		reply.Error = err.Error()
-		reply.Limited = errors.Is(err, pipeline.ErrLimit)
+		errors.As(err, &reply.Limit)
 	}
 	if err := json.NewEncoder(out).Encode(reply); err != nil {
 		return fmt.Errorf("ocr: write worker reply: %w", err)

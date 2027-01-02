@@ -42,7 +42,7 @@ func (b *cropBuffer) Write(p []byte) (int, error) {
 		return 0, err
 	}
 	if b.limit > 0 && b.data.Len()+len(p) > b.limit {
-		return 0, pipeline.ErrLimit
+		return 0, pipeline.ErrImageLimit
 	}
 	return b.data.Write(p)
 }
@@ -57,8 +57,8 @@ func encodeCrop(ctx context.Context, img image.Image, limit int) (string, error)
 	switch {
 	case ctx.Err() != nil:
 		return "", ctx.Err()
-	case errors.Is(err, pipeline.ErrLimit):
-		return "", pipeline.ErrLimit
+	case errors.Is(err, pipeline.ErrImageLimit):
+		return "", pipeline.ErrImageLimit
 	case err != nil:
 		return "", onlineError("无法编码截图")
 	}

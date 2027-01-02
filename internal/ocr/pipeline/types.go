@@ -2,7 +2,6 @@ package pipeline
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 )
@@ -10,7 +9,19 @@ import (
 const DictionaryEntries = 18708
 const Classes = DictionaryEntries + 2
 
-var ErrLimit = errors.New("ocr pipeline: resource limit exceeded")
+// LimitError carries the reason through the PP-OCR worker without parsing
+// diagnostic strings. Every reason still matches ErrLimit for callers that
+// only need to distinguish resource limits from engine failures.
+type LimitError string
+
+const (
+	ErrLimit      LimitError = "resource"
+	ErrImageLimit LimitError = "image size"
+	ErrTextLimit  LimitError = "text volume"
+)
+
+func (e LimitError) Error() string        { return "ocr pipeline: " + string(e) + " limit exceeded" }
+func (e LimitError) Is(target error) bool { return target == ErrLimit }
 
 type Tensor struct {
 	Data  []float32

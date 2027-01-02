@@ -32,7 +32,7 @@ type systemLine struct {
 
 func systemLines(lines []systemLine, original, processed image.Rectangle) ([]pipeline.Line, error) {
 	if len(lines) > 2000 {
-		return nil, fmt.Errorf("%w: system OCR lines", pipeline.ErrLimit)
+		return nil, fmt.Errorf("%w: system OCR lines", pipeline.ErrTextLimit)
 	}
 	if original.Empty() || processed.Empty() {
 		return nil, fmt.Errorf("ocr: empty system image")

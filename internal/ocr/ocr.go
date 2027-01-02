@@ -125,7 +125,7 @@ func validateImageSize(w, h int) error {
 	}
 	c := pipeline.DefaultConfig()
 	if w > c.MaxImageSide || h > c.MaxImageSide || w > c.MaxImagePixels/h {
-		return fmt.Errorf("%w: image dimensions", pipeline.ErrLimit)
+		return fmt.Errorf("%w: %dx%d", pipeline.ErrImageLimit, w, h)
 	}
 	return nil
 }
@@ -134,7 +134,7 @@ func validateImageSize(w, h int) error {
 // Only run the local geometry heuristics on raw observations.
 func finish(t Text) (Text, error) {
 	if len(t.Lines) > pipeline.MaxLayoutLines || len(t.Blocks) > pipeline.MaxLayoutLines {
-		return Text{}, fmt.Errorf("ocr layout: %w", pipeline.ErrLimit)
+		return Text{}, fmt.Errorf("ocr layout: %w", pipeline.ErrTextLimit)
 	}
 	if t.PreserveLayout || (len(t.Lines) == 0 && (t.Text != "" || len(t.Blocks) > 0)) {
 		text, err := providedText(t)
@@ -184,7 +184,7 @@ func providedText(t Text) (string, error) {
 	for _, part := range parts {
 		size += len(part)
 		if size > pipeline.MaxLayoutBytes {
-			return "", pipeline.ErrLimit
+			return "", pipeline.ErrTextLimit
 		}
 		if !utf8.ValidString(part) {
 			return "", errors.New("invalid UTF-8 text")
@@ -203,8 +203,12 @@ func FailureFeedback(err error) (message string, retryRegion bool) {
 		return "文字识别已取消", true
 	case errors.Is(err, context.DeadlineExceeded):
 		return "文字识别超时，请缩小框选范围后重试", true
+	case errors.Is(err, pipeline.ErrImageLimit):
+		return "图片过大，请缩小框选范围后重试", true
+	case errors.Is(err, pipeline.ErrTextLimit):
+		return "文字过多，请分段框选", true
 	case errors.Is(err, pipeline.ErrLimit):
-		return "截图内容过大或文字行过长，请缩小框选范围后重试", true
+		return "超出单次识别上限，请分区识别", true
 	case errors.Is(err, errVisionLanguage):
 		return "当前 macOS OCR 不支持所选语言，请切换语言或使用自动识别", false
 	case err != nil && strings.Contains(err.Error(), "language pack"):

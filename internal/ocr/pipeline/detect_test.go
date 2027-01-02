@@ -152,7 +152,7 @@ func TestDetectFailuresAndBudgets(t *testing.T) {
 		}
 		return 0
 	})
-	if _, _, err := detect(context.Background(), noise, transform(8, 8), c); !errors.Is(err, ErrLimit) {
+	if _, _, err := detect(context.Background(), noise, transform(8, 8), c); !errors.Is(err, ErrTextLimit) {
 		t.Fatal(err)
 	}
 	for _, bad := range []Tensor{{nil, []int64{1, 1, 2, 2}}, {[]float32{float32(math.NaN())}, []int64{1, 1, 1, 1}}, {[]float32{2}, []int64{1, 1, 1, 1}}, {[]float32{0}, []int64{1, 1, -1, 1}}, {[]float32{0}, []int64{1, 1, 1 << 50, 1}}} {

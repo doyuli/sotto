@@ -99,7 +99,7 @@ func recognizeVision(ctx context.Context, img image.Image, lang string) (result 
 			}
 			observations := request.Send(macnative.Sel("results"))
 			if objc.Send[uint64](observations, macnative.Sel("count")) > uint64(pipeline.DefaultConfig().MaxCandidates) {
-				requestErr = fmt.Errorf("%w: too many Vision observations", pipeline.ErrLimit)
+				requestErr = fmt.Errorf("%w: too many Vision observations", pipeline.ErrTextLimit)
 				return
 			}
 			for _, observation := range macnative.Items(observations) {

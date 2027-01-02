@@ -60,7 +60,7 @@ func detect(ctx context.Context, t Tensor, tr detectorTransform, c Config) ([]de
 		}
 		stats.Components++
 		if stats.Components > c.MaxCandidates {
-			return nil, stats, fmt.Errorf("%w: detector candidates", ErrLimit)
+			return nil, stats, fmt.Errorf("%w: detector candidates", ErrTextLimit)
 		}
 		queue = append(queue[:0], int32(seed))
 		boundary = boundary[:0]

@@ -39,7 +39,7 @@ func volcOCR(ctx context.Context, req recognition.Request, conn recognition.Conn
 	const endpoint = "https://visual.volcengineapi.com/?Action=OCRNormal&Version=2020-08-26"
 	body := []byte(url.Values{"image_base64": {encoded}}.Encode())
 	if len(body) > volcLimit {
-		return recognition.Result{}, pipeline.ErrLimit
+		return recognition.Result{}, pipeline.ErrImageLimit
 	}
 	var out struct {
 		Code int

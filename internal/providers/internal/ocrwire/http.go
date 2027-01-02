@@ -64,7 +64,7 @@ func PostWithErrorMapper(ctx context.Context, client *http.Client, endpoint, con
 	case 402:
 		return recognition.ErrQuota
 	case 413:
-		return pipeline.ErrLimit
+		return pipeline.ErrImageLimit
 	case 429:
 		return recognition.ErrRate
 	}

@@ -25,7 +25,7 @@ func source(img image.Image, c Config) (pixels, error) {
 		return pixels{}, fmt.Errorf("empty image")
 	}
 	if w > c.MaxImageSide || h > c.MaxImageSide || w > c.MaxImagePixels/h {
-		return pixels{}, fmt.Errorf("%w: image %dx%d", ErrLimit, w, h)
+		return pixels{}, fmt.Errorf("%w: image %dx%d", ErrImageLimit, w, h)
 	}
 	rgba, _ := img.(*image.RGBA)
 	nrgba, _ := img.(*image.NRGBA)

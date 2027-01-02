@@ -68,7 +68,7 @@ func visionChat(ctx context.Context, req recognition.Request, conn recognition.C
 		return recognition.Result{}, recognition.ErrResponse
 	}
 	if out.Choices[0].Finish == "length" {
-		return recognition.Result{}, pipeline.ErrLimit
+		return recognition.Result{}, pipeline.ErrTextLimit
 	}
 	return recognition.Result{Text: *out.Choices[0].Message.Content, PreserveLayout: true}, nil
 }

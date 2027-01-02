@@ -74,6 +74,21 @@ func TestWorkerRejectsInvalidFrameBeforeInference(t *testing.T) {
 	}
 }
 
+func TestWorkerPreservesLimitReason(t *testing.T) {
+	// The worker previously reduced all resource failures to a boolean.
+	for _, cause := range []error{pipeline.ErrImageLimit, pipeline.ErrTextLimit, pipeline.ErrLimit} {
+		var wire bytes.Buffer
+		if err := writeWorkerReply(&wire, ppReply{}, fmt.Errorf("worker: %w", cause)); err != nil {
+			t.Fatal(err)
+		}
+		_, err := decodeWorkerReply(Text{}, wire.Bytes())
+		want, _ := FailureFeedback(cause)
+		if msg, retry := FailureFeedback(err); !errors.Is(err, cause) || !retry || msg != want {
+			t.Fatalf("lost %v across worker boundary: %v, feedback=%q", cause, err, msg)
+		}
+	}
+}
+
 func TestOneShotWorkerProcess(t *testing.T) {
 	mode := os.Getenv("SOTTO_TEST_ONE_SHOT_OCR")
 	if mode == "" {

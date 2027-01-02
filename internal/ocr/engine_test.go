@@ -371,7 +371,7 @@ func TestCancellationAfterInferenceDropsResult(t *testing.T) {
 	}
 }
 
-func TestTensorBoundsAndUserMessage(t *testing.T) {
+func TestTensorBounds(t *testing.T) {
 	for _, shape := range [][]int64{nil, {0, 1}, {-1, 2}, {1, 1, 1, 1, 1}, {math.MaxInt64, 2}, {1, 1, 1, 32<<20 + 1}} {
 		if _, err := tensorElements(shape); err == nil {
 			t.Fatalf("accepted shape %v", shape)
@@ -380,10 +380,24 @@ func TestTensorBoundsAndUserMessage(t *testing.T) {
 	if n, err := tensorElements([]int64{1, 3, 48, 320}); err != nil || n != 46080 {
 		t.Fatalf("elements %d %v", n, err)
 	}
-	limit, retry := FailureFeedback(pipeline.ErrLimit)
+}
+
+func TestLimitFeedback(t *testing.T) {
+	// A small crop could be blamed for a limit reached during recognition.
+	_, workErr := tensorElements([]int64{1, 1, 1, 32<<20 + 1})
+	_, textErr := finish(Text{Lines: make([]pipeline.Line, pipeline.MaxLayoutLines+1)})
+	imageErr := validateImageSize(8192, 8192)
 	generic, _ := FailureFeedback(errors.New("generic"))
-	if !retry || limit == generic {
-		t.Fatal("limit message missing")
+	seen := map[string]bool{generic: true}
+	for _, cause := range []error{imageErr, textErr, workErr} {
+		if !errors.Is(cause, pipeline.ErrLimit) {
+			t.Fatalf("lost resource limit: %v", cause)
+		}
+		message, retry := FailureFeedback(fmt.Errorf("recognition: %w", cause))
+		if !retry || message == "" || seen[message] {
+			t.Fatalf("ambiguous limit feedback for %v: %q, retry=%v", cause, message, retry)
+		}
+		seen[message] = true
 	}
 }
 
@@ -455,7 +469,7 @@ func TestProvidedLayoutLimits(t *testing.T) {
 		{PreserveLayout: true, Lines: make([]pipeline.Line, pipeline.MaxLayoutLines+1)},
 		{Blocks: []pipeline.Block{{Text: strings.Repeat("x", pipeline.MaxLayoutBytes)}, {Text: "tail"}}},
 	} {
-		if got, err := finish(in); !errors.Is(err, pipeline.ErrLimit) || got.Text != "" {
+		if got, err := finish(in); !errors.Is(err, pipeline.ErrTextLimit) || got.Text != "" {
 			t.Fatalf("oversized result: %d bytes, err %v", len(got.Text), err)
 		}
 	}
